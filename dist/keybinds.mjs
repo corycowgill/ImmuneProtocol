@@ -24,6 +24,7 @@ export const KEY_ACTIONS = Object.freeze([
   ['primary', 'Primary weapon', 'Digit1'],
   ['secondary', 'Secondary weapon', 'Digit2'],
   ['fire', 'Fire (keyboard)', 'Enter'],
+  ['ping', 'Ping (co-op)', 'KeyZ'],
   ['pause', 'Pause', 'KeyP'],
 ].map(Object.freeze));
 
@@ -129,6 +130,7 @@ export const PAD_ACTIONS = Object.freeze([
   ['melee', 'Bash', 11],
   ['grenade', 'Antibody grenade', 12],
   ['stun', 'Stun charge', 13],
+  ['ping', 'Ping (co-op)', 15],
 ].map(Object.freeze));
 export const PAD_RESERVED = Object.freeze([9]);
 const PAD_DEFAULTS = Object.fromEntries(PAD_ACTIONS.map(([action, , button]) => [action, button]));

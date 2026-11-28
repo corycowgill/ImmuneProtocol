@@ -418,7 +418,6 @@
   "Continue as": "Continuer en tant que",
   "Continue campaign": "Continuer la campagne",
   "Contraction": "Contraction",
-  "Controller aim assist": "Assistance à la visée (manette)",
   "Controller aim-down-sights speed": "Vitesse de visée (manette)",
   "Controller buttons": "Boutons de la manette",
   "Controller disconnected. Reconnect it or resume with your other controls.": "Manette déconnectée. Reconnecte-la ou reprends avec tes autres commandes.",
@@ -1996,7 +1995,14 @@
   "TAP REPAIR": "TOUCHEZ RÉPARER",
   "TO CALL FOR HELP": "POUR APPELER À L’AIDE",
   "WATCHING": "EN OBSERVATION",
-  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "VOTRE ESCOUADE VOUS VOIT SUR SON TRAQUEUR"
+  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "VOTRE ESCOUADE VOUS VOIT SUR SON TRAQUEUR",
+  "DEFEND": "DÉFENDEZ",
+  "Enemy": "Ennemi",
+  "GO HERE": "ALLEZ ICI",
+  "Ping (co-op)": "Signaler (coop)",
+  "YOUR PING": "VOTRE SIGNAL",
+  "Aim assist (controller and touch)": "Aide à la visée (manette et tactile)",
+  "Standard (with aim snap)": "Standard (avec accroche de visée)"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} SUR 4 OUVERTES",
@@ -2170,6 +2176,8 @@
   "PRESS {0}": "APPUYEZ SUR {0}",
   "WATCHING {0} · {1} TO CALL FOR HELP": "VOUS SUIVEZ {0} · {1} POUR APPELER À L’AIDE",
   "{0} M AWAY · CHECK YOUR TRACKER": "À {0} M · REGARDEZ VOTRE TRAQUEUR",
-  "{0} NEEDS A REVIVE": "{0} A BESOIN D’ÊTRE RÉANIMÉ"
+  "{0} NEEDS A REVIVE": "{0} A BESOIN D’ÊTRE RÉANIMÉ",
+  "DEFEND {0}": "DÉFENDEZ {0}",
+  "{0}|hostile-rim": "{0}|hostile-rim"
  }
 }

@@ -418,7 +418,6 @@
   "Continue as": "Continuar como",
   "Continue campaign": "Continuar campaña",
   "Contraction": "Contracción",
-  "Controller aim assist": "Asistencia de apuntado (mando)",
   "Controller aim-down-sights speed": "Velocidad con mira (mando)",
   "Controller buttons": "Botones del mando",
   "Controller disconnected. Reconnect it or resume with your other controls.": "Mando desconectado. Vuelve a conectarlo o sigue con tus otros controles.",
@@ -1996,7 +1995,14 @@
   "TAP REPAIR": "TOCA REPARAR",
   "TO CALL FOR HELP": "PARA PEDIR AYUDA",
   "WATCHING": "OBSERVANDO",
-  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "TU ESCUADRA TE VE EN SU RASTREADOR"
+  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "TU ESCUADRA TE VE EN SU RASTREADOR",
+  "DEFEND": "DEFIENDE",
+  "Enemy": "Enemigo",
+  "GO HERE": "VE AQUÍ",
+  "Ping (co-op)": "Marcar (cooperativo)",
+  "YOUR PING": "TU MARCA",
+  "Aim assist (controller and touch)": "Asistencia de apuntado (mando y táctil)",
+  "Standard (with aim snap)": "Estándar (con fijación al apuntar)"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} DE 4 ABIERTAS",
@@ -2170,6 +2176,8 @@
   "PRESS {0}": "PULSA {0}",
   "WATCHING {0} · {1} TO CALL FOR HELP": "OBSERVANDO A {0} · {1} PARA PEDIR AYUDA",
   "{0} M AWAY · CHECK YOUR TRACKER": "A {0} M · MIRA TU RASTREADOR",
-  "{0} NEEDS A REVIVE": "{0} NECESITA REANIMACIÓN"
+  "{0} NEEDS A REVIVE": "{0} NECESITA REANIMACIÓN",
+  "DEFEND {0}": "DEFIENDE {0}",
+  "{0}|hostile-rim": "{0}|hostile-rim"
  }
 }

@@ -2,6 +2,7 @@ import { RULES, Simulation } from './simulation.mjs';
 import { magazineCapacity, normalizeWeaponLoadout, weaponStats } from './weapon-mods.mjs';
 import { restockThrowables, snapshotThrowables, throwItems, useMelee } from './abilities.mjs';
 import { DIFFICULTIES } from './difficulty.mjs';
+import { groundHeight } from './terrain.mjs';
 import { companionOf, createDrone, snapshotDrone } from './companions.mjs';
 import { COOP_MAX_PLAYERS, COOP_SUITS, DEFAULT_COOP_SUIT } from './coop-protocol.mjs';
 
@@ -16,6 +17,10 @@ export const REWIND = Object.freeze({ ticks: 8 });
 // A downed suit can call the squad for help (its Repair control), at most this often; the call
 // marks it on teammates' radar for `marked` seconds.
 export const HELP = Object.freeze({ cooldown: 4, marked: 6 });
+// Pings: a player marks what is under their crosshair for the squad. Each player has one ping at a
+// time (a new one replaces it); it lasts `seconds`, and a pinged pathogen is followed until it dies.
+// A node within `nodeRadius` of the aimed point is pinged as that node.
+export const PING = Object.freeze({ seconds: 8, cooldown: .6, range: 80, nodeRadius: 4.5 });
 
 // State packets carry the build in hand and the names of both carried weapons, not every build.
 // The sealer's cosmetics and the companion ride along so the sealer is painted and teammates know
@@ -114,6 +119,8 @@ export class CoopSimulation extends Simulation {
     // stood after each of the last few.
     this.frame = 0;
     this.history = [];
+    this.pings = [];
+    this.pingSequence = 0;
     this.createSquad(profiles);
   }
 
@@ -282,6 +289,7 @@ export class CoopSimulation extends Simulation {
   act(dt, suit, input) {
     const { player } = suit;
     if (player.downed) this.callForHelp(suit, input);
+    if (input.ping) this.placePing(suit);
     if (player.health <= 0) return;
     // The tick the shooter's screen showed when they fired (interpolated, so fractional).
     suit.viewTick = Number.isFinite(input.view) ? input.view : null;
@@ -350,6 +358,42 @@ export class CoopSimulation extends Simulation {
     return true;
   }
 
+  // Marks what the suit is looking at: a pathogen, a tissue node, or a spot on the ground.
+  placePing(suit) {
+    const { player } = suit;
+    if (this.clock < (suit.pingReady ?? 0) || !(player.health > 0 || player.downed)) return;
+    suit.pingReady = this.clock + PING.cooldown;
+    const ray = this.aimRay(player, 0);
+    const { target, distance } = this.traceRay(player, ray, false, suit.weapon, PING.range);
+    let ping;
+    if (target) {
+      ping = { kind: 'enemy', enemyId: target.id, enemyType: target.type, enemyName: target.boss ? target.name : undefined, x: target.x, y: target.y, z: target.z };
+    } else {
+      // Where the aim meets the floor, or what it hit first.
+      const reach = ray.y < -.01 ? Math.min(distance, (player.y - .05) / -ray.y) : distance;
+      if (reach >= PING.range - 1e-6 && ray.y >= -.01) return;
+      const at = { x: player.x + ray.x * reach, z: player.z + ray.z * reach };
+      const node = this.nodes.find(entry => Math.hypot(entry.x - at.x, entry.z - at.z) <= PING.nodeRadius);
+      ping = node ? { kind: 'node', nodeId: node.id, x: node.x, y: node.y, z: node.z }
+        : { kind: 'location', ...at, y: groundHeight(this.terrain ?? [], at.x, at.z, this.clock) };
+    }
+    ping = { id: ++this.pingSequence, playerId: player.id, name: player.name, suit: player.suit, until: this.clock + PING.seconds, ...ping };
+    this.pings = [...this.pings.filter(entry => entry.playerId !== player.id), ping];
+    this.events.push({ type: 'ping', ...ping });
+  }
+
+  // Pinged pathogens are followed; a ping ends when it runs out or its pathogen dies.
+  updatePings() {
+    if (!this.pings.length) return;
+    const enemies = new Map(this.enemies.map(enemy => [enemy.id, enemy]));
+    this.pings = this.pings.filter(ping => ping.until > this.clock && (ping.kind !== 'enemy' || enemies.has(ping.enemyId)) &&
+      this.suitsById.has(ping.playerId));
+    for (const ping of this.pings) {
+      const enemy = ping.kind === 'enemy' && enemies.get(ping.enemyId);
+      if (enemy) Object.assign(ping, { x: enemy.x, y: enemy.y, z: enemy.z });
+    }
+  }
+
   callForHelp(suit, input) {
     const { player } = suit;
     const pressed = input.repair && !suit.helpHeld;
@@ -391,6 +435,7 @@ export class CoopSimulation extends Simulation {
   step(dt, inputsById = {}) {
     super.step(dt, inputsById);
     this.sequenceEvents();
+    this.updatePings();
     this.frame++;
     this.history.push({ frame: this.frame, at: new Map(this.enemies.map(enemy => [enemy.id, [enemy.x, enemy.y, enemy.z, enemy.feet ?? 0]])) });
     if (this.history.length > REWIND.ticks + 2) this.history.shift();
@@ -471,6 +516,7 @@ export class CoopSimulation extends Simulation {
       drones: this.drones.map(drone => ({ ...snapshotDrone(drone), id: 'drone:' + drone.ownerId })),
       ability: suit.ability ? { ...suit.ability } : null,
       throwables: snapshotThrowables(this),
+      pings: this.pings.map(ping => ({ ...ping })),
       turretPlacement: player.downed ? null : this.turretPlacementFor(player, suit),
       turretCharges: suit.turretCharges, canRedeployTurret: false,
       nodes,

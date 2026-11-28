@@ -17,6 +17,11 @@ import { ABILITIES } from './abilities.mjs';
 import { actionKey, padActionKey } from './keybinds.mjs';
 import { byId, isTouch, reducedMotion, pad, clamp, setText } from './dom.mjs';
 import { missionName } from './mission-text.mjs';
+import { SUITS } from './suits.mjs';
+import { PATHOGENS } from './disease-guide.mjs';
+
+// A pinged pathogen is named as the disease guide names it.
+const PATHOGEN_NAMES = new Map(PATHOGENS.map(entry => [entry.type, entry.name]));
 
 export const game = byId('game');
 let compact = false, layoutKey = '';
@@ -925,6 +930,18 @@ function drawFieldMarkers(top, width, height, occupied) {
     targets.push({ key: 'cache' + pickup.id, kind: 'cache', label: 'ANTIBODY CACHE', x: pickup.x, y: pickup.y + 1.1, z: pickup.z,
       detail: Math.ceil(pickup.remaining) + 's' });
   }
+  // Co-op pings, in the colour of the suit that placed them. A pinged pathogen's marker rides on
+  // the pathogen as it is drawn.
+  for (const ping of session.sim.pings ?? []) {
+    const enemy = ping.kind === 'enemy' ? session.sim.enemies.find(entry => entry.id === ping.enemyId) : null;
+    const node = ping.kind === 'node' ? session.sim.nodes.find(entry => entry.id === ping.nodeId) : null;
+    const at = enemy ?? ping;
+    const label = enemy || ping.kind === 'enemy' ? (ping.enemyName || PATHOGEN_NAMES.get(ping.enemyType) || 'Enemy').toUpperCase()
+      : node ? 'DEFEND ' + node.name.toUpperCase() : 'GO HERE';
+    const own = ping.playerId === session.sim.player.id;
+    targets.push({ key: 'ping' + ping.id, kind: 'ping', label, x: at.x, y: (at.y ?? 0) + (enemy ? (enemy.radius ?? 1) + .7 : node ? 1.9 : 1.1), z: at.z,
+      detail: own ? 'YOUR PING' : (ping.name || 'TEAMMATE').toUpperCase(), color: SUITS[ping.suit]?.accent });
+  }
   const live = new Set();
   for (const target of fieldTargets(targets, session.sim.player, compact)) {
     live.add(target.key);
@@ -936,6 +953,7 @@ function drawFieldMarkers(top, width, height, occupied) {
       marker.className = 'objective-marker field-marker';
       edge.className = 'objective-edge field-edge';
       marker.dataset.kind = edge.dataset.kind = target.kind;
+      if (target.color) marker.style.color = edge.style.color = target.color;
       view = { marker, edge, label: marker.querySelector('strong'), detail: marker.querySelector('small'), edgeLabel: edge.querySelector('strong') };
       fieldMarkers.set(target.key, view);
       byId('field-markers').append(marker, edge);

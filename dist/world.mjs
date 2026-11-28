@@ -1022,7 +1022,7 @@ export class World {
           const view = this.enemyViews.get(event.id);
           const start = view?.rig ? fireNanonaut(view.rig, reduceMotion, this.tempPosition) : this.tempPosition.set(event.x, event.y, event.z);
           const end = new THREE.Vector3(event.to.x, event.to.y, event.to.z);
-          this.addTracer(start.clone(), end, this.enemyShotMaterial, .07, .022, 8);
+          this.addTracer(start.clone(), end, this.enemyShotMaterial, .09, .036, 8);
           if (!event.hit) this.impacts?.shotMiss(start.clone(), end, 'carbine', reduceMotion);
         }
         if (event.type === 'enemyAttack' && event.enemyType === 'spore') {

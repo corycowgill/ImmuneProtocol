@@ -1,4 +1,4 @@
-import { Simulation, JUNCTION_INLETS, RULES, TISSUE_NODES, TURN_SENSITIVITY } from './simulation.mjs';
+import { Simulation, JUNCTION_INLETS, RULES, TISSUE_NODES, TURN_SENSITIVITY, shotStandIn } from './simulation.mjs';
 import { AimAssist } from './aim-assist.mjs';
 import { AIDebugSystem } from './ai-debug.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
@@ -149,6 +149,21 @@ let animation = 0;
 let aimLatched = false;
 const timeWarp = { until: 0, scale: 1 };
 let aimWasHeld = false;
+let assistWasAiming = false;
+
+// Whether the eye has a clear line to a point: scenery, tissue nodes and valves block it (other
+// pathogens do not). Aim assist only helps onto targets that pass.
+function sightCheck(sim) {
+  const tracer = shotStandIn(sim, []), player = sim.player;
+  return point => {
+    const dx = point.x - player.x, dy = point.y - player.y, dz = point.z - player.z, distance = Math.hypot(dx, dy, dz);
+    if (distance < 1) return true;
+    const ray = { x: dx / distance, y: dy / distance, z: dz / distance };
+    try {
+      return Simulation.prototype.traceRay.call(tracer, player, ray, false, sim.weapon ?? {}, distance).distance >= distance - .6;
+    } catch { return true; }
+  };
+}
 const aimAssist = new AimAssist();
 // Seconds the right stick has been held near full sideways tilt, for the turn boost.
 let turnHeld = 0;
@@ -1271,6 +1286,7 @@ function playFrame(now) {
     input.melee = controls.meleeTap;
     input.grenade = controls.grenadeTap;
     input.stun = controls.stunTap;
+    input.ping = controls.pingTap;
     input.reload = controls.reloadTap || isDown(keys, 'reload') || touch.reload;
     input.repair = isDown(keys, 'repair') || touch.repair || !!controller?.repair;
     input.deploy = controls.deployTap;
@@ -1283,28 +1299,36 @@ function playFrame(now) {
       input.aim = aimLatched;
     } else input.aim = aimHeld;
     aimWasHeld = aimHeld;
+    // Touch look joins the controller's for aim assist; it follows the mouse's aim speed.
+    padX += controls.touchLook.lookX * (input.aim ? session.options['aim-sensitivity'] : 1);
+    padY += controls.touchLook.lookY * (input.aim ? session.options['aim-sensitivity'] : 1);
+    controls.touchLook.lookX = controls.touchLook.lookY = 0;
     if (input.aim) {
       input.lookX *= session.options['aim-sensitivity'];
       input.lookY *= session.options['aim-sensitivity'];
-      padX *= session.options['controller-ads-sensitivity'];
-      padY *= session.options['controller-ads-sensitivity'];
+      padX *= controller ? session.options['controller-ads-sensitivity'] : 1;
+      padY *= controller ? session.options['controller-ads-sensitivity'] : 1;
     }
     if (session.options['invert-y']) {
       input.lookY = -input.lookY;
       padY = -padY;
     }
-    if (controller && dt > 0) {
+    const aimPressed = input.aim && !assistWasAiming;
+    assistWasAiming = input.aim;
+    // Mouse aim (pointer lock) gets no help, even on a touch-screen laptop.
+    if ((controller || (isTouch && !controls.locked)) && dt > 0) {
       const sim = session.sim;
       const assisted = aimAssist.apply({
         mode: session.options['aim-assist'], player: sim.player,
-        enemies: sim.tutorial === 'observe' ? [] : sim.enemies,
-        lookX: padX, lookY: padY, aiming: input.aim,
-        moving: Math.hypot(controller.moveX, controller.moveZ) > 0,
+        enemies: sim.tutorial === 'observe' || sim.player?.downed ? [] : sim.enemies,
+        lookX: padX, lookY: padY, aiming: input.aim, aimPressed, dt,
+        moving: Math.hypot(input.moveX, input.moveZ) > 0,
         turn: TURN_SENSITIVITY * (input.aim ? sim.weapon?.aimSensitivity ?? 1 : 1),
+        canSee: sightCheck(sim),
       });
       padX = assisted.lookX;
       padY = assisted.lookY;
-    } else if (!controller) aimAssist.reset();
+    } else aimAssist.reset();
     input.lookX += padX;
     input.lookY += padY;
     session.hitTimer = Math.max(0, session.hitTimer - dt);
@@ -1348,7 +1372,7 @@ function playFrame(now) {
       controls.reloadTap = false;
       controls.deployTap = false;
       controls.swapTap = false;
-      controls.jumpTap = controls.dashTap = controls.meleeTap = controls.grenadeTap = controls.stunTap = controls.crouchTap = false;
+      controls.jumpTap = controls.dashTap = controls.meleeTap = controls.grenadeTap = controls.stunTap = controls.crouchTap = controls.pingTap = false;
       touch.reload = false;
     }
     const aiming = session.world.render(session.sim, simDt, input, session.reduceMotion);

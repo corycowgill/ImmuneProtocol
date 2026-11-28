@@ -19,7 +19,8 @@ export function companionReady(sim = session.sim) {
 
 export const controls = {
   leftButton: false, rightButton: false,
-  fireTap: false, reloadTap: false, deployTap: false, swapTap: false,
+  fireTap: false, reloadTap: false, deployTap: false, swapTap: false, pingTap: false,
+  touchLook: { lookX: 0, lookY: 0 },
   // One-frame ability presses: jump, dash, melee and the two throwables.
   jumpTap: false, dashTap: false, meleeTap: false, grenadeTap: false, stunTap: false, crouchTap: false,
   lookPointer: null, stickPointer: null,
@@ -97,12 +98,16 @@ gameUi.bindControls({
     if (point.pointerType === 'mouse') {
       controls.leftButton = phase !== 'end' && !!(point.buttons & 1); controls.rightButton = phase !== 'end' && !!(point.buttons & 2);
       if (phase === 'start' && point.button === 0) { controls.fireTap = true; requestMouse(); }
+      // The middle button pings in co-op.
+      if (phase === 'start' && point.button === 1) controls.pingTap = true;
     }
     if (phase === 'start' && !controls.locked) controls.lookPointer = { id, x: point.x, y: point.y };
     if (phase === 'move' && !controls.locked && controls.lookPointer?.id === id) {
       const multiplier = session.sensitivity * (point.pointerType === 'touch' ? 1.35 : 1);
-      input.lookX += (point.x - controls.lookPointer.x) * multiplier;
-      input.lookY += (point.y - controls.lookPointer.y) * multiplier;
+      // Touch look is kept apart, like the controller's, so aim assist can help it (game.mjs).
+      const look = point.pointerType === 'touch' ? controls.touchLook : input;
+      look.lookX += (point.x - controls.lookPointer.x) * multiplier;
+      look.lookY += (point.y - controls.lookPointer.y) * multiplier;
       controls.lookPointer.x = point.x; controls.lookPointer.y = point.y;
     }
     if (phase === 'end' && controls.lookPointer?.id === id) controls.lookPointer = null;
@@ -132,7 +137,7 @@ export function clearControls() {
   controls.fireTap = false;
   controls.reloadTap = false;
   controls.deployTap = false;
-  for (const tap of ['jumpTap', 'dashTap', 'meleeTap', 'grenadeTap', 'stunTap', 'crouchTap']) controls[tap] = false;
+  for (const tap of ['jumpTap', 'dashTap', 'meleeTap', 'grenadeTap', 'stunTap', 'crouchTap', 'pingTap']) controls[tap] = false;
   controls.keyCarry = false;
   controls.padCarry = false;
   controls.swapTap = false;
@@ -226,6 +231,7 @@ export function controllerFrame(now) {
   controls.grenadeTap ||= pressed('grenade');
   controls.stunTap ||= pressed('stun');
   controls.crouchTap ||= pressed('crouch');
+  controls.pingTap ||= pressed('ping');
   if (!junctionSupply.hidden) {
     const direction = Object.keys(supplyPad).find(key => current.pressed[key]);
     if (direction) supplyButtons.find(button => button.dataset.junctionSupply === supplyPad[direction])?.click();
@@ -291,7 +297,7 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (!event.repeat) {
-    const tap = { fire: 'fireTap', jump: 'jumpTap', dash: 'dashTap', melee: 'meleeTap', grenade: 'grenadeTap', stun: 'stunTap', crouch: 'crouchTap', reload: 'reloadTap' }[action];
+    const tap = { fire: 'fireTap', jump: 'jumpTap', dash: 'dashTap', melee: 'meleeTap', grenade: 'grenadeTap', stun: 'stunTap', crouch: 'crouchTap', reload: 'reloadTap', ping: 'pingTap' }[action];
     if (tap) controls[tap] = true;
   }
   if (!event.repeat && action === 'turret' && !session.sim.tutorial && companionReady()) controls.deployTap = true;

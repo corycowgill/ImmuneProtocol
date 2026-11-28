@@ -101,3 +101,37 @@ test('button names follow the controller family', () => {
   }
   assert.equal(padActionKey('repair'), 'LB');
 });
+
+test('help only goes to targets in sight, snaps on to one when aim is pressed, and aims at a soldier\'s chest', async () => {
+  const { AimAssist, aimPoint } = await import('../dist/aim-assist.mjs');
+  const player = { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0 };
+  // A pathogen just off the crosshair, 15 m ahead.
+  const enemy = { id: 7, x: .9, y: 1.6, z: -15, radius: .9, health: 50 };
+  const turn = .0025;
+  const behindCover = () => false;
+  const blocked = new AimAssist().apply({ player, enemies: [enemy], lookX: 10, lookY: 0, aiming: true, turn, canSee: behindCover });
+  assert.equal(blocked.lookX, 10, 'no slowdown onto a target behind cover');
+  assert.equal(new AimAssist().pick(player, [enemy], true, behindCover), null);
+
+  // Aim snap: pressing aim with the target 4 degrees off pulls the view toward it, then lets go.
+  const offset = { ...enemy, x: Math.tan(.07) * 15 };
+  const assist = new AimAssist();
+  let yaw = 0;
+  for (let frame = 0; frame < 30; frame++) {
+    const look = assist.apply({ player: { ...player, yaw }, enemies: [offset], lookX: 0, lookY: 0, aiming: true, aimPressed: frame === 0, dt: 1 / 60, turn });
+    yaw -= look.lookX * turn;
+  }
+  const want = Math.atan2(-offset.x, -offset.z);
+  assert.ok(Math.abs(yaw - want) < Math.abs(want) * .2, 'most of the way onto the target');
+  assert.ok(Math.abs(yaw) <= Math.abs(want) + 1e-6, 'never past it');
+  // Precision mode and a released aim do not snap; nor does a target out of sight.
+  for (const options of [{ mode: 'precision' }, { aiming: false }, { canSee: behindCover }]) {
+    const quiet = new AimAssist();
+    const look = quiet.apply({ player, enemies: [offset], lookX: 0, lookY: 0, aiming: true, aimPressed: true, dt: 1 / 60, turn, ...options });
+    assert.equal(look.lookX, 0);
+  }
+
+  // A soldier is helped onto its chest, not the middle of its hitbox.
+  assert.equal(aimPoint({ humanoid: true, x: 1, y: 1.05, z: 2, feet: 0 }).y, 1.3);
+  assert.equal(aimPoint(enemy), enemy);
+});

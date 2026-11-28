@@ -418,7 +418,6 @@
   "Continue as": "इस रूप में जारी रखें:",
   "Continue campaign": "कैंपेन जारी रखें",
   "Contraction": "संकुचन",
-  "Controller aim assist": "कंट्रोलर एम असिस्ट",
   "Controller aim-down-sights speed": "कंट्रोलर साइट-निशाना गति",
   "Controller buttons": "कंट्रोलर बटन",
   "Controller disconnected. Reconnect it or resume with your other controls.": "कंट्रोलर डिस्कनेक्ट हो गया। उसे दोबारा जोड़ें या दूसरे कंट्रोल से जारी रखें।",
@@ -1996,7 +1995,14 @@
   "TAP REPAIR": "रिपेयर टैप करें",
   "TO CALL FOR HELP": "मदद बुलाने के लिए",
   "WATCHING": "देख रहे हैं",
-  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "आपका दस्ता आपको अपने ट्रैकर पर देख सकता है"
+  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "आपका दस्ता आपको अपने ट्रैकर पर देख सकता है",
+  "DEFEND": "रक्षा करें",
+  "Enemy": "दुश्मन",
+  "GO HERE": "यहाँ जाएँ",
+  "Ping (co-op)": "पिंग (को-ऑप)",
+  "YOUR PING": "आपका पिंग",
+  "Aim assist (controller and touch)": "निशाना सहायता (कंट्रोलर और टच)",
+  "Standard (with aim snap)": "मानक (निशाना स्नैप के साथ)"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} / 4 खुले",
@@ -2170,6 +2176,8 @@
   "PRESS {0}": "{0} दबाएँ",
   "WATCHING {0} · {1} TO CALL FOR HELP": "{0} को देख रहे हैं · मदद बुलाने के लिए {1}",
   "{0} M AWAY · CHECK YOUR TRACKER": "{0} मीटर दूर · अपना ट्रैकर देखें",
-  "{0} NEEDS A REVIVE": "{0} को उठाने की ज़रूरत है"
+  "{0} NEEDS A REVIVE": "{0} को उठाने की ज़रूरत है",
+  "DEFEND {0}": "{0} की रक्षा करें",
+  "{0}|hostile-rim": "{0}|hostile-rim"
  }
 }

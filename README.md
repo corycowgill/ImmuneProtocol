@@ -48,6 +48,7 @@ Open [http://127.0.0.1:8017](http://127.0.0.1:8017). There's no dependency insta
 | Repair | Hold E | Hold LB |
 | Deploy or move the turret; station or recall the drone | Q (hold to drag the turret) | RB |
 | Switch weapon | 1 / 2 or mouse wheel | Y |
+| Ping (co-op) | Z or middle click | D-pad → |
 | Pause | Esc or P | Menu ☰ |
 
 Bash, grenades, stun charges and touch controls are covered in the [player guide](docs/player-guide.md#controls).

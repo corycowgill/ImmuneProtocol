@@ -418,7 +418,6 @@
   "Continue as": "Weiter als",
   "Continue campaign": "Kampagne fortsetzen",
   "Contraction": "Kontraktion",
-  "Controller aim assist": "Controller-Zielhilfe",
   "Controller aim-down-sights speed": "Controller-Tempo beim Zielen",
   "Controller buttons": "Controller-Tasten",
   "Controller disconnected. Reconnect it or resume with your other controls.": "Controller getrennt. Schließ ihn wieder an oder spiel mit deiner anderen Steuerung weiter.",
@@ -1996,7 +1995,14 @@
   "TAP REPAIR": "TIPPE REPARIEREN",
   "TO CALL FOR HELP": "UM HILFE ZU RUFEN",
   "WATCHING": "BEOBACHTE",
-  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "DEIN TRUPP SIEHT DICH AUF SEINEM TRACKER"
+  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "DEIN TRUPP SIEHT DICH AUF SEINEM TRACKER",
+  "DEFEND": "VERTEIDIGE",
+  "Enemy": "Feind",
+  "GO HERE": "HIERHIN",
+  "Ping (co-op)": "Markieren (Koop)",
+  "YOUR PING": "DEINE MARKIERUNG",
+  "Aim assist (controller and touch)": "Zielhilfe (Controller und Touch)",
+  "Standard (with aim snap)": "Standard (mit Zielfang)"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} VON 4 OFFEN",
@@ -2170,6 +2176,8 @@
   "PRESS {0}": "DRÜCKE {0}",
   "WATCHING {0} · {1} TO CALL FOR HELP": "BEOBACHTE {0} · {1}, UM HILFE ZU RUFEN",
   "{0} M AWAY · CHECK YOUR TRACKER": "{0} M ENTFERNT · SIEH AUF DEINEN TRACKER",
-  "{0} NEEDS A REVIVE": "{0} BRAUCHT WIEDERBELEBUNG"
+  "{0} NEEDS A REVIVE": "{0} BRAUCHT WIEDERBELEBUNG",
+  "DEFEND {0}": "VERTEIDIGE {0}",
+  "{0}|hostile-rim": "{0}|hostile-rim"
  }
 }

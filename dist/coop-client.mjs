@@ -7,7 +7,7 @@ import { terrainFor } from './terrain.mjs';
 import { movementStandIn, shotStandIn } from './simulation.mjs';
 
 // One-frame presses held until the next input packet, so a quick tap is never lost.
-const TAPS = ['jump', 'dash', 'melee', 'grenade', 'stun', 'crouch'];
+const TAPS = ['jump', 'dash', 'melee', 'grenade', 'stun', 'crouch', 'ping'];
 
 export const PUBLIC_COOP_ORIGIN = 'https://immune-protocol-coop.onrender.com';
 

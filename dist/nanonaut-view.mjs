@@ -92,10 +92,11 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   const muzzle = new THREE.Object3D();
   muzzle.position.copy(muzzlePoint);
   gun.add(muzzle);
-  const flash = new THREE.Mesh(new THREE.ConeGeometry(.05, .22, 7), new THREE.MeshBasicMaterial({
+  // A big, bright muzzle flash: a firing soldier should be easy to pick out at range.
+  const flash = new THREE.Mesh(new THREE.ConeGeometry(.13, .55, 7), new THREE.MeshBasicMaterial({
     color: 0xffd08a, transparent: true, opacity: .9, toneMapped: false, depthWrite: false, blending: THREE.AdditiveBlending }));
   flash.rotation.x = -Math.PI / 2;
-  flash.position.z = -.1;
+  flash.position.z = -.24;
   flash.visible = false;
   muzzle.add(flash);
   const weights = Object.fromEntries(Object.keys(actions).map(name => [name, 0]));
@@ -222,7 +223,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
 
 export function fireNanonaut(rig, reduceMotion, out) {
   rig.recoil = 1;
-  rig.flashTime = reduceMotion ? 0 : .05;
+  rig.flashTime = reduceMotion ? 0 : .065;
   rig.flash.scale.setScalar(.8 + Math.random() * .5);
   return rig.muzzle.getWorldPosition(out);
 }

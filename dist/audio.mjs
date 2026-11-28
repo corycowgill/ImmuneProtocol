@@ -711,6 +711,10 @@ export class GameAudio {
       case 'outroTick':
         this.playSample('field/outro-tick', .5, { rate: event.final ? .8 : 1 });
         break;
+      case 'ping':
+        // A bright double tick: higher for a teammate's ping, so it reads as someone else's call.
+        this.playSample('field/outro-tick', event.own ? .32 : .45, { rate: event.own ? 1.3 : 1.55 });
+        break;
       case 'branch': {
         const { branch } = event;
         if (branch !== 'left' && branch !== 'right') break;

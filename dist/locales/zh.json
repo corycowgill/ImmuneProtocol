@@ -418,7 +418,6 @@
   "Continue as": "继续使用",
   "Continue campaign": "继续战役",
   "Contraction": "收缩",
-  "Controller aim assist": "手柄辅助瞄准",
   "Controller aim-down-sights speed": "手柄开镜瞄准速度",
   "Controller buttons": "手柄按键",
   "Controller disconnected. Reconnect it or resume with your other controls.": "手柄已断开。请重新连接，或使用其他操控方式继续。",
@@ -1996,7 +1995,14 @@
   "TAP REPAIR": "点击修复",
   "TO CALL FOR HELP": "呼救",
   "WATCHING": "正在观察",
-  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "小队可以在追踪器上看到你"
+  "YOUR SQUAD CAN SEE YOU ON THEIR TRACKER": "小队可以在追踪器上看到你",
+  "DEFEND": "防守",
+  "Enemy": "敌人",
+  "GO HERE": "去这里",
+  "Ping (co-op)": "标记（合作）",
+  "YOUR PING": "你的标记",
+  "Aim assist (controller and touch)": "辅助瞄准（手柄和触屏）",
+  "Standard (with aim snap)": "标准（含瞄准吸附）"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0}/4 已开启",
@@ -2170,6 +2176,8 @@
   "PRESS {0}": "按 {0}",
   "WATCHING {0} · {1} TO CALL FOR HELP": "正在观察 {0} · {1} 呼救",
   "{0} M AWAY · CHECK YOUR TRACKER": "{0} 米外 · 查看追踪器",
-  "{0} NEEDS A REVIVE": "{0} 需要救援"
+  "{0} NEEDS A REVIVE": "{0} 需要救援",
+  "DEFEND {0}": "防守 {0}",
+  "{0}|hostile-rim": "{0}|hostile-rim"
  }
 }

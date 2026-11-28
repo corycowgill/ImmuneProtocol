@@ -187,3 +187,20 @@ test('the rigged co-op suits share the Nanonaut skeleton and clips', () => {
     assert.ok(file.length < 5e6, suit + ' under 5 MB');
   }
 });
+
+test('it fights at mid range: it holds fire beyond its engagement range and closes in', () => {
+  // Seen across the arena (inside its sight, outside its engagement range): no rounds, it advances.
+  const far = fixture({ suit: { x: 0, z: RIFLE.engage + 5 } });
+  assert.ok(RIFLE.engage + 5 < AI_PROFILES.soldier.sight, 'the suit is in sight');
+  let closest = Infinity;
+  run(far, 1.2, () => { closest = Math.min(closest, Math.hypot(far.soldier.x - far.suit.x, far.soldier.z - far.suit.z)); });
+  assert.equal(rounds(far.sim).filter(round => Math.hypot(round.x - far.suit.x, round.z - far.suit.z) > RIFLE.engage + .5).length, 0,
+    'no round is fired from beyond its engagement range');
+  assert.ok(closest < RIFLE.engage + 4.5, 'it moves in');
+  // Inside it, it opens up.
+  const near = fixture({ suit: { x: 0, z: 18 } });
+  run(near, 3);
+  assert.ok(rounds(near.sim).length > 0);
+  // Its preferred band and accuracy suit close quarters: it would rather be under 20 m.
+  assert.ok(SOLDIER.band[1] <= 20 && AI_PROFILES.soldier.preferredDistance <= 14);
+});

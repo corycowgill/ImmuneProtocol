@@ -41,7 +41,7 @@ export const AI_PROFILES = Object.freeze({
   // The Nanonaut is a soldier: it sees well, reacts like a person, dodges a suit that lines up on it
   // and fights from cover (nanonaut.mjs runs its tactics on top of these).
   soldier: profile({ family: 'human', name: 'Nanonaut rifleman', courage: .6, aggression: .75, tissuePriority: 0,
-    playerPriority: 2, preferredDistance: 16, sight: 46, fov: 2.6, biologicalRange: 0, awareness: 1.1,
+    playerPriority: 2, preferredDistance: 12, sight: 36, fov: 2.6, biologicalRange: 0, awareness: 1.1,
     sophistication: .95, reaction: .32, evasion: .45, teamwork: .9, hearing: 40, decisionInterval: .3,
     actions: ['patrol', 'pursue', 'investigate', 'flank', 'strafe', 'retreat', 'cover', 'idle'] }),
   // The Crawler skitters in close on the floor, circles its target and darts away after it fires.

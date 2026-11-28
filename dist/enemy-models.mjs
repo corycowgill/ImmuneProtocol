@@ -75,6 +75,29 @@ export function addPathogenRim(material) {
   return material;
 }
 
+// Human soldiers wear red and yellow in arenas of red tissue, so on top of the pathogen rim they
+// carry a broad warm-white edge light that reads at range, the way shooter enemies are lit to pop
+// from their surroundings. HOSTILE_RIM.strength is the tuning knob.
+export const HOSTILE_RIM = Object.freeze({ color: 0xffe2b0, strength: 1.35, width: 2 });
+const HOSTILE = { hostileRim: { value: new THREE.Color(HOSTILE_RIM.color).multiplyScalar(HOSTILE_RIM.strength) } };
+export function addHostileRim(material) {
+  if (!material || material.userData.hostileRim || !('emissive' in material)) return material;
+  material.userData.hostileRim = true;
+  const previous = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    previous?.call(material, shader, renderer);
+    Object.assign(shader.uniforms, HOSTILE);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform vec3 hostileRim;\nvoid main() {')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float hostileEdge = 1. - saturate(dot(normalize(normal), normalize(vViewPosition)));
+        totalEmissiveRadiance += hostileRim * pow(hostileEdge, ${HOSTILE_RIM.width.toFixed(1)});`);
+  };
+  const key = material.customProgramCacheKey?.bind(material);
+  material.customProgramCacheKey = () => (key ? key() : '') + '|hostile-rim';
+  return material;
+}
+
 // The medical drones have been inside the host a while: biofilm and dried fluid build up from
 // their undersides and run down in streaks, worn wet and glossy, in a colour taken from the arena
 // (setMachineGrime). Bounds map the model's own coordinates (often quantized) to a 0..1 box.
@@ -146,6 +169,7 @@ function prepareHumanoid(type, gltf) {
       material.emissiveIntensity = 1.8;
       material.envMapIntensity = 1.1;
       addPathogenRim(material);
+      addHostileRim(material);
     });
   });
   root.add(gltf.scene);

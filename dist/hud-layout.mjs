@@ -20,7 +20,7 @@ export function importantNode(node, sim) {
 
 export function fieldTargets(targets, player, compact) {
   if (!compact) return targets;
-  const rank = { laser: 100, boss: 90, encounter: 70, nest: 50, cache: 20 };
+  const rank = { laser: 100, boss: 90, ping: 80, encounter: 70, nest: 50, cache: 20 };
   const sorted = [...targets].sort((a, b) => (rank[b.kind] ?? 0) - (rank[a.kind] ?? 0) ||
     Math.hypot(a.x - player.x, a.z - player.z) - Math.hypot(b.x - player.x, b.z - player.z));
   const urgent = sorted.filter(t => (rank[t.kind] ?? 0) >= 90);

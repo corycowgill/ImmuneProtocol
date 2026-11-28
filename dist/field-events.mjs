@@ -74,6 +74,8 @@ export function applyEvents() {
       if (event.targetId === session.sim.player.id) announce('SUIT REVIVED', 'BACK IN THE FIGHT', 2.5);
       else if (!teammate) announce('TEAMMATE REVIVED', (revived?.name || 'Teammate').toUpperCase() + ' IS BACK UP', 2.2);
     }
+    // A ping clicks for the whole squad; the marker itself is drawn from the snapshot (hud.mjs).
+    if (event.type === 'ping') session.audio.play({ type: 'ping', own: !teammate });
     if (event.type === 'suit' && teammate) {
       const name = (event.name || 'Teammate').toUpperCase();
       if (event.stage === 'disconnected') announce('TEAMMATE DISCONNECTED', name + ' IS RECONNECTING', 2.6);
@@ -106,7 +108,7 @@ export function applyEvents() {
       const distance = Math.hypot(dx, dz);
       const pan = (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / Math.max(1, distance);
       session.audio.play({ ...event, pan, distance, teammate: !!teammate });
-    } else if (event.type !== 'mission' && !event.echo) session.audio.play(event);
+    } else if (event.type !== 'mission' && event.type !== 'ping' && !event.echo) session.audio.play(event);
     if (event.type === 'boss') {
       if (event.stage === 'defeated') {
         announce('MEGA VIRUS DOWN', 'CLEAR SURVIVING PATHOGENS', 2.5);

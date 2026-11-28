@@ -11,8 +11,10 @@ import { raySolids } from './solids.mjs';
 export const NANONAUT_SPEC = Object.freeze({ behavior: 'rifle', radius: .5, y: 1.05, health: 120, speed: 4.4,
   suitDamage: 14, tissueDamage: 0, score: 280, humanoid: true });
 
+// `engage` is how far it opens fire from: beyond it, it closes in rather than plinking from across
+// the arena, the way shooter infantry fight at mid range. `range` is how far a round flies.
 export const RIFLE = Object.freeze({
-  range: 48, interval: .1, burst: [3, 6], burstRest: [.45, 1], magazine: 26, reload: 2.2,
+  range: 40, engage: 28, interval: .1, burst: [3, 6], burstRest: [.45, 1], magazine: 26, reload: 2.2,
   // Accuracy: the chance a round lands, before distance, movement and suppression.
   accuracy: .62, firstShotDelay: .38, settle: 1.4,
   muzzle: { stand: 1.46, crouch: .98 }, height: { stand: 1.84, crouch: 1.22 }, head: .17, body: .31,
@@ -21,7 +23,7 @@ export const RIFLE = Object.freeze({
 export const SOLDIER = Object.freeze({
   walk: 1.6, run: 4.4, crouchWalk: .75, strafe: 1.35, back: 1.25, dodge: 4.6, dodgeTime: .6, dodgeRest: 2.4,
   // Where it wants to fight from: close enough to hit, far enough to use cover.
-  band: [9, 24], tooClose: 5, coverSearch: 17, coverClearance: .85, peekStep: 1.15,
+  band: [7, 17], tooClose: 5, coverSearch: 17, coverClearance: .85, peekStep: 1.15,
   hide: [.9, 2.1], peek: [1.4, 2.6], strafeLeg: [1.4, 2.8], suppressedFor: 1.6, decision: .3,
 });
 
@@ -144,7 +146,8 @@ function fireRound(sim, enemy, target, spec, controller) {
   const speed = record?.velocity ? Math.hypot(record.velocity.x, record.velocity.z) : 0;
   const difficulty = sim.ai.difficulty.accuracy ?? 1;
   let chance = RIFLE.accuracy * difficulty;
-  chance *= range < 10 ? 1 : Math.max(.32, 1 - (range - 10) / 55);
+  // Accurate up close, falling off quickly past 8 m: about two thirds at 18 m, a third at 28 m.
+  chance *= range < 8 ? 1 : Math.max(.25, 1 - (range - 8) / 30);
   chance *= .45 + .55 * Math.min(1, s.aimTime / RIFLE.settle);
   if (speed > 3) chance *= .72;
   if (target.dashing || target.sliding) chance *= .45;
@@ -295,7 +298,8 @@ export function stepNanonaut(sim, enemy, dt, spec, speedFactor, controller) {
 
   // Fire: bursts of a few rounds at a target it can see, once it has settled its aim, taking turns
   // with the squad through the encounter director's attack slots.
-  const canFire = target && ['strafe', 'peek', 'push', 'backoff', 'search', 'advance'].includes(s.state) && s.mag > 0;
+  const canFire = target && ['strafe', 'peek', 'push', 'backoff', 'search', 'advance'].includes(s.state) && s.mag > 0 &&
+    dist2(enemy, target) <= RIFLE.engage;
   s.shotTimer = Math.max(0, s.shotTimer - dt);
   s.rest = Math.max(0, s.rest - dt);
   if (canFire && s.burst === 0 && s.rest === 0 && s.aimTime >= RIFLE.firstShotDelay * (sim.ai.difficulty.reaction ?? 1) &&
