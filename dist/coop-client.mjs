@@ -397,8 +397,9 @@ export class CoopClient extends EventTarget {
     while (this.elapsed >= INPUT_TICK) {
       this.elapsed -= INPUT_TICK;
       // Each packet names the tick this screen was drawing, for the server's lag compensation.
-      const input = this.viewTick == null ? this.buffer : { ...this.buffer, view: Math.round(this.viewTick * 100) / 100 };
-      const packet = { type: 'input', seq: ++this.seq, input };
+      // (Named apart from `input`, this frame's controls, which the buffer is reset from below.)
+      const sent = this.viewTick == null ? this.buffer : { ...this.buffer, view: Math.round(this.viewTick * 100) / 100 };
+      const packet = { type: 'input', seq: ++this.seq, input: sent };
       if (this.send(packet)) {
         this.pending.push(packet);
         if (this.pending.length > MAX_PENDING) this.pending.shift();

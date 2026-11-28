@@ -179,3 +179,16 @@ test('the clock estimate follows early packets at once and late ones slowly', ()
   assert.equal(coop.snapshots.length, 1);
   assert.equal(coop.clockOffset, -99_000);
 });
+
+test('letting go of fire stops the packets asking to fire (no firing or reloading on its own)', () => {
+  const { sim } = crossing();
+  const { coop, sent } = client();
+  coop.receive(snapshot(sim, 2));
+  const controls = { fire: true, lookX: 0, lookY: 0 };
+  for (let frame = 0; frame < 4; frame++) coop.frame(TICK * 1.01, controls, 1000 + frame * 33);
+  controls.fire = false;
+  for (let frame = 0; frame < 6; frame++) coop.frame(TICK * 1.01, controls, 1200 + frame * 33);
+  const inputs = sent.filter(message => message.type === 'input');
+  assert.ok(inputs.slice(0, 4).every(message => message.input.fire), 'held fire is sent');
+  assert.ok(inputs.slice(-4).every(message => !message.input.fire), 'released fire is not');
+});
