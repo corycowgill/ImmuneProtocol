@@ -94,6 +94,9 @@ gameUi.bindControls({
   },
   stick(value) { touch.x = value.x; touch.z = value.z; },
   look(phase, point, id) {
+    // A released button is always let go, even while paused or loading: otherwise a release that
+    // lands then leaves the gun firing on its own (the co-op pause menu does not stop the match).
+    if (point.pointerType === 'mouse' && phase === 'end') controls.leftButton = controls.rightButton = false;
     if (!playing()) return;
     if (point.pointerType === 'mouse') {
       controls.leftButton = phase !== 'end' && !!(point.buttons & 1); controls.rightButton = phase !== 'end' && !!(point.buttons & 2);
@@ -360,9 +363,21 @@ canvas.addEventListener('pointermove', event => {
   controls.lookPointer.y = event.clientY;
 });
 
+// The interface cancels pointerdown, which stops the browser sending mouseup at all, so mouse
+// buttons are also released from pointer events here, ahead of everything else, and any mouse
+// movement with a button up corrects a release that was missed.
 window.addEventListener('pointerup', event => {
   if (event.pointerId === controls.lookPointer?.id) controls.lookPointer = null;
-});
+  if (event.pointerType === 'mouse') {
+    if (event.button === 0) controls.leftButton = false;
+    if (event.button === 2) controls.rightButton = false;
+  }
+}, { capture: true });
+window.addEventListener('pointermove', event => {
+  if (event.pointerType !== 'mouse') return;
+  if (!(event.buttons & 1)) controls.leftButton = false;
+  if (!(event.buttons & 2)) controls.rightButton = false;
+}, { capture: true });
 
 canvas.addEventListener('pointercancel', () => { controls.lookPointer = null; controls.leftButton = false; controls.rightButton = false; });
 
