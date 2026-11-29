@@ -1,70 +1,495 @@
-"""Refines a rigged co-op suit's textures in Blender, without touching its mesh, skin or clips.
+"""The co-op suits' texture pass, done the way a AAA character's maps are finished, in Blender,
+without touching the mesh, skin or clips.
 
     blender -b -P tools/suits/refine_textures.py -- <plain.glb> <out_dir> <suit>
 
-<plain.glb> is the game's dist/assets/suits/rigged/<suit>.glb decompressed (meshopt and
-quantisation removed, its texture transform folded into the UVs) by tools/suits/refine.mjs, which
-also writes the results back into the compressed game file.
+<plain.glb> is dist/assets/suits/rigged/<suit>.glb decompressed by tools/suits/refine.mjs (meshopt
+and quantisation off, texture transform folded into the UVs); refine.mjs also writes the results
+back. The suits are TRELLIS scans baked to a 60k-triangle game mesh with an automatic unwrap of
+thousands of small islands, and the scan pipeline left three problems a texture artist would fix:
 
-What it adds, the way a AAA character pass would:
-  occlusion   ambient occlusion baked from the game mesh itself (its single clean surface, in the
-              bind pose): contact shadow where the pack meets the back, between plates, under
-              straps and pouches, under the arms and between the legs. The scan's own shell is
-              double-sided and bakes far too dark (tools/nanonaut/prepare_mesh.py), so it is not
-              used; fine cavities already come from the normal map. Rays are short (a few
-              centimetres) so only real contact darkens, and it is packed into the red channel of
-              the roughness/metal map (glTF's ORM layout), so it costs no extra texture.
-  albedo      a gentle unsharp mask that restores crispness the 2K bake softened (panel lines,
-              stencils, stitching), limited so it never rings on hard edges.
-Outputs: <out_dir>/<suit>-orm.webp, <suit>-albedo.webp and <suit>-ao.png (for review)."""
+  normal map   bake errors: where a ray from the low mesh missed the high scan (the scan's hidden
+               inner shell was stripped, leaving holes) the bake wrote garbage, saturated texels
+               that read as glittering speckles on plate edges. They are found (impossible tilt,
+               or far off their neighbourhood) and refilled from valid texels around them.
+  albedo       baked light: the scan painted its own shading into the colour (grey smudges on
+               white plating, dark crevices). It is lifted using long-range occlusion baked from
+               the game mesh as the measure of where that shading falls, so the albedo is flat
+               colour and the engine's lights do the shading.
+  no material  the scan has no wear: a smart-material pass adds what a painted, used suit has,
+               driven by curvature from the repaired normal map and short-range occlusion:
+               slightly worn, brighter raised edges, grime in crevices, and the roughness to match
+               (worn edges smoother, grime rougher).
+
+Ambient occlusion with short rays (contact only) goes into the ORM map's red channel. Every
+image operation is island-aware (blurs never pull in the black padding between islands), and
+every map is padded outward from its islands so mipmaps never bleed seams.
+
+Outputs <out_dir>/<suit>-albedo.webp, -orm.webp, -normal.webp, and review images (-ao, -curvature,
+-repaired) as PNG."""
 import bpy, os, sys
 import numpy as np
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 SOURCE, OUT, SUIT = argv[0], argv[1], argv[2]
-AO_DISTANCE = float(os.environ.get('AO_DISTANCE', .06))   # metres
-AO_SAMPLES = int(os.environ.get('AO_SAMPLES', 48))
-SHARPEN = float(os.environ.get('SHARPEN', .45))
+SETTINGS = dict(
+    ao_contact=float(os.environ.get('AO_DISTANCE', .06)),   # metres: contact shadow only
+    ao_long=.35,                                            # metres: where baked shading falls
+    samples=int(os.environ.get('AO_SAMPLES', 48)),
+    delight=.55,          # how much of the long-range shading is lifted out of the albedo
+    delight_max=1.6,      # never brighten a texel more than this
+    grime=.2, wear=.14, rough_grime=.12, rough_wear=.08,
+    sharpen=.4, pad=24,
+    repack=os.environ.get('REPACK', '1') == '1', scan=os.environ.get('SCAN', '1') == '1', pack_margin=float(os.environ.get('PACK_MARGIN', .0015)), pack_shape=os.environ.get('PACK_SHAPE', 'CONCAVE'),
+)
 
 
 def log(*args):
     print('[refine]', SUIT, *args, flush=True)
 
 
-def blur(px, radius):
-    """Separable box blur, applied twice (close to a Gaussian), on an HxWxC array."""
-    out = px
+# ------------------------------------------------------------------------------ image helpers
+
+def box(a, r):
+    """Box blur along both axes (twice: close to a Gaussian); a is HxW or HxWxC."""
+    squeeze = a.ndim == 2
+    out = a[..., None] if squeeze else a
     for _ in range(2):
         for axis in (0, 1):
-            padded = np.pad(out, [(radius, radius) if a == axis else (0, 0) for a in range(3)], mode='edge')
-            c = np.cumsum(padded, axis=axis, dtype=np.float64)
-            zero = np.zeros_like(np.take(c, [0], axis=axis))
-            c = np.concatenate([zero, c], axis=axis)
+            pad = [(r, r) if i == axis else (0, 0) for i in range(3)]
+            c = np.cumsum(np.pad(out, pad, mode='edge'), axis=axis, dtype=np.float64)
+            c = np.concatenate([np.zeros_like(np.take(c, [0], axis=axis)), c], axis=axis)
             n = out.shape[axis]
-            out = (np.take(c, np.arange(2 * radius + 1, 2 * radius + 1 + n), axis=axis) - np.take(c, np.arange(0, n), axis=axis)) / (2 * radius + 1)
-    return out.astype(np.float32)
+            out = ((np.take(c, np.arange(2 * r + 1, 2 * r + 1 + n), axis=axis) - np.take(c, np.arange(n), axis=axis)) / (2 * r + 1)).astype(np.float32)
+    return out[..., 0] if squeeze else out
 
 
-def pixels(image):
+def masked_blur(a, mask, r):
+    """Blur that only averages texels inside the islands."""
+    m = mask.astype(np.float32)
+    w = box(m, r)
+    num = box(a * (m[..., None] if a.ndim == 3 else m), r)
+    return num / np.maximum(w, 1e-6)[..., None] if a.ndim == 3 else num / np.maximum(w, 1e-6)
+
+
+def fill(a, valid, steps):
+    """Grows valid texels outward into invalid ones (inpainting holes and padding margins)."""
+    a = a.copy()
+    valid = valid.copy()
+    for _ in range(steps):
+        if valid.all():
+            break
+        grown = masked_blur(a, valid, 1)
+        reach = box(valid.astype(np.float32), 1) > 0
+        new = reach & ~valid
+        a[new] = grown[new]
+        valid |= new
+    return a, valid
+
+
+def read(image):
     w, h = image.size
     a = np.empty(w * h * 4, np.float32)
     image.pixels.foreach_get(a)
     return a.reshape(h, w, 4)
 
 
-def save(array, name, fmt, quality=92, colorspace='sRGB'):
+def write(array, name, fmt, quality=92, colorspace='sRGB'):
     h, w = array.shape[:2]
+    rgba = array if array.shape[2] == 4 else np.dstack([array, np.ones((h, w, 1), np.float32)])
     image = bpy.data.images.new(name, w, h, alpha=True)
     image.colorspace_settings.name = colorspace
-    image.pixels.foreach_set(np.ascontiguousarray(array, np.float32).ravel())
+    image.pixels.foreach_set(np.ascontiguousarray(np.clip(rgba, 0, 1), np.float32).ravel())
     path = os.path.join(OUT, name + ('.webp' if fmt == 'WEBP' else '.png'))
     image.filepath_raw = path
     image.file_format = fmt
-    scene = bpy.context.scene
-    scene.render.image_settings.quality = quality
+    bpy.context.scene.render.image_settings.quality = quality
     image.save(quality=quality) if fmt == 'WEBP' else image.save()
-    log('wrote', path, os.path.getsize(path))
-    return path
+    log('wrote', os.path.basename(path), os.path.getsize(path))
+
+
+def noise(shape, seed, scales=(8, 24, 64)):
+    """Tileable-enough value noise for breaking up wear (a few octaves of blurred random)."""
+    rng = np.random.default_rng(seed)
+    out = np.zeros(shape, np.float32)
+    for i, s in enumerate(scales):
+        n = rng.random(shape).astype(np.float32)
+        out += box(n, s // 2) * (.5 ** i)
+    out -= out.min()
+    return out / max(out.max(), 1e-6)
+
+
+# ------------------------------------------------------------------------------ bakes
+
+def bake(mesh, material, size, kind, distance=None, emit=None, margin=0, samples=None):
+    scene = bpy.context.scene
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    image = bpy.data.images.new(f'{SUIT}-{kind}-{distance}', size, size, alpha=False, float_buffer=True)
+    image.colorspace_settings.name = 'Non-Color'
+    target = nodes.new('ShaderNodeTexImage')
+    target.image = image
+    for n in nodes:
+        n.select = False
+    target.select = True
+    nodes.active = target
+    output = next(n for n in nodes if n.type == 'OUTPUT_MATERIAL')
+    saved = output.inputs['Surface'].links[0].from_socket if output.inputs['Surface'].links else None
+    if emit is not None:
+        em = nodes.new('ShaderNodeEmission')
+        em.inputs['Color'].default_value = (emit, emit, emit, 1)
+        links.new(em.outputs[0], output.inputs['Surface'])
+    if distance:
+        scene.world.light_settings.distance = distance
+    scene.cycles.samples = samples or SETTINGS['samples']
+    scene.render.bake.margin = margin
+    scene.render.bake.use_selected_to_active = False
+    bpy.ops.object.bake(type=kind)
+    if emit is not None and saved:
+        links.new(saved, output.inputs['Surface'])
+    return read(image)[..., 0]
+
+
+def uv_coverage(mesh, size):
+    """Exactly which texels the mesh's UV triangles cover (rasterised, texel centres), so every
+    later step knows what is surface and what is padding between islands."""
+    data = mesh.data
+    data.calc_loop_triangles()
+    uv = np.empty(len(data.loops) * 2, np.float32)
+    data.uv_layers.active.data.foreach_get('uv', uv)
+    uv = uv.reshape(-1, 2)
+    loops = np.empty(len(data.loop_triangles) * 3, np.int32)
+    data.loop_triangles.foreach_get('loops', loops)
+    tri = uv[loops.reshape(-1, 3)] * size - .5            # texel-centre coordinates
+    mask = np.zeros((size, size), bool)
+    lo = np.clip(np.floor(tri.min(1)).astype(int), 0, size - 1)
+    hi = np.clip(np.ceil(tri.max(1)).astype(int), 0, size - 1)
+    for t in range(len(tri)):
+        (x0, y0), (x1, y1) = lo[t], hi[t]
+        xs, ys = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+        a, b, c = tri[t]
+        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(d) < 1e-12:
+            continue
+        w0 = ((b[1] - c[1]) * (xs - c[0]) + (c[0] - b[0]) * (ys - c[1])) / d
+        w1 = ((c[1] - a[1]) * (xs - c[0]) + (a[0] - c[0]) * (ys - c[1])) / d
+        inside = (w0 >= -1e-3) & (w1 >= -1e-3) & (1 - w0 - w1 >= -1e-3)
+        mask[ys[inside], xs[inside]] = True
+    # Blender images store row 0 at the bottom, as UV v = 0: rows already match.
+    # Grow by one texel so triangles thinner than a texel still count.
+    return mask | (box(mask.astype(np.float32), 1) > .2)
+
+
+def srgb(linear):
+    return np.where(linear <= .0031308, linear * 12.92, 1.055 * np.power(np.maximum(linear, 0), 1 / 2.4) - .055)
+
+
+def repack(mesh, material, albedo_img, mr_img, normal_img, size):
+    """Re-lays the UV islands for texel density and carries the maps across.
+
+    The scan pipeline's automatic unwrap left most of the atlas empty (Vanguard's islands use under
+    5% of it: its whole body had the texels of a ~440 px texture). The islands are scaled to their
+    surface area and packed tightly with rotation, the way a character's UVs are laid out by hand,
+    then the old maps are baked onto the new layout from a copy of the mesh still wearing the old
+    UVs: colour and roughness/metal as emission, the normal map as a true normal bake (the copy
+    shades with its normal map; the bake re-encodes it in the new islands' tangent frames, so
+    rotated islands stay correct). Only UVs change: vertices, skin and clips are untouched."""
+    scene = bpy.context.scene
+    before = uv_coverage(mesh, size).mean()
+    src = mesh.copy()
+    src.data = mesh.data.copy()
+    scene.collection.objects.link(src)
+    bpy.ops.object.select_all(action='DESELECT')
+    mesh.select_set(True)
+    bpy.context.view_layer.objects.active = mesh
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    scene.tool_settings.use_uv_select_sync = True
+    bpy.ops.uv.select_all(action='SELECT')
+    bpy.ops.uv.average_islands_scale()
+    bpy.ops.uv.pack_islands(rotate=True, scale=True, margin_method='FRACTION', margin=SETTINGS['pack_margin'], shape_method=SETTINGS['pack_shape'])
+    bpy.ops.object.mode_set(mode='OBJECT')
+    after = uv_coverage(mesh, size).mean()
+    log('repacked the UVs: islands cover %.1f%% -> %.1f%% of the atlas (%.1fx the texels)' % (100 * before, 100 * after, after / max(before, 1e-6)))
+
+    def source_material(build):
+        m = bpy.data.materials.new('transfer-source')
+        m.use_nodes = True
+        nt = m.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new('ShaderNodeOutputMaterial')
+        build(nt, out)
+        src.data.materials.clear()
+        src.data.materials.append(m)
+
+    def emit(image):
+        def build(nt, out):
+            tex = nt.nodes.new('ShaderNodeTexImage'); tex.image = image
+            em = nt.nodes.new('ShaderNodeEmission')
+            nt.links.new(tex.outputs['Color'], em.inputs['Color'])
+            nt.links.new(em.outputs[0], out.inputs['Surface'])
+        return build
+
+    def shaded_by(image):
+        def build(nt, out):
+            tex = nt.nodes.new('ShaderNodeTexImage'); tex.image = image
+            image.colorspace_settings.name = 'Non-Color'
+            nm = nt.nodes.new('ShaderNodeNormalMap')
+            bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
+            nt.links.new(tex.outputs['Color'], nm.inputs['Color'])
+            nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
+            nt.links.new(bsdf.outputs[0], out.inputs['Surface'])
+        return build
+
+    target_mat = bpy.data.materials.new('transfer-target')
+    target_mat.use_nodes = True
+    saved = list(mesh.data.materials)
+    mesh.data.materials.clear()
+    mesh.data.materials.append(target_mat)
+
+    def transfer(kind, build, name, samples=4):
+        source_material(build)
+        image = bpy.data.images.new(name, size, size, alpha=False, float_buffer=True)
+        image.colorspace_settings.name = 'Non-Color'
+        nodes = target_mat.node_tree.nodes
+        node = nodes.new('ShaderNodeTexImage'); node.image = image
+        for n in nodes:
+            n.select = False
+        node.select = True
+        nodes.active = node
+        bake = scene.render.bake
+        bake.use_selected_to_active = True
+        bake.cage_extrusion = .004
+        bake.max_ray_distance = .012
+        bake.margin = 16
+        bake.normal_space = 'TANGENT'
+        scene.cycles.samples = samples
+        bpy.ops.object.select_all(action='DESELECT')
+        src.select_set(True)
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+        bpy.ops.object.bake(type=kind)
+        log('carried', name, 'onto the new layout')
+        return image
+
+    albedo = transfer('EMIT', emit(albedo_img), SUIT + '-albedo-new')
+    rgba = read(albedo)
+    rgba[..., :3] = srgb(rgba[..., :3])   # the emission bake is linear; the pass works on sRGB colour
+    albedo.pixels.foreach_set(np.ascontiguousarray(rgba).ravel())
+    mr = transfer('EMIT', emit(mr_img), SUIT + '-mr-new')
+    normal = transfer('NORMAL', shaded_by(normal_img), SUIT + '-normal-new', samples=8)
+
+    # Back to the suit's own material and only the suit in the scene (the copy would occlude).
+    mesh.data.materials.clear()
+    for m in saved:
+        mesh.data.materials.append(m)
+    bpy.data.objects.remove(src)
+    bpy.ops.object.select_all(action='DESELECT')
+    mesh.select_set(True)
+    bpy.context.view_layer.objects.active = mesh
+
+    # The new UVs per triangle corner, with the GLB vertex each corner uses, in glTF's convention
+    # (v down). refine.mjs splits a vertex where its corners landed on different islands (two
+    # islands that only touched at a point), copying its skin weights and every other attribute.
+    data = mesh.data
+    data.calc_loop_triangles()
+    tris = np.empty(len(data.loop_triangles) * 3, np.int32)
+    data.loop_triangles.foreach_get('vertices', tris)
+    loops = np.empty(len(data.loop_triangles) * 3, np.int32)
+    data.loop_triangles.foreach_get('loops', loops)
+    loop_uv = np.empty(len(data.loops) * 2, np.float32)
+    data.uv_layers.active.data.foreach_get('uv', loop_uv)
+    corner_uv = loop_uv.reshape(-1, 2)[loops].copy()
+    corner_uv[:, 1] = 1 - corner_uv[:, 1]
+    tris.astype(np.uint32).tofile(os.path.join(OUT, SUIT + '-tri.bin'))
+    corner_uv.astype(np.float32).tofile(os.path.join(OUT, SUIT + '-uv.bin'))
+    log('wrote the new layout: %d triangles over %d vertices' % (len(tris) // 3, len(data.vertices)))
+    return albedo, mr, normal
+
+
+SCANS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'nanonaut', 'originals')
+
+
+def strip_inner_shell(obj):
+    """tools/nanonaut/prepare_mesh.py's strip_inner: the scan is a double-sided shell, and its
+    inward copy must go before anything is baked from it."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'nanonaut', 'prepare_mesh.py')
+    source = open(path).read()
+    start = source.index('def strip_inner')
+    end = source.index('\ndef ', start + 10)
+    scope = {'bpy': bpy, 'bmesh': __import__('bmesh'), 'math': __import__('math'), 'np': np, 'log': log}
+    exec(source[start:end], scope)
+    scope['strip_inner'](obj)
+
+
+def world_points(obj):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated = obj.evaluated_get(depsgraph)
+    data = evaluated.to_mesh()
+    co = np.empty(len(data.vertices) * 3, np.float32)
+    data.vertices.foreach_get('co', co)
+    co = co.reshape(-1, 3)
+    m = np.array(obj.matrix_world)
+    co = co @ m[:3, :3].T + m[:3, 3]
+    evaluated.to_mesh_clear()
+    return co
+
+
+def bake_from_scan(mesh, size, fallback):
+    """Bakes colour, roughness/metal and the normal map from the 286k-triangle TRELLIS scan (its
+    own 4K maps and full geometry) onto the game mesh's new layout: real detail for the texels
+    the repack freed, not an upscale. The scan is fitted to the game mesh by its bounds and the
+    fit measured; where a ray misses the scan, the transferred old maps stand in."""
+    scene = bpy.context.scene
+    path = os.path.join(SCANS, SUIT + '-trellis2-11.glb')
+    if not os.path.exists(path):
+        log('no scan at', path, '- keeping the transferred maps')
+        return fallback
+    existing = set(scene.objects)
+    bpy.ops.import_scene.gltf(filepath=path)
+    high = next(o for o in scene.objects if o not in existing and o.type == 'MESH')
+    for o in [o for o in scene.objects if o not in existing and o is not high]:
+        bpy.data.objects.remove(o)
+    high.parent = None
+    bpy.ops.object.select_all(action='DESELECT')
+    high.select_set(True)
+    bpy.context.view_layer.objects.active = high
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    low = world_points(mesh)
+    hco = np.empty(len(high.data.vertices) * 3, np.float32)
+    high.data.vertices.foreach_get('co', hco)
+    hco = hco.reshape(-1, 3)
+    llo, lhi, hlo, hhi = low.min(0), low.max(0), hco.min(0), hco.max(0)
+    scale = (lhi[2] - llo[2]) / (hhi[2] - hlo[2])
+    centre_low = np.array([(llo[0] + lhi[0]) / 2, (llo[1] + lhi[1]) / 2, llo[2]])
+    centre_high = np.array([(hlo[0] + hhi[0]) / 2, (hlo[1] + hhi[1]) / 2, hlo[2]])
+    hco = (hco - centre_high) * scale + centre_low
+    high.data.vertices.foreach_set('co', hco.ravel())
+    high.data.update()
+    # How well the scan sits on the game mesh: distance from game vertices to the scan's surface.
+    from mathutils.bvhtree import BVHTree
+    from mathutils import Vector
+    import bmesh as _bmesh
+    bm = _bmesh.new(); bm.from_mesh(high.data)
+    tree = BVHTree.FromBMesh(bm)
+    sample = low[np.random.default_rng(1).choice(len(low), min(4000, len(low)), replace=False)]
+    error = np.array([tree.find_nearest(Vector(p))[3] or 1 for p in sample])
+    bm.free()
+    log('scan fit: scale %.4f, distance to scan mean %.1f mm, 95th %.1f mm' % (scale, 1000 * error.mean(), 1000 * np.percentile(error, 95)))
+    if error.mean() > .006:
+        log('the scan does not sit on the game mesh closely enough; keeping the transferred maps')
+        bpy.data.objects.remove(high)
+        return fallback
+    strip_inner_shell(high)
+
+    material = high.active_material
+    bsdf = next(n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+    def image_of(socket):
+        stack = [socket]
+        while stack:
+            for link in stack.pop().links:
+                if link.from_node.type == 'TEX_IMAGE':
+                    return link.from_node.image
+                stack.extend(i for i in link.from_node.inputs if i.is_linked)
+    base_img, mr_img = image_of(bsdf.inputs['Base Color']), image_of(bsdf.inputs['Roughness'])
+    log('scan maps', base_img and base_img.size[:], mr_img and mr_img.size[:])
+
+    def bake(kind, build, name, samples):
+        m = bpy.data.materials.new('scan-source'); m.use_nodes = True
+        nt = m.node_tree; nt.nodes.clear()
+        build(nt, nt.nodes.new('ShaderNodeOutputMaterial'))
+        high.data.materials.clear(); high.data.materials.append(m)
+        target = bpy.data.materials.new('scan-target'); target.use_nodes = True
+        saved = list(mesh.data.materials)
+        mesh.data.materials.clear(); mesh.data.materials.append(target)
+        image = bpy.data.images.new(name, size, size, alpha=True, float_buffer=True)
+        image.colorspace_settings.name = 'Non-Color'
+        image.generated_color = (0, 0, 0, 0)
+        node = target.node_tree.nodes.new('ShaderNodeTexImage'); node.image = image
+        target.node_tree.nodes.active = node
+        b = scene.render.bake
+        b.use_selected_to_active = True
+        b.cage_extrusion = .02
+        b.max_ray_distance = .06
+        b.margin = 0
+        b.normal_space = 'TANGENT'
+        scene.cycles.samples = samples
+        bpy.ops.object.select_all(action='DESELECT')
+        high.select_set(True); mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+        bpy.ops.object.bake(type=kind)
+        mesh.data.materials.clear()
+        for s in saved:
+            mesh.data.materials.append(s)
+        log('baked', name, 'from the scan')
+        return read(image)
+
+    def emit(img):
+        def build(nt, out):
+            t = nt.nodes.new('ShaderNodeTexImage'); t.image = img
+            e = nt.nodes.new('ShaderNodeEmission')
+            nt.links.new(t.outputs['Color'], e.inputs['Color'])
+            nt.links.new(e.outputs[0], out.inputs['Surface'])
+        return build
+
+    def plain(nt, out):
+        nt.links.new(nt.nodes.new('ShaderNodeBsdfPrincipled').outputs[0], out.inputs['Surface'])
+
+    albedo = bake('EMIT', emit(base_img), SUIT + '-scan-albedo', 4)
+    mr = bake('EMIT', emit(mr_img), SUIT + '-scan-mr', 4)
+    normal = bake('NORMAL', plain, SUIT + '-scan-normal', 8)
+    bpy.data.objects.remove(high)
+
+    # Where a ray found the scan, the bake wrote alpha; elsewhere the transferred maps stand in.
+    hit = albedo[..., 3] > .5
+    mask = uv_coverage(mesh, size)
+    log('scan bake reached %.1f%% of the island texels' % (100 * (hit & mask).sum() / max(mask.sum(), 1)))
+    old_albedo, old_mr, old_normal = (read(i) for i in fallback)
+    albedo[..., :3] = srgb(albedo[..., :3])
+    out = []
+    for new, old, name in ((albedo, old_albedo, 'albedo'), (mr, old_mr, 'mr'), (normal, old_normal, 'normal')):
+        merged = np.where(hit[..., None], new, old)
+        merged[..., 3] = 1
+        image = bpy.data.images.new(SUIT + '-' + name + '-final', size, size, alpha=True, float_buffer=True)
+        image.colorspace_settings.name = 'Non-Color'
+        image.pixels.foreach_set(np.ascontiguousarray(merged, np.float32).ravel())
+        out.append(image)
+    return tuple(out)
+
+
+# ------------------------------------------------------------------------------ the pass
+
+def repair_normals(rgb, mask):
+    """Finds bake-error texels and refills them from their valid neighbours."""
+    n = rgb * 2 - 1
+    length = np.linalg.norm(n, axis=2)
+    n = n / np.maximum(length, 1e-6)[..., None]
+    # A tangent-space normal tilted past ~72 degrees from the low surface is a missed ray, as is
+    # one far from its neighbourhood (a lone saturated speck).
+    steep = n[..., 2] < .3
+    local = masked_blur(n, mask & ~steep, 2)
+    local /= np.maximum(np.linalg.norm(local, axis=2), 1e-6)[..., None]
+    outlier = (n * local).sum(2) < .55
+    broken = mask & (steep | outlier | (np.abs(length - 1) > .35))
+    log('normal map: %d of %d island texels repaired (%.2f%%)' % (broken.sum(), mask.sum(), 100 * broken.sum() / max(mask.sum(), 1)))
+    good = mask & ~broken
+    fixed, _ = fill(n, good, 40)
+    fixed[~mask] = n[~mask]
+    still = mask & ~(good | (np.linalg.norm(fixed, axis=2) > .5))
+    fixed[still] = (0, 0, 1)
+    fixed /= np.maximum(np.linalg.norm(fixed, axis=2), 1e-6)[..., None]
+    fixed[..., 2] = np.maximum(fixed[..., 2], .2)
+    fixed /= np.linalg.norm(fixed, axis=2)[..., None]
+    return fixed, broken
+
+
+def curvature(n, mask):
+    """Convexity from the normal map: the divergence of its tangent-plane tilt, which does not
+    depend on how an island is rotated in the atlas. Positive on raised edges, negative in creases."""
+    nx, ny = n[..., 0], n[..., 1]
+    div = np.gradient(nx, axis=1) - np.gradient(ny, axis=0)  # image rows run down, V runs up
+    div = masked_blur(div * mask, mask, 1)
+    scale = np.percentile(np.abs(div[mask]), 97) + 1e-6
+    return np.clip(div / scale, -1, 1)
 
 
 def main():
@@ -72,68 +497,86 @@ def main():
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
-    scene.cycles.samples = AO_SAMPLES
+    scene.world = bpy.data.worlds.new('World')
     bpy.ops.import_scene.gltf(filepath=SOURCE)
     mesh = next(o for o in scene.objects if o.type == 'MESH')
     for o in scene.objects:
         if o.type == 'ARMATURE':
             o.data.pose_position = 'REST'  # the bind pose: arms out, nothing pressed together
+    bpy.ops.object.select_all(action='DESELECT')
+    mesh.select_set(True)
+    bpy.context.view_layer.objects.active = mesh
     material = mesh.active_material
-    nodes = material.node_tree.nodes
-    images = {n.image.name: n.image for n in nodes if n.type == 'TEX_IMAGE' and n.image}
-    bsdf = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
-    def linked(socket):
+    bsdf = next(n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+
+    def source(socket):
         stack = [socket]
         while stack:
-            s = stack.pop()
-            for link in s.links:
+            for link in stack.pop().links:
                 node = link.from_node
                 if node.type == 'TEX_IMAGE':
                     return node.image
                 stack.extend(i for i in node.inputs if i.is_linked)
         return None
-    albedo_img, mr_img = linked(bsdf.inputs['Base Color']), linked(bsdf.inputs['Roughness'])
-    log('images', list(images), 'albedo', albedo_img and albedo_img.name, 'mr', mr_img and mr_img.name)
+    albedo_img, mr_img, normal_img = source(bsdf.inputs['Base Color']), source(bsdf.inputs['Roughness']), source(bsdf.inputs['Normal'])
     size = albedo_img.size[0]
+    log('maps', albedo_img.name, mr_img.name, normal_img.name, size)
+    if SETTINGS['repack']:
+        albedo_img, mr_img, normal_img = repack(mesh, material, albedo_img, mr_img, normal_img, size)
+        if SETTINGS['scan']:
+            albedo_img, mr_img, normal_img = bake_from_scan(mesh, size, (albedo_img, mr_img, normal_img))
 
-    # Occlusion from the game mesh, short rays.
-    scene.world = scene.world or bpy.data.worlds.new('World')
-    scene.world.light_settings.distance = AO_DISTANCE
-    ao_img = bpy.data.images.new(SUIT + '-ao-bake', size, size, alpha=False, float_buffer=True)
-    ao_img.colorspace_settings.name = 'Non-Color'
-    target = nodes.new('ShaderNodeTexImage')
-    target.image = ao_img
-    for n in nodes:
-        n.select = False
-    target.select = True
-    nodes.active = target
-    bpy.ops.object.select_all(action='DESELECT')
-    mesh.select_set(True)
-    bpy.context.view_layer.objects.active = mesh
-    scene.render.bake.margin = 12
-    scene.render.bake.margin_type = 'EXTEND'
-    log('baking occlusion', size, 'px,', AO_SAMPLES, 'samples,', AO_DISTANCE, 'm')
-    bpy.ops.object.bake(type='AO')
-    ao = pixels(ao_img)[..., 0]
-    # Soften the bake's noise a touch; keep contact shadows soft-edged.
-    ao = blur(ao[..., None], 1)[..., 0]
-    log('occlusion mean %.3f, 5th percentile %.3f' % (float(ao.mean()), float(np.percentile(ao, 5))))
-    save(np.dstack([ao, ao, ao, np.ones_like(ao)]), SUIT + '-ao', 'PNG', colorspace='Non-Color')
+    # Occlusion at two ranges (contact shadow, and where the scan baked its shading).
+    ao_contact = bake(mesh, material, size, 'AO', distance=SETTINGS['ao_contact'])
+    ao_long = bake(mesh, material, size, 'AO', distance=SETTINGS['ao_long'])
+    mask = uv_coverage(mesh, size)
+    log('islands cover %.1f%% of the atlas' % (100 * mask.mean()))
+    ao_contact = masked_blur(ao_contact, mask, 1)   # the bake's sampling noise
+    ao_long = masked_blur(ao_long, mask, 3)         # shading is broad; keep it smooth
 
-    # ORM: occlusion in red, the scan's roughness (green) and metal (blue) unchanged.
-    mr = pixels(mr_img)
-    orm = mr.copy()
-    orm[..., 0] = ao
-    orm[..., 3] = 1
-    save(orm, SUIT + '-orm', 'WEBP', quality=94, colorspace='Non-Color')
+    # 1. Normal map repair.
+    normal, broken = repair_normals(read(normal_img)[..., :3], mask)
+    # 2. Curvature, edges and cavities.
+    curve = curvature(normal, mask)
+    edges = np.clip(curve, 0, 1) ** .8
+    cavity = np.clip(np.clip(-curve, 0, 1) * .6 + (1 - ao_contact) * .7, 0, 1)
+    breakup = noise(mask.shape, hash(SUIT) % 1000)
+    edges *= np.clip(breakup * 1.6 - .2, 0, 1)      # wear is patchy, not a uniform outline
+    write(np.dstack([curve * .5 + .5] * 3), SUIT + '-curvature', 'PNG', colorspace='Non-Color')
 
-    # Albedo: a limited unsharp mask on luminance detail.
-    base = pixels(albedo_img)
+    # 3. Albedo: lift the scan's baked shading, then grime and wear, then a limited sharpen.
+    base = read(albedo_img)
     rgb = base[..., :3]
-    detail = rgb - blur(rgb, 2)
-    limit = .08
-    sharp = np.clip(rgb + np.clip(detail * SHARPEN, -limit, limit), 0, 1)
-    save(np.dstack([sharp, base[..., 3:]]), SUIT + '-albedo', 'WEBP', quality=92)
+    shade = 1 - SETTINGS['delight'] * (1 - ao_long)
+    lifted = np.minimum(rgb / np.maximum(shade, 1 / SETTINGS['delight_max'])[..., None], np.maximum(rgb, .92))
+    grime_tint = np.array([.78, .74, .68], np.float32)
+    rgb2 = lifted * (1 - SETTINGS['grime'] * cavity[..., None] * (1 - grime_tint))
+    rgb2 = rgb2 * (1 - SETTINGS['grime'] * .5 * cavity[..., None])
+    worn = np.clip(rgb2 * 1.15 + .04, 0, 1)
+    rgb2 = rgb2 + (worn - rgb2) * np.clip(SETTINGS['wear'] * 3 * edges, 0, 1)[..., None]
+    detail = rgb2 - masked_blur(rgb2, mask, 2)
+    rgb2 = np.clip(rgb2 + np.clip(detail * SETTINGS['sharpen'], -.07, .07), 0, 1)
+    rgb2[~mask] = rgb[~mask]
+
+    # 4. ORM: contact occlusion, roughness with grime and wear, metal unchanged.
+    mr = read(mr_img)
+    rough = np.clip(mr[..., 1] + SETTINGS['rough_grime'] * cavity - SETTINGS['rough_wear'] * edges, .04, 1)
+    orm = np.dstack([ao_contact, rough, mr[..., 2]])
+
+    # 5. Pad every map outward from its islands so mipmaps never pull in the padding.
+    pad = SETTINGS['pad']
+    rgb2, _ = fill(rgb2, mask, pad)
+    orm, _ = fill(orm, mask, pad)
+    normal, _ = fill(normal, mask, pad)
+    normal /= np.maximum(np.linalg.norm(normal, axis=2), 1e-6)[..., None]
+
+    write(np.dstack([rgb2, base[..., 3:]]), SUIT + '-albedo', 'WEBP', quality=88)
+    write(orm, SUIT + '-orm', 'WEBP', quality=82, colorspace='Non-Color')
+    write(normal * .5 + .5, SUIT + '-normal', 'WEBP', quality=94, colorspace='Non-Color')
+    write(np.dstack([ao_contact] * 3), SUIT + '-ao', 'PNG', colorspace='Non-Color')
+    review = read(normal_img)[..., :3].copy()
+    review[broken] = (1, 0, 1)
+    write(review, SUIT + '-repaired', 'PNG', colorspace='Non-Color')
 
 
 main()

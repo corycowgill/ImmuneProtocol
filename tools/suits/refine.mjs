@@ -1,18 +1,20 @@
-// The co-op suit texture refinement, around tools/suits/refine_textures.py (Blender):
+// The co-op suit texture pass, around tools/suits/refine_textures.py (Blender). Run decode on the
+// suit as shipped from the scan pipeline (the pass is not meant to run twice on its own output):
 //
 //   node tools/suits/refine.mjs decode <suit> <work_dir>   game GLB -> <suit>-plain.glb for Blender
 //   node tools/suits/refine.mjs apply  <suit> <work_dir>   Blender's maps -> the game GLB
 //
 // decode removes meshopt compression and quantisation and folds the (shared) texture transform
 // into the UVs, so Blender bakes into the atlas as the textures are laid out. apply swaps the
-// refined albedo and ORM (occlusion in red) into dist/assets/suits/rigged/<suit>.glb, points the
+// refined albedo, ORM (occlusion in red) and repaired normal map, and the repacked UVs when the pass
+// relaid them, into dist/assets/suits/rigged/<suit>.glb, points the
 // material's occlusion at the ORM map with the same texture transform, and writes it back with
 // meshopt compression; the mesh, skin and animation clips are left exactly as they were.
 // Needs @gltf-transform/core, /extensions, /functions and meshoptimizer (npm).
 import { readFile } from 'node:fs/promises';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { dequantize } from '@gltf-transform/functions';
+import { dequantize, prune } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 
 const [, , command, suit, work] = process.argv;
@@ -47,14 +49,76 @@ if (command === 'decode') {
   const albedo = material.getBaseColorTexture(), mr = material.getMetallicRoughnessTexture();
   albedo.setImage(await readFile(`${work}/${suit}-albedo.webp`)).setMimeType('image/webp');
   mr.setImage(await readFile(`${work}/${suit}-orm.webp`)).setMimeType('image/webp');
-  // Occlusion reads the ORM map's red channel, through the same UV transform as the others.
+  // The repaired normal map, where the pass wrote one.
+  const normal = await readFile(`${work}/${suit}-normal.webp`).catch(() => null);
+  if (normal) material.getNormalTexture().setImage(normal).setMimeType('image/webp');
+  // Occlusion reads the ORM map's red channel.
   material.setOcclusionTexture(mr).setOcclusionStrength(OCCLUSION_STRENGTH);
   const source = material.getMetallicRoughnessTextureInfo(), target = material.getOcclusionTextureInfo();
   target.setTexCoord(source.getTexCoord());
-  const transform = source.getExtension('KHR_texture_transform');
-  if (transform) {
-    const ext = doc.createExtension(ALL_EXTENSIONS.find(e => e.EXTENSION_NAME === 'KHR_texture_transform'));
-    target.setExtension('KHR_texture_transform', ext.createTransform().setScale(transform.getScale()).setOffset(transform.getOffset()));
+  const infos = [material.getBaseColorTextureInfo(), source, material.getNormalTextureInfo(), target];
+  const uv = await readFile(`${work}/${suit}-uv.bin`).catch(() => null);
+  if (uv) {
+    // The repacked layout (refine_textures.py): a UV per triangle corner. Corners are matched to
+    // the GLB's triangles by their vertices; a vertex whose corners now sit on different islands
+    // is split, the copy carrying every attribute (position, normal, skin weights, morphs) of the
+    // original, so skinning and clips are unchanged. The old quantisation transform goes away.
+    const tri = await readFile(`${work}/${suit}-tri.bin`);
+    const corners = new Uint32Array(tri.buffer, tri.byteOffset, tri.byteLength / 4);
+    const cornerUv = new Float32Array(uv.buffer, uv.byteOffset, uv.byteLength / 4);
+    const byFace = new Map();
+    for (let t = 0; t < corners.length / 3; t++) {
+      const face = [corners[t * 3], corners[t * 3 + 1], corners[t * 3 + 2]];
+      const key = [...face].sort((a, b) => a - b).join(',');
+      if (!byFace.has(key)) byFace.set(key, []);
+      byFace.get(key).push(face.map((v, k) => [v, cornerUv[(t * 3 + k) * 2], cornerUv[(t * 3 + k) * 2 + 1]]));
+    }
+    for (const mesh of doc.getRoot().listMeshes()) for (const prim of mesh.listPrimitives()) {
+      const indices = prim.getIndices().getArray();
+      const count = prim.getAttribute('POSITION').getCount();
+      const origin = [], newUv = [], seen = new Map(), out = new Uint32Array(indices.length);
+      const firstUv = new Map();
+      let missing = 0;
+      for (let t = 0; t < indices.length / 3; t++) {
+        const face = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
+        const list = byFace.get([...face].sort((a, b) => a - b).join(','));
+        const match = list?.shift();
+        if (!match) missing++;
+        for (let k = 0; k < 3; k++) {
+          const v = face[k];
+          const hit = match?.find(c => c[0] === v);
+          const [u, w] = hit ? [hit[1], hit[2]] : firstUv.get(v) ?? [0, 0];
+          if (!firstUv.has(v)) firstUv.set(v, [u, w]);
+          const key = v + ':' + Math.round(u * 65536) + ':' + Math.round(w * 65536);
+          let index = seen.get(key);
+          if (index === undefined) { index = origin.length; seen.set(key, index); origin.push(v); newUv.push(u, w); }
+          out[t * 3 + k] = index;
+        }
+      }
+      const copy = accessor => {
+        const size = accessor.getElementSize(), src = accessor.getArray();
+        const dst = new src.constructor(origin.length * size);
+        origin.forEach((v, i) => { for (let c = 0; c < size; c++) dst[i * size + c] = src[v * size + c]; });
+        return doc.createAccessor().setType(accessor.getType()).setArray(dst).setNormalized(accessor.getNormalized()).setBuffer(accessor.getBuffer());
+      };
+      for (const semantic of prim.listSemantics()) {
+        if (semantic === 'TEXCOORD_0') continue;
+        prim.setAttribute(semantic, copy(prim.getAttribute(semantic)));
+      }
+      for (const target of prim.listTargets()) for (const semantic of target.listSemantics()) target.setAttribute(semantic, copy(target.getAttribute(semantic)));
+      prim.setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(new Float32Array(newUv)).setBuffer(prim.getAttribute('POSITION').getBuffer()));
+      prim.setIndices(doc.createAccessor().setType('SCALAR').setArray(origin.length > 65535 ? out : new Uint16Array(out)).setBuffer(prim.getIndices().getBuffer()));
+      console.log('repacked UVs:', count, '->', origin.length, 'vertices (', origin.length - count, 'split at new seams );', missing, 'triangles without a match');
+    }
+    for (const info of infos) info?.setExtension('KHR_texture_transform', null);
+    await doc.transform(prune());
+  } else {
+    // Same layout: occlusion goes through the same UV transform as the others.
+    const transform = source.getExtension('KHR_texture_transform');
+    if (transform) {
+      const ext = doc.createExtension(ALL_EXTENSIONS.find(e => e.EXTENSION_NAME === 'KHR_texture_transform'));
+      target.setExtension('KHR_texture_transform', ext.createTransform().setScale(transform.getScale()).setOffset(transform.getOffset()));
+    }
   }
   await io.write(game, doc);
   console.log('applied', suit, (await readFile(game)).length, 'bytes');
