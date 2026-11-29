@@ -173,14 +173,23 @@ export function updateRepairTool(world, sim, idle, walk, reduceMotion) {
   world.toolTarget.y += floorHeight(target.x, target.z);
   world.toolTarget.z += sim.gash && target === sim.gash ? .49 : target.revive ? 0 : .83;
   if (!sim.repairing || raise < .68 || !world.project(world.toolTarget.x, world.toolTarget.y, world.toolTarget.z).visible) return;
-  const start = nozzle.getWorldPosition(world.toolStart);
-  const ratio = Math.tan(world.camera.fov * Math.PI / 360) / Math.tan(world.weaponCamera.fov * Math.PI / 360);
-  start.x *= ratio;
-  start.y *= ratio;
-  world.camera.localToWorld(start);
+  let start;
+  if (world.thirdPerson) {
+    // Third person: the stream leaves the sealer in the suit's own hand.
+    start = world.selfView.toolTip(world.toolStart);
+    if (!start) return;
+  } else {
+    start = nozzle.getWorldPosition(world.toolStart);
+    const ratio = Math.tan(world.camera.fov * Math.PI / 360) / Math.tan(world.weaponCamera.fov * Math.PI / 360);
+    start.x *= ratio;
+    start.y *= ratio;
+    world.camera.localToWorld(start);
+  }
   const direction = world.toolDirection.subVectors(world.toolTarget, start);
   if (direction.lengthSq() < .01) return;
   world.toolStream.scale.y = direction.length();
+  // Seen from a third-person camera a few metres back, the stream needs more body to read.
+  world.toolStream.scale.x = world.toolStream.scale.z = world.thirdPerson ? 2.6 : 1;
   world.toolStream.position.copy(start).lerp(world.toolTarget, .5);
   world.toolStream.quaternion.setFromUnitVectors(UP, direction.normalize());
   world.toolStream.material.opacity = reduceMotion ? .30 : .36 + Math.sin(world.clock * 17) * .08;

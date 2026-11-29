@@ -3,6 +3,7 @@ import * as THREE from './vendor/three.module.js';
 import { createArsenalView } from './arsenal-models.mjs';
 import { riggedSuit, suitModelVersion, suitParts } from './suits.mjs';
 import { cloneSkinned, createNanonautRig, fireNanonaut, poseNanonaut } from './nanonaut-view.mjs';
+import { createRepairTool } from './repair-tool.mjs';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 const { clamp, damp, lerp } = THREE.MathUtils;
@@ -157,6 +158,30 @@ export function createTeammate(softMask, { marker: showMarker = true } = {}) {
   mesh(sealer, ball, signal, 0, .012, -.174, .046, .041, .038);
   mesh(sealer, cube, fabric, 0, -.072, .036, .076, .126, .080).rotation.x = -.15;
   sealer.visible = false;
+  // Where the sealing stream leaves the jointed body's sealer.
+  const sealerNozzle = new THREE.Object3D();
+  sealerNozzle.position.set(0, .012, -.2);
+  sealer.add(sealerNozzle);
+  // A skinned suit carries the real sealer model in its weapon hand, held like the rifle, made
+  // the first time it seals.
+  let heldSealer = null;
+  function holdSealer(repair) {
+    if (!skinned) return null;
+    if (!heldSealer && repair) {
+      heldSealer = createRepairTool(null, { hands: false });
+      heldSealer.model.traverse(part => { if (part.isMesh) { part.castShadow = true; part.frustumCulled = false; } });
+    }
+    if (!heldSealer) return null;
+    const gun = skinned.rig.gun;
+    if (heldSealer.model.parent !== gun.parent && gun.parent) {
+      gun.parent.add(heldSealer.model);
+      heldSealer.model.position.copy(gun.position);
+      heldSealer.model.quaternion.copy(gun.quaternion);
+      heldSealer.model.scale.copy(gun.scale);
+    }
+    heldSealer.model.visible = repair;
+    return heldSealer;
+  }
 
   const markerCanvas = document.createElement('canvas');
   markerCanvas.width = 280;
@@ -350,6 +375,7 @@ export function createTeammate(softMask, { marker: showMarker = true } = {}) {
     reloadSeen = reloading ? progress : 0;
     firedHold = Math.max(0, firedHold - dt);
     arsenal.model.visible = !repair;
+    holdSealer(repair);
     poseNanonaut(rig, model, {
       local: { forward, right, speed: Math.hypot(velocity.x, velocity.y) },
       stance: player.crouched || player.sliding ? 'crouch' : 'stand',
@@ -372,5 +398,12 @@ export function createTeammate(softMask, { marker: showMarker = true } = {}) {
     return true;
   }
 
-  return { root, hide, update, fire, wearSuit };
+  // The world position the sealing stream leaves from while this suit seals, or null.
+  function toolTip(out) {
+    if (!root.visible) return null;
+    if (skinned) return heldSealer?.model.visible ? heldSealer.nozzle.getWorldPosition(out) : null;
+    return sealer.visible ? sealerNozzle.getWorldPosition(out) : null;
+  }
+
+  return { root, hide, update, fire, wearSuit, toolTip };
 }

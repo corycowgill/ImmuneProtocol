@@ -388,7 +388,9 @@ export class World {
       this.cracks.reset();
     }
     this.cracks.update(dt, sim.player.health);
-    this.visorOverlay.visible = this.visor.active || this.cracks.active;
+    // The visor's goo and cracks are on the glass in front of the player's eyes: a third-person
+    // camera is outside the suit, so it sees none of it (the visor keeps its state for first person).
+    this.visorOverlay.visible = (this.visor.active || this.cracks.active) && !this.thirdPerson;
     const u = this.visor.uniforms;
     u.gooAspect.value = this.camera.aspect;
     u.gooTime.value = reduceMotion ? 0 : this.clock;
