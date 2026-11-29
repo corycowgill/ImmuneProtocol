@@ -9,12 +9,23 @@ import { serveStatic } from './static.mjs';
 const staticRoot = fileURLToPath(new URL('../dist/', import.meta.url));
 const maxConnections = 128;
 
-function matchesOrigin(request, origin) {
+// Sites that host the game's files and play co-op through this server: the GitHub Pages copy,
+// plus any listed in COOP_ALLOWED_ORIGINS (comma-separated). The server's own pages always may.
+export const GAME_ORIGINS = Object.freeze(['https://corycowgill.github.io']);
+
+export function allowedOrigins(extra = process.env.COOP_ALLOWED_ORIGINS) {
+  const listed = (extra ?? '').split(',').map(origin => origin.trim()).filter(Boolean);
+  return new Set([...GAME_ORIGINS, ...listed, process.env.RENDER_EXTERNAL_URL].filter(Boolean).map(origin => {
+    try { return new URL(origin).origin; } catch { return null; }
+  }).filter(Boolean));
+}
+
+function matchesOrigin(request, origins) {
   if (!request.headers.origin) return true;
   try {
     const source = new URL(request.headers.origin);
     return (source.protocol === 'http:' || source.protocol === 'https:') &&
-      (source.host === request.headers.host || source.origin === origin);
+      (source.host === request.headers.host || origins.has(source.origin));
   } catch {
     return false;
   }
@@ -22,6 +33,7 @@ function matchesOrigin(request, origin) {
 
 export function createCoopServer(options = {}) {
   const rooms = new CoopRooms(options);
+  const origins = options.origins ? new Set(options.origins) : allowedOrigins();
   const websocket = new WebSocketServer({
     noServer: true,
     maxPayload: 4096,
@@ -48,6 +60,12 @@ export function createCoopServer(options = {}) {
     }
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === COOP_HEALTH_PATH) {
+      // The game on another site checks for the server before it opens a socket.
+      const origin = request.headers.origin;
+      if (origin && origins.has(origin)) {
+        response.setHeader('Access-Control-Allow-Origin', origin);
+        response.setHeader('Vary', 'Origin');
+      }
       response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ ok: true, service: COOP_SERVICE, protocol: COOP_PROTOCOL_VERSION }));
       return;
@@ -63,7 +81,7 @@ export function createCoopServer(options = {}) {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       return;
     }
-    if (!matchesOrigin(request, options.origin ?? process.env.RENDER_EXTERNAL_URL)) {
+    if (!matchesOrigin(request, origins)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }

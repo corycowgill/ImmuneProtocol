@@ -25,7 +25,7 @@ Everything you need to play: modes, missions, bosses, weapons, controls, co-op a
 
 ## Getting started
 
-[Play on GitHub Pages](https://corycowgill.github.io/ImmuneProtocol/), or [play online co-op](https://immune-protocol-coop.onrender.com/). You need a browser that supports WebGL 2. The game runs on desktop with keyboard and mouse or an Xbox controller, and on phones and tablets with touch controls.
+[Play on GitHub Pages](https://corycowgill.github.io/ImmuneProtocol/). Online co-op works from there too; the [co-op server](https://immune-protocol-coop.onrender.com/) also hosts the full game. You need a browser that supports WebGL 2. The game runs on desktop with keyboard and mouse or an Xbox controller, and on phones and tablets with touch controls.
 
 **Install it as an app.** On a phone or tablet, add the game to your home screen: in Safari on iPhone or iPad tap Share, then **Add to Home Screen**; in Chrome on Android tap the menu, then **Install app** (or **Add to Home screen**). It then opens full screen in landscape, without the browser's bars, and keeps what it has loaded so later launches are faster and the campaign plays offline. Story videos and online co-op still need a connection. Desktop Chrome and Edge offer the same through the install icon in the address bar.
 
@@ -432,7 +432,7 @@ Saves live in your browser's storage, so clearing site data erases them. Use **B
 
 ## Online co-op
 
-Two or three players share all ten missions in one room, from Arterial Junction to the Mega Virus fight in Neural Cortex. On the [co-op server's game page](https://immune-protocol-coop.onrender.com/), open **Online co-op**, enter a callsign, and choose **Create room**. Send the invite link to one or two friends. They open it, enter callsigns, and choose **Join room**. The room holds up to three players and starts when all joined players choose **Ready**, with a minimum of two.
+Two or three players share all ten missions in one room, from Arterial Junction to the Mega Virus fight in Neural Cortex. On [GitHub Pages](https://corycowgill.github.io/ImmuneProtocol/) or the [co-op server's game page](https://immune-protocol-coop.onrender.com/), open **Online co-op**, enter a callsign, and choose **Create room**. Send the invite link to one or two friends. They open it, enter callsigns, and choose **Join room**. The room holds up to three players and starts when all joined players choose **Ready**, with a minimum of two.
 
 **The squad lobby.** Once you're in a room, the miniaturization lab fills the screen with the squad on its pads and a name plate under each seat showing callsign, suit, host and ready state. The host chooses the match on the left: **Campaign** (all ten missions in order, with wave checkpoints) or **Endless** in one of six arenas, and **Easy**, **Medium** or **Hard**. Everyone else sees the host's choices. Changing them unreadies the squad, and they're locked once the squad deploys. Pick your suit on the right, and press **Ready**; the footer counts who's ready.
 

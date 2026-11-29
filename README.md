@@ -2,7 +2,7 @@
 
 A browser FPS about a nano-soldier injected into a patient. Defend two or three tissue nodes in each of ten missions. Bring an auto-turret to cover one approach while you defend the others, or a medic drone that follows you and slowly mends suits and tissue. The campaign starts in the bloodstream, then moves through the lungs, stomach, small intestine, colon, a lymph node, the inner ear, and the brain.
 
-[Play on GitHub Pages](https://corycowgill.github.io/ImmuneProtocol/) · [Play online co-op](https://immune-protocol-coop.onrender.com/) · [Watch the demo](https://corycowgill.github.io/ImmuneProtocol/demo/)
+[Play on GitHub Pages](https://corycowgill.github.io/ImmuneProtocol/) · [Co-op server](https://immune-protocol-coop.onrender.com/) · [Watch the demo](https://corycowgill.github.io/ImmuneProtocol/demo/)
 
 ## Features
 

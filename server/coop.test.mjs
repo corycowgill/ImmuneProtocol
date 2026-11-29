@@ -11,7 +11,10 @@ import {
   DEFAULT_WEAPON_LOADOUT, loadoutWithBuild, loadoutWithWeapon, normalizeWeaponLoadout, weaponStats,
 } from '../dist/weapon-mods.mjs';
 import { JUNCTION_GASH_SITES, Simulation } from '../dist/simulation.mjs';
-import { createCoopServer } from './index.mjs';
+import { allowedOrigins, createCoopServer } from './index.mjs';
+
+globalThis.document ??= { getElementById: () => null };
+const { PUBLIC_COOP_ORIGIN, findCoopServer } = await import('../dist/coop-client.mjs');
 
 async function localServer(t, options) {
   const server = createCoopServer(options);
@@ -77,6 +80,40 @@ test('serves the game, health check and demo ranges on the same host', async t =
   t.after(() => forbidden.terminate());
   const [denial] = await once(forbidden, 'error');
   assert.match(denial.message, /403/);
+});
+
+test('the game on GitHub Pages plays co-op through this server without leaving its site', async t => {
+  const origin = await localServer(t);
+  const pages = 'https://corycowgill.github.io';
+  const health = await fetch(origin + '/healthz', { headers: { origin: pages } });
+  assert.equal(health.headers.get('access-control-allow-origin'), pages);
+  const elsewhere = await fetch(origin + '/healthz', { headers: { origin: 'https://elsewhere.example' } });
+  assert.equal(elsewhere.headers.get('access-control-allow-origin'), null);
+  const socket = new WebSocket(new URL('/coop', origin.replace(/^http/, 'ws')), { origin: pages });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  // More sites can be let in through COOP_ALLOWED_ORIGINS.
+  assert.ok(allowedOrigins('https://mirror.example, http://bad url').has('https://mirror.example'));
+});
+
+test('a page off the co-op server finds the public server, waiting while it wakes', async t => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const healthy = { ok: true, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ ok: true, service: 'immune-protocol-coop', protocol: COOP_PROTOCOL_VERSION }) };
+  let publicTries = 0;
+  globalThis.fetch = async url => {
+    if (String(url).startsWith(PUBLIC_COOP_ORIGIN) && ++publicTries > 1) return healthy;
+    throw new TypeError('fetch failed');
+  };
+  globalThis.document ??= { getElementById: () => null };
+  let waited = 0;
+  const pages = { origin: 'https://corycowgill.github.io', hostname: 'corycowgill.github.io' };
+  assert.equal(await findCoopServer(pages, { onWaiting: () => waited++ }), PUBLIC_COOP_ORIGIN);
+  assert.equal(waited, 1, 'the lab says it is waking the server');
+  // The co-op server's own page plays there; a local test page never reaches the public server.
+  globalThis.fetch = async url => String(url).startsWith('http://127.0.0.1:8017') ? healthy : Promise.reject(new TypeError('no'));
+  assert.equal(await findCoopServer({ origin: 'http://127.0.0.1:8017', hostname: '127.0.0.1' }), 'http://127.0.0.1:8017');
+  assert.equal(await findCoopServer({ origin: 'http://localhost:9000', hostname: 'localhost' }), null);
 });
 
 test('shares authoritative combat, reload-safe reconnect, and an unattended wave countdown', async t => {

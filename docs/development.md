@@ -192,9 +192,11 @@ State packets are kept small. `snapshotFor` in [`coop-simulation.mjs`](../dist/c
 
 1. Open [Deploy Immune Protocol to Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fcorycowgill%2FImmuneProtocol) and sign in. If asked to connect GitHub, grant Render access to the `ImmuneProtocol` repository.
 2. Review the Blueprint and deploy the **immune-protocol-coop** web service. [render.yaml](../render.yaml) specifies Node 22 through `package.json`, the Free plan in Ohio, branch `main`, and the build and startup commands.
-3. Wait for the service to show **Live**, then open its `.onrender.com` game URL. All players use that address.
+3. Wait for the service to show **Live**. Players can open its `.onrender.com` game URL, or stay on GitHub Pages: there the game downloads from Pages and only the co-op connection goes to Render.
 
-The Free service can take about a minute to wake after 15 minutes of inactivity. Rooms expire on redeploy or restart. See [Render's Free plan documentation](https://render.com/docs/free).
+`PUBLIC_COOP_ORIGIN` in [coop-client.mjs](../dist/coop-client.mjs) names the server that a copy of the game on another site plays through. `findCoopServer` tries the page's own host first, so the Render page plays on Render, and a page on `localhost` never falls back to the public server. The server lets in its own pages, `GAME_ORIGINS` in [server/index.mjs](../server/index.mjs) (GitHub Pages), and anything listed in the `COOP_ALLOWED_ORIGINS` environment variable (comma-separated).
+
+The Free service can take about a minute to wake after 15 minutes of inactivity. From GitHub Pages, the co-op lab shows "Waking the game server…" and keeps checking for up to 90 seconds. Rooms expire on redeploy or restart. See [Render's Free plan documentation](https://render.com/docs/free).
 
 ## Saves and operator profiles
 

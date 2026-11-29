@@ -15,7 +15,7 @@ import { LOW_MEMORY } from './asset-loading.mjs';
 import { loadLab } from './coop-lobby-bay.mjs';
 import { ENEMY_MODELS } from './enemy-models.mjs';
 import { GameAudio } from './audio.mjs';
-import { CoopClient, PUBLIC_COOP_ORIGIN, savedCoopSession, verifyCoopHost } from './coop-client.mjs';
+import { CoopClient, findCoopServer, savedCoopSession } from './coop-client.mjs';
 import { spectateTarget } from './spectate.mjs';
 import { COOP_MIN_PLAYERS, COOP_MAX_PLAYERS, CAMPAIGN_AREAS, COOP_CODE_ALPHABET, COOP_CODE_LENGTH } from './coop-protocol.mjs';
 import { GamepadInput } from './gamepad.mjs';
@@ -544,7 +544,7 @@ function handleCoopEnd(message) {
 
 function getCoopClient() {
   if (coopClient) return coopClient;
-  coopClient = new CoopClient();
+  coopClient = new CoopClient(coopHost);
   coopClient.addEventListener('connection', event => {
     coopBusy = true;
     if (session.onlineRun) clearControls();
@@ -593,23 +593,19 @@ async function openCoop() {
   if (!session.ready || session.running || coopDialog.open) return;
   const url = new URL(location.href);
   const code = roomCode(url.searchParams.get('room'));
-  if (PUBLIC_COOP_ORIGIN && url.hostname.endsWith('.github.io')) {
-    const online = new URL(PUBLIC_COOP_ORIGIN);
-    if (code) online.searchParams.set('room', code);
-    location.assign(online.href);
-    return;
-  }
   coopDialog.showModal();
   coopDialog.scrollTop = 0;
   byId('coop-title').focus({ preventScroll: true });
   if (!coopHost) {
     setCoopStatus('Finding the game server…');
-    coopHost = await verifyCoopHost();
+    coopHost = await findCoopServer(location, {
+      onWaiting: () => coopDialog.open && setCoopStatus('Waking the game server… This can take up to a minute.'),
+    });
   }
   if (!coopDialog.open) return;
   coopDialog.dataset.offline = String(!coopHost);
   if (!coopHost) {
-    setCoopStatus('Open the multiplayer server’s game URL to create or join a room.');
+    setCoopStatus('The game server is not answering. Close and reopen online co-op to try again.');
     return;
   }
   if (code) coopCode.value = code;
