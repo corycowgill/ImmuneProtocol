@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.js';
+import { createSuitArm, registerGloves } from './first-person-arms.mjs';
 import { createMuzzleFlash, createHoloReticle } from './shot-fx.mjs';
 import { DEFAULT_WEAPON_LOADOUT, WEAPON_ACCENTS, WEAPON_FINISHES, normalizeWeaponLoadout } from './weapon-mods.mjs';
 import { makeWeathered } from './weapon-skins.mjs';
@@ -454,13 +455,28 @@ export function createCarbine({ showHands = true } = {}) {
     panel(.039,.19,.023,.007,metal,-.048,.14,.022,cuff).rotation.y = .36;
     model.add(cuff);
     cuff.visible = showHands;
-    return () => {
+    // The operator's suit arm replaces the plain sleeve once its model is in (first-person-arms.mjs);
+    // a wrist cuff in the suit's armour closes the join between its forearm and the glove.
+    const wristCuff = mesh(new THREE.CylinderGeometry(.043,.05,.05,20,1),armor,0,0,0,model);
+    wristCuff.visible = false;
+    let update = null;
+    const arm = showHands ? createSuitArm(model, origin.x < 0 ? 'L' : 'R', { onChange: () => update?.() }) : null;
+    update = () => {
       wrist.copy(offset).applyQuaternion(hand.quaternion).add(hand.position);
+      const suited = arm?.place(origin, wrist);
+      cuff.visible = showHands && !suited;
+      if (arm) arm.root.visible = !!suited && hand.visible;
       direction.subVectors(wrist,origin);
+      wristCuff.visible = !!suited && hand.visible;
+      if (suited) {
+        wristCuff.quaternion.setFromUnitVectors(up,direction.clone().normalize());
+        wristCuff.position.copy(wrist).addScaledVector(direction.clone().normalize(), -.012);
+      }
       cuff.position.copy(origin).lerp(wrist,.5);
       cuff.scale.y = direction.length();
       cuff.quaternion.setFromUnitVectors(up,direction.normalize());
     };
+    return update;
   }
 
   const supportHand = new THREE.Group();
@@ -507,6 +523,8 @@ export function createCarbine({ showHands = true } = {}) {
     updateSupportSleeve();
   }
 
+  // The gloves take on the operator's suit too.
+  if (showHands) registerGloves({ fabric, leather, armor });
   updateGripSleeve();
   poseHands(0,0);
 

@@ -3,6 +3,7 @@ import { normalizeSealerBuild } from './weapon-mods.mjs';
 import { accentPalette, finishPalette } from './carbine.mjs';
 import { decalTexture, dressShell, makeSkinnable } from './weapon-skins.mjs';
 import { createCharms, stickerTexture } from './arsenal-models.mjs';
+import { createSuitArm } from './first-person-arms.mjs';
 
 function bevelledBlock(width, height, length, bevel) {
   const halfWidth = width * .5 - bevel;
@@ -136,6 +137,11 @@ export function createRepairTool(supportGlove, { hands = true } = {}) {
     const cuff = part(new THREE.CylinderGeometry(.049, .053, .052, 18),
       grip, wrist.x, wrist.y, wrist.z);
     cuff.quaternion.copy(sleeve.quaternion);
+    // The operator's suit arm takes the sleeve's place once its model is in.
+    const suitArm = createSuitArm(model, mirrored ? 'R' : 'L', {
+      onChange: suited => { sleeve.visible = !suited; },
+    });
+    suitArm.place(shoulder, wrist);
   }
   if (hands) {
     hold(-.075, -.078, -.159, false, new THREE.Vector3(-.36, -.32, .35));

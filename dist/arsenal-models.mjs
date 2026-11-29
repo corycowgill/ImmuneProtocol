@@ -937,7 +937,7 @@ export function createArsenalView({ showHands = true } = {}) {
   for (const [role, material] of Object.entries(carbine.materials)) makeWeathered(material, role);
   const carbinePolymer = carbine.shell.map;
   // Adds the modelled bodies around the slot parts and mounts.
-  let modelled = false;
+  let modelled = false, carbineNode = null;
   const useModels = models => {
     if (modelled || !models.size) return;
     modelled = true;
@@ -945,6 +945,7 @@ export function createArsenalView({ showHands = true } = {}) {
     if (carbineModel) {
       const bodyNode = modelledNode(carbineModel, 'body', carbine.materials, 'carbine');
       if (bodyNode) carbine.replaceBody(bodyNode, modelledNode(carbineModel, 'bolt', carbine.materials, 'carbine'));
+      carbineNode = bodyNode;
     }
     for (const [kind, body] of Object.entries(bodies)) {
       const scene = models.get(kind);
@@ -952,15 +953,50 @@ export function createArsenalView({ showHands = true } = {}) {
       if (!bodyNode) continue;
       for (const part of body.root.children) if (part.isMesh) part.visible = false;
       body.root.add(bodyNode);
+      body.modelNode = bodyNode;
       const boltNode = modelledNode(scene, 'bolt', body.kit, kind);
       if (boltNode && body.bolt) {
         for (const part of body.bolt.children) part.visible = false;
         body.bolt.add(boltNode);
       }
     }
+    fitSupportHands();
     // A loadout applied before the swap re-shows the carbine body; apply it again.
     setLoadout(current);
   };
+  // The support glove grips each modelled weapon the way it grips the carbine's handguard: the
+  // forend's cross-section is measured at the hand (rays from the left and from below) and the
+  // glove is placed at the same offset from it, so the fingers close on the real model instead of
+  // floating where a placeholder body used to be. The pistol's glove only moves in to the grip.
+  const sweep = new THREE.Raycaster(), origin = new THREE.Vector3(), aim = new THREE.Vector3();
+  function section(object, z) {
+    model.updateMatrixWorld(true);
+    const cast = (x, y, dx, dy) => {
+      origin.set(x, y, z);
+      model.localToWorld(origin);
+      aim.set(dx, dy, 0).transformDirection(model.matrixWorld);
+      sweep.set(origin, aim);
+      const hit = sweep.intersectObject(object, true)[0];
+      return hit ? model.worldToLocal(hit.point.clone()) : null;
+    };
+    let minX = Infinity, minY = Infinity;
+    for (let y = -.2; y <= .15; y += .004) { const hit = cast(-1, y, 1, 0); if (hit) minX = Math.min(minX, hit.x); }
+    for (let x = -.1; x <= .1; x += .004) { const hit = cast(x, -1, 0, 1); if (hit) minY = Math.min(minY, hit.y); }
+    return Number.isFinite(minX) && Number.isFinite(minY) ? { x: minX, y: minY } : null;
+  }
+  function fitSupportHands() {
+    if (!showHands || !carbineNode) return;
+    const reference = section(carbineNode, carbineSupport.z);
+    if (!reference) return;
+    const dx = carbineSupport.x - reference.x, dy = carbineSupport.y - reference.y;
+    for (const [kind, body] of Object.entries(bodies)) {
+      if (!body.modelNode) continue;
+      const cut = section(body.modelNode, body.supportRest.z);
+      if (!cut) continue;
+      body.supportRest.x = cut.x + dx;
+      if (kind !== 'pistol') body.supportRest.y = cut.y + dy;
+    }
+  }
   const { pivot: charmPivot, charms } = createCharms();
   model.add(charmPivot);
   const charmSwing = { x: 0, z: 0, vx: 0, vz: 0 };

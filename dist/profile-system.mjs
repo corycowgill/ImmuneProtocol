@@ -12,10 +12,12 @@ import { byId, setText } from './dom.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { LANGUAGES, LANGUAGE_EVENT, language } from './i18n.mjs';
 import { askLanguage, chooseLanguage } from './language.mjs';
+import { COOP_SUITS, SUITS, SUIT_EVENT, savedSuit, saveSuit } from './suits.mjs';
 
 const dialog = byId('profiles-dialog');
 const list = byId('profiles-list');
 const emblems = byId('profile-emblems');
+const suits = byId('profile-suits');
 const nameField = byId('profile-name');
 const nameNote = byId('profile-name-note');
 const newButton = byId('profile-new');
@@ -93,6 +95,26 @@ function render() {
     button.addEventListener('click', () => { if (achievements.hasReward('emblem', emblem.id) && profiles.setEmblem(profiles.active.id, emblem.id)) render(); });
     return button;
   }));
+  // The operator's suit: worn in single player (first-person arms) and brought into co-op.
+  const worn = savedSuit();
+  suits.replaceChildren(...COOP_SUITS.map(id => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.suit = id;
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-checked', String(id === worn));
+    button.setAttribute('aria-label', SUITS[id].name + ' suit, ' + SUITS[id].archetype);
+    const image = document.createElement('img');
+    image.src = 'assets/suits/helmets/' + id + '.webp';
+    image.alt = '';
+    const label = document.createElement('strong');
+    label.textContent = SUITS[id].name;
+    const detail = document.createElement('small');
+    detail.textContent = SUITS[id].archetype;
+    button.append(image, label, detail);
+    button.addEventListener('click', () => { saveSuit(id); render(); });
+    return button;
+  }));
   if (document.activeElement !== nameField) nameField.value = active?.name ?? '';
   languagePicker.value = language();
   newButton.disabled = !profiles.canCreate;
@@ -107,6 +129,7 @@ export function switchProfile(id) {
   achievements.flush();
   if (!profiles.select(id)) return;
   dispatchEvent(new Event(PROFILE_EVENT));
+  dispatchEvent(new Event(SUIT_EVENT));
   render();
 }
 
@@ -114,7 +137,7 @@ export function openProfiles(mode = 'manage') {
   if (session.running) return;
   setText(byId('profiles-title'), mode === 'choose' ? 'Who’s deploying?' : mode === 'setup' ? 'Set up your operator' : 'Operators');
   setText(byId('profiles-kicker'), mode === 'manage' ? 'Saves on this device' : 'Operators on this device');
-  setText(nameNote, mode === 'setup' ? 'Pick a callsign and an emblem. Each operator on this device keeps their own campaign, loadout and achievements.' : '');
+  setText(nameNote, mode === 'setup' ? 'Pick a callsign, an emblem and a suit. Each operator on this device keeps their own campaign, loadout and achievements.' : '');
   render();
   dialog.showModal();
 }
@@ -150,7 +173,7 @@ newButton.addEventListener('click', () => {
   // A new operator picks their language first, then a callsign and an emblem.
   askLanguage().then(() => {
     render();
-    setText(nameNote, 'New operator created with a fresh save. Give them a callsign and an emblem.');
+    setText(nameNote, 'New operator created with a fresh save. Give them a callsign, an emblem and a suit (Lifeline unless you pick another).');
     nameField.focus();
   });
 });

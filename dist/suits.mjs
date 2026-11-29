@@ -44,7 +44,12 @@ export function savedSuit() {
 
 export function saveSuit(id) {
   writeSetting(SUIT_KEY, normalizeSuit(id));
+  dispatchEvent(new Event(SUIT_EVENT));
 }
+
+// Fired when the active operator's suit changes (profile screen, lobby, or a profile switch),
+// so the first-person arms can re-dress.
+export const SUIT_EVENT = 'immune-protocol:suit';
 
 const glbModels = new Map();
 const glbLoads = new Map();

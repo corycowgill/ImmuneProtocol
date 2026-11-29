@@ -2,6 +2,7 @@ import { MANTLE } from './abilities.mjs';
 import * as THREE from './vendor/three.module.js';
 import { createArsenalView, weaponModelsReady, prepareWeaponCosmetics } from './arsenal-models.mjs';
 import { COOP_SUITS, loadSuitModels } from './suits.mjs';
+import { wearSuit } from './first-person-arms.mjs';
 import { ExplosionFX } from './explosions.mjs';
 import { DeathFX, DEATHS, BOSS_GORE } from './death-fx.mjs';
 import { PostFX } from './post-fx.mjs';
@@ -154,6 +155,8 @@ export class World {
     this.weaponScene.add(this.visorOverlay);
     this.repairTool = createRepairTool(this.carbine.supportHand);
     this.weaponScene.add(this.repairTool.model);
+    // The first-person gloves and arms wear the operator's suit (Lifeline unless they picked one).
+    wearSuit();
     this.carbine.model.traverse(part => {
       if (part.isMesh && !part.material.transparent && !part.material.isMeshBasicMaterial) {
         part.castShadow = true;

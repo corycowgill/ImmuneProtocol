@@ -11,7 +11,8 @@ export const COOP_CODE_LENGTH = 8;
 export const COOP_NAME_LIMIT = 24;
 export const CAMPAIGN_AREAS = Object.freeze(['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain']);
 export const COOP_SUITS = Object.freeze(['vanguard', 'wraith', 'lifeline', 'bathysphere']);
-export const DEFAULT_COOP_SUIT = COOP_SUITS[0];
+// An operator who never picks a suit deploys as the field corpsman.
+export const DEFAULT_COOP_SUIT = 'lifeline';
 // What the room's host picks in the lab: a campaign run or an Endless arena, and the difficulty.
 export const COOP_MODES = Object.freeze(['campaign', 'endless']);
 export const DEFAULT_COOP_SETTINGS = Object.freeze({ mode: 'campaign', difficulty: 'medium', arena: 'artery' });

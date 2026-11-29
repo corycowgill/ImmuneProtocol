@@ -282,6 +282,8 @@ export class BrowserUiBindings {
         ...(note ? [{ kind: 'text', text: note, size: 13, color: /already|needs|not an|newer|could not|Delete one|no saved/.test(note) ? '#ff977d' : '#a8b7bf' }] : []),
         { kind: 'section', text: 'Emblem' },
         grid([...root.querySelectorAll('[data-emblem]')].map(el => ({ ...this.control(el), kind: 'emblem', color: active?.color, height: 92 })), 82, 7),
+        { kind: 'section', text: 'Suit' },
+        grid([...root.querySelectorAll('#profile-suits [data-suit]')].map(el => ({ ...this.control(el), kind: 'emblem', color: active?.color, height: 92 })), 82, 4),
         { kind: 'section', text: 'Save data' }, this.control(this.get('profile-export')),
         ...(this.shown(this.get('profile-delete')) ? [{ ...this.control(this.get('profile-delete')), tone: 'danger' }] : []),
       ].filter(Boolean);
