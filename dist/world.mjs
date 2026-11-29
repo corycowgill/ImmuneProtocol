@@ -21,6 +21,9 @@ import { createMegaVirus } from './mega-virus.mjs';
 import { bioSurface, createLevelProps } from './level-props.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { createSquadView } from './squad-view.mjs';
+import { createTeammate } from './teammate.mjs';
+import { thirdPersonPose } from './third-person.mjs';
+import { savedSuit } from './suits.mjs';
 import { COOP_MAX_PLAYERS } from './coop-protocol.mjs';
 import { DEFAULT_WEAPON_LOADOUT, WEAPON_ORDER, WEAPON_SLOTS, loadoutWithWeapon } from './weapon-mods.mjs';
 import { Simulation, arenaObstacles, JUNCTION_GASH_SITES, JUNCTION_INLETS, OBJECTIVE, SPECIES, TISSUE_NODES } from './simulation.mjs';
@@ -113,6 +116,11 @@ export class World {
     this.teammateView = createSquadView(this.glow);
     this.teammateMuzzle = new THREE.Vector3();
     this.scene.add(this.teammateView.root);
+    // The player's own suit, drawn only in the third-person camera view.
+    this.selfView = createTeammate(this.glow, { marker: false });
+    this.selfMuzzle = new THREE.Vector3();
+    this.scene.add(this.selfView.root);
+    this.cameraView = 'first';
     this.particles = [];
     this.lastEvents = null;
 
@@ -608,11 +616,45 @@ export class World {
     return patchGround(material, { time: this.surfaceTime, area, maps, detail: this.groundDetail });
   }
 
+  // Over the shoulder: the camera eases in behind cover quickly and back out gently, and the aim
+  // blend follows the aim button.
+  updateThirdPersonCamera(sim, input, dt, feel, reduceMotion) {
+    const { player } = sim;
+    const aiming = input.aim && !sim.reloading && !sim.repairing ? 1 : 0;
+    this.thirdAim = reduceMotion ? aiming : THREE.MathUtils.damp(this.thirdAim ?? 0, aiming, 12, dt);
+    const pose = thirdPersonPose({ ...player, y: player.y + feel.dip }, this.thirdAim, sim.solids, floorHeight);
+    const previous = this.thirdReach ?? pose.reach;
+    this.thirdReach = pose.reach < previous || reduceMotion ? pose.reach : THREE.MathUtils.damp(previous, pose.reach, 5, dt);
+    const scale = pose.reach > 1e-3 ? this.thirdReach / pose.reach : 1;
+    this.camera.position.set(
+      player.x + (pose.x - player.x) * scale,
+      Math.max(pose.y, player.y + feel.dip + (pose.y - player.y - feel.dip) * scale),
+      player.z + (pose.z - player.z) * scale);
+    this.camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+  }
+
+  // The player's own suit body: shown only in third person, posed like a teammate's.
+  updateSelfView(sim, input, dt, reduceMotion) {
+    const player = sim.player;
+    if (!this.thirdPerson || !player) { this.selfView.update(null, 0, dt, reduceMotion); return; }
+    const self = {
+      ...player, id: 'self', name: '', linked: true,
+      suit: player.suit ?? savedSuit(),
+      aiming: !!(input.aim && !sim.reloading && !sim.repairing),
+      repairing: !!sim.repairing,
+      reloadProgress: sim.reloading ? sim.reloadProgress ?? 0 : 0,
+      weaponLoadout: sim.weaponLoadout ?? player.weaponLoadout,
+    };
+    const ground = Math.max(floorHeight(player.x, player.z), player.feet ?? 0);
+    this.selfView.update(self, ground, dt, reduceMotion);
+  }
+
   // Player options from the settings menu (game-settings.mjs).
   applyOptions(options) {
     if (!options) return;
     this.renderer.toneMappingExposure = 1.14 * options.brightness;
     this.fieldOfView = options['field-of-view'];
+    this.cameraView = options['camera-view'] ?? 'first';
     const fixed = options['resolution-scale'] === 'auto' ? null : Number(options['resolution-scale']);
     if (fixed !== this.fixedScale) {
       this.fixedScale = fixed;
@@ -1067,7 +1109,9 @@ export class World {
     // whole first-person layer (weapon, hands, visor) put away; the weapon view sets its own
     // models' visibility every frame, so the layer's scene is what is hidden.
     const watched = this.spectate ? sim.players?.find(mate => mate.id === this.spectate) : null;
-    this.weaponScene.visible = !watched;
+    // Third person (Settings > Camera view): the suit is drawn and the camera rides its shoulder.
+    this.thirdPerson = this.cameraView === 'third' && !watched;
+    this.weaponScene.visible = !watched && !this.thirdPerson;
     if (watched) {
       const pose = spectatePose(watched, floorHeight(watched.x, watched.z));
       const view = this.spectateView;
@@ -1081,12 +1125,16 @@ export class World {
       }
       this.camera.position.set(this.spectateView.x, this.spectateView.y, this.spectateView.z);
       this.camera.rotation.set(this.spectateView.pitch, this.spectateView.yaw, 0);
+    } else if (this.thirdPerson) {
+      this.spectateView = null;
+      this.updateThirdPersonCamera(sim, input, dt, feel, reduceMotion);
     } else {
       this.spectateView = null;
       this.camera.position.set(player.x, player.y + feel.dip, player.z);
       // A sideways dash leans the view into it.
       this.camera.rotation.set(player.pitch, player.yaw, reduceMotion ? 0 : -feel.side * .085 * Math.sin(Math.min(1, feel.rush) * Math.PI * .5));
     }
+    this.updateSelfView(sim, input, dt, reduceMotion);
     const aiming = input.aim && !sim.reloading && !sim.repairing;
     // Each weapon and optic zooms by its own amount; the Lancet scope zooms furthest.
     // Aim zoom keeps each optic's magnification relative to the chosen field of view.

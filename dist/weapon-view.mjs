@@ -167,12 +167,18 @@ export function updateRepairTool(world, sim, idle, walk, reduceMotion) {
 }
 
 export function addShot(world, event, flashStrength, reduceMotion) {
-  const start = world.carbine.muzzle.getWorldPosition(new THREE.Vector3());
-  // Match the on-screen muzzle position across the two camera fields of view.
-  const ratio = Math.tan(world.camera.fov * Math.PI / 360) / Math.tan(world.weaponCamera.fov * Math.PI / 360);
-  start.x *= ratio;
-  start.y *= ratio;
-  world.camera.localToWorld(start);
+  let start;
+  if (world.thirdPerson && world.selfView.fire('self', reduceMotion, world.selfMuzzle)) {
+    // Third person: the round leaves the suit's own rifle.
+    start = world.selfMuzzle.clone();
+  } else {
+    start = world.carbine.muzzle.getWorldPosition(new THREE.Vector3());
+    // Match the on-screen muzzle position across the two camera fields of view.
+    const ratio = Math.tan(world.camera.fov * Math.PI / 360) / Math.tan(world.weaponCamera.fov * Math.PI / 360);
+    start.x *= ratio;
+    start.y *= ratio;
+    world.camera.localToWorld(start);
+  }
   const end = Number.isFinite(event.x) && Number.isFinite(event.y) && Number.isFinite(event.z)
     ? new THREE.Vector3(event.x, event.y, event.z)
     : new THREE.Vector3(0, 0, -36).applyQuaternion(world.camera.quaternion).add(world.camera.position);

@@ -297,7 +297,7 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
-function chamberRadius(x, z) {
+export function chamberRadius(x, z) {
   return Math.hypot(x / RULES.arenaX, z / RULES.arenaZ);
 }
 

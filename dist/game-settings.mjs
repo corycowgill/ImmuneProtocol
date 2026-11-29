@@ -31,6 +31,9 @@ export const OPTIONS = Object.freeze([
   { id: 'trigger-rumble', group: 'Controls', type: 'range', label: 'Trigger rumble (Xbox)', min: 0, max: 1, step: .05, value: 1, format: percent },
   { id: 'aim-mode', group: 'Controls', type: 'select', label: 'Aim down sights', value: 'hold', options: [['hold', 'Hold'], ['toggle', 'Toggle']] },
   // Video
+  // First person is the default; third person rides over the suit's shoulder (third-person.mjs).
+  { id: 'camera-view', group: 'Video', type: 'select', label: 'Camera view', value: 'first',
+    options: [['first', 'First person'], ['third', 'Third person (over the shoulder)']] },
   { id: 'brightness', group: 'Video', type: 'range', label: 'Brightness', min: .6, max: 1.6, step: .05, value: 1, format: percent },
   // 80 degrees, as modern shooters default to: a wider view makes movement read faster.
   { id: 'field-of-view', group: 'Video', type: 'range', label: 'Field of view', min: 60, max: 110, step: 1, value: 80, format: value => Math.round(value) + '°' },
