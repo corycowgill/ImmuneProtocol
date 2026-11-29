@@ -281,7 +281,7 @@ function exhale(root, u) {
     P.y = floorH(P.xz) + 1. + seed.w * 5.;
     W = 4. + seed.y * 5.;
     A = .11 * max(live, warn * .5) * smoothstep(0., .15, t) * smoothstep(1., .8, t);
-    C = mix(tint, vec3(1.), .25);
+    C = mix(tint, vec3(1.), .08);
   `, { additive: false, fragmentBody: /* glsl */ `
     float n = fbm(vUv * 3. + vSeed.xy * 10. + time * .2);
     alpha *= smoothstep(.3, .75, n) * 1.6;
@@ -294,7 +294,7 @@ function exhale(root, u) {
     P.y = floorH(P.xz) + .2 + seed.w * 6. + sin(time * 4. + seed.x * 40.) * .35 * live;
     W = .07 + seed.y * .12;
     A = (live * .8 + warn * .45) * smoothstep(0., .05, t) * smoothstep(1., .93, t);
-    C = mix(tint, vec3(1., .96, .9), seed.x);
+    C = mix(tint, vec3(1., .96, .9), seed.x * .35);
   `);
   return { light: [0xcfe6ff, 0], height: 5 };
 }
@@ -345,8 +345,10 @@ function acid(root, u) {
       float spec = pow(max(0., dot(reflect(-lightDir, normal), vView)), 40.) * .8;
       float fres = pow(1. - max(0., dot(vView, vec3(0., 1., 0.))), 3.);
       vec3 sky = vec3(.16, .13, .07);
+      // Foam, bubbles and glints take the acid's own colour: a near-white shoreline drew a white
+      // shimmer around the pool's edge.
       vec3 col = mix(body * (.5 + .6 * live) + bright * caustic * .55, sky, fres * .6)
-        + vec3(1., 1., .8) * (bubble * .9 + foam * .55 + spec);
+        + mix(bright, vec3(1., 1., .8), .25) * (bubble * .8 + foam * .3) + mix(bright, vec3(1.), .3) * spec * .55;
       float alpha = inside * (smoothstep(0., .035, vDepth) * (.8 + .15 * fres) + foam * .2);
       gl_FragColor = vec4(col, clamp(alpha, 0., .96));
       ${FINISH}
@@ -403,7 +405,7 @@ function contraction(root, u, along) {
     float striation = pow(.5 + .5 * sin(vLocal.y * 46. + fbm(vWorld * .6) * 6.), 2.);
     float wet = smoothstep(.55, .8, fbm(vWorld * 2.2 + time * .3));
     vec3 flesh = mix(accent * .8, tint * .85, skin * .6 + vHeight * .45) * (.7 + .45 * striation);
-    col = flesh * diffuse + accent * veins * .7 + tint * fres * .8 * throb + vec3(1., .88, .82) * spec * (.4 + wet);
+    col = flesh * diffuse + accent * veins * .7 + tint * fres * .4 * throb + mix(tint, vec3(1., .88, .82), .3) * spec * (.3 + wet * .7);
     alpha = smoothstep(.02, .12, vHeight) * (.88 + .12 * fres) * max(live, warn * .55);
   `);
   // Floor: shock ripples running ahead of the crest and a glowing compression band under it.
@@ -574,7 +576,7 @@ function overload(root, u) {
   const bolt = new THREE.ShaderMaterial({
     uniforms: { ...u },
     vertexShader: /* glsl */ `attribute float fade; varying float vFade; void main() { vFade = fade; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }`,
-    fragmentShader: HEADER + /* glsl */ `varying float vFade; void main() { gl_FragColor = vec4(mix(tint, vec3(1.), .45) * 1.6, vFade); ${FINISH} }`,
+    fragmentShader: HEADER + /* glsl */ `varying float vFade; void main() { gl_FragColor = vec4(mix(tint, vec3(1.), .3) * 1.6, vFade); ${FINISH} }`,
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
   });
   const lightning = addTo(root, geometry, bolt, 6);
@@ -618,7 +620,7 @@ function overload(root, u) {
 // ---------------------------------------------------------------------------------------------
 
 const HAZARDS = {
-  lungs: { build: exhale, tint: 0xa8d4ff, accent: 0xffffff },
+  lungs: { build: exhale, tint: 0xa8d4ff, accent: 0xc8e2ff },
   stomach: { build: acid, tint: 0xb4e83a, accent: 0x4a6a0a, lightFloor: true },
   // The crests stop short of the raised ground that rides them out (terrain.mjs HAZARD_CLEARANCE).
   intestines: { build: (root, u) => contraction(root, u, 'x'), tint: 0xd85a50, accent: 0x5a1418, crest: 1.7 },

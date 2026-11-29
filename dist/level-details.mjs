@@ -12,7 +12,7 @@
 import * as THREE from './vendor/three.module.js';
 import { chunkInstances } from './decor-chunks.mjs';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
-import { bioMaterial, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube } from './level-props.mjs';
+import { bioMaterial, tissueSheen, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube } from './level-props.mjs';
 
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
@@ -260,8 +260,8 @@ function lungs(root, random, place, time) {
   }
   const carpet = instanced(root, fingerGeometry(5, 5), hair, cilia, { name: 'cilia', cell: 21 });
   // Mucus strands hanging from the bronchial canopy.
-  hangingStrands(root, random, 40, new THREE.MeshPhysicalMaterial({ color: 0xf4e6cc, roughness: .12, clearcoat: 1, clearcoatRoughness: .08,
-    emissive: 0x302414, emissiveIntensity: .3, sheen: .6, sheenColor: 0xffffff }));
+  hangingStrands(root, random, 40, new THREE.MeshPhysicalMaterial(tissueSheen({ color: 0xf4e6cc, roughness: .12, clearcoat: 1, clearcoatRoughness: .08,
+    emissive: 0x302414, emissiveIntensity: .3, sheen: .6, sheenColor: 0xffffff })));
   // Surfactant bubbles drifting through the airway.
   particles(root, time, 150, () => {
     const angle = random() * TAU, r = Math.sqrt(random());
@@ -293,8 +293,8 @@ function stomach(root, random, place, time) {
   }
   instanced(root, pit, pitMaterial, pits, { name: 'gastric-pits', cell: 21 });
   // Mucus globs and chyme scattered across the floor.
-  const glob = new THREE.MeshPhysicalMaterial({ color: 0xf2e4b8, roughness: .08, clearcoat: 1, clearcoatRoughness: .05, sheen: .5,
-    sheenColor: 0xffffff, emissive: 0x302808, emissiveIntensity: .35 });
+  const glob = new THREE.MeshPhysicalMaterial(tissueSheen({ color: 0xf2e4b8, roughness: .08, clearcoat: 1, clearcoatRoughness: .05, sheen: .5,
+    sheenColor: 0xffffff, emissive: 0x302808, emissiveIntensity: .35 }));
   const chyme = bioMaterial('biofilm', [1, 1], { color: 0xc09048, roughness: .4, clearcoat: .7 });
   const globs = [], bits = [];
   for (let clump = 0; clump < 40; clump++) {

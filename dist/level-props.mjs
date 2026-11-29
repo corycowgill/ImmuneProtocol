@@ -32,8 +32,19 @@ export function bioMaterial(name, repeat, options = {}) {
   return new THREE.MeshPhysicalMaterial({
     map: bioTexture(name, repeat), normalMap: bioTexture(name, repeat, true),
     normalScale: new THREE.Vector2(.8, .8), roughness: .42, clearcoat: .6, clearcoatRoughness: .25,
-    ...options,
+    ...tissueSheen(options),
   });
+}
+
+// Sheen is a grazing-angle term: a white or near-white sheen colour draws a white halo along every
+// silhouette of a prop, which reads as a glitchy shimmer against the arenas' tissue. Tissue keeps
+// a soft wet catch on its edges in its own colour instead, at a gentler strength.
+export function tissueSheen(options) {
+  if (!options.sheen || options.sheenColor === undefined) return options;
+  const sheen = new THREE.Color(options.sheenColor);
+  if (Math.min(sheen.r, sheen.g, sheen.b) < .8) return options;
+  const own = new THREE.Color(options.color ?? 0xffffff);
+  return { ...options, sheen: Math.min(options.sheen, .35), sheenColor: own.multiplyScalar(.55), sheenRoughness: Math.max(options.sheenRoughness ?? .6, .6) };
 }
 
 // Bends geometry with height (local y >= 0) so instanced fingers, rods and fronds sway in the current.
