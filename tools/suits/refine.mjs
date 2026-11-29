@@ -16,9 +16,55 @@ import { dirname } from 'node:path';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, prune } from '@gltf-transform/functions';
+import { generateTangents } from 'mikktspace';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 
 const [, , command, suit, work] = process.argv;
+
+// MikkTSpace tangents for an indexed (and quantised) primitive: the triangles are expanded to float
+// corners, MikkTSpace runs on them, and each corner's tangent is folded back onto its vertex; a
+// vertex whose corners disagree (a tangent seam) is split, the copy carrying every attribute.
+function addTangents(prim) {
+  if (!prim.getAttribute('NORMAL') || !prim.getAttribute('TEXCOORD_0') || !prim.getIndices()) return;
+  const indices = prim.getIndices().getArray();
+  const element = (accessor, i, size) => accessor.getElement(i, new Array(size));
+  const pos = prim.getAttribute('POSITION'), nrm = prim.getAttribute('NORMAL'), uvs = prim.getAttribute('TEXCOORD_0');
+  const n = indices.length;
+  const P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = new Float32Array(n * 2);
+  for (let c = 0; c < n; c++) {
+    const v = indices[c];
+    P.set(element(pos, v, 3), c * 3);
+    const nn = element(nrm, v, 3), l = Math.hypot(...nn) || 1;
+    N.set(nn.map(x => x / l), c * 3);
+    const uv = element(uvs, v, 2);
+    U.set([uv[0], 1 - uv[1]], c * 2);   // MikkTSpace and Blender use V up
+  }
+  const T = generateTangents(P, N, U);
+  const origin = [], tangent = [], seen = new Map(), out = new Uint32Array(n);
+  for (let c = 0; c < n; c++) {
+    const v = indices[c];
+    let x = T[c * 4], y = T[c * 4 + 1], z = T[c * 4 + 2];
+    const w = T[c * 4 + 3] < 0 ? -1 : 1;   // flipped V turns the handedness
+    const l = Math.hypot(x, y, z) || 1; x /= l; y /= l; z /= l;
+    const key = v + ':' + Math.round(x * 64) + ':' + Math.round(y * 64) + ':' + Math.round(z * 64) + ':' + w;
+    let at = seen.get(key);
+    if (at === undefined) { at = origin.length; seen.set(key, at); origin.push(v); tangent.push(x, y, z, (process.env.TSIGN === '+' ? 1 : -1) * w); }
+    out[c] = at;
+  }
+  const doc = prim.getAttribute('POSITION').listParents().find(p => p.propertyType === 'Root')?.listParents?.()[0];
+  const copy = accessor => {
+    const size = accessor.getElementSize(), src = accessor.getArray(), dst = new src.constructor(origin.length * size);
+    origin.forEach((v, i) => { for (let k = 0; k < size; k++) dst[i * size + k] = src[v * size + k]; });
+    return accessor.clone().setArray(dst);
+  };
+  for (const semantic of prim.listSemantics()) if (semantic !== 'TANGENT') prim.setAttribute(semantic, copy(prim.getAttribute(semantic)));
+  for (const target of prim.listTargets()) for (const semantic of target.listSemantics()) target.setAttribute(semantic, copy(target.getAttribute(semantic)));
+  // Stored as normalised bytes (KHR_mesh_quantization), as the normals are.
+  const t = prim.getAttribute('POSITION').clone().setType('VEC4').setArray(Int8Array.from(tangent, v => Math.round(Math.max(-1, Math.min(1, v)) * 127))).setNormalized(true);
+  prim.setAttribute('TANGENT', t);
+  prim.setIndices(prim.getIndices().clone().setArray(origin.length > 65535 ? out : new Uint16Array(out)));
+  console.log('tangents:', indices.length / 3, 'triangles;', origin.length - new Set(indices).size, 'vertices split at tangent seams');
+}
 // KIND=parts works on the jointed suit (dist/assets/suits/<suit>.glb: the first-person arms and
 // the fallback body) instead of the rigged one.
 const PARTS = process.env.KIND === 'parts';
@@ -55,6 +101,19 @@ if (command === 'decode') {
   }
   await io.write(`${work}/${suit}${PARTS ? '-parts' : ''}-plain.glb`, doc);
   console.log('decoded', suit, fold ? 'folded ' + JSON.stringify(fold) : '');
+} else if (command === 'old') {
+  // The shipped suit's per-vertex UVs (its texture transform applied, glTF V down) and its colour
+  // and ORM maps, for tools/suits/triangle_qa.py.
+  const info = material.getBaseColorTextureInfo(), t = info.getExtension('KHR_texture_transform');
+  const [sx, sy] = t ? t.getScale() : [1, 1], [ox, oy] = t ? t.getOffset() : [0, 0];
+  const uv = doc.getRoot().listMeshes()[0].listPrimitives()[0].getAttribute('TEXCOORD_0');
+  const out = new Float32Array(uv.getCount() * 2), e = [0, 0];
+  for (let i = 0; i < uv.getCount(); i++) { uv.getElement(i, e); out[i * 2] = e[0] * sx + ox; out[i * 2 + 1] = e[1] * sy + oy; }
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(`${work}/${suit}-old-uv.bin`, Buffer.from(out.buffer));
+  await writeFile(`${work}/${suit}-old-albedo.webp`, material.getBaseColorTexture().getImage());
+  await writeFile(`${work}/${suit}-old-orm.webp`, material.getMetallicRoughnessTexture().getImage());
+  console.log('exported the shipped layout', uv.getCount(), 'vertices');
 } else if (command === 'apply') {
   const albedo = material.getBaseColorTexture(), mr = material.getMetallicRoughnessTexture();
   albedo.setImage(await readFile(`${work}/${suit}${PARTS ? '-parts' : ''}-albedo${suffix}.webp`)).setMimeType('image/webp');
@@ -147,6 +206,10 @@ if (command === 'decode') {
       target.setExtension('KHR_texture_transform', ext.createTransform().setScale(transform.getScale()).setOffset(transform.getOffset()));
     }
   }
+  // MikkTSpace tangents, as Blender baked the normal maps with: the engine decodes them exactly as
+  // they were baked (no per-pixel derivative frames, which collapse on tiny UV triangles and shaded
+  // them black).
+  if (process.env.NOTAN !== "1") for (const mesh of doc.getRoot().listMeshes()) for (const prim of mesh.listPrimitives()) addTangents(prim);
   await mkdir(dirname(output), { recursive: true });
   await io.write(output, doc);
   console.log('applied', suit, HD ? '(HD)' : '', (await readFile(output)).length, 'bytes');

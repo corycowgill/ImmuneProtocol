@@ -123,6 +123,8 @@ export function dressSuitMaterial(material, id) {
           float suitGrain = ${f(detailStrength)} * suitNear * mix(.15, 1., smoothstep(.35, .85, roughnessFactor));
           normal = normalize(tbn * vec3(mapN.xy + suitN.xy * suitGrain, mapN.z));
         }
+        // A degenerate tangent frame (a tiny UV triangle) must never shade a pixel black.
+        if (any(isnan(normal)) || dot(normal, normal) < .25) normal = normalize(vNormal);
         #endif`);
     }
     // The ambient light also falls off gently from shoulders to boots.

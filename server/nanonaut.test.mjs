@@ -184,7 +184,9 @@ test('the rigged co-op suits share the Nanonaut skeleton and clips', () => {
     const clips = json.animations.map(a => a.name);
     for (const name of ['Stand', 'Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Crouch', 'CrouchWalk', 'Aim', 'LowReady', 'Cover', 'Reload',
       'DeathBack', 'AtEase']) assert.ok(clips.includes(name), suit + ' ' + name);
-    assert.ok(file.length < 5e6, suit + ' under 5 MB');
+    // 2K maps from the AAA texture pass with MikkTSpace tangents (tools/suits); the High tier's 4K
+    // copies live in rigged/hd and stream in for the player's own suit only.
+    assert.ok(file.length < 6.5e6, suit + ' under 6.5 MB');
   }
 });
 
