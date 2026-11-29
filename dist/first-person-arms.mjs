@@ -6,7 +6,7 @@
 // Until the suit's model has loaded (or on a low-memory device that skips it) the procedural
 // gloves and sleeves stay as they are.
 import * as THREE from './vendor/three.module.js';
-import { loadSuitModel, normalizeSuit, savedSuit, suitParts, SUIT_EVENT } from './suits.mjs';
+import { hdSuitsAllowed, loadHdSuit, loadRiggedSuit, loadSuitModel, normalizeSuit, riggedSuit, savedSuit, suitParts, SUIT_EVENT } from './suits.mjs';
 import { skinOf } from './death-debris.mjs';
 
 const arms = new Set();
@@ -187,12 +187,130 @@ export function createSuitArm(parent, side, { bend = new THREE.Vector3(side === 
   return arm;
 }
 
-// Dresses every first-person arm in a suit (by default the active operator's saved suit).
+// The arm segments cut from a rigged suit (the refined, motion-captured model with the AAA texture
+// pass, tools/suits/refine_textures.py): each triangle goes to the upper arm, forearm or hand by
+// its vertices' strongest bone, and is laid out the way the jointed parts are (from the joint down
+// -Y, the arm segments at unit length), so the first-person arms wear exactly the suit the third-
+// person body does. Returns a part map with a `rig` of joint heights, as suitParts does.
+const ARM_BONES = { bicep: 'Arm', forearm: 'ForeArm', glove: 'Hand' };
+const cutCache = new WeakMap();
+export function armPartsFromRigged(template) {
+  if (!template) return null;
+  if (cutCache.has(template)) return cutCache.get(template);
+  let skinned = null;
+  template.traverse(o => { if (o.isSkinnedMesh && !skinned) skinned = o; });
+  if (!skinned) return null;
+  template.updateMatrixWorld(true);
+  const { skeleton, geometry } = skinned;
+  const bone = name => skeleton.bones.findIndex(b => b.name === name || b.name.endsWith(name) && b.name.length - name.length <= 9);
+  const bindPosition = index => new THREE.Vector3().setFromMatrixPosition(skeleton.boneInverses[index].clone().invert());
+  const position = geometry.attributes.position, normal = geometry.attributes.normal, uv = geometry.attributes.uv;
+  const joints = geometry.attributes.skinIndex, weights = geometry.attributes.skinWeight;
+  const index = geometry.index;
+  if (!position || !uv || !joints || !weights || !index) return null;
+  const bind = skinned.bindMatrix;
+  const normalBind = new THREE.Matrix3().getNormalMatrix(bind);
+  // Each vertex's strongest bone.
+  const strongest = new Int32Array(position.count);
+  for (let v = 0; v < position.count; v++) {
+    let best = -1, weight = -1;
+    for (let k = 0; k < 4; k++) {
+      const w = weights.getComponent(v, k);
+      if (w > weight) { weight = w; best = joints.getComponent(v, k); }
+    }
+    strongest[v] = best;
+  }
+  const parts = new Map(), rig = {};
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  for (const side of ['Left', 'Right']) {
+    const tag = side === 'Left' ? '_L' : '_R';
+    const arm = bone(side + 'Arm'), fore = bone(side + 'ForeArm'), hand = bone(side + 'Hand');
+    if (arm < 0 || fore < 0 || hand < 0) return null;
+    // Bind space is gltfpack's quantised units; the skeleton's real bone length gives metres.
+    const metres = skeleton.bones[arm].getWorldPosition(new THREE.Vector3()).distanceTo(skeleton.bones[fore].getWorldPosition(new THREE.Vector3()))
+      / Math.max(1e-9, bindPosition(arm).distanceTo(bindPosition(fore)));
+    const shoulder = bindPosition(arm).multiplyScalar(metres), elbow = bindPosition(fore).multiplyScalar(metres), wrist = bindPosition(hand).multiplyScalar(metres);
+    const fingers = new Set(skeleton.bones.map((b, i) => b.name.includes(side + 'Hand') ? i : -1).filter(i => i >= 0));
+    const segments = {
+      bicep: { bones: new Set([arm]), top: shoulder, bottom: elbow, unit: true },
+      forearm: { bones: new Set([fore]), top: elbow, bottom: wrist, unit: true },
+      glove: { bones: fingers, top: wrist, bottom: wrist.clone().add(wrist.clone().sub(elbow).setLength(.18)), unit: false },
+    };
+    for (const [name, segment] of Object.entries(segments)) {
+      const axis = segment.bottom.clone().sub(segment.top);
+      const length = axis.length();
+      const down = axis.normalize();
+      // The segment's frame: -Y along the bone, X across it (outward), Z forward.
+      const y = down.clone().negate();
+      const x = new THREE.Vector3(0, 0, 1).cross(y).normalize();
+      const z = x.clone().cross(y);
+      const scaleY = segment.unit ? 1 / Math.max(length, 1e-4) : 1;
+      const out = { position: [], normal: [], uv: [], index: [] };
+      const remap = new Map();
+      for (let t = 0; t < index.count; t += 3) {
+        const corners = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
+        if (corners.filter(c => segment.bones.has(strongest[c])).length < 2) continue;
+        for (const c of corners) {
+          let at = remap.get(c);
+          if (at === undefined) {
+            at = remap.size;
+            remap.set(c, at);
+            p.fromBufferAttribute(position, c).applyMatrix4(bind).multiplyScalar(metres).sub(segment.top);
+            out.position.push(p.dot(x), p.dot(y) * scaleY, p.dot(z));
+            n.fromBufferAttribute(normal, c).applyMatrix3(normalBind).normalize();
+            const local = new THREE.Vector3(n.dot(x), n.dot(y) / scaleY, n.dot(z)).normalize();
+            out.normal.push(local.x, local.y, local.z);
+            out.uv.push(uv.getX(c), uv.getY(c));
+          }
+          out.index.push(at);
+        }
+      }
+      if (!out.index.length) return null;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(out.position, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(out.normal, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(out.uv, 2));
+      g.setIndex(out.index);
+      const group = new THREE.Group();
+      group.name = name + tag + ' (cut from the rigged suit)';
+      group.add(new THREE.Mesh(g, skinned.material));
+      parts.set(name + tag, group);
+    }
+    // Joint heights whose differences are the segment lengths, as the jointed rig's pivots give.
+    const upper = shoulder.distanceTo(elbow), lower = elbow.distanceTo(wrist);
+    rig['bicep' + tag] = new THREE.Vector3(0, upper + lower, 0);
+    rig['forearm' + tag] = new THREE.Vector3(0, lower, 0);
+    rig['glove' + tag] = new THREE.Vector3(0, 0, 0);
+  }
+  parts.rig = rig;
+  parts.cut = true;
+  cutCache.set(template, parts);
+  return parts;
+}
+
+// Dresses every first-person arm in a suit (by default the active operator's saved suit). The arms
+// are cut from the rigged suit (on the High tier, its 4K copy); the jointed suit stands in where
+// the rigged one is unavailable (low-memory devices skip it).
 export async function wearSuit(id = savedSuit()) {
   const suit = normalizeSuit(id);
   const ticket = ++request;
-  const parts = suitParts(suit) ?? await loadSuitModel(suit);
+  let parts = null;
+  const rigged = riggedSuit(suit) ?? await loadRiggedSuit(suit);
   if (ticket !== request) return;
+  try { parts = armPartsFromRigged(rigged); } catch (error) { console.warn('Could not cut the first-person arms from the rigged suit', error); }
+  if (!parts) parts = suitParts(suit) ?? await loadSuitModel(suit);
+  if (ticket !== request) return;
+  if (parts?.cut && hdSuitsAllowed()) {
+    // The 4K copy replaces it once it has streamed in.
+    loadHdSuit(suit).then(hd => {
+      if (!hd || ticket !== request) return;
+      const sharp = armPartsFromRigged(hd);
+      if (!sharp) return;
+      wornParts = sharp;
+      for (const set of gloveSets) dressGloves(set);
+      for (const arm of arms) arm.wear(sharp);
+    });
+  }
   wornSuit = parts ? suit : null;
   wornParts = parts;
   for (const set of gloveSets) dressGloves(set);
