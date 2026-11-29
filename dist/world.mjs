@@ -1113,7 +1113,8 @@ export class World {
     const watched = this.spectate ? sim.players?.find(mate => mate.id === this.spectate) : null;
     // Third person (Settings > Camera view): the suit is drawn and the camera rides its shoulder.
     this.thirdPerson = this.cameraView === 'third' && !watched;
-    this.weaponScene.visible = !watched && !this.thirdPerson;
+    // weaponHidden: a review page (tools/performance) asks for the effects without the weapon.
+    this.weaponScene.visible = !watched && !this.thirdPerson && !this.weaponHidden;
     if (watched) {
       const pose = spectatePose(watched, floorHeight(watched.x, watched.z));
       const view = this.spectateView;
