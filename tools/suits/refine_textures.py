@@ -40,6 +40,8 @@ SETTINGS = dict(
     delight_max=1.6,      # never brighten a texel more than this
     grime=.2, wear=.14, rough_grime=.12, rough_wear=.08,
     sharpen=.4, pad=24,
+    size=int(os.environ.get('BAKE_SIZE', 4096)),
+    q_albedo=int(os.environ.get('Q_ALBEDO', 92)), q_orm=int(os.environ.get('Q_ORM', 88)), q_normal=int(os.environ.get('Q_NORMAL', 95)),
     repack=os.environ.get('REPACK', '1') == '1', scan=os.environ.get('SCAN', '1') == '1', pack_margin=float(os.environ.get('PACK_MARGIN', .0015)), pack_shape=os.environ.get('PACK_SHAPE', 'CONCAVE'),
 )
 
@@ -526,17 +528,24 @@ def main():
                 stack.extend(i for i in node.inputs if i.is_linked)
         return None
     albedo_img, mr_img, normal_img = source(bsdf.inputs['Base Color']), source(bsdf.inputs['Roughness']), source(bsdf.inputs['Normal'])
-    size = albedo_img.size[0]
-    log('maps', albedo_img.name, mr_img.name, normal_img.name, size)
+    size = SETTINGS['size']
+    log('maps', albedo_img.name, mr_img.name, normal_img.name, albedo_img.size[0], '-> baking at', size)
     if SETTINGS['repack']:
         albedo_img, mr_img, normal_img = repack(mesh, material, albedo_img, mr_img, normal_img, size)
         if SETTINGS['scan']:
             albedo_img, mr_img, normal_img = bake_from_scan(mesh, size, (albedo_img, mr_img, normal_img))
 
     # Occlusion at two ranges (contact shadow, and where the scan baked its shading).
-    ao_contact = bake(mesh, material, size, 'AO', distance=SETTINGS['ao_contact'])
-    ao_long = bake(mesh, material, size, 'AO', distance=SETTINGS['ao_long'])
+    # Baked with a margin: without one, texels on an island's very edge stay black, and every
+    # later step (contact shadow, grime, de-lighting) drew them as a dark dashed line on each seam.
+    ao_contact = bake(mesh, material, size, 'AO', distance=SETTINGS['ao_contact'], margin=4)
+    ao_long = bake(mesh, material, size, 'AO', distance=SETTINGS['ao_long'], margin=4)
     mask = uv_coverage(mesh, size)
+    for ao in (ao_contact, ao_long):
+        unbaked = mask & (ao <= 1e-4)
+        if unbaked.any():
+            ao[:], _ = fill(ao, mask & ~unbaked, 4)
+        log('occlusion: %d unbaked island texels filled from their neighbours' % unbaked.sum())
     log('islands cover %.1f%% of the atlas' % (100 * mask.mean()))
     ao_contact = masked_blur(ao_contact, mask, 1)   # the bake's sampling noise
     ao_long = masked_blur(ao_long, mask, 3)         # shading is broad; keep it smooth
@@ -577,9 +586,41 @@ def main():
     normal, _ = fill(normal, mask, pad)
     normal /= np.maximum(np.linalg.norm(normal, axis=2), 1e-6)[..., None]
 
-    write(np.dstack([rgb2, base[..., 3:]]), SUIT + '-albedo', 'WEBP', quality=88)
-    write(orm, SUIT + '-orm', 'WEBP', quality=82, colorspace='Non-Color')
-    write(normal * .5 + .5, SUIT + '-normal', 'WEBP', quality=94, colorspace='Non-Color')
+    # 6. Seam QA: an island's border texels must continue its interior. Each map's border texels
+    # are compared with their inner neighbours, and any that break away (a line along the seam)
+    # take the interior's value.
+    inner = mask & (box(mask.astype(np.float32), 1) > .999)
+    border = mask & ~inner
+    def seam_check(name, image, limit, angular=False):
+        reference = masked_blur(image, inner, 2)
+        if angular:
+            r = reference / np.maximum(np.linalg.norm(reference, axis=2), 1e-6)[..., None]
+            off = (image * r).sum(2) < np.cos(np.radians(limit))
+        else:
+            off = np.abs(image - reference).max(2) > limit
+        bad = border & off
+        image[bad] = reference[bad]
+        log('seam QA %s: %d of %d border texels broke from their island (%.2f%%), mended' % (name, bad.sum(), border.sum(), 100 * bad.sum() / max(border.sum(), 1)))
+        return image
+    rgb2 = seam_check('albedo', rgb2, .08)
+    orm = seam_check('orm', orm, .12)
+    normal = seam_check('normal', normal, 25, angular=True)
+    normal /= np.maximum(np.linalg.norm(normal, axis=2), 1e-6)[..., None]
+
+    def half(a):
+        h, w = a.shape[:2]
+        return a.reshape(h // 2, 2, w // 2, 2, -1).mean((1, 3))
+    outputs = [('', 1)]
+    if size >= 4096:
+        outputs = [('-hd', 1), ('', 2)]   # the High tier's 4K maps, and 2K from the same bake
+    for suffix, factor in outputs:
+        a_rgb, a_orm, a_nrm = (rgb2, orm, normal) if factor == 1 else (half(rgb2), half(orm), half(normal))
+        if factor != 1:
+            a_nrm = a_nrm / np.maximum(np.linalg.norm(a_nrm, axis=2), 1e-6)[..., None]
+        alpha = np.ones(a_rgb.shape[:2] + (1,), np.float32)
+        write(np.dstack([a_rgb, alpha]), SUIT + '-albedo' + suffix, 'WEBP', quality=SETTINGS['q_albedo'])
+        write(a_orm, SUIT + '-orm' + suffix, 'WEBP', quality=SETTINGS['q_orm'], colorspace='Non-Color')
+        write(a_nrm * .5 + .5, SUIT + '-normal' + suffix, 'WEBP', quality=SETTINGS['q_normal'], colorspace='Non-Color')
     write(np.dstack([ao_contact] * 3), SUIT + '-ao', 'PNG', colorspace='Non-Color')
     review = read(normal_img)[..., :3].copy()
     review[broken] = (1, 0, 1)
