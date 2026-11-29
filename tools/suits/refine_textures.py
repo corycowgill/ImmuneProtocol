@@ -472,7 +472,8 @@ def bake_from_scan(mesh, size, fallback):
     # old map says that texel is not black, it was a miss, not detail: the old map stands in.
     old_luma = read(fallback[0])[..., :3].mean(2)
     scan_luma = srgb(albedo[..., :3]).mean(2)
-    holes = hit & (scan_luma < .03) & (old_luma > .12)
+    # The scan texture's padding is pure black; a black suit's real plating is dark but never zero.
+    holes = hit & (scan_luma < .006) & (old_luma > .08)
     hit &= ~holes
     log('scan bake: %d texels landed on empty scan texture; the old maps stand in there' % holes.sum())
     for part in bad_parts:
