@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CoopSimulation, REWIND } from '../dist/coop-simulation.mjs';
 import { COOP_TICK_RATE } from '../dist/coop-protocol.mjs';
+import { CoopRooms } from './rooms.mjs';
 
 // The client module reaches for the lobby's DOM when it is built; without one it skips the lobby.
 globalThis.document ??= { getElementById: () => null };
@@ -191,4 +192,87 @@ test('letting go of fire stops the packets asking to fire (no firing or reloadin
   const inputs = sent.filter(message => message.type === 'input');
   assert.ok(inputs.slice(0, 4).every(message => message.input.fire), 'held fire is sent');
   assert.ok(inputs.slice(-4).every(message => !message.input.fire), 'released fire is not');
+});
+
+// A player seat as the room keeps it, for driving receiveInput and consumeInput directly.
+function seat() {
+  return { sequence: 0, ack: 0, input: {}, queue: [], lastInputAt: 0 };
+}
+
+test('commands arriving together each run on their own tick, and the ack names the one that ran', t => {
+  const rooms = new CoopRooms();
+  t.after(() => rooms.close());
+  const room = { phase: 'playing' }, player = seat();
+  rooms.receiveInput(room, player, { seq: 1, input: { moveZ: -1, fire: true } }, 1000);
+  rooms.receiveInput(room, player, { seq: 2, input: { moveZ: -1, jump: true } }, 1000);
+  const first = rooms.consumeInput(player, 1000);
+  assert.deepEqual([first.seq, first.fire, first.jump, player.ack], [1, true, false, 1]);
+  const second = rooms.consumeInput(player, 1000);
+  assert.deepEqual([second.seq, second.fire, second.jump, player.ack], [2, false, true, 2]);
+  // Nothing waiting: the suit holds still and the ack stays put until the next command arrives.
+  const idle = rooms.consumeInput(player, 1000);
+  assert.equal(idle.moveZ, undefined);
+  assert.equal(idle.fire, undefined);
+  assert.equal(player.ack, 2);
+});
+
+test('a backlog folds its oldest commands together, keeping their presses and look', t => {
+  const rooms = new CoopRooms();
+  t.after(() => rooms.close());
+  const room = { phase: 'playing' }, player = seat();
+  for (let seq = 1; seq <= 5; seq++) {
+    rooms.receiveInput(room, player, { seq, input: { lookX: 10, melee: seq === 1, reload: seq === 2 } }, 1000);
+  }
+  assert.equal(player.queue.length, 3);
+  const folded = rooms.consumeInput(player, 1000);
+  assert.equal(folded.melee, true);
+  assert.equal(folded.reload, true);
+  assert.equal(folded.lookX, 30);
+  assert.equal(player.ack, folded.seq);
+});
+
+test('the server suit ends where the client predicted it, however its packets bunch up', t => {
+  const rooms = new CoopRooms();
+  t.after(() => rooms.close());
+  const predicted = crossing().sim, served = crossing().sim;
+  const packets = Array.from({ length: 8 }, (_, index) => ({ seq: index + 1, input: { moveZ: -1, moveX: index % 2 ? .5 : 0 } }));
+  for (const { input } of packets) predicted.step(TICK, { a: input });
+  // Packets land two at a time, then none, as jitter delivers them.
+  const room = { phase: 'playing' }, player = seat();
+  for (let tick = 0; tick < 12; tick++) {
+    if (tick % 2 === 0) for (const packet of packets.slice(tick, tick + 2)) rooms.receiveInput(room, player, packet, 1000);
+    served.step(TICK, { a: rooms.consumeInput(player, 1000) });
+  }
+  assert.equal(player.ack, 8);
+  const [a, b] = [predicted.suits[0].player, served.suits[0].player];
+  assert.ok(Math.hypot(a.x - b.x, a.z - b.z) < 1e-6, `server ${b.x},${b.z} vs client ${a.x},${a.z}`);
+});
+
+test('the room clock ticks at its rate on a fixed step, not however late its timer fires', async t => {
+  const rooms = new CoopRooms();
+  t.after(() => rooms.close());
+  let ticks = 0;
+  rooms.tick = () => { ticks++; };
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  assert.ok(ticks >= COOP_TICK_RATE - 2 && ticks <= COOP_TICK_RATE + 2, `${ticks} ticks in a second`);
+});
+
+test('a correction from the server blends in over a few frames, and a big jump is taken at once', () => {
+  const { sim } = crossing();
+  const { coop } = client();
+  const still = { lookX: 0, lookY: 0 };
+  coop.receive(snapshot(sim, 2));
+  const shown = coop.frame(0, still, 1000).player.x;
+  sim.suits[0].player.x += .5;
+  coop.receive(snapshot(sim, 4));
+  assert.ok(Math.abs(coop.frame(0, still, 1010).player.x - shown) < 1e-9, 'no snap on arrival');
+  const partway = coop.frame(TICK, still, 1043).player.x - shown;
+  assert.ok(partway > .1 && partway < .45, 'part of the way after a frame');
+  let x;
+  for (let frame = 0; frame < 30; frame++) x = coop.frame(TICK, still, 1076 + frame * TICK_MS).player.x;
+  assert.ok(Math.abs(x - shown - .5) < .01, 'all of the way after a second');
+
+  sim.suits[0].player.x += 5;
+  coop.receive(snapshot(sim, 6, coop.seq));
+  assert.ok(Math.abs(coop.frame(0, still, 2200).player.x - (shown + 5.5)) < .05, 'a respawn-sized jump is not blended');
 });

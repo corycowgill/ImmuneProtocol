@@ -7,6 +7,13 @@ import { ENDLESS_AREAS, applyEndless } from '../dist/endless.mjs';
 import { normalizeWeaponLoadout } from '../dist/weapon-mods.mjs';
 
 const INPUT_TIMEOUT = 750;
+const TICK_MS = 1000 / TICK_RATE;
+// A late tick is made up at once, but a stall longer than this is skipped rather than replayed.
+const MAX_CATCH_UP = 5;
+// Each player's commands wait in a queue and run one per tick, as the client predicted them.
+// Past this many waiting, the oldest two are folded into one so input lag stays short.
+const MAX_QUEUED = 3;
+const SLOW_TICK_REPORT_MS = 60_000;
 const LOBBY_IDLE_LIMIT = 20 * 60_000;
 const RESULTS_IDLE_LIMIT = 20 * 60_000;
 const MAX_ROOMS = 24;
@@ -14,6 +21,8 @@ const MAX_LOOK = 1200;
 const EMPTY_INPUT = Object.freeze({});
 // One-frame presses a slow tick must not drop.
 const TAP_FLAGS = ['jump', 'dash', 'melee', 'grenade', 'stun', 'crouch', 'ping'];
+// Presses that must survive two commands being folded into one.
+const LATCHED_FLAGS = [...TAP_FLAGS, 'fire', 'reload', 'deploy', 'swap'];
 const INPUT_FLAGS = ['fire', 'aim', 'sprint', 'repair', 'reload', 'deploy', 'carry', 'swap', 'jump', 'dash', 'melee', 'grenade', 'stun', 'crouch', 'ping'];
 const INPUT_AXES = { moveX: 1, moveZ: 1, lookX: MAX_LOOK, lookY: MAX_LOOK };
 
@@ -83,8 +92,23 @@ function error(client, code, message) {
 
 function resetInput(player) {
   player.input = EMPTY_INPUT;
-  player.pending = { lookX: 0, lookY: 0, fire: false, deploy: false, reload: false, swap: false, jump: false, dash: false, melee: false, grenade: false, stun: false, crouch: false, ping: false };
+  player.queue = [];
   player.lastInputAt = 0;
+}
+
+// Two commands run as one: the newer one's held controls, both commands' look and presses.
+function foldInput(older, newer) {
+  const folded = { ...newer };
+  folded.lookX = clampAxis(older.lookX + newer.lookX, MAX_LOOK);
+  folded.lookY = clampAxis(older.lookY + newer.lookY, MAX_LOOK);
+  for (const flag of LATCHED_FLAGS) folded[flag] = older[flag] || newer[flag];
+  return folded;
+}
+
+// A tick with no command waiting: the suit holds Aim, Repair and Carry, but neither moves nor
+// fires, so the command still on its way is not run on top of a step the client never predicted.
+function idleInput(input) {
+  return { aim: !!input.aim, repair: !!input.repair, carry: !!input.carry };
 }
 
 export class CoopRooms {
@@ -92,7 +116,47 @@ export class CoopRooms {
     this.rooms = new Map();
     this.createSimulation = simulation;
     this.graceMs = graceMs;
-    this.timer = setInterval(() => this.tick(Date.now()), 1000 / TICK_RATE).unref();
+    this.slowTicks = { count: 0, slowest: 0, skipped: 0, since: Date.now() };
+    // A fixed step: setInterval drifts and runs late (about 21 Hz on Windows), and a late tick
+    // left unmade slows the match and throws off every client's estimate of the server clock.
+    this.nextTick = performance.now();
+    this.schedule();
+  }
+
+  schedule() {
+    this.timer = setTimeout(() => this.run(), Math.max(0, this.nextTick - performance.now())).unref();
+  }
+
+  run() {
+    let ticks = 0;
+    while (performance.now() >= this.nextTick && ticks < MAX_CATCH_UP) {
+      const started = performance.now();
+      this.tick(Date.now());
+      this.noteTick(performance.now() - started);
+      this.nextTick += TICK_MS;
+      ticks++;
+    }
+    if (performance.now() - this.nextTick > TICK_MS * MAX_CATCH_UP) {
+      this.slowTicks.skipped++;
+      this.nextTick = performance.now();
+    }
+    if (this.timer) this.schedule();
+  }
+
+  // Ticks that took longer than their slot are logged once a minute, so a stutter in a live
+  // match can be told apart from the server falling behind.
+  noteTick(duration) {
+    const stats = this.slowTicks;
+    if (duration > TICK_MS) {
+      stats.count++;
+      stats.slowest = Math.max(stats.slowest, duration);
+    }
+    const now = Date.now();
+    if (now - stats.since < SLOW_TICK_REPORT_MS) return;
+    if (stats.count || stats.skipped) {
+      console.warn(`Co-op server: ${stats.count} slow ticks (slowest ${stats.slowest.toFixed(1)} ms), ${stats.skipped} stalls skipped in the last minute across ${this.rooms.size} rooms`);
+    }
+    this.slowTicks = { count: 0, slowest: 0, skipped: 0, since: now };
   }
 
   connect(client) {
@@ -356,25 +420,22 @@ export class CoopRooms {
     if (room.phase !== 'playing' || !Number.isSafeInteger(message.seq) || message.seq <= player.sequence ||
         !message.input || typeof message.input !== 'object' || Array.isArray(message.input)) return;
     const input = readInput(message.input);
-    player.input = input;
+    input.seq = message.seq;
     player.sequence = message.seq;
     player.lastInputAt = now;
-    player.pending.lookX = clampAxis(player.pending.lookX + input.lookX, MAX_LOOK);
-    player.pending.lookY = clampAxis(player.pending.lookY + input.lookY, MAX_LOOK);
-    player.pending.reload ||= input.reload;
-    player.pending.deploy ||= input.deploy;
-    for (const tap of TAP_FLAGS) player.pending[tap] ||= input[tap];
-    player.pending.swap ||= input.swap;
-    player.pending.fire ||= input.fire;
+    player.queue.push(input);
+    while (player.queue.length > MAX_QUEUED) player.queue.splice(0, 2, foldInput(player.queue[0], player.queue[1]));
   }
 
+  // One command a tick, the way the client stepped it, and the ack names the command that ran:
+  // packets arriving together then never cost the suit a step its screen already took.
   consumeInput(player, now) {
     if (now - player.lastInputAt > INPUT_TIMEOUT) resetInput(player);
-    const { input, pending } = player;
-    const turn = { ...input, ...pending, fire: input.fire || pending.fire };
-    player.pending = { lookX: 0, lookY: 0, fire: false, deploy: false, reload: false, swap: false, jump: false, dash: false, melee: false, grenade: false, stun: false, crouch: false, ping: false };
-    player.ack = player.sequence;
-    return turn;
+    const command = player.queue.shift();
+    if (!command) return idleInput(player.input);
+    player.input = command;
+    player.ack = command.seq;
+    return command;
   }
 
   tick(now) {
@@ -417,7 +478,9 @@ export class CoopRooms {
       room.touchedAt = now;
       this.publishRoom(room);
       this.publishStates(room);
-    } else if (room.tick % 2 === 0) {
+    } else {
+      // A snapshot every tick (30 a second): the clients' 100 ms interpolation delay then holds
+      // three snapshots, so one late packet no longer leaves teammates and pathogens frozen.
       this.publishStates(room);
     }
   }
@@ -466,7 +529,8 @@ export class CoopRooms {
   }
 
   close() {
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
+    this.timer = 0;
     this.rooms.clear();
   }
 }

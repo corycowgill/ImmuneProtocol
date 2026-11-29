@@ -21,6 +21,11 @@ const SNAPSHOT_BUFFER = 12;
 const SHOT_RANGE = 68;
 const MAX_BUFFER = 64 * 1024;
 const MAX_PENDING = 90;
+// When the server's copy of the suit disagrees with this screen's prediction, the difference is
+// blended out over a few frames (about 60 ms to halve) rather than snapped; a jump past
+// CORRECTION_SNAP (a respawn or a shove) is taken at once.
+const CORRECTION_RATE = 12;
+const CORRECTION_SNAP = 2;
 const RESUME_KEY = 'immune-protocol.coop-session';
 
 const emptyInput = () => ({
@@ -130,6 +135,7 @@ export class CoopClient extends EventTarget {
     this.buffer = emptyInput();
     this.elapsed = 0;
     this.repairingSound = false;
+    this.correction = { x: 0, y: 0, z: 0 };
     this.clearPrediction();
   }
 
@@ -237,6 +243,7 @@ export class CoopClient extends EventTarget {
         break;
       case 'state': {
         const now = performance.now();
+        const before = this.latest && this.predictedSuit(this.latest.state);
         const state = hydrate(message.state);
         // Reusing the object keeps the renderer's per-frame loadout checks cheap.
         const loadout = JSON.stringify(state.weaponLoadout);
@@ -246,6 +253,7 @@ export class CoopClient extends EventTarget {
         this.bufferSnapshot(message.tick, state, now);
         this.pending = this.pending.filter(packet => packet.seq > message.ack);
         this.ack = message.ack;
+        this.correct(before, this.predictedSuit(state));
         this.confirmShots(message.events ?? [], message.ack);
         this.events.push(...(message.events ?? []));
         if (!this.view) this.view = { ...state, events: [] };
@@ -259,6 +267,31 @@ export class CoopClient extends EventTarget {
         break;
       }
     }
+  }
+
+  // Where this screen puts the suit: the server's copy, moved on by every command it has not run yet.
+  predictedSuit(state) {
+    const player = { ...state.player };
+    if (!this.connected || this.room?.phase !== 'playing' || player.downed) return null;
+    // The suit's dash and jump state rides along so prediction carries a dash through to its end.
+    const movement = movementStandIn(state, player);
+    for (const packet of this.pending) Simulation.prototype.movePlayer.call(movement, INPUT_TICK, packet.input);
+    Simulation.prototype.movePlayer.call(movement, this.elapsed, this.buffer);
+    return movement.player;
+  }
+
+  // What the new snapshot moved the predicted suit by is carried as an offset that fades out.
+  correct(before, after) {
+    const offset = this.correction;
+    if (!before || !after) {
+      offset.x = offset.y = offset.z = 0;
+      return;
+    }
+    const x = offset.x + before.x - after.x, y = offset.y + before.y - after.y, z = offset.z + before.z - after.z;
+    const snap = Math.hypot(x, y, z) > CORRECTION_SNAP;
+    offset.x = snap ? 0 : x;
+    offset.y = snap ? 0 : y;
+    offset.z = snap ? 0 : z;
   }
 
   // Keeps the last few snapshots by server tick, and an estimate of the server's clock: the gap
@@ -415,13 +448,14 @@ export class CoopClient extends EventTarget {
     const { state } = this.latest;
     const view = this.bracket(now) ?? { older: { state }, newer: { state }, ratio: 1 };
     const older = view.older.state, newer = view.newer.state, ratio = view.ratio;
-    const player = { ...state.player };
-    if (this.connected && this.room?.phase === 'playing' && !player.downed) {
-      // The suit's dash and jump state rides along so prediction carries a dash through to its end.
-      const movement = movementStandIn(state, player);
-      for (const packet of this.pending) Simulation.prototype.movePlayer.call(movement, INPUT_TICK, packet.input);
-      Simulation.prototype.movePlayer.call(movement, this.elapsed, this.buffer);
-    }
+    const player = this.predictedSuit(state) ?? { ...state.player };
+    const offset = this.correction, fade = Math.exp(-CORRECTION_RATE * dt);
+    offset.x *= fade;
+    offset.y *= fade;
+    offset.z *= fade;
+    player.x += offset.x;
+    player.y += offset.y;
+    player.z += offset.z;
     // The magazine counts shots fired here that the server has not confirmed yet.
     player.ammo = Math.max(0, player.ammo - this.predicted.length);
     const actors = key => bufferedActors(state[key], newer[key], older[key], ratio);
