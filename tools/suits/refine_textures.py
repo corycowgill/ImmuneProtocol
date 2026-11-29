@@ -468,6 +468,13 @@ def bake_from_scan(mesh, size, fallback):
 
     # Where a ray found the scan, the bake wrote alpha; elsewhere the transferred maps stand in.
     hit = albedo[..., 3] > .5
+    # A ray that landed on an empty corner of the scan's own texture bakes pure black. Where the
+    # old map says that texel is not black, it was a miss, not detail: the old map stands in.
+    old_luma = read(fallback[0])[..., :3].mean(2)
+    scan_luma = srgb(albedo[..., :3]).mean(2)
+    holes = hit & (scan_luma < .03) & (old_luma > .12)
+    hit &= ~holes
+    log('scan bake: %d texels landed on empty scan texture; the old maps stand in there' % holes.sum())
     for part in bad_parts:
         hit &= ~uv_coverage(mesh, size, part)
     mask = uv_coverage(mesh, size)
@@ -509,6 +516,22 @@ def repair_normals(rgb, mask):
     fixed[..., 2] = np.maximum(fixed[..., 2], .2)
     fixed /= np.linalg.norm(fixed, axis=2)[..., None]
     return fixed, broken
+
+
+def despeckle(image, mask, name, channel=None):
+    """Pixel-level clean-up: a texel far darker than its neighbourhood (a scan-bake hole where a
+    ray landed on empty scan texture, or a lone unbaked occlusion sample) is refilled from its
+    valid neighbours, as a texture artist would paint it out."""
+    # Only near-zero texels in an open, well-lit neighbourhood: real dark detail (straps, panel
+    # lines, a visor's edge) is never near zero beside bright plating in the occlusion map.
+    value = image[..., channel] if channel is not None else image[..., :3].mean(2)
+    local = masked_blur(value, mask, 4)
+    hole = mask & (value < .03) & (local > .5)
+    if hole.any():
+        fixed, _ = fill(image, mask & ~hole, 12)
+        image[hole] = fixed[hole]
+    log('despeckle %s: %d texels (%.3f%% of the islands)' % (name, hole.sum(), 100 * hole.sum() / max(mask.sum(), 1)))
+    return image
 
 
 def curvature(n, mask):
@@ -692,6 +715,7 @@ def main():
         image[bad] = reference[bad]
         log('seam QA %s: %d of %d border texels broke from their island (%.2f%%), mended' % (name, bad.sum(), border.sum(), 100 * bad.sum() / max(border.sum(), 1)))
         return image
+    orm = despeckle(orm, mask, 'occlusion', channel=0)
     rgb2 = seam_check('albedo', rgb2, .08)
     orm = seam_check('orm', orm, .12)
     normal = seam_check('normal', normal, 25, angular=True)
