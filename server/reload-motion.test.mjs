@@ -46,5 +46,5 @@ test('the magazine actually leaves and comes back on magazine-fed weapons', () =
     assert.ok(Math.abs(reloadPose(weapon, .9).mag.y) < 1e-6, weapon);
   }
   assert.ok(reloadPose('shotgun', .8).bolt > .03, 'shotgun racks its pump');
-  assert.equal(scalePose(reloadPose('carbine', .5), 0).gun.rz, 0);
+  assert.equal(Math.abs(scalePose(reloadPose('carbine', .5), 0).gun.rz), 0);
 });
