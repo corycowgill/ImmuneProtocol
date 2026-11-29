@@ -8,10 +8,21 @@ import * as THREE from './vendor/three.module.js';
 import { floorHeight } from './arena-scene.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
+import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
 
 const TAU = Math.PI * 2;
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const TMP = new THREE.Vector3();
+
+function findMesh(object) {
+  let mesh = null;
+  object?.traverse(part => { mesh ??= part.isMesh ? part : null; });
+  return mesh;
+}
 const GRAVITY = 17;
 const CHUNKS = 120;
+// Torn pieces of the pathogen's own body wall (death-debris.mjs).
+const FRAGMENTS = 72;
 const SPLATS = 32;
 const CORPSE_LIMIT = 48;
 // Kills are remembered briefly so an online client whose snapshot drops the pathogen a frame
@@ -65,32 +76,6 @@ export function deathRecipe(enemy) {
   return DEATHS[enemy.type] ?? DEATHS.virus;
 }
 
-// An irregular wet splat with satellite droplets, white so each puddle can be tinted.
-function splatTexture(size = 128) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const context = canvas.getContext('2d');
-  let seed = 4711;
-  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const blob = (x, y, radius, alpha) => {
-    const gradient = context.createRadialGradient(x, y, 0, x, y, radius);
-    gradient.addColorStop(0, `rgba(255,255,255,${alpha})`);
-    gradient.addColorStop(.7, `rgba(255,255,255,${alpha * .85})`);
-    gradient.addColorStop(1, 'rgba(255,255,255,0)');
-    context.fillStyle = gradient;
-    context.fillRect(0, 0, size, size);
-  };
-  blob(size / 2, size / 2, size * .3, .9);
-  for (let i = 0; i < 16; i++) {
-    const angle = random() * TAU;
-    const distance = size * (.12 + random() * .3);
-    blob(size / 2 + Math.cos(angle) * distance, size / 2 + Math.sin(angle) * distance, size * (.03 + random() * .1), .85);
-  }
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  return map;
-}
-
 export class DeathFX {
   constructor(world) {
     this.world = world;
@@ -105,22 +90,52 @@ export class DeathFX {
     this.color = new THREE.Color();
     this.white = new THREE.Color(0xffffff);
     this.black = new THREE.Color(0);
+    this.restQuat = new THREE.Quaternion();
+    this.restEuler = new THREE.Euler();
     this.geometries = {
-      blob: new THREE.IcosahedronGeometry(.5, 0),
+      blob: lumpGeometry(),
       shard: new THREE.TetrahedronGeometry(.55, 0),
-      rod: new THREE.CylinderGeometry(.13, .1, 1, 5),
+      rod: new THREE.CylinderGeometry(.13, .1, 1, 6, 3),
     };
+    // Wet tissue with veins and mottling, tinted per chunk; machine scrap wears it as grime.
+    const flesh = fleshTextures();
     this.chunkPool = Array.from({ length: CHUNKS }, () => {
-      const mesh = new THREE.Mesh(this.geometries.blob, new THREE.MeshStandardMaterial({ roughness: .32 }));
+      const mesh = new THREE.Mesh(this.geometries.blob, new THREE.MeshStandardMaterial({ roughness: .32, map: flesh.map, normalMap: flesh.normalMap }));
       mesh.visible = false;
       this.scene.add(mesh);
       return { mesh, velocity: new THREE.Vector3(), spin: new THREE.Vector3(), size: new THREE.Vector3() };
     });
-    const map = splatTexture();
+    // Each fragment owns its geometry (its skin UVs are remapped per spawn) and two materials:
+    // the species' skin outside, raw tissue inside and along the tear.
+    const shapes = [
+      ...[11, 23, 37].map(seed => fragmentGeometry(seed)),
+      fragmentGeometry(51, { curl: .7, thick: .24 }),
+      fragmentGeometry(67, { aspect: 2.4, curl: .3, thick: .16, segments: 13 }),
+      fragmentGeometry(83, { aspect: 1.8, curl: .55, thick: .18 }),
+    ];
+    this.fragmentPool = Array.from({ length: FRAGMENTS }, (_, i) => {
+      const shape = shapes[i % shapes.length];
+      const geometry = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal']) geometry.setAttribute(name, shape.attributes[name]);
+      geometry.setAttribute('uv', shape.attributes.uv.clone());
+      geometry.setIndex(shape.index);
+      for (const group of shape.groups) geometry.addGroup(group.start, group.count, group.materialIndex);
+      geometry.userData = shape.userData;
+      geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.4);
+      const skin = new THREE.MeshStandardMaterial({ roughness: .5 });
+      const inner = new THREE.MeshStandardMaterial({ roughness: .22, map: flesh.map, normalMap: flesh.normalMap, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geometry, [skin, inner]);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      return { mesh, skin, inner, fragment: true, velocity: new THREE.Vector3(), spin: new THREE.Vector3(), size: new THREE.Vector3(), glow: new THREE.Color(), hot: new THREE.Color() };
+    });
+    for (const item of this.fragmentPool) item.pool = this.fragmentPool;
+    const puddle = splatTextures();
     const plane = new THREE.PlaneGeometry(1, 1);
     this.splatPool = Array.from({ length: SPLATS }, () => {
       const mesh = new THREE.Mesh(plane, new THREE.MeshStandardMaterial({
-        map, transparent: true, depthWrite: false, roughness: .16, metalness: .08,
+        map: puddle.map, normalMap: puddle.normalMap, normalScale: new THREE.Vector2(1.4, 1.4),
+        transparent: true, depthWrite: false, roughness: .1, metalness: .08,
         polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       }));
       mesh.rotation.x = -Math.PI / 2;
@@ -181,6 +196,9 @@ export class DeathFX {
       spin: new THREE.Vector3((this.random() - .5) * 7, (this.random() - .5) * 4, (this.random() - .5) * 7),
       devour: kill.devour,
       floats: enemy.boss && BOSS_FLOATS.includes(enemy.boss),
+      skin: view.rig ? null : skinOf(model.getObjectByName('attack-membrane')),
+      // The Shellback's carapace breaks off in pieces of its own armour.
+      shell: view.guard ? skinOf(findMesh(view.guard)) : null,
     };
     view.dying = true;
     this.corpses.push(corpse);
@@ -191,9 +209,18 @@ export class DeathFX {
   // Shows one debris chunk and one puddle (or hides them again) so their shaders compile while
   // the arena is being prepared rather than on the first kill.
   warm(on, at = { x: 0, y: 0, z: 0 }) {
-    const chunk = this.chunkPool[0], splat = this.splatPool[0];
-    if (!chunk || !splat) return;
+    const chunk = this.chunkPool[0], splat = this.splatPool[0], fragment = this.fragmentPool[0];
+    if (!chunk || !splat || !fragment) return;
     chunk.mesh.visible = splat.mesh.visible = on;
+    // A fragment dressed in any loaded species' skin compiles the fragment shaders too.
+    let skin = null;
+    for (const template of this.world.enemyModels?.values?.() ?? []) if ((skin = skinOf(template.getObjectByName('attack-membrane')))) break;
+    fragment.mesh.visible = on && !!skin;
+    if (on && skin) {
+      wearSkin(fragment.skin, skin.material);
+      fragment.mesh.position.set(at.x + .5, at.y + .4, at.z);
+      fragment.mesh.scale.setScalar(.3);
+    }
     if (on) {
       chunk.mesh.position.set(at.x, at.y + .4, at.z);
       chunk.mesh.scale.setScalar(.2);
@@ -236,6 +263,53 @@ export class DeathFX {
     this.chunks.push(item);
   }
 
+  // A torn piece of the pathogen itself: its own skin outside, raw tissue in its colour inside.
+  // Flies glowing with the death flash and cools as it falls. Without a skin (a placeholder
+  // model), a wet chunk stands in.
+  fragment(origin, skin, gore, { size = .4, speed = 4, up = 4, life = 2.6, heat = 0xffffff, out = null } = {}) {
+    if (!skin) return this.chunk(origin, gore, { size: size * .7, speed, up, life });
+    const item = this.fragmentPool.pop();
+    if (!item) return this.chunk(origin, gore, { size: size * .7, speed, up, life });
+    const { mesh, velocity, spin } = item;
+    const s = size * (.7 + this.random() * .6);
+    wearSkin(item.skin, skin.material);
+    item.glow.copy(skin.material.emissive ?? this.black);
+    item.glowIntensity = skin.material.emissiveIntensity ?? .7;
+    item.skin.emissive.copy(item.glow);
+    item.hot.setHex(heat);
+    mapPatch(item, skin, s, () => this.random());
+    // The torn inside is darker, wet tissue of the species' gore colour.
+    item.inner.color.setHex(gore).multiplyScalar(.62);
+    item.inner.emissive.setHex(gore);
+    item.inner.emissiveIntensity = .14;
+    const angle = this.random() * TAU;
+    const radial = speed * (.45 + this.random() * .75);
+    const dx = Math.cos(angle), dz = Math.sin(angle);
+    velocity.set(dx * radial + this.push.x * speed * .35, up * (.55 + this.random() * .8), dz * radial + this.push.z * speed * .35);
+    // Thin plates tumble slower than lumps.
+    spin.set((this.random() - .5) * 9, (this.random() - .5) * 9, (this.random() - .5) * 9);
+    item.size.set(s, s, s);
+    mesh.scale.copy(item.size);
+    const offset = out ?? { x: dx, y: .2, z: dz };
+    mesh.position.set(origin.x + offset.x * size * .6, origin.y + offset.y * size * .6, origin.z + offset.z * size * .6);
+    // Skin side facing out of the body it was torn from.
+    this.restEuler.set(0, 0, this.random() * TAU);
+    mesh.quaternion.setFromEuler(this.restEuler);
+    this.restQuat.setFromUnitVectors(Z_AXIS, TMP.set(dx, .3 + this.random() * .5, dz).normalize());
+    mesh.quaternion.premultiply(this.restQuat);
+    mesh.visible = true;
+    Object.assign(item, { life, remaining: life, color: gore, stain: true, resting: false, stained: false, squash: 1, heat: 1, settle: 0, lift: s * .14 });
+    item.flip = this.random() < .7 ? -1 : 1; // most land skin side up
+    this.chunks.push(item);
+  }
+
+  // A burst of fragments of the corpse's body (or of its shell).
+  tear(point, corpse, count, options = {}) {
+    if (this.low) count = Math.ceil(count / 2);
+    const skin = options.shell ? corpse.shell : corpse.skin;
+    for (let i = 0; i < count; i++) this.fragment(point, skin, options.gore ?? corpse.recipe.gore, { heat: corpse.recipe.flash, ...options });
+  }
+
   splat(x, z, color, size, { grow = .22, life = 7, opacity = .92 } = {}) {
     let item = this.splatPool.pop();
     if (!item) {
@@ -245,7 +319,7 @@ export class DeathFX {
     const { mesh } = item;
     mesh.material.color.setHex(color);
     mesh.material.emissive.setHex(color);
-    mesh.material.emissiveIntensity = .12;
+    mesh.material.emissiveIntensity = .1;
     mesh.material.opacity = opacity;
     mesh.position.set(x, floorHeight(x, z) + .035 + this.random() * .01, z);
     mesh.rotation.z = this.random() * TAU;
@@ -315,7 +389,8 @@ export class DeathFX {
         if (recipe.shell) {
           // The Shellback's armour cracks off before the body inside drops.
           if (view.guard) view.guard.visible = false;
-          for (let i = 0; i < (this.low ? 5 : 10); i++) {
+          if (corpse.shell) this.tear(position, corpse, 8, { shell: true, gore: recipe.gore, size: .42 * size, speed: 5, up: 4.5, life: 2.6 });
+          else for (let i = 0; i < (this.low ? 5 : 10); i++) {
             this.chunk(position, recipe.shell, { shape: 'shard', size: .34 * size, speed: 5, up: 4.5, life: 2.2, stain: false });
           }
           this.world.burst(position.x, position.y, position.z, 0xfce5a9, reduce ? 8 : 26, 3.4);
@@ -485,7 +560,8 @@ export class DeathFX {
         corpse.landed = corpse.t;
         const point = { x: corpse.position.x, y: rest, z: corpse.position.z };
         this.world.burst(point.x, point.y, point.z, recipe.gore, reduceMotion ? 8 : 26, 2.8);
-        this.gore(point, recipe, corpse.size0, 4, { speed: 2.4, up: 3 });
+        this.gore(point, recipe, corpse.size0, 3, { speed: 2.4, up: 3 });
+        this.tear(point, corpse, 3, { size: .3 * corpse.size0, speed: 2.2, up: 2.6 });
         corpse.puddle = this.splat(point.x, point.z, recipe.gore, recipe.splat * corpse.size0, { grow: 1.3, life: 8 });
       }
     }
@@ -580,7 +656,7 @@ export class DeathFX {
       const point = { x: position.x + Math.cos(angle) * reach, y: model.position.y + corpse.size0 * (.2 + this.random() * .5), z: position.z + Math.sin(angle) * reach };
       this.flash(point, recipe.flash, .6, .14);
       this.world.burst(point.x, point.y, point.z, recipe.gore, reduceMotion ? 5 : 16, 2.4);
-      this.chunk(point, recipe.gore, { size: .3, speed: 3, up: 4, life: 1.6 });
+      this.fragment(point, corpse.skin, recipe.gore, { size: .45, speed: 3, up: 4, life: 2.2, heat: recipe.flash });
     }
     if (corpse.puddle) corpse.puddle.size = recipe.splat * corpse.size0 * (1 + .2 * ease);
     this.glow(view.attackMembrane, view, recipe.flash, (1 - k) * (1 + Math.sin(corpse.t * 22)) * 1.2);
@@ -621,7 +697,8 @@ export class DeathFX {
       };
       this.flash(point, recipe.flash, 1.1 + k, .18);
       this.world.burst(point.x, point.y, point.z, recipe.gore, reduceMotion ? 8 : 24, 4);
-      this.gore(point, recipe, 2.2, 2, { speed: 3, up: 4 });
+      this.gore(point, recipe, 2.2, 1, { speed: 3, up: 4 });
+      this.fragment(point, corpse.skin, recipe.gore, { size: .7 + .4 * k, speed: 3.4, up: 4.4, life: 2.8, heat: recipe.flash });
       if (this.random() < .4) this.mist(point, recipe.gore, 1.6, 2, { rise: .6, life: 1.2, opacity: .45 });
     }
     this.glow(view.attackMembrane, view, recipe.flash, (.8 + Math.max(0, Math.sin(corpse.t * 30))) * (1 + k * 2));
@@ -659,9 +736,10 @@ export class DeathFX {
         this.world.burst(ground.x, ground.y, ground.z, 0xffb060, reduceMotion ? 8 : 30, 5);
         this.mist(ground, 0x3a3236, corpse.size0 * 2.2, reduceMotion ? 3 : this.low ? 5 : 10, { rise: .5, life: 2, opacity: .5 });
         this.splat(ground.x, ground.z, 0x14161a, corpse.size0 * 1.1, { grow: .6, life: 14, opacity: .8 });
-        for (let i = 0; i < (this.low ? 6 : 12); i++) {
+        for (let i = 0; i < (this.low ? 4 : 8); i++) {
           this.chunk(ground, i % 3 ? 0x8a9098 : 0x3a2a24, { shape: i % 2 ? 'shard' : 'rod', size: .3, speed: 7, up: 6, metal: true, glow: i % 3 ? 0 : 0xff5a20, life: 2.4 });
         }
+        this.tear(ground, corpse, 6, { gore: 0x2a2220, heat: 0xff7a30, size: .9, speed: 7, up: 6, life: 3 });
         if (this.fx && !reduceMotion) this.fx.shake = Math.min(1, this.fx.shake + .7);
       }
     }
@@ -738,7 +816,9 @@ export class DeathFX {
         this.flash(point, recipe.flash, size, .2);
         this.world.burst(point.x, point.y, point.z, recipe.gore, reduce ? 14 : 48, 4 * Math.sqrt(size));
         this.world.burst(point.x, point.y, point.z, recipe.flash, reduce ? 6 : 16, 2.4 * Math.sqrt(size));
-        this.gore(point, recipe, size, recipe.chunks, { speed: recipe.splash ? 5 : 4 });
+        // Mostly torn body wall, with wet lumps from inside.
+        this.tear(point, corpse, Math.ceil(recipe.chunks * .8), { size: .42 * size, speed: (recipe.splash ? 5 : 4) * Math.sqrt(size), up: 4.4 * Math.sqrt(size) });
+        this.gore(point, recipe, size, Math.ceil(recipe.chunks * .5), { speed: recipe.splash ? 5 : 4 });
         this.mist(point, recipe.gore, size * 1.8, reduce ? 2 : this.low ? 3 : 6, { rise: .35, life: 1.1, opacity: .55 });
         this.splat(point.x, point.z, recipe.gore, recipe.splat * size);
         if (recipe.splash) {
@@ -751,6 +831,7 @@ export class DeathFX {
         break;
       }
       case 'puff':
+        this.tear(point, corpse, 4, { size: .26 * size, speed: 2.6, up: 2.6, life: 2 });
         this.splat(point.x, point.z, recipe.gore, recipe.splat * size, { opacity: .6 });
         break;
       case 'melt':
@@ -760,8 +841,10 @@ export class DeathFX {
         const shake = this.fx?.shake ?? 0;
         this.fx?.explode(point.x, point.y, point.z, 2.6, reduce);
         if (this.fx) this.fx.shake = reduce ? 0 : Math.min(1, shake + .18);
-        for (let i = 0; i < (this.low ? 5 : 11); i++) {
-          const hot = i % 4 === 0;
+        // Hull plating from its own body, scorched inside, and smaller scrap.
+        this.tear(point, corpse, 7, { gore: 0x2a2220, heat: 0xff7a30, size: .34, speed: 6, up: 6, life: 2.6 });
+        for (let i = 0; i < (this.low ? 3 : 6); i++) {
+          const hot = i % 3 === 0;
           this.chunk(point, hot ? 0x3a2a24 : 0x8a9098, {
             shape: i % 2 ? 'shard' : 'rod', size: .16, speed: 6, up: 6, metal: true, glow: hot ? 0xff5a20 : 0, life: 2,
           });
@@ -772,7 +855,8 @@ export class DeathFX {
       case 'collapse':
         this.flash(point, recipe.flash, size * .9, .26);
         this.world.burst(point.x, corpse.floor + size * .3, point.z, recipe.gore, reduce ? 16 : 70, 5);
-        this.gore(point, recipe, size * .6, 12, { speed: 4, up: 5 });
+        this.gore(point, recipe, size * .6, 6, { speed: 4, up: 5 });
+        this.tear(point, corpse, 9, { size: .3 * size, speed: 4.4, up: 5 });
         if (!this.low) this.mist(point, recipe.gore, size * 1.5, reduce ? 3 : 7, { rise: .5, life: 1.6, opacity: .5 });
         break;
       case 'boss': {
@@ -780,7 +864,9 @@ export class DeathFX {
         this.fx?.explode(point.x, point.y, point.z, 9, reduce);
         if (this.fx && reduce) this.fx.shake = shake;
         this.world.burst(point.x, point.y, point.z, recipe.gore, reduce ? 30 : 120, 9);
-        this.gore(point, recipe, 3, 26, { speed: 6, up: 7, chunkSize: .2 });
+        this.gore(point, recipe, 3, 14, { speed: 6, up: 7, chunkSize: .2 });
+        // The boss's hide comes apart in big curved slabs, glowing from the blast.
+        this.tear(point, corpse, 18, { size: .2 * size, speed: 7, up: 7.5, life: 3.4 });
         this.mist(point, recipe.gore, size * 1.2, reduce ? 3 : 9, { rise: .7, life: 2.2, opacity: .55 });
         this.splat(point.x, point.z, recipe.gore, size * 1.7, { grow: .5, life: 12 });
         for (let i = 0; i < 6; i++) {
@@ -800,7 +886,8 @@ export class DeathFX {
         this.flash(point, 0xffd2a0, size * .6, .35);
         this.world.burst(point.x, point.y, point.z, 0xffb060, reduce ? 30 : 140, 10);
         this.world.burst(point.x, point.y + size * .3, point.z, 0x9fe8ff, reduce ? 10 : 40, 6);
-        for (let i = 0; i < (this.low ? 14 : 30); i++) {
+        this.tear(point, corpse, 14, { gore: 0x2a2220, heat: 0xffa040, size: 1.1, speed: 9, up: 9, life: 3.2 });
+        for (let i = 0; i < (this.low ? 10 : 20); i++) {
           const hot = i % 4 === 0;
           this.chunk(point, hot ? 0x3a2a24 : i % 3 ? 0x8a9098 : 0xd8d4cc, {
             shape: i % 2 ? 'shard' : 'rod', size: .45, speed: 9, up: 9, metal: true, glow: hot ? 0xff5a20 : 0, life: 2.8,
@@ -845,17 +932,20 @@ export class DeathFX {
       item.remaining -= dt;
       if (item.remaining <= 0) {
         item.mesh.visible = false;
-        this.chunkPool.push(item);
+        (item.pool ?? this.chunkPool).push(item);
         continue;
       }
       const { mesh, velocity, spin } = item;
+      if (item.fragment) this.coolFragment(item, dt);
       if (!item.resting) {
         velocity.y -= GRAVITY * dt;
+        // Plates catch the fluid a little.
+        if (item.fragment) velocity.multiplyScalar(Math.exp(-dt * .5));
         mesh.position.addScaledVector(velocity, dt);
         mesh.rotation.x += spin.x * dt;
         mesh.rotation.y += spin.y * dt;
         mesh.rotation.z += spin.z * dt;
-        const floor = floorHeight(mesh.position.x, mesh.position.z) + item.size.y * .3;
+        const floor = floorHeight(mesh.position.x, mesh.position.z) + (item.fragment ? item.lift : item.size.y * .3);
         if (mesh.position.y <= floor) {
           mesh.position.y = floor;
           if (item.stain && !item.stained) {
@@ -864,9 +954,16 @@ export class DeathFX {
           }
           if (Math.abs(velocity.y) < 1.2) {
             item.resting = true;
-            // Wet chunks settle flat.
-            if (item.stain) item.squash = .55;
-            mesh.scale.y = item.size.y * item.squash;
+            if (item.fragment) {
+              // A torn plate lies flat on the floor, most often skin side up.
+              item.from = mesh.quaternion.clone();
+              this.restEuler.set(item.flip * Math.PI / 2, 0, this.random() * TAU);
+              item.to = new THREE.Quaternion().setFromEuler(this.restEuler);
+            } else {
+              // Wet chunks settle flat.
+              if (item.stain) item.squash = .55;
+              mesh.scale.y = item.size.y * item.squash;
+            }
           } else {
             velocity.y = -velocity.y * .28;
             velocity.x *= .5;
@@ -875,11 +972,25 @@ export class DeathFX {
           }
         }
       }
+      if (item.fragment && item.resting && item.settle < 1) {
+        item.settle = Math.min(1, item.settle + dt / .18);
+        mesh.quaternion.slerpQuaternions(item.from, item.to, item.settle * item.settle * (3 - 2 * item.settle));
+      }
       const fade = Math.min(1, item.remaining / .45);
       if (fade < 1) mesh.scale.set(item.size.x * fade, item.size.y * item.squash * fade, item.size.z * fade);
       this.chunks[count++] = item;
     }
     this.chunks.length = count;
+  }
+
+  // A fragment glows with the death flash as it flies, then cools to the species' own glow;
+  // its torn inside stays wet and dims as it dries.
+  coolFragment(item, dt) {
+    item.heat = Math.max(0, item.heat - dt * 1.8);
+    const heat = item.heat * item.heat;
+    item.skin.emissive.copy(item.glow).lerp(item.hot, heat * .7);
+    item.skin.emissiveIntensity = item.glowIntensity * (.6 + .4 * (1 - heat)) + heat * 1.6;
+    item.inner.emissiveIntensity = .08 + heat * .9;
   }
 
   updateSplats(dt) {
@@ -903,7 +1014,7 @@ export class DeathFX {
 
   clear() {
     for (const corpse of this.corpses) this.finish(corpse);
-    for (const item of this.chunks) { item.mesh.visible = false; this.chunkPool.push(item); }
+    for (const item of this.chunks) { item.mesh.visible = false; (item.pool ?? this.chunkPool).push(item); }
     for (const item of this.splats) { item.mesh.visible = false; this.splatPool.push(item); }
     this.corpses.length = this.chunks.length = this.splats.length = 0;
     this.killed.clear();
