@@ -19,7 +19,7 @@
 import * as THREE from './vendor/three.module.js';
 
 export const SUIT_LOOK = Object.freeze({
-  knee: .5, ceiling: .7, lift: .06, rim: .16, detail: .38, detailScale: 26, detailNear: 1.5, detailFar: 8, anisotropy: 8, cavity: .8, skyShade: .45, directCavity: .65, keyLight: .9, ambientTrim: .8,
+  knee: .5, ceiling: .7, lift: .06, rim: .16, detail: .38, detailScale: 26, detailNear: 1.5, detailFar: 8, anisotropy: 8, cavity: .8, skyShade: .45, directCavity: .65, keyLight: .9, ambientTrim: .8, microShadow: .7,
 });
 
 const ACCENTS = { vanguard: 0xff9a35, wraith: 0xc86bff, lifeline: 0x5dffc8, bathysphere: 0x3fe6d6 };
@@ -84,7 +84,7 @@ export function dressSuitMaterial(material, id) {
     suitRim: { value: new THREE.Color(ACCENTS[id] ?? 0xbfe6ff).lerp(new THREE.Color(0xffffff), .08) },
     suitDetail: { value: detail },
   };
-  const { knee, ceiling, lift, rim, detail: detailStrength, detailScale, detailNear, detailFar, cavity, skyShade, directCavity, keyLight, ambientTrim } = SUIT_LOOK;
+  const { knee, ceiling, lift, rim, detail: detailStrength, detailScale, detailNear, detailFar, cavity, skyShade, directCavity, keyLight, ambientTrim, microShadow } = SUIT_LOOK;
   const f = value => value.toFixed(4);
   const previous = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
@@ -131,16 +131,22 @@ export function dressSuitMaterial(material, id) {
           vec3 suitUp = inverseTransformDirection(normal, viewMatrix);
           float suitShade = suitCavity * (${f(1 - skyShade)} + ${f(skyShade)} * (suitUp.y * .5 + .5));
           reflectedLight.indirectDiffuse *= suitShade * ${f(ambientTrim)};
-          // Character key: a soft light from above and to the left of the view, whichever way the
-          // suit faces, so its form reads even when the arena lights it flat from the camera side.
-          float suitKey = saturate(dot(normal, normalize(vec3(-.55, .75, .45))));
-          reflectedLight.directDiffuse += diffuseColor.rgb * suitKey * suitKey * ${f(keyLight)} * suitCavity;
           reflectedLight.indirectSpecular *= mix(1., suitShade, .6);
           // The arena's fill shines from behind the player, which a third-person camera sees as
           // flat flash on the suit's back; its seams and cavities shade the direct light too.
           float suitDirect = mix(1., suitCavity, ${f(directCavity)});
+          #ifdef USE_AOMAP
+            // Micro-shadowing: the baked occlusion (tools/suits/refine_textures.py) also shades
+            // the direct light, as AAA character shaders do, so contact shadows hold up under
+            // the arena's strong direct lights and not only in the ambient fill.
+            suitDirect *= mix(1., ambientOcclusion, ${f(microShadow)});
+          #endif
           reflectedLight.directDiffuse *= suitDirect;
           reflectedLight.directSpecular *= suitDirect;
+          // Character key: a soft light from above and to the left of the view, whichever way the
+          // suit faces, so its form reads even when the arena lights it flat from the camera side.
+          float suitKey = saturate(dot(normal, normalize(vec3(-.55, .75, .45))));
+          reflectedLight.directDiffuse += diffuseColor.rgb * suitKey * suitKey * ${f(keyLight)} * suitDirect;
         }`);
     shader.fragmentShader = fragment;
   };
