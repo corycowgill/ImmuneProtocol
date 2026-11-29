@@ -3,6 +3,7 @@
 // and the turret. Called through World's methods of the same names.
 import * as THREE from './vendor/three.module.js';
 import { TAU, UP, floorHeight } from './arena-scene.mjs';
+import { reloadPose, scalePose } from './reload-motion.mjs';
 
 const ADS_DEPTH = -.25;
 
@@ -38,12 +39,14 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     flash.userData.fire?.(world.random);
   }
   const aim = pose.aim;
-  const reload = sim.reloadProgress;
-  const reloadTilt = smoothstep(reload, 0, .17) * (1 - smoothstep(reload, .82, 1));
-  const reach = smoothstep(reload, .035, .195) * (1 - smoothstep(reload, .80, .98));
-  const magazineTravel = smoothstep(reload, .195, .43) * (1 - smoothstep(reload, .61, .80));
-  const magazineTurn = smoothstep(reload, .30, .49) * (1 - smoothstep(reload, .64, .77));
-  const seat = smoothstep(reload, .75, .80) * (1 - smoothstep(reload, .80, .89));
+  // The reload (reload-motion.mjs): its own choreography per weapon, blended in and out so a
+  // reload cut short by a swap or a sprint eases away instead of snapping.
+  const reloading = sim.reloading > 0;
+  if (reloading) pose.reloadAt = sim.reloadProgress;
+  pose.reloadWeight = damp(pose.reloadWeight ?? 0, reloading ? 1 : 0, reloading ? 40 : 14, dt);
+  if (pose.reloadWeight < .002) pose.reloadWeight = 0;
+  const rp = scalePose(reloadPose(world.carbine.weapon, pose.reloadWeight ? pose.reloadAt ?? 0 : 0), pose.reloadWeight);
+  const lowerSights = rp.gun.y || rp.gun.rz ? 1 - aim * .5 : 1;
   const walk = Math.sin(pose.stride) * pose.movement * (1 - aim * .88);
   const step = Math.sin(pose.stride * 2) * pose.movement * (1 - aim * .88);
   const idle = reduceMotion ? 0 : Math.sin(world.clock * 2.1) * .005 * (1 - aim);
@@ -51,18 +54,18 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   const sway = 1 - aim * .9;
   const hip = world.carbine.hipOffset;
   model.position.set(
-    lerp(hipX + hip.x, -world.weaponSight.x, aim) + walk * .022 - pose.swayX * sway - reloadTilt * .075,
+    lerp(hipX + hip.x, -world.weaponSight.x, aim) + walk * .022 - pose.swayX * sway + rp.gun.x * lowerSights,
     lerp(-.27 + hip.y, -world.weaponSight.y, aim) + idle + step * .011 + pose.swayY * sway
-      + reloadTilt * .07 - pose.lowered * .42 - pose.recoil * .014 - pose.swap * .34,
+      + rp.gun.y * lowerSights - pose.lowered * .42 - pose.recoil * .014 - pose.swap * .34,
     // Aiming brings the sight close to the eye, as a cheek weld does: the stock passes behind the
     // camera and only the sight hood and the top of the receiver frame the view. The sight stays
     // on the screen centre at any depth.
-    lerp(-.64 + hip.z, (world.carbine.adsDepth ?? ADS_DEPTH) + hip.z * .6, aim) + pose.recoil * .068 - reloadTilt * .13,
+    lerp(-.64 + hip.z, (world.carbine.adsDepth ?? ADS_DEPTH) + hip.z * .6, aim) + pose.recoil * .068 + rp.gun.z,
   );
   model.rotation.set(
-    lerp(.12, 0, aim) + pose.recoil * .065 + reloadTilt * .12 - seat * .047 - pose.lowered * .63 - pose.swayY - pose.swap * .7,
-    lerp(.18, 0, aim) + reloadTilt * .19 - pose.swayX,
-    lerp(-.06, 0, aim) + walk * .035 + reloadTilt * .55 - pose.lowered * .25,
+    lerp(.12, 0, aim) + pose.recoil * .065 + rp.gun.rx - pose.lowered * .63 - pose.swayY - pose.swap * .7,
+    lerp(.18, 0, aim) + rp.gun.ry - pose.swayX,
+    lerp(-.06, 0, aim) + walk * .035 + rp.gun.rz - pose.lowered * .25,
   );
   // The suit's moves: a rifle-butt bash, a throw that dips the weapon out of the way, a dash that
   // drags it against the direction of travel, and a landing that drops it.
@@ -98,13 +101,28 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     model.rotation.x -= wipeHand * .12;
   }
   magazine.position.copy(world.magazineRest);
-  magazine.position.x -= magazineTurn * .067;
-  magazine.position.y -= magazineTravel * .196;
-  magazine.position.z += magazineTurn * .056;
-  magazine.rotation.set(magazineTurn * .22, -magazineTurn * .15, -magazineTurn * .24);
+  magazine.position.x += rp.mag.x;
+  magazine.position.y += rp.mag.y;
+  magazine.position.z += rp.mag.z;
+  magazine.rotation.set(rp.mag.rx, rp.mag.ry, rp.mag.rz);
   world.magazineHandPosition.copy(magazineGrip).applyQuaternion(magazine.quaternion).add(magazine.position);
-  supportHand.position.copy(world.supportRest).lerp(world.magazineHandPosition,reach);
-  supportHand.rotation.set(-reach * .24 + magazineTurn * .15, reach * .15, reach * .42 + magazineTurn * .17);
+  // The support glove: from its grip to the magazine, the pouch below frame, the action or the
+  // loading port, as the reload calls for.
+  const { hand } = rp;
+  const rest = world.supportRest, seatAt = world.magazineRest;
+  const target = world.reloadHandTarget ??= new THREE.Vector3();
+  supportHand.position.copy(rest);
+  if (hand.pouch) supportHand.position.lerp(target.set(rest.x - .05, rest.y - .38, rest.z + .2), hand.pouch);
+  if (hand.mag) supportHand.position.lerp(world.magazineHandPosition, hand.mag);
+  if (hand.action) {
+    // The shotgun's pump rides under the barrel; every other action sits on the receiver.
+    if (world.carbine.weapon === 'shotgun') target.set(rest.x, rest.y, rest.z + rp.bolt / Math.max(pose.reloadWeight, .01));
+    else target.set(seatAt.x - .05, seatAt.y + .1, seatAt.z + .06 + rp.bolt);
+    supportHand.position.lerp(target, hand.action);
+  }
+  if (hand.port) supportHand.position.lerp(target.set(seatAt.x - .02, seatAt.y + .03, seatAt.z), hand.port);
+  const reach = Math.max(hand.mag, hand.pouch, hand.action, hand.port);
+  supportHand.rotation.set(hand.rx - reach * .2, reach * .15, hand.rz + reach * .3);
   // Climbing: the off hand lets go of the weapon and reaches up and forward onto the ledge,
   // palm down, then comes back to the grip as the suit tops out.
   const grab = world.feel?.climb > 0 && !reduceMotion ? Math.sin(Math.min(1, (1 - world.feel.climb) * 1.25) * Math.PI) : 0;
@@ -115,7 +133,7 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     supportHand.rotation.x -= grab * 1.1;
     supportHand.rotation.z += grab * .35;
   }
-  bolt.position.z = Math.max(pose.recoil * .033, seat * .023);
+  bolt.position.z = Math.max(pose.recoil * .033, rp.bolt);
   poseHands(reach, Math.min(pose.recoil,1));
   flash.visible = pose.flash > 0;
   const flashStrength = sim.weapon.muzzleFlash;
@@ -123,6 +141,9 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   // Looking through a rifle scope replaces the model with the scope overlay.
   model.visible = pose.lowered < .91 && !(sim.weapon.scope && aim > .86);
   world.carbine.update(dt, pose, sim.player.ammo);
+  // A magazine between hands is off screen; the launcher shows the rocket being loaded.
+  if (pose.reloadWeight > 0) magazine.visible = rp.mag.show || !rp.mag.away;
+  else if (world.carbine.weapon !== 'launcher') magazine.visible = true;
   world.updateRepairTool(sim, idle, walk, reduceMotion);
 
   world.weaponLightRotation.copy(world.camera.quaternion).invert();
