@@ -11,7 +11,8 @@
 // material's occlusion at the ORM map with the same texture transform, and writes it back with
 // meshopt compression; the mesh, skin and animation clips are left exactly as they were.
 // Needs @gltf-transform/core, /extensions, /functions and meshoptimizer (npm).
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, prune } from '@gltf-transform/functions';
@@ -19,6 +20,11 @@ import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 
 const [, , command, suit, work] = process.argv;
 const game = new URL(`../../dist/assets/suits/rigged/${suit}.glb`, import.meta.url).pathname;
+// HD=1 writes the High tier's copy (4K maps, same mesh and layout) to rigged/hd/<suit>.glb, reading
+// the shipped suit; run it before the standard apply, which overwrites that suit in place.
+const HD = process.env.HD === '1';
+const suffix = HD ? '-hd' : '';
+const output = HD ? new URL(`../../dist/assets/suits/rigged/hd/${suit}.glb`, import.meta.url).pathname : game;
 // How strongly the baked occlusion darkens the ambient light (glTF occlusion strength).
 const OCCLUSION_STRENGTH = Number(process.env.OCCLUSION_STRENGTH ?? .85);
 
@@ -47,10 +53,10 @@ if (command === 'decode') {
   console.log('decoded', suit, fold ? 'folded ' + JSON.stringify(fold) : '');
 } else if (command === 'apply') {
   const albedo = material.getBaseColorTexture(), mr = material.getMetallicRoughnessTexture();
-  albedo.setImage(await readFile(`${work}/${suit}-albedo.webp`)).setMimeType('image/webp');
-  mr.setImage(await readFile(`${work}/${suit}-orm.webp`)).setMimeType('image/webp');
+  albedo.setImage(await readFile(`${work}/${suit}-albedo${suffix}.webp`)).setMimeType('image/webp');
+  mr.setImage(await readFile(`${work}/${suit}-orm${suffix}.webp`)).setMimeType('image/webp');
   // The repaired normal map, where the pass wrote one.
-  const normal = await readFile(`${work}/${suit}-normal.webp`).catch(() => null);
+  const normal = await readFile(`${work}/${suit}-normal${suffix}.webp`).catch(() => null);
   if (normal) material.getNormalTexture().setImage(normal).setMimeType('image/webp');
   // Occlusion reads the ORM map's red channel.
   material.setOcclusionTexture(mr).setOcclusionStrength(OCCLUSION_STRENGTH);
@@ -120,8 +126,9 @@ if (command === 'decode') {
       target.setExtension('KHR_texture_transform', ext.createTransform().setScale(transform.getScale()).setOffset(transform.getOffset()));
     }
   }
-  await io.write(game, doc);
-  console.log('applied', suit, (await readFile(game)).length, 'bytes');
+  await mkdir(dirname(output), { recursive: true });
+  await io.write(output, doc);
+  console.log('applied', suit, HD ? '(HD)' : '', (await readFile(output)).length, 'bytes');
 } else {
   console.error('usage: node tools/suits/refine.mjs decode|apply <suit> <work_dir>');
   process.exit(1);
