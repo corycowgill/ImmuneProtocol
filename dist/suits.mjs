@@ -2,6 +2,7 @@ import * as THREE from './vendor/three.module.js';
 import { loadModel } from './asset-loading.mjs';
 import { COOP_SUITS, DEFAULT_COOP_SUIT } from './coop-protocol.mjs';
 import { readSetting, writeSetting } from './settings-store.mjs';
+import { dressSuit } from './suit-look.mjs';
 
 // Co-op suit catalog. The photoreal suits are TRELLIS scans refined, baked and cut
 // into rig joints in Blender by tools/trellis/process.py (dist/assets/suits/<id>.glb).
@@ -91,6 +92,8 @@ export function loadSuitModel(id) {
     glbLoads.set(id, loadModel(url).then(gltf => {
       const parts = glbParts(id, gltf);
       if (!parts) throw new Error('Suit model is missing rig joints');
+      // Highlight knee, shadow lift, accent rim and close-up detail (suit-look.mjs).
+      for (const part of parts.values()) dressSuit(part, id);
       glbModels.set(id, parts);
       modelVersion++;
       return parts;
@@ -121,6 +124,7 @@ export function loadRiggedSuit(id) {
         part.frustumCulled = false; // skinned: its bounds move with the pose
       });
       root.add(gltf.scene);
+      dressSuit(root, id);
       root.userData.humanoid = true;
       root.userData.clips = gltf.animations;
       riggedModels.set(id, root);
