@@ -621,7 +621,8 @@ def main():
     scene.world = bpy.data.worlds.new('World')
     bpy.ops.import_scene.gltf(filepath=SOURCE)
     meshes = [o for o in scene.objects if o.type == 'MESH']
-    mesh = assemble_parts(scene) if len(meshes) > 1 else meshes[0]
+    # KIND=parts: a jointed suit; otherwise the rigged suit's body (its largest mesh).
+    mesh = assemble_parts(scene) if os.environ.get('KIND') == 'parts' else max(meshes, key=lambda o: len(o.data.vertices))
     for o in scene.objects:
         if o.type == 'ARMATURE':
             o.data.pose_position = 'REST'  # the bind pose: arms out, nothing pressed together
