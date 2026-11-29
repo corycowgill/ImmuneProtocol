@@ -151,7 +151,7 @@ def bake(mesh, material, size, kind, distance=None, emit=None, margin=0, samples
     return read(image)[..., 0]
 
 
-def uv_coverage(mesh, size):
+def uv_coverage(mesh, size, vertices=None):
     """Exactly which texels the mesh's UV triangles cover (rasterised, texel centres), so every
     later step knows what is surface and what is padding between islands."""
     data = mesh.data
@@ -161,7 +161,14 @@ def uv_coverage(mesh, size):
     uv = uv.reshape(-1, 2)
     loops = np.empty(len(data.loop_triangles) * 3, np.int32)
     data.loop_triangles.foreach_get('loops', loops)
-    tri = uv[loops.reshape(-1, 3)] * size - .5            # texel-centre coordinates
+    corners = loops.reshape(-1, 3)
+    if vertices is not None:
+        # Only the triangles of one part (a vertex range of the joined mesh).
+        tv = np.empty(len(data.loop_triangles) * 3, np.int32)
+        data.loop_triangles.foreach_get('vertices', tv)
+        first = tv.reshape(-1, 3)[:, 0]
+        corners = corners[(first >= vertices[0]) & (first < vertices[1])]
+    tri = uv[corners] * size - .5            # texel-centre coordinates
     mask = np.zeros((size, size), bool)
     lo = np.clip(np.floor(tri.min(1)).astype(int), 0, size - 1)
     hi = np.clip(np.ceil(tri.max(1)).astype(int), 0, size - 1)
@@ -303,6 +310,9 @@ def repack(mesh, material, albedo_img, mr_img, normal_img, size):
     corner_uv = loop_uv.reshape(-1, 2)[loops].copy()
     corner_uv[:, 1] = 1 - corner_uv[:, 1]
     tris.astype(np.uint32).tofile(os.path.join(OUT, SUIT + '-tri.bin'))
+    if PARTS:
+        import json
+        json.dump([{'joint': j, 'start': a, 'count': c} for j, a, c in PARTS], open(os.path.join(OUT, SUIT + '-parts.json'), 'w'))
     corner_uv.astype(np.float32).tofile(os.path.join(OUT, SUIT + '-uv.bin'))
     log('wrote the new layout: %d triangles over %d vertices' % (len(tris) // 3, len(data.vertices)))
     return albedo, mr, normal
@@ -342,7 +352,7 @@ def bake_from_scan(mesh, size, fallback):
     the repack freed, not an upscale. The scan is fitted to the game mesh by its bounds and the
     fit measured; where a ray misses the scan, the transferred old maps stand in."""
     scene = bpy.context.scene
-    path = os.path.join(SCANS, SUIT + '-trellis2-11.glb')
+    path = os.path.join(SCANS, SUIT.replace('-parts', '') + '-trellis2-11.glb')
     if not os.path.exists(path):
         log('no scan at', path, '- keeping the transferred maps')
         return fallback
@@ -377,6 +387,21 @@ def bake_from_scan(mesh, size, fallback):
     error = np.array([tree.find_nearest(Vector(p))[3] or 1 for p in sample])
     bm.free()
     log('scan fit: scale %.4f, distance to scan mean %.1f mm, 95th %.1f mm' % (scale, 1000 * error.mean(), 1000 * np.percentile(error, 95)))
+    # A jointed suit's parts are checked one by one: a part posed or cut unlike the scan keeps the
+    # transferred maps rather than baking whatever its rays happen to hit.
+    bad_parts = []
+    if PARTS:
+        bm = _bmesh.new(); bm.from_mesh(high.data)
+        tree = BVHTree.FromBMesh(bm)
+        for joint, start, count in PARTS:
+            pts = low[start:start + count][::max(1, count // 600)]
+            e = np.array([tree.find_nearest(Vector(p))[3] or 1 for p in pts])
+            ok = e.mean() < .005
+            log('  part %-10s fit mean %.1f mm %s' % (joint, 1000 * e.mean(), 'ok' if ok else '-> keeps its transferred maps'))
+            if not ok:
+                bad_parts.append((start, start + count))
+        bm.free()
+        error = np.array([0.0]) if len(bad_parts) < len(PARTS) else error
     if error.mean() > .006:
         log('the scan does not sit on the game mesh closely enough; keeping the transferred maps')
         bpy.data.objects.remove(high)
@@ -443,6 +468,8 @@ def bake_from_scan(mesh, size, fallback):
 
     # Where a ray found the scan, the bake wrote alpha; elsewhere the transferred maps stand in.
     hit = albedo[..., 3] > .5
+    for part in bad_parts:
+        hit &= ~uv_coverage(mesh, size, part)
     mask = uv_coverage(mesh, size)
     log('scan bake reached %.1f%% of the island texels' % (100 * (hit & mask).sum() / max(mask.sum(), 1)))
     old_albedo, old_mr, old_normal = (read(i) for i in fallback)
@@ -501,6 +528,68 @@ def curvature(n, mask):
     return np.clip(div / scale, -1, 1) * mask
 
 
+PARTS = []   # for a jointed suit: [(joint, first vertex, vertex count)] of the joined bake mesh
+JOINTS = ['hips', 'upper', 'head'] + [part + side for part in ('thigh', 'shin', 'boot', 'bicep', 'forearm', 'glove') for side in ('_L', '_R')]
+
+
+def assemble_parts(scene):
+    """A jointed suit (dist/assets/suits/<suit>.glb, the first-person arms and the fallback body)
+    stores each part about its own pivot, the upper arm and forearm at unit length for the rig to
+    stretch. Puts every part back where it sits on the body (its pivot, the arm segments at their
+    bone lengths) and joins them, in joint order, into one mesh to bake; PARTS records each part's
+    vertices so the new UVs can be written back part by part."""
+    from mathutils import Matrix
+    joint_of = {}
+    for o in scene.objects:
+        if o.type != 'MESH':
+            continue
+        p = o
+        while p and p.name.split('.')[0] not in JOINTS:
+            p = p.parent
+        if p:
+            joint_of[o] = p
+    pivot = {}
+    for o in set(joint_of.values()):
+        v = o.get('pivot')
+        pivot[o.name.split('.')[0]] = (float(v[0]), float(v[1]), float(v[2]))
+    def length(name):
+        side = name[-2:]
+        if name.startswith('bicep'):
+            return pivot['bicep' + side][1] - pivot['forearm' + side][1]
+        if name.startswith('forearm'):
+            return pivot['forearm' + side][1] - pivot['glove' + side][1]
+        return None
+    meshes = sorted(joint_of, key=lambda o: JOINTS.index(joint_of[o].name.split('.')[0]))
+    for o in meshes:
+        name = joint_of[o].name.split('.')[0]
+        x, y, z = pivot[name]
+        world = o.matrix_world.copy()
+        o.parent = None
+        o.matrix_world = Matrix.Identity(4)
+        stretch = Matrix.Identity(4)
+        if length(name):
+            stretch[2][2] = length(name)            # glTF Y (Blender Z) at unit length
+        o.data.transform(Matrix.Translation((x, -z, y)) @ stretch @ world)   # glTF -> Blender axes
+    start = 0
+    for o in meshes:
+        PARTS.append((joint_of[o].name.split('.')[0], start, len(o.data.vertices)))
+        start += len(o.data.vertices)
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in meshes:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    # Joining appends the other meshes after the active one's, in selection order.
+    for o in meshes[1:]:
+        bpy.ops.object.select_all(action='DESELECT')
+        meshes[0].select_set(True); o.select_set(True)
+        bpy.context.view_layer.objects.active = meshes[0]
+        bpy.ops.object.join()
+    for o in [o for o in scene.objects if o.type == 'EMPTY']:
+        bpy.data.objects.remove(o)
+    log('assembled %d parts into one %d-vertex mesh' % (len(meshes), start))
+    return meshes[0]
+
+
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -508,7 +597,8 @@ def main():
     scene.cycles.device = 'CPU'
     scene.world = bpy.data.worlds.new('World')
     bpy.ops.import_scene.gltf(filepath=SOURCE)
-    mesh = next(o for o in scene.objects if o.type == 'MESH')
+    meshes = [o for o in scene.objects if o.type == 'MESH']
+    mesh = assemble_parts(scene) if len(meshes) > 1 else meshes[0]
     for o in scene.objects:
         if o.type == 'ARMATURE':
             o.data.pose_position = 'REST'  # the bind pose: arms out, nothing pressed together

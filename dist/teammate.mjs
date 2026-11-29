@@ -8,7 +8,7 @@ import { createRepairTool } from './repair-tool.mjs';
 const DOWN = new THREE.Vector3(0, -1, 0);
 const { clamp, damp, lerp } = THREE.MathUtils;
 
-export function createTeammate(softMask, { marker: showMarker = true } = {}) {
+export function createTeammate(softMask, { marker: showMarker = true, hd = false } = {}) {
   const root = new THREE.Group();
   root.name = 'Co-op teammate';
   root.visible = false;
@@ -100,7 +100,8 @@ export function createTeammate(softMask, { marker: showMarker = true } = {}) {
     // Dress once the suit's model has loaded; until then the teammate is not drawn.
     if (id === suitId && suitWorn && wornVersion === suitModelVersion()) return;
     const parts = id ? suitParts(id) : null;
-    const rigged = id ? riggedSuit(id) : null;
+    // The player's own body (hd) streams in its suit's 4K copy on the High tier.
+    const rigged = id ? riggedSuit(id, hd) : null;
     suitId = id;
     suitWorn = !!(parts || rigged);
     wornVersion = suitModelVersion();

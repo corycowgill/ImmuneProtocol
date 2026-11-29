@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three.module.js';
-import { loadModel } from './asset-loading.mjs';
+import { LOW_MEMORY, loadModel } from './asset-loading.mjs';
 import { COOP_SUITS, DEFAULT_COOP_SUIT } from './coop-protocol.mjs';
-import { readSetting, writeSetting } from './settings-store.mjs';
+import { qualityKey, readSetting, writeSetting } from './settings-store.mjs';
 import { dressSuit } from './suit-look.mjs';
 
 // Co-op suit catalog. The photoreal suits are TRELLIS scans refined, baked and cut
@@ -110,23 +110,47 @@ export function loadSuitModel(id) {
 // when it has loaded, and the jointed model above otherwise.
 const riggedModels = new Map();
 const riggedLoads = new Map();
+// The High tier's copies: the same mesh, layout and clips with 4K maps (tools/suits/refine.mjs
+// HD=1, at rigged/hd/<suit>.glb). Streamed in only for the suit the camera sits behind (the
+// player's own, in third person), the way games stream a hero character's top mip level.
+const hdModels = new Map();
+const hdLoads = new Map();
+export const hdSuitsAllowed = () => !LOW_MEMORY && readSetting(qualityKey) !== 'low';
+
+function prepareRigged(id, gltf, label) {
+  const root = new THREE.Group();
+  root.name = id + ' (' + label + ')';
+  gltf.scene.traverse(part => {
+    if (!part.isMesh) return;
+    part.castShadow = true;
+    part.frustumCulled = false; // skinned: its bounds move with the pose
+  });
+  root.add(gltf.scene);
+  dressSuit(root, id);
+  root.userData.humanoid = true;
+  root.userData.clips = gltf.animations;
+  return root;
+}
+
+export function loadHdSuit(id) {
+  if (!COOP_SUITS.includes(id) || !hdSuitsAllowed()) return Promise.resolve(null);
+  if (!hdLoads.has(id)) {
+    const url = new URL('./assets/suits/rigged/hd/' + id + '.glb', import.meta.url).href;
+    hdLoads.set(id, loadModel(url).then(gltf => {
+      hdModels.set(id, prepareRigged(id, gltf, 'rigged, 4K'));
+      modelVersion++;
+      return hdModels.get(id);
+    }).catch(() => null));
+  }
+  return hdLoads.get(id);
+}
 
 export function loadRiggedSuit(id) {
   if (!COOP_SUITS.includes(id)) return Promise.resolve(null);
   if (!riggedLoads.has(id)) {
     const url = new URL('./assets/suits/rigged/' + id + '.glb', import.meta.url).href;
     riggedLoads.set(id, loadModel(url).then(gltf => {
-      const root = new THREE.Group();
-      root.name = id + ' (rigged)';
-      gltf.scene.traverse(part => {
-        if (!part.isMesh) return;
-        part.castShadow = true;
-        part.frustumCulled = false; // skinned: its bounds move with the pose
-      });
-      root.add(gltf.scene);
-      dressSuit(root, id);
-      root.userData.humanoid = true;
-      root.userData.clips = gltf.animations;
+      const root = prepareRigged(id, gltf, 'rigged');
       riggedModels.set(id, root);
       modelVersion++;
       return root;
@@ -135,8 +159,15 @@ export function loadRiggedSuit(id) {
   return riggedLoads.get(id);
 }
 
-// The rigged template for a suit, or null while it loads (or where it does not exist).
-export const riggedSuit = id => riggedModels.get(id) ?? null;
+// The rigged template for a suit, or null while it loads (or where it does not exist). `hd` asks
+// for the 4K copy, starting its download, and gives the standard one until it is in.
+export const riggedSuit = (id, hd = false) => {
+  if (hd && hdSuitsAllowed()) {
+    if (hdModels.has(id)) return hdModels.get(id);
+    loadHdSuit(id);
+  }
+  return riggedModels.get(id) ?? null;
+};
 
 export const loadSuitModels = () => Promise.all(COOP_SUITS.map(id => Promise.all([loadSuitModel(id), loadRiggedSuit(id)]).then(([parts]) => parts)));
 
