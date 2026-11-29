@@ -517,6 +517,12 @@ export function createCarbine({ showHands = true } = {}) {
   finger(gripHand,[.030,-.004,.029],[[.017,.022,-.010],[.013,.035,-.043],[-.011,.038,-.053]],.012);
   const updateGripSleeve = sleeve([.19,-.39,.49],gripHand,[.010,-.067,.061]);
 
+  // Moves the trigger hand to another weapon's grip (arsenal-models.mjs), its sleeve with it.
+  function placeGrip(position) {
+    gripHand.position.copy(position);
+    updateGripSleeve();
+  }
+
   function poseHands(reach, recoil) {
     for (const gloveFinger of supportingFingers) gloveFinger.rotation.z = -.22 * Math.sin(reach * Math.PI);
     indexFinger.rotation.x = -recoil * .11;
@@ -594,7 +600,7 @@ export function createCarbine({ showHands = true } = {}) {
   }
 
   return {
-    model, muzzle, flash, sight, magazine, magazineGrip, supportHand, gripHand, bolt, poseHands, setLoadout, setBodyVisible,
+    model, muzzle, flash, sight, magazine, magazineGrip, supportHand, gripHand, bolt, poseHands, placeGrip, setLoadout, setBodyVisible,
     replaceBody, shell: ivory,
     materials: { shell: ivory, steel: metal, dark, edge, rubber, accent: green, glass, cellGlass },
   };

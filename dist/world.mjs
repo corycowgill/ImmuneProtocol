@@ -118,6 +118,9 @@ export class World {
     this.scene.add(this.teammateView.root);
     // The player's own suit, drawn only in the third-person camera view.
     this.selfView = createTeammate(this.glow, { marker: false });
+    // Yaw first, so the body's lean (pitch and roll) is in its own frame.
+    this.selfView.root.rotation.order = 'YXZ';
+    this.thirdPivot = new THREE.Vector3();
     this.selfMuzzle = new THREE.Vector3();
     this.scene.add(this.selfView.root);
     this.cameraView = 'first';
@@ -622,23 +625,39 @@ export class World {
   // blend follows the aim button.
   updateThirdPersonCamera(sim, input, dt, feel, reduceMotion) {
     const { player } = sim;
+    const { damp } = THREE.MathUtils;
     const aiming = input.aim && !sim.reloading && !sim.repairing ? 1 : 0;
-    this.thirdAim = reduceMotion ? aiming : THREE.MathUtils.damp(this.thirdAim ?? 0, aiming, 12, dt);
-    const pose = thirdPersonPose({ ...player, y: player.y + feel.dip }, this.thirdAim, sim.solids, floorHeight);
+    this.thirdAim = reduceMotion ? aiming : damp(this.thirdAim ?? 0, aiming, 12, dt);
+    // The camera follows a pivot that trails the suit a touch (tighter while aiming), so starts,
+    // stops, dashes and landings have weight; turning stays immediate, the aim is never late.
+    const pivot = this.thirdPivot;
+    const target = { x: player.x, y: player.y + feel.dip, z: player.z };
+    if (reduceMotion || !this.thirdFollowing || pivot.distanceTo(target) > 4) pivot.set(target.x, target.y, target.z);
+    else {
+      const rate = 14 + 16 * this.thirdAim;
+      pivot.set(damp(pivot.x, target.x, rate, dt), damp(pivot.y, target.y, rate * .7, dt), damp(pivot.z, target.z, rate, dt));
+    }
+    this.thirdFollowing = true;
+    const pose = thirdPersonPose({ ...player, x: pivot.x, y: pivot.y, z: pivot.z }, this.thirdAim, sim.solids, floorHeight);
     const previous = this.thirdReach ?? pose.reach;
-    this.thirdReach = pose.reach < previous || reduceMotion ? pose.reach : THREE.MathUtils.damp(previous, pose.reach, 5, dt);
+    this.thirdReach = pose.reach < previous || reduceMotion ? pose.reach : damp(previous, pose.reach, 5, dt);
     const scale = pose.reach > 1e-3 ? this.thirdReach / pose.reach : 1;
+    // A light bob with the suit's stride, less while aiming.
+    const stride = this.weaponPose.stride ?? 0, moving = this.weaponPose.movement ?? 0;
+    const bob = reduceMotion ? 0 : Math.sin(stride * 2) * .025 * moving * (1 - this.thirdAim * .7);
     this.camera.position.set(
-      player.x + (pose.x - player.x) * scale,
-      Math.max(pose.y, player.y + feel.dip + (pose.y - player.y - feel.dip) * scale),
-      player.z + (pose.z - player.z) * scale);
+      pivot.x + (pose.x - pivot.x) * scale,
+      Math.max(pose.y, pivot.y + (pose.y - pivot.y) * scale) + bob,
+      pivot.z + (pose.z - pivot.z) * scale);
     this.camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+    // A sideways dash rolls the view into it, as in first person but gentler.
+    if (!reduceMotion) this.camera.rotateZ(-feel.side * .05 * Math.sin(Math.min(1, feel.rush) * Math.PI * .5));
   }
 
   // The player's own suit body: shown only in third person, posed like a teammate's.
   updateSelfView(sim, input, dt, reduceMotion) {
     const player = sim.player;
-    if (!this.thirdPerson || !player) { this.selfView.update(null, 0, dt, reduceMotion); return; }
+    if (!this.thirdPerson || !player) { this.selfView.update(null, 0, dt, reduceMotion); this.thirdFollowing = false; return; }
     const self = {
       ...player, id: 'self', name: '', linked: true,
       suit: player.suit ?? savedSuit(),
@@ -649,6 +668,44 @@ export class World {
     };
     const ground = Math.max(floorHeight(player.x, player.z), player.feet ?? 0);
     this.selfView.update(self, ground, dt, reduceMotion);
+    this.leanSelf(dt, reduceMotion);
+  }
+
+  // The suit's body answers its moves the way the first-person weapon does: it leans into a dash,
+  // drops into a slide, sinks on a landing, twists into a rifle-butt bash and dips for a throw.
+  leanSelf(dt, reduceMotion) {
+    const root = this.selfView.root, feel = this.feel;
+    const { smoothstep } = THREE.MathUtils;
+    if (reduceMotion) {
+      root.rotation.x = root.rotation.z = 0;
+      if (this.selfTwist && this.selfView.upper) { this.selfView.upper.rotation.x -= this.selfTwist.x; this.selfView.upper.rotation.y -= this.selfTwist.y; this.selfTwist = null; }
+      return;
+    }
+    const rush = Math.sin(Math.min(1, feel.rush) * Math.PI * .5);
+    const t = 1 - feel.bash;
+    const wind = feel.bash > 0 ? smoothstep(t, 0, .16) * (1 - smoothstep(t, .16, .3)) : 0;
+    const strike = feel.bash > 0 ? smoothstep(t, .14, .3) * (1 - smoothstep(t, .42, 1)) : 0;
+    const toss = feel.throw > 0 ? Math.sin((1 - feel.throw) * Math.PI) : 0;
+    // Pitch: forward into a dash, a bash and a throw; back into a slide. Roll: into a side dash.
+    root.rotation.x = -(rush * Math.max(0, feel.forward) * .22 + strike * .18 + toss * .12) + feel.slide * .12;
+    root.rotation.z = -feel.side * rush * .2;
+    // A landing sinks the body; a bash lunges it forward along its facing.
+    root.position.y += feel.dip * .5;
+    const lunge = strike * .32 - wind * .1;
+    root.position.x -= Math.sin(root.rotation.y) * lunge;
+    root.position.z -= Math.cos(root.rotation.y) * lunge;
+    // The bash itself: the chest winds up and twists the rifle butt through.
+    const bones = this.selfView.bones();
+    const twist = wind * .45 - strike * .9, chop = -wind * .2 + strike * .35;
+    // The skinned rig rewrites its chest every frame; the jointed body's torso keeps its rotation,
+    // so last frame's twist comes off before this frame's goes on.
+    if (bones?.chest) { bones.chest.rotation.y += twist; bones.chest.rotation.x += chop; }
+    else if (this.selfView.upper) {
+      const upper = this.selfView.upper, last = this.selfTwist ??= { x: 0, y: 0 };
+      upper.rotation.y += twist - last.y;
+      upper.rotation.x += chop - last.x;
+      last.x = chop; last.y = twist;
+    }
   }
 
   // Player options from the settings menu (game-settings.mjs).

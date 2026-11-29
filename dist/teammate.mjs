@@ -405,5 +405,8 @@ export function createTeammate(softMask, { marker: showMarker = true } = {}) {
     return sealer.visible ? sealerNozzle.getWorldPosition(out) : null;
   }
 
-  return { root, hide, update, fire, wearSuit, toolTip };
+  // The skinned suit's bones (spine, chest, neck, head, weapon), or null for the jointed body.
+  const bones = () => skinned?.rig.bones ?? null;
+
+  return { root, hide, update, fire, wearSuit, toolTip, bones, upper };
 }

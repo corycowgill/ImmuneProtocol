@@ -312,12 +312,52 @@ export function skinOf(mesh) {
       centres[s * 2] = uv.getX(i) + (uv.getX(j) - uv.getX(i)) * r1 + (uv.getX(k) - uv.getX(i)) * r2;
       centres[s * 2 + 1] = uv.getY(i) + (uv.getY(j) - uv.getY(i)) * r1 + (uv.getY(k) - uv.getY(i)) * r2;
     }
-    skin = { centres, density: Math.sqrt(atlas / Math.max(1e-9, world)) };
+    skin = { centres: rankByDetail(centres, material.map), density: Math.sqrt(atlas / Math.max(1e-9, world)) };
     skins.set(geometry, skin);
   }
   const scale = new THREE.Vector3();
   mesh.getWorldScale(scale);
   return { material, centres: skin.centres, density: skin.density, scale: Math.max(1e-4, (Math.abs(scale.x) + Math.abs(scale.y) + Math.abs(scale.z)) / 3) };
+}
+
+// Reorders the sampled patch centres so the ones with the most surface detail come first, and
+// keeps only the more detailed half: a boss whose hide is mostly one smooth colour (the
+// thrombus's pale fibrin) still sheds pieces showing its veins, ridges and mottling, and no
+// fragment lands on an empty corner of the atlas. Reads the texture once, small, per species.
+const DETAIL_SIZE = 96;
+function rankByDetail(centres, map) {
+  const image = map?.image;
+  if (!image || typeof document === 'undefined') return centres;
+  let data;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = DETAIL_SIZE;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(image, 0, 0, DETAIL_SIZE, DETAIL_SIZE);
+    data = context.getImageData(0, 0, DETAIL_SIZE, DETAIL_SIZE).data;
+  } catch {
+    return centres;
+  }
+  const luma = (x, y) => {
+    const i = (Math.min(DETAIL_SIZE - 1, Math.max(0, y)) * DETAIL_SIZE + Math.min(DETAIL_SIZE - 1, Math.max(0, x))) * 4;
+    return (data[i] * .3 + data[i + 1] * .55 + data[i + 2] * .15) / 255;
+  };
+  const count = centres.length / 2, scored = [];
+  for (let s = 0; s < count; s++) {
+    // The atlas position the material shows for this raw UV (gltfpack's texture transform).
+    const u = centres[s * 2] * map.repeat.x + map.offset.x, v = centres[s * 2 + 1] * map.repeat.y + map.offset.y;
+    const px = Math.round(u * (DETAIL_SIZE - 1)), py = Math.round((map.flipY ? 1 - v : v) * (DETAIL_SIZE - 1));
+    let sum = 0, square = 0, n = 0;
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const l = luma(px + dx, py + dy); sum += l; square += l * l; n++; }
+    const mean = sum / n, spread = Math.sqrt(Math.max(0, square / n - mean * mean));
+    // Near-black texels are padding between UV islands, not skin.
+    scored.push({ s, score: mean < .04 ? -1 : spread });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const kept = scored.slice(0, Math.max(8, Math.ceil(count / 2)));
+  const ranked = new Float32Array(kept.length * 2);
+  kept.forEach(({ s }, i) => { ranked[i * 2] = centres[s * 2]; ranked[i * 2 + 1] = centres[s * 2 + 1]; });
+  return ranked;
 }
 
 // Dresses a pooled fragment's skin material in a species' maps.
@@ -339,7 +379,7 @@ export function mapPatch(item, skin, worldSize, random) {
   const geometry = item.mesh.geometry;
   const { outer, base } = geometry.userData;
   const uv = geometry.attributes.uv;
-  const s = (random() * SAMPLES) | 0;
+  const s = (random() * skin.centres.length / 2) | 0;
   const cu = skin.centres[s * 2], cv = skin.centres[s * 2 + 1];
   const span = worldSize / skin.scale * skin.density;
   const angle = random() * TAU, cos = Math.cos(angle) * span, sin = Math.sin(angle) * span;

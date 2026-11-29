@@ -996,6 +996,47 @@ export function createArsenalView({ showHands = true } = {}) {
       body.supportRest.x = cut.x + dx;
       if (kind !== 'pistol') body.supportRest.y = cut.y + dy;
     }
+    fitPistolGrip();
+  }
+  // The pistol is held two-handed: the trigger hand high on its grip (fitted the way it holds the
+  // carbine's grip, measured from the right and from behind), and the support hand cupping it from
+  // the left with its fingers wrapped over the front.
+  function gripSection(object, y) {
+    model.updateMatrixWorld(true);
+    const cast = (x, z, dx, dz) => {
+      origin.set(x, y, z);
+      model.localToWorld(origin);
+      aim.set(dx, 0, dz).transformDirection(model.matrixWorld);
+      sweep.set(origin, aim);
+      const hit = sweep.intersectObject(object, true)[0];
+      return hit ? model.worldToLocal(hit.point.clone()) : null;
+    };
+    let right = -Infinity, left = Infinity, rear = -Infinity, front = Infinity;
+    for (let z = -.15; z <= .3; z += .004) {
+      const r = cast(1, z, -1, 0), l = cast(-1, z, 1, 0);
+      if (r) right = Math.max(right, r.x);
+      if (l) left = Math.min(left, l.x);
+    }
+    for (let x = -.03; x <= .03; x += .003) {
+      const b = cast(x, 1, 0, -1), f = cast(x, -1, 0, 1);
+      if (b) rear = Math.max(rear, b.z);
+      if (f) front = Math.min(front, f.z);
+    }
+    return [right, left, rear, front].every(Number.isFinite) ? { right, left, rear, front } : null;
+  }
+  function fitPistolGrip() {
+    const pistol = bodies.pistol;
+    if (!pistol?.modelNode) return;
+    const hand = carbineGripRest;
+    const reference = gripSection(carbineNode, hand.y);
+    // High on the grip, just under the slide, where a pistol is really held.
+    const height = -.012;
+    const grip = gripSection(pistol.modelNode, height);
+    if (!reference || !grip) return;
+    pistol.gripRest = new THREE.Vector3(grip.right + hand.x - reference.right, height, grip.rear + hand.z - reference.rear);
+    // The support glove's fingers reach to about x = 0 and its palm sits behind them, so it is set
+    // against the grip's left side, a little lower, with its fingers over the front of the grip.
+    pistol.supportRest.set(grip.left - .006, height - .03, (grip.front + grip.rear) / 2 + .012);
   }
   const { pivot: charmPivot, charms } = createCharms();
   model.add(charmPivot);
@@ -1011,6 +1052,7 @@ export function createArsenalView({ showHands = true } = {}) {
   const carbineMagazine = carbine.magazine;
   const carbineGrip = carbine.magazineGrip.clone();
   const carbineSupport = carbine.supportHand.position.clone();
+  const carbineGripRest = carbine.gripHand.position.clone();
   const carbineBolt = carbine.bolt;
   let active = 'carbine';
   let current = normalizeWeaponLoadout(DEFAULT_WEAPON_LOADOUT);
@@ -1024,6 +1066,7 @@ export function createArsenalView({ showHands = true } = {}) {
     active = next.weapon;
     carbine.setBodyVisible(active === 'carbine');
     for (const [kind, body] of Object.entries(bodies)) body.root.visible = kind === active;
+    carbine.placeGrip(bodies[active]?.gripRest ?? carbineGripRest);
     let decor = carbineDecor;
     if (active === 'carbine') {
       carbine.setLoadout(next);
