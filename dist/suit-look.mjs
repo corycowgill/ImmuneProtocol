@@ -13,20 +13,20 @@
 //                    from shoulders to boots, so a back-lit suit keeps its form
 //   character key   a soft light from above-left of the view, so the suit has form from any
 //                    camera angle, with the flat fill trimmed to make room for it
-//   detail normals   a fine tiling micro-surface (panel grain and fabric weave) over the baked
-//                    normal map, fading out with distance, so close views stay crisp
+//   detail normals   a fine tiling micro-surface (pitting and brushed grain) over the baked normal
+//                    map, on rough surfaces more than smooth plating, fading out with distance
 //   filtering        anisotropic filtering on its maps, so plating seen edge-on stays sharp
 import * as THREE from './vendor/three.module.js';
 
 export const SUIT_LOOK = Object.freeze({
-  knee: .5, ceiling: .7, lift: .06, rim: .16, detail: .38, detailScale: 26, detailNear: 1.5, detailFar: 8, anisotropy: 8, cavity: .8, skyShade: .45, directCavity: .65, keyLight: .9, ambientTrim: .8, microShadow: .7,
+  knee: .5, ceiling: .7, lift: .06, rim: .16, detail: .22, detailScale: 34, detailNear: 1.5, detailFar: 8, anisotropy: 8, cavity: .8, skyShade: .45, directCavity: .65, keyLight: .9, ambientTrim: .8, microShadow: .7,
 });
 
 const ACCENTS = { vanguard: 0xff9a35, wraith: 0xc86bff, lifeline: 0x5dffc8, bathysphere: 0x3fe6d6 };
 
 let detailMap = null;
-// A tiling micro-surface, as a tangent-space normal map: soft pitting, fine brushed grain and a
-// faint woven cross-hatch. Kept subtle; it only adds relief, never shapes.
+// A tiling micro-surface, as a tangent-space normal map: soft pitting and fine brushed grain.
+// Kept subtle; it only adds relief, never shapes.
 function suitDetail(size = 256) {
   if (detailMap) return detailMap;
   if (typeof document === 'undefined') return null;
@@ -42,13 +42,13 @@ function suitDetail(size = 256) {
       if (d < 1) add(Math.round(cx) + dx, Math.round(cy) + dy, -depth * (1 - d * d));
     }
   }
-  // Brushed grain along one axis and a faint weave.
+  // Fine brushed grain along one axis (no regular weave: a repeating pattern reads as cloth on
+  // hard plating).
   for (let y = 0; y < size; y++) {
     let grain = 0;
     for (let x = 0; x < size; x++) {
-      grain = grain * .9 + (random() - .5) * .35;
-      const weave = Math.sin(x / size * Math.PI * 2 * 48) * Math.sin(y / size * Math.PI * 2 * 48) * .12;
-      height[y * size + x] += grain + weave;
+      grain = grain * .9 + (random() - .5) * .3;
+      height[y * size + x] += grain;
     }
   }
   const canvas = document.createElement('canvas');
@@ -119,7 +119,9 @@ export function dressSuitMaterial(material, id) {
           // Fine relief over the baked normals, strongest up close.
           float suitNear = 1. - smoothstep(${f(detailNear)}, ${f(detailFar)}, length(vViewPosition));
           vec3 suitN = texture2D(suitDetail, vNormalMapUv * ${f(detailScale)}).xyz * 2. - 1.;
-          normal = normalize(tbn * vec3(mapN.xy + suitN.xy * ${f(detailStrength)} * suitNear, mapN.z));
+          // Rough surfaces (fabric, rubber, worn paint) carry the grain; smooth plating almost none.
+          float suitGrain = ${f(detailStrength)} * suitNear * mix(.15, 1., smoothstep(.35, .85, roughnessFactor));
+          normal = normalize(tbn * vec3(mapN.xy + suitN.xy * suitGrain, mapN.z));
         }
         #endif`);
     }

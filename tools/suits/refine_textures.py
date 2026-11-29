@@ -485,11 +485,18 @@ def repair_normals(rgb, mask):
 def curvature(n, mask):
     """Convexity from the normal map: the divergence of its tangent-plane tilt, which does not
     depend on how an island is rotated in the atlas. Positive on raised edges, negative in creases."""
-    nx, ny = n[..., 0], n[..., 1]
-    div = np.gradient(nx, axis=1) - np.gradient(ny, axis=0)  # image rows run down, V runs up
-    div = masked_blur(div * mask, mask, 1)
-    scale = np.percentile(np.abs(div[mask]), 97) + 1e-6
-    return np.clip(div / scale, -1, 1)
+    # Differentiate a copy whose padding is grown from the islands' own normals: across an island's
+    # border the raw padding would read as a crease, and grime would outline every UV seam.
+    grown, _ = fill(n, mask, 6)
+    nx, ny = grown[..., 0], grown[..., 1]
+    # Blender's pixel rows run up the image, as V does: div = d(nx)/du + d(ny)/dv.
+    div = np.gradient(nx, axis=1) + np.gradient(ny, axis=0)
+    # Texels on an island's very edge see half a neighbourhood; they take their inner neighbours'.
+    inner = mask & (box(mask.astype(np.float32), 2) > .999)
+    div = masked_blur(div, inner, 1)
+    div[~inner] = masked_blur(div, inner, 3)[~inner]
+    scale = np.percentile(np.abs(div[inner]), 97) + 1e-6
+    return np.clip(div / scale, -1, 1) * mask
 
 
 def main():
