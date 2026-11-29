@@ -164,5 +164,23 @@
   "chosen_seed": 31,
   "info": "Generated 180 frames (6.0 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 3.9 s, total 4.2 s.",
   "note": "chosen from six takes for the lowest muzzle (left hand 19 cm below the right)"
+ },
+ "Bash": {
+  "prompt": "A soldier holding a rifle with both hands steps forward and strikes hard with the butt of the rifle in a quick melee blow, then pulls back to a ready stance.",
+  "seconds": 1.4,
+  "seed": 49,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 49,
+  "info": "Generated 42 frames (1.4 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 3.5 s, total 3.6 s."
+ },
+ "Mantle": {
+  "prompt": "A soldier climbs up onto a chest-high ledge in front of him, hands on top of the ledge, pulls himself up, swings a knee onto it and stands up on top.",
+  "seconds": 2.6,
+  "seed": 45,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 45,
+  "info": "Generated 78 frames (2.6 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 3.4 s, total 3.5 s."
  }
 }

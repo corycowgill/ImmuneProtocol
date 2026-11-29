@@ -18,8 +18,8 @@ OUT = os.path.join(HERE, 'motion')
 SPACE = os.environ.get('KIMODO_SPACE', 'hugging-apps/kimodo-motion')
 # clip: (prompt, seconds, seed). WANT: the direction a clip should travel (x left, z forward); for
 # those, several seeds are tried and the take that travels closest to it without turning is kept.
-WANT = {'StrafeL': (1, 0), 'StrafeR': (-1, 0), 'DodgeL': (1, 0), 'DodgeR': (-1, 0), 'Walk': (0, 1), 'WalkBack': (0, -1), 'Run': (0, 1)}
-TRIES = 8
+WANT = {'Slide': (0, 1), 'Vault': (0, 1), 'StrafeL': (1, 0), 'StrafeR': (-1, 0), 'DodgeL': (1, 0), 'DodgeR': (-1, 0), 'Walk': (0, 1), 'WalkBack': (0, -1), 'Run': (0, 1)}
+TRIES = int(os.environ.get('TRIES', 8))
 CLIPS = {
     'Stand': ('A soldier stands still in a ready combat stance holding a rifle at the shoulder, feet apart, knees slightly bent, shifting weight slightly.', 4, 11),
     'Walk': ('A soldier walks forward at a steady tactical pace, aiming a rifle forward down the sights.', 4, 7),
@@ -43,6 +43,20 @@ CLIPS = {
     'AtEase': ('A relaxed soldier stands waiting with his rifle held at low ready, angled down toward the floor in front of him, '
                'both hands on the rifle, shifting his weight.', 6, 31),
     'DeathFront': ('A soldier is shot in the back, stumbles forward and falls face down onto the ground and lies still.', 3, 12),
+    # The suit's moves (abilities.mjs), for the players' bodies: the game drives each from its event
+    # or state (the jump is scrubbed through by the suit's own airtime).
+    'Jump': ('A soldier holding a rifle across his chest with both hands bends his knees, jumps straight up, tucks his legs in the air, '
+             'and lands on both feet, absorbing the landing with bent knees, then stands ready.', 2.2, 41),
+    'Slide': ('A soldier sprinting forward with a rifle drops into a baseball slide on his left hip, legs out in front, '
+              'rifle held across his chest, slides along the ground and comes up into a crouch.', 2.2, 43),
+    'Mantle': ('A soldier climbs up onto a chest-high ledge in front of him, hands on top of the ledge, pulls himself up, '
+               'swings a knee onto it and stands up on top.', 2.6, 45),
+    'Vault': ('A soldier runs at a waist-high wall, plants his left hand on it and vaults over it sideways, '
+              'landing on his feet on the other side and running on, holding a rifle in his right hand.', 2.0, 47),
+    'Bash': ('A soldier holding a rifle with both hands steps forward and strikes hard with the butt of the rifle in a quick melee blow, '
+             'then pulls back to a ready stance.', 1.4, 49),
+    'Throw': ('A soldier holding a rifle in his right hand throws a grenade overhand with his left hand, stepping into the throw, '
+              'then brings his left hand back to the rifle.', 1.6, 51),
 }
 
 
