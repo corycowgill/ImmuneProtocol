@@ -1065,9 +1065,11 @@ export class World {
           if (event.ability === 'engulf') this.visor.engulf(new THREE.Color(0xe8dcf0), new THREE.Color(BOSS_GORE.macrophage));
         }
         // A suit's moves play on its body: the player's own (third person) or a teammate's.
-        if (event.type === 'melee') {
-          if (event.playerId == null || event.playerId === playerId) this.selfView.act('self', 'bash');
-          else this.teammateView.act(event.playerId, 'bash');
+        const move = event.type === 'melee' ? 'bash' : event.type === 'throw' && event.stage === 'release' ? 'throw' : event.type === 'dash' ? 'dash' : null;
+        if (move) {
+          const detail = move === 'dash' ? { side: event.side ?? 0, forward: event.forward ?? 0 } : null;
+          if (event.playerId == null || event.playerId === playerId) this.selfView.act('self', move, detail);
+          else this.teammateView.act(event.playerId, move, detail);
         }
         if (event.type === 'shot') {
           if (event.echo) { /* Drawn when it was fired (coop-client.mjs predicts your shots). */ }

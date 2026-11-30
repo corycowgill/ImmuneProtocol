@@ -193,6 +193,50 @@ function torsoFromStride(rig, model, state, local, dt) {
   }
 }
 
+// A grenade or stun charge thrown overhand with the left hand, and the lean of a dash; both from
+// the game's events on this suit (state.throw, state.dash = { side, forward }).
+const THROW_TIME = .62;
+const tw = { f: new THREE.Vector3(), r: new THREE.Vector3(), s: new THREE.Vector3(), p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3() };
+function throwAndDash(rig, model, state, dt) {
+  if (state.throw) rig.throwT = 0;
+  if (state.dash) { rig.dash = { side: state.dash.side ?? 0, forward: state.dash.forward ?? 0, t: 0 }; }
+  const { chest, spine, armL } = rig.bones;
+  model.getWorldDirection(tw.f).setY(0).normalize();
+  tw.r.crossVectors(tw.f, UP).normalize();            // the body's right
+  if (rig.throwT != null && armL && chest && !rig.full) {
+    rig.throwT += dt;
+    const k = rig.throwT / THROW_TIME;
+    if (k >= 1) rig.throwT = null;
+    else {
+      // Wind up behind the shoulder, whip through to a high release in front, then back to the gun.
+      armL.getWorldPosition(tw.s);
+      const smooth = x => x * x * (3 - 2 * x);
+      const wind = tw.a.copy(tw.s).addScaledVector(UP, .22).addScaledVector(tw.f, -.28).addScaledVector(tw.r, -.12);
+      const release = tw.b.copy(tw.s).addScaledVector(UP, .2).addScaledVector(tw.f, .5).addScaledVector(tw.r, .05);
+      let weight, coil;
+      if (k < .3) { tw.p.copy(wind); weight = smooth(k / .3); coil = smooth(k / .3); }
+      else if (k < .55) { const t = smooth((k - .3) / .25); tw.p.copy(wind).lerp(release, t); weight = 1; coil = 1 - 2 * t; }
+      else { tw.p.copy(release); weight = 1 - smooth((k - .55) / .45); coil = -(1 - smooth((k - .55) / .45)); }
+      // The chest coils away from the throw and uncoils through it.
+      turnWorld(spine, UP, .25 * coil);
+      turnWorld(chest, UP, .3 * coil);
+      armIK(rig, tw.p, weight);
+    }
+  }
+  if (rig.dash && spine) {
+    rig.dash.t += dt;
+    const k = rig.dash.t / .45;
+    if (k >= 1) rig.dash = null;
+    else {
+      // Into the dash and back: sideways a roll, forward a lean.
+      const amount = Math.sin(Math.PI * Math.min(1, k * 1.4)) * (1 - k * .3);
+      const roll = -rig.dash.side * .32 * amount, pitch = Math.max(0, rig.dash.forward) * .22 * amount - Math.max(0, -rig.dash.forward) * .15 * amount;
+      turnWorld(spine, tw.f, roll);
+      turnWorld(spine, tw.r, pitch);
+    }
+  }
+}
+
 // How far the hips drop in the tuck pose below standing: lifting the hips by this (times the tuck)
 // in the air brings the feet up under the body. Measured once per rig from its own clips.
 function measureTuck(rig, model) {
@@ -228,11 +272,17 @@ function aimBone(bone, from, to, weight) {
   bone.updateMatrixWorld(true);
 }
 function supportHandIK(rig, weight) {
-  const { armL, foreL, handL } = rig.bones;
-  if (!armL || !foreL || !handL || !rig.gun.parent) return;
+  if (!rig.gun.parent) return;
   rig.gun.updateMatrixWorld(true);
   const target = ik.t.copy(rig.support()).add(WRIST_FROM_PALM);
   rig.gun.localToWorld(target);
+  armIK(rig, target, weight);
+}
+// The left wrist to a world point (ik.t), the elbow kept on its animated side.
+function armIK(rig, target, weight) {
+  const { armL, foreL, handL } = rig.bones;
+  if (!armL || !foreL || !handL) return;
+  if (target !== ik.t) ik.t.copy(target);
   armL.getWorldPosition(ik.s); foreL.getWorldPosition(ik.e); handL.getWorldPosition(ik.w);
   const upper = ik.s.distanceTo(ik.e), lower = ik.e.distanceTo(ik.w);
   if (upper < 1e-4 || lower < 1e-4) return;
@@ -401,6 +451,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   const ikWant = free || !rig.gun.visible ? 0 : 1 - reload;
   rig.ik += (ikWant - rig.ik) * Math.min(1, dt * 12);
   if (rig.ik > .01) supportHandIK(rig, rig.ik);
+  if (!reduceMotion) throwAndDash(rig, model, state, dt);
   rig.flashTime = Math.max(0, rig.flashTime - dt);
   rig.flash.visible = !reduceMotion && rig.flashTime > 0;
   if (rig.flash.visible) rig.flash.rotation.z = Math.random() * Math.PI;

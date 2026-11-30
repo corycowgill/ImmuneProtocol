@@ -384,6 +384,7 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
       aimYaw: facing, aimPitch: clamp(player.pitch || 0, -1.2, 1.2),
       airborne: !!player.airborne && !player.mantling, vy: player.vy ?? 0, sliding: !!player.sliding,
       mantleProgress: player.mantling ? player.mantleProgress ?? null : null, bash: takeAct('bash'),
+      throw: takeAct('throw'), dash: takeAct('dash') ? lastDash : null,
     }, dt > 0 ? dt : .5, reduceMotion); // a still (the lobby's portraits pass no time) settles straight into its pose
   }
 
@@ -413,9 +414,11 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
 
   // One-shot moves from the game's events (world.mjs): this body plays them if they are its player's.
   const acts = new Set();
-  function act(playerId, kind) {
+  let lastDash = null;
+  function act(playerId, kind, detail) {
     if (playerId !== actorId || !root.visible) return false;
     acts.add(kind);
+    if (kind === 'dash') lastDash = detail ?? { side: 0, forward: 1 };
     return true;
   }
   function takeAct(kind) { return acts.delete(kind); }
