@@ -200,5 +200,59 @@
   "space": "hugging-apps/kimodo-motion",
   "chosen_seed": 51,
   "info": "Generated 48 frames (1.6 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.5 s, total 1.6 s."
+ },
+ "Vault": {
+  "prompt": "A soldier runs at a waist-high wall, plants his left hand on it and vaults over it sideways, landing on his feet on the other side and running on, holding a rifle in his right hand.",
+  "seconds": 2.0,
+  "seed": 47,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 47,
+  "info": "Generated 60 frames (2.0 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 3.0 s, total 3.1 s."
+ },
+ "Slide": {
+  "prompt": "A soldier sprinting forward with a rifle drops into a baseball slide on his left hip, legs out in front, rifle held across his chest, slides along the ground and comes up into a crouch.",
+  "seconds": 2.2,
+  "seed": 43,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 43,
+  "info": "Generated 66 frames (2.2 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.8 s, total 1.8 s."
+ },
+ "Sprint": {
+  "prompt": "A soldier sprints forward at full speed, rifle held low in his right hand, left arm pumping hard, leaning forward, long powerful strides.",
+  "seconds": 3,
+  "seed": 61,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 61,
+  "info": "Generated 90 frames (3.0 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.9 s, total 2.0 s."
+ },
+ "RunL": {
+  "prompt": "A soldier runs fast sideways to his left with quick crossover side steps, chest and rifle facing straight ahead the whole time.",
+  "seconds": 3,
+  "seed": 62,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 365,
+  "info": "Generated 90 frames (3.0 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.9 s, total 1.9 s."
+ },
+ "RunR": {
+  "prompt": "A soldier runs fast sideways to his right with quick crossover side steps, chest and rifle facing straight ahead the whole time.",
+  "seconds": 3,
+  "seed": 63,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 265,
+  "info": "Generated 90 frames (3.0 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.9 s, total 1.9 s."
+ },
+ "RunBack": {
+  "prompt": "A soldier runs backward quickly with short fast steps, chest and rifle facing forward, aiming ahead.",
+  "seconds": 3,
+  "seed": 64,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 367,
+  "info": "Generated 90 frames (3.0 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.8 s, total 1.9 s."
  }
 }

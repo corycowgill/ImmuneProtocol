@@ -9,7 +9,9 @@ import { createArsenalView } from './arsenal-models.mjs';
 
 // Bones that belong to the legs' layer; everything else is the upper body's.
 const LOWER = new Set(['root', 'Hips', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot', 'LeftToeBase', 'RightToeBase']);
-const LOWER_CLIPS = ['Stand', 'Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Crouch', 'CrouchWalk'];
+const LOWER_CLIPS = ['Stand', 'Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Sprint', 'RunL', 'RunR', 'RunBack', 'Crouch', 'CrouchWalk'];
+// The clips that travel, blended by direction and pace.
+const LOCOMOTION = ['Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Sprint', 'RunL', 'RunR', 'RunBack'];
 const UPPER_CLIPS = ['Aim', 'LowReady', 'Cover', 'Reload'];
 // Moving with a weapon, as shooters build it: the arms keep the carry (the rifle across the chest in
 // both hands) and the torso is driven from the legs' own captured stride: it counter-rotates against
@@ -21,12 +23,14 @@ const WRIST_FROM_PALM = new THREE.Vector3(.005, -.045, .07);
 // The part of the captured mantle the game's climb covers (fractions of the take): hands on the
 // ledge, the pull and the knee up; the walk-in and the standing-up after are left out.
 const MANTLE_SPAN = [.18, .78];
+// The take's run-up is left out: from the last stride into the jump (0.5) to the landing (0.82).
+const VAULT_SPAN = [.5, .82];
 // The bash plays a little faster than captured: the game's swing lands within a fifth of a second.
 const BASH_SPEED = 1.35;
 const FULL_CLIPS = ['DodgeL', 'DodgeR', 'Stagger', 'DeathBack', 'DeathFront'];
 // The speed each locomotion clip was captured at (tools/nanonaut/reports/clips.json): playback
 // is scaled to the real speed so feet do not slide.
-const CLIP_SPEED = { Walk: 1.78, WalkBack: 1.38, StrafeL: 1.65, StrafeR: 1.16, Run: 2.78, CrouchWalk: .61 };
+const CLIP_SPEED = { Walk: 1.78, WalkBack: 1.38, StrafeL: 1.65, StrafeR: 1.16, Run: 2.78, CrouchWalk: .61, Sprint: 3.18, RunBack: 3.07, RunL: 2.9, RunR: 2.91 };
 // The carbine at a teammate's scale, its pistol grip (the first-person grip hand, carbine.mjs) in
 // the weapon bone's origin, which the build puts in the right palm.
 const CARBINE_SCALE = .68;
@@ -119,6 +123,10 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   const mantle = clips.get('Mantle');
   add('Mantle', mantle && new THREE.AnimationClip('Mantle', mantle.duration, mantle.tracks.filter(t => t.name !== 'Hips.position')), false);
   if (actions.Mantle) { actions.Mantle.timeScale = 0; }
+  // The captured vault (hand planted, legs swung over), scrubbed the same way through VAULT_SPAN.
+  const vault = clips.get('Vault');
+  add('Vault', vault && new THREE.AnimationClip('Vault', vault.duration, vault.tracks.filter(t => t.name !== 'Hips.position')), false);
+  if (actions.Vault) { actions.Vault.timeScale = 0; }
   for (const name of FULL_CLIPS) add(name, clips.get(name), false);
   for (const name of FULL_CLIPS) actions[name]?.stop();
   // At ease (the co-op lobby): standing relaxed, rifle held low; the whole body, looping.
@@ -563,9 +571,10 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   }
   if (rig.full) targets[rig.full] = 1;
   else if (climbing) {
-    const [from, to] = MANTLE_SPAN, d = actions.Mantle.getClip().duration;
-    actions.Mantle.time = d * (from + (to - from) * THREE.MathUtils.clamp(state.mantleProgress, 0, 1));
-    targets.Mantle = 1;
+    const clip = state.vaulting && actions.Vault ? 'Vault' : 'Mantle';
+    const [from, to] = clip === 'Vault' ? VAULT_SPAN : MANTLE_SPAN, d = actions[clip].getClip().duration;
+    actions[clip].time = d * (from + (to - from) * THREE.MathUtils.clamp(state.mantleProgress, 0, 1));
+    targets[clip] = 1;
   } else if (state.atEase && actions.AtEase) targets.AtEase = 1;
   else {
     // Legs.
@@ -584,21 +593,30 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
         actions[step].timeScale = 1.3;
       }
     }
-    else if (!aiming && speed > 2.6) {
-      targets.Run = 1;
-      actions.Run.timeScale = cadence(speed, CLIP_SPEED.Run);
-      strideLen = strideLength(speed, CLIP_SPEED.Run);
-    } else {
-      // A directional blend: forward, back, left and right walks, weighted by the direction of travel.
+    else {
+      // A directional blend by the direction of travel, from the walks into the runs as the pace
+      // passes a jog (never while aiming, which keeps the walks), and from the run into the sprint.
+      // A clip a suit lacks falls back to its slower counterpart.
       const f = local.forward / Math.max(speed, 1e-3), r = local.right / Math.max(speed, 1e-3);
-      const parts = { Walk: Math.max(0, f), WalkBack: Math.max(0, -f), StrafeL: Math.max(0, -r), StrafeR: Math.max(0, r) };
-      const sum = Object.values(parts).reduce((a, b) => a + b, 0) || 1;
-      for (const [name, part] of Object.entries(parts)) {
-        targets[name] = part / sum;
-        if (actions[name]) actions[name].timeScale = cadence(speed, CLIP_SPEED[name]);
-        strideLen += (part / sum) * (strideLength(speed, CLIP_SPEED[name]) - 1);
+      const run = aiming ? 0 : THREE.MathUtils.smoothstep(speed, 2.4, 4.4);
+      const sprint = THREE.MathUtils.smoothstep(speed, 7.5, 10);
+      const have = (name, fallback) => (actions[name] ? name : fallback);
+      const parts = [
+        ['Walk', Math.max(0, f) * (1 - run)], ['WalkBack', Math.max(0, -f) * (1 - run)],
+        ['StrafeL', Math.max(0, -r) * (1 - run)], ['StrafeR', Math.max(0, r) * (1 - run)],
+        ['Run', Math.max(0, f) * run * (actions.Sprint ? 1 - sprint : 1)], [have('Sprint', 'Run'), actions.Sprint ? Math.max(0, f) * run * sprint : 0],
+        [have('RunBack', 'WalkBack'), Math.max(0, -f) * run], [have('RunL', 'StrafeL'), Math.max(0, -r) * run], [have('RunR', 'StrafeR'), Math.max(0, r) * run],
+      ];
+      const sum = parts.reduce((total, [, w]) => total + w, 0) || 1;
+      for (const [name, w] of parts) {
+        if (!w || !actions[name]) continue;
+        targets[name] = (targets[name] ?? 0) + w / sum;
       }
-      if (speed > 2.6) { targets.Run = .6; for (const name of Object.keys(parts)) targets[name] *= .4; actions.Run.timeScale = cadence(speed, CLIP_SPEED.Run); }
+      for (const name of LOCOMOTION) {
+        if (!targets[name] || !actions[name]) continue;
+        actions[name].timeScale = cadence(speed, CLIP_SPEED[name]);
+        strideLen += targets[name] * (strideLength(speed, CLIP_SPEED[name]) - 1);
+      }
     }
     // Airtime and landings, over the legs: tucked toward the top of a jump and reaching for the
     // floor as the suit falls faster, then a squat on landing as deep as the fall was fast.

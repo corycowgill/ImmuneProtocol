@@ -18,7 +18,7 @@ OUT = os.path.join(HERE, 'motion')
 SPACE = os.environ.get('KIMODO_SPACE', 'hugging-apps/kimodo-motion')
 # clip: (prompt, seconds, seed). WANT: the direction a clip should travel (x left, z forward); for
 # those, several seeds are tried and the take that travels closest to it without turning is kept.
-WANT = {'Slide': (0, 1), 'Vault': (0, 1), 'StrafeL': (1, 0), 'StrafeR': (-1, 0), 'DodgeL': (1, 0), 'DodgeR': (-1, 0), 'Walk': (0, 1), 'WalkBack': (0, -1), 'Run': (0, 1)}
+WANT = {'Sprint': (0, 1), 'RunL': (1, 0), 'RunR': (-1, 0), 'RunBack': (0, -1), 'Slide': (0, 1), 'Vault': (0, 1), 'StrafeL': (1, 0), 'StrafeR': (-1, 0), 'DodgeL': (1, 0), 'DodgeR': (-1, 0), 'Walk': (0, 1), 'WalkBack': (0, -1), 'Run': (0, 1)}
 TRIES = int(os.environ.get('TRIES', 8))
 CLIPS = {
     'Stand': ('A soldier stands still in a ready combat stance holding a rifle at the shoulder, feet apart, knees slightly bent, shifting weight slightly.', 4, 11),
@@ -53,6 +53,13 @@ CLIPS = {
                'swings a knee onto it and stands up on top.', 2.6, 45),
     'Vault': ('A soldier runs at a waist-high wall, plants his left hand on it and vaults over it sideways, '
               'landing on his feet on the other side and running on, holding a rifle in his right hand.', 2.0, 47),
+    # Locomotion at the game's pace (a run is 6.9 m/s, a sprint 10.8): the walks and the jog above are
+    # far slower, and played fast enough they churn. Sideways and backward runs keep the chest and
+    # rifle facing ahead, as the game's strafing does.
+    'Sprint': ('A soldier sprints forward at full speed, rifle held low in his right hand, left arm pumping hard, leaning forward, long powerful strides.', 3, 61),
+    'RunL': ('A soldier runs fast sideways to his left with quick crossover side steps, chest and rifle facing straight ahead the whole time.', 3, 62),
+    'RunR': ('A soldier runs fast sideways to his right with quick crossover side steps, chest and rifle facing straight ahead the whole time.', 3, 63),
+    'RunBack': ('A soldier runs backward quickly with short fast steps, chest and rifle facing forward, aiming ahead.', 3, 64),
     'Bash': ('A soldier holding a rifle with both hands steps forward and strikes hard with the butt of the rifle in a quick melee blow, '
              'then pulls back to a ready stance.', 1.4, 49),
     'Throw': ('A soldier holding a rifle in his right hand throws a grenade overhand with his left hand, stepping into the throw, '
@@ -86,6 +93,9 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     manifest_path = os.path.join(OUT, 'manifest.json')
     manifest = json.load(open(manifest_path)) if os.path.exists(manifest_path) else {}
+    # In a cloud session the network proxy adds the account's token to requests for the Space's
+    # host, so no token is sent from here (an HF_TOKEN placeholder would be taken as the token and
+    # the run would fall back to the small anonymous ZeroGPU quota): run with HF_TOKEN unset.
     client = Client(SPACE, token=get_token(), httpx_kwargs={'timeout': 600})
     for name in args or CLIPS:
         prompt, seconds, seed = CLIPS[name]

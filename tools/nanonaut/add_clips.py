@@ -27,7 +27,26 @@ NEW = {
     'Jump': dict(loop=False, in_place=True), 'Slide': dict(loop=False, in_place=True),
     'Mantle': dict(loop=False, in_place=True, free_hands=True), 'Vault': dict(loop=False, in_place=True, free_hands=True),
     'Bash': dict(loop=False, in_place=True), 'Throw': dict(loop=False, in_place=True, free_hands=True),
+    # The game-pace runs (the legs only are used in the game, the upper body keeps its own layer).
+    'Sprint': dict(loop=True, cycle=(.5, .95)), 'RunBack': dict(loop=True, cycle=(.5, 1.1)),
+    'RunR': dict(loop=True, cycle=(.5, 1.1)), 'RunL': dict(loop=True, cycle=(.5, 1.1), mirror_of='RunR'),
 }
+
+
+# A take that came out badly in one direction is replaced by the good opposite take, mirrored
+# (only the legs of these clips are played, so the rifle changing hands does not matter).
+_source = bn.retarget.source
+
+
+def source(motion_dir, name, partner=None):
+    other = NEW.get(name, {}).get('mirror_of')
+    if other:
+        path, _, hand = _source(motion_dir, other)
+        return path, True, None if hand is None else -hand
+    return _source(motion_dir, name, partner)
+
+
+bn.retarget.source = source
 
 
 def log(*args):
