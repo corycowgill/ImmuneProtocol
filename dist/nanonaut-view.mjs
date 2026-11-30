@@ -468,6 +468,42 @@ function strideSwing(rig, model, amount) {
   model.updateMatrixWorld(true);
 }
 
+// Turning on the spot: the legs hold their facing while the body turns above them (the hips
+// twisted back, the spine and chest carrying the turn up to the rifle), as a standing soldier
+// turns from the waist; past TURN.start the feet step round to catch up, at TURN.rate, with a
+// short shuffle of the side-step clip, and the twist never exceeds TURN.max. Moving, the legs
+// ease back under the body. Without it a standing suit spun on its heels, feet sliding.
+const TURN = { start: .75, max: 1.1, rate: 5.5, settle: .06 };
+function legTurn(rig, model, standing, dt) {
+  model.getWorldDirection(temp.d);
+  const facing = Math.atan2(temp.d.x, temp.d.z);
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  if (rig.legYaw == null) rig.legYaw = facing;
+  let d = wrap(facing - rig.legYaw);
+  if (!standing) {
+    rig.turning = 0;
+    rig.legYaw = wrap(rig.legYaw + d * Math.min(1, dt * 10));
+  } else {
+    if (!rig.turning && Math.abs(d) > TURN.start) rig.turning = Math.sign(d);
+    if (rig.turning) {
+      rig.legYaw = wrap(rig.legYaw + Math.sign(d) * Math.min(Math.abs(d), TURN.rate * dt));
+      if (Math.abs(wrap(facing - rig.legYaw)) < TURN.settle) rig.turning = 0;
+    }
+    // A fast spin drags the legs with it rather than wringing the waist.
+    d = wrap(facing - rig.legYaw);
+    if (Math.abs(d) > TURN.max) rig.legYaw = wrap(facing - Math.sign(d) * TURN.max);
+  }
+  return wrap(facing - rig.legYaw);
+}
+function twistLegs(rig, model, d) {
+  const { hips, spine, chest } = rig.bones;
+  if (!hips || !spine || Math.abs(d) < 1e-3) return;
+  turnWorld(hips, UP, -d);
+  turnWorld(spine, UP, d * .55);
+  turnWorld(chest ?? spine, UP, d * .45);
+  model.updateMatrixWorld(true);
+}
+
 // The legs' length (hip joint to ankle) and the ankles' height when standing, from the Stand clip.
 function measureLegs(rig, model) {
   const { actions, mixer, bones: b } = rig;
@@ -538,7 +574,16 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     if (crouch) {
       if (speed < .18) targets.Crouch = 1;
       else { targets.CrouchWalk = 1; actions.CrouchWalk.timeScale = Math.max(.5, cadence(speed, CLIP_SPEED.CrouchWalk, 1.8)) * Math.sign(local.forward || 1); strideLen = strideLength(speed, CLIP_SPEED.CrouchWalk); }
-    } else if (speed < .15) targets.Stand = 1;
+    } else if (speed < .15) {
+      targets.Stand = 1;
+      // Stepping round to catch up with a turn on the spot.
+      if (rig.turning && actions.StrafeL && actions.StrafeR) {
+        targets.Stand = .35;
+        const step = rig.turning > 0 ? 'StrafeL' : 'StrafeR';
+        targets[step] = .65;
+        actions[step].timeScale = 1.3;
+      }
+    }
     else if (!aiming && speed > 2.6) {
       targets.Run = 1;
       actions.Run.timeScale = cadence(speed, CLIP_SPEED.Run);
@@ -604,6 +649,11 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     model.updateMatrixWorld(true);
   }
   if (!rig.full && !state.atEase && !reduceMotion && state.mantleProgress == null && rig.bashTime == null) torsoFromStride(rig, model, state, local, dt);
+  // The legs' own facing on a turn on the spot (not in the air, a slide, a climb or a full-body move).
+  const planted = !rig.full && !reduceMotion && !state.airborne && !state.sliding && state.mantleProgress == null && !state.atEase;
+  const legTwist = planted ? legTurn(rig, model, local.speed < .3, dt) : (rig.legYaw = null, rig.turning = 0, 0);
+  rig.legTwist = (rig.legTwist ?? 0) + (legTwist - (rig.legTwist ?? 0)) * Math.min(1, dt * 20);
+  twistLegs(rig, model, rig.legTwist);
   if (!rig.full && !reduceMotion) { slidePose(rig, model, state, dt); jumpLegs(rig, model, state, dt); }
   // Aim correction: turn the spine and chest so the barrel points where the simulation aims.
   const aimWeight = rig.full ? 0 : (rig.weights.Aim ?? 0) * (1 - (rig.weights.Reload ?? 0));
