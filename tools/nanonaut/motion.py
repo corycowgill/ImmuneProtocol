@@ -18,7 +18,7 @@ OUT = os.path.join(HERE, 'motion')
 SPACE = os.environ.get('KIMODO_SPACE', 'hugging-apps/kimodo-motion')
 # clip: (prompt, seconds, seed). WANT: the direction a clip should travel (x left, z forward); for
 # those, several seeds are tried and the take that travels closest to it without turning is kept.
-WANT = {'Sprint': (0, 1), 'RunL': (1, 0), 'RunR': (-1, 0), 'RunBack': (0, -1), 'Slide': (0, 1), 'Vault': (0, 1), 'StrafeL': (1, 0), 'StrafeR': (-1, 0), 'DodgeL': (1, 0), 'DodgeR': (-1, 0), 'Walk': (0, 1), 'WalkBack': (0, -1), 'Run': (0, 1)}
+WANT = {'DashF': (0, 1), 'DashB': (0, -1), 'DashL': (1, 0), 'DashR': (-1, 0), 'Sprint': (0, 1), 'RunL': (1, 0), 'RunR': (-1, 0), 'RunBack': (0, -1), 'Slide': (0, 1), 'Vault': (0, 1), 'StrafeL': (1, 0), 'StrafeR': (-1, 0), 'DodgeL': (1, 0), 'DodgeR': (-1, 0), 'Walk': (0, 1), 'WalkBack': (0, -1), 'Run': (0, 1)}
 TRIES = int(os.environ.get('TRIES', 8))
 CLIPS = {
     'Stand': ('A soldier stands still in a ready combat stance holding a rifle at the shoulder, feet apart, knees slightly bent, shifting weight slightly.', 4, 11),
@@ -60,6 +60,14 @@ CLIPS = {
     'RunL': ('A soldier runs fast sideways to his left with quick crossover side steps, chest and rifle facing straight ahead the whole time.', 3, 62),
     'RunR': ('A soldier runs fast sideways to his right with quick crossover side steps, chest and rifle facing straight ahead the whole time.', 3, 63),
     'RunBack': ('A soldier runs backward quickly with short fast steps, chest and rifle facing forward, aiming ahead.', 3, 64),
+    # The suit's dash (a 0.2 s thruster burst): one explosive lunge step, the body low and leaning
+    # into it, and a recovery; and the pivot steps of a turn on the spot.
+    'DashF': ('A soldier holding a rifle at the ready bursts forward with two fast explosive steps, body low and driving forward, and stops.', 1.2, 81),
+    'DashB': ('A soldier holding a rifle at the ready makes one explosive hop backward, body low, then recovers to a ready stance facing forward.', 1.2, 72),
+    'DashL': ('A soldier holding a rifle at the ready makes one explosive side lunge to his left, pushing off his right foot, body low, then recovers, still facing forward.', 1.2, 73),
+    'DashR': ('A soldier holding a rifle at the ready makes one explosive side lunge to his right, pushing off his left foot, body low, then recovers, still facing forward.', 1.2, 74),
+    'TurnL': ('A soldier standing at the ready with a rifle turns ninety degrees to his left in place with two small pivot steps.', 1.2, 75),
+    'TurnR': ('A soldier standing at the ready with a rifle turns ninety degrees to his right in place with two small pivot steps.', 1.2, 76),
     'Bash': ('A soldier holding a rifle with both hands steps forward and strikes hard with the butt of the rifle in a quick melee blow, '
              'then pulls back to a ready stance.', 1.4, 49),
     'Throw': ('A soldier holding a rifle in his right hand throws a grenade overhand with his left hand, stepping into the throw, '

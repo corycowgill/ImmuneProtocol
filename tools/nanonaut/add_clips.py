@@ -30,6 +30,9 @@ NEW = {
     # The game-pace runs (the legs only are used in the game, the upper body keeps its own layer).
     'Sprint': dict(loop=True, cycle=(.5, .95)), 'RunBack': dict(loop=True, cycle=(.5, 1.1)),
     'RunR': dict(loop=True, cycle=(.5, 1.1)), 'RunL': dict(loop=True, cycle=(.5, 1.1), mirror_of='RunR'),
+    # The dash's lunge (legs only in the game, scrubbed through its burst).
+    'DashF': dict(loop=False, in_place=True), 'DashB': dict(loop=False, in_place=True),
+    'DashL': dict(loop=False, in_place=True), 'DashR': dict(loop=False, in_place=True, mirror_of='DashL'),
 }
 
 

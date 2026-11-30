@@ -254,5 +254,59 @@
   "space": "hugging-apps/kimodo-motion",
   "chosen_seed": 367,
   "info": "Generated 90 frames (3.0 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.8 s, total 1.9 s."
+ },
+ "DashF": {
+  "prompt": "A soldier holding a rifle at the ready bursts forward with two fast explosive steps, body low and driving forward, and stops.",
+  "seconds": 1.2,
+  "seed": 81,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 586,
+  "info": "Generated 36 frames (1.2 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 3.1 s, total 3.2 s."
+ },
+ "DashB": {
+  "prompt": "A soldier holding a rifle at the ready makes one explosive hop backward, body low, then recovers to a ready stance facing forward.",
+  "seconds": 1.2,
+  "seed": 72,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 375,
+  "info": "Generated 36 frames (1.2 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.8 s, total 1.9 s."
+ },
+ "DashL": {
+  "prompt": "A soldier holding a rifle at the ready makes one explosive side lunge to his left, pushing off his right foot, body low, then recovers, still facing forward.",
+  "seconds": 1.2,
+  "seed": 73,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 275,
+  "info": "Generated 36 frames (1.2 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.8 s, total 1.8 s."
+ },
+ "DashR": {
+  "prompt": "A soldier holding a rifle at the ready makes one explosive side lunge to his right, pushing off his left foot, body low, then recovers, still facing forward.",
+  "seconds": 1.2,
+  "seed": 74,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 74,
+  "info": "Generated 36 frames (1.2 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.8 s, total 1.9 s."
+ },
+ "TurnL": {
+  "prompt": "A soldier standing at the ready with a rifle turns ninety degrees to his left in place with two small pivot steps.",
+  "seconds": 1.2,
+  "seed": 75,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 75,
+  "info": "Generated 36 frames (1.2 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.9 s, total 1.9 s."
+ },
+ "TurnR": {
+  "prompt": "A soldier standing at the ready with a rifle turns ninety degrees to his right in place with two small pivot steps.",
+  "seconds": 1.2,
+  "seed": 76,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 76,
+  "info": "Generated 36 frames (1.2 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.8 s, total 1.8 s."
  }
 }

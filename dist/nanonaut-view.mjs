@@ -118,6 +118,11 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   // The rifle-butt bash (motion capture), on the upper body so the legs keep moving through it.
   add('BashUpper', clips.get('Bash') && split(clips.get('Bash'), bone => !LOWER.has(bone)), false);
   actions.BashUpper?.stop();
+  // The dash's lunge on the legs (the rifle stays up), each clip scrubbed through its burst.
+  for (const name of Object.keys(DASH_SPAN)) {
+    add(name, clips.get(name) && split(clips.get(name), bone => LOWER.has(bone)), false);
+    if (actions[name]) { actions[name].stop(); actions[name].timeScale = 0; }
+  }
   // A sprint's arms: the rifle carried low in the right hand, the left arm pumping (the Sprint
   // clip's upper body, kept in step with its legs).
   add('SprintUpper', clips.get('Sprint') && split(clips.get('Sprint'), bone => !LOWER.has(bone)));
@@ -183,7 +188,7 @@ function blend(rig, targets, dt, rate = 9) {
   for (const [name, action] of Object.entries(rig.actions)) {
     if (FULL_CLIPS.includes(name) && rig.full !== name) { rig.weights[name] = 0; action.weight = 0; continue; }
     const want = targets[name] ?? 0;
-    rig.weights[name] += (want - rig.weights[name]) * Math.min(1, dt * rate);
+    rig.weights[name] += (want - rig.weights[name]) * Math.min(1, dt * (SNAP_IN[name] && want > rig.weights[name] ? SNAP_IN[name] : rate));
     action.weight = rig.weights[name];
   }
 }
@@ -232,6 +237,12 @@ function torsoFromStride(rig, model, state, local, dt) {
 // Started on the throw's wind-up (abilities.mjs THROW_WINDUP, .2 s): the whip forward reaches the
 // release (about k = .42) as the grenade leaves the hand.
 const THROW_TIME = .48;
+// The dash (a 0.2 s thruster burst, abilities.mjs): which part of each captured lunge plays, from the
+// push-off through the drive to the start of the recovery, over DASH_TIME.
+const DASH_SPAN = { DashF: [.22, .61], DashB: [.39, .78], DashL: [.47, .86], DashR: [.47, .86] };
+const DASH_TIME = .42;
+// Moments that must land at once take the body faster than the usual blend.
+const SNAP_IN = { DashF: 30, DashB: 30, DashL: 30, DashR: 30 };
 const tw = { f: new THREE.Vector3(), r: new THREE.Vector3(), s: new THREE.Vector3(), p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3() };
 function throwAndDash(rig, model, state, dt) {
   if (state.throw) rig.throwT = 0;
@@ -572,6 +583,18 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     actions.BashUpper.timeScale = BASH_SPEED;
     rig.bashTime = 0;
   }
+  if (state.dash && !rig.full && !reduceMotion) {
+    const { side = 0, forward = 1 } = state.dash;
+    const name = Math.abs(forward) >= Math.abs(side) ? (forward >= 0 ? 'DashF' : 'DashB') : (side > 0 ? 'DashR' : 'DashL');
+    if (actions[name]) { rig.dashClip = name; rig.dashTime = 0; actions[name].reset().play(); actions[name].timeScale = 0; }
+  }
+  if (rig.dashClip) {
+    rig.dashTime += dt;
+    const [from, to] = DASH_SPAN[rig.dashClip], k = Math.min(1, rig.dashTime / DASH_TIME);
+    // Fast through the push, easing into the recovery.
+    actions[rig.dashClip].time = actions[rig.dashClip].getClip().duration * (from + (to - from) * (1 - (1 - k) * (1 - k)));
+    if (k >= 1 || rig.full) rig.dashClip = null;
+  }
   if (rig.bashTime != null) {
     rig.bashTime += dt;
     if (rig.bashTime * BASH_SPEED >= actions.BashUpper.getClip().duration - .02) rig.bashTime = null;
@@ -624,6 +647,12 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
         actions[name].timeScale = cadence(speed, CLIP_SPEED[name]);
         strideLen += targets[name] * (strideLength(speed, CLIP_SPEED[name]) - 1);
       }
+    }
+    // A dash's lunge takes the legs while it plays, handing back over its last fifth.
+    if (rig.dashClip) {
+      const k = rig.dashTime / DASH_TIME, w = k < .8 ? 1 : 1 - (k - .8) / .2;
+      for (const name of LOWER_CLIPS) if (targets[name]) targets[name] *= 1 - w;
+      targets[rig.dashClip] = w;
     }
     // Airtime and landings, over the legs: tucked toward the top of a jump and reaching for the
     // floor as the suit falls faster, then a squat on landing as deep as the fall was fast.
