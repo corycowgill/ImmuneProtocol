@@ -276,6 +276,8 @@ const WAVE_PACE = .3;
 const LUNGE = { range: 7.5, coil: .3, dash: .6, speed: 9, cooldown: 3.5, max: 2 };
 // How fast steering in the air bends a jump's momentum (per second).
 const AIR_CONTROL = 2.6;
+// Ground acceleration and deceleration (exponential rates, per second): see movePlayer.
+const GROUND = Object.freeze({ accel: 15, decel: 20 });
 const SPORE_WINDUP = 0.55;
 const SPORE_RECOVERY = 0.55;
 const SPORE_RANGE = 8.2;
@@ -1381,6 +1383,13 @@ export class Simulation {
     const fromZ = player.z;
     player.sprinting = player.tacSprint = false;
     if (moveAbilities(this, suit, input, dt)) {
+      // A slide, dash or climb moves the suit itself; its speed carries on when it ends.
+      const moved = abilityState(suit);
+      if (dt > 0) {
+        // No faster than a sprint, so a dash's burst does not slide on past its distance.
+        const vx = (player.x - fromX) / dt, vz = (player.z - fromZ) / dt, v = Math.hypot(vx, vz), cap = 10.8 * SPRINT_BURST.boost;
+        moved.groundVX = v > cap ? vx * cap / v : vx; moved.groundVZ = v > cap ? vz * cap / v : vz;
+      }
       this.confineToArena(player, true);
       settleOnTerrain(this, suit, fromX, fromZ, dt);
       return;
@@ -1424,11 +1433,27 @@ export class Simulation {
       state.airVZ = (state.airVZ ?? stepZ / dt) + (stepZ / dt - (state.airVZ ?? stepZ / dt)) * blend;
       stepX = state.airVX * dt;
       stepZ = state.airVZ * dt;
-    } else {
+    } else if (dt > 0) {
+      // On the ground the suit's speed builds up and bleeds off over a few frames, as in Call of
+      // Duty, instead of jumping straight to the input's: about 0.2 s to full speed, 0.15 s to a
+      // stop. Landing carries the air speed in; turning is unaffected (the view is not damped).
+      const targetX = stepX / dt, targetZ = stepZ / dt;
+      state.groundVX ??= targetX; state.groundVZ ??= targetZ;
+      // A co-op tick with no command from the client (server/rooms.mjs idleInput) neither moves the
+      // suit nor changes its speed, so jittery packets cannot make it drift from the prediction.
+      if (input.idle) { state.wasAirborne = false; this.confineToArena(player, true); settleOnTerrain(this, suit, fromX, fromZ, dt); return; }
+      if (state.wasAirborne) { state.groundVX = state.airVX ?? targetX; state.groundVZ = state.airVZ ?? targetZ; }
+      const stopping = targetX * targetX + targetZ * targetZ < state.groundVX * state.groundVX + state.groundVZ * state.groundVZ;
+      const follow = 1 - Math.exp(-dt * (stopping ? GROUND.decel : GROUND.accel));
+      state.groundVX += (targetX - state.groundVX) * follow;
+      state.groundVZ += (targetZ - state.groundVZ) * follow;
+      stepX = state.groundVX * dt;
+      stepZ = state.groundVZ * dt;
       // Its ground speed, which a jump carries into the air.
-      state.airVX = stepX / dt;
-      state.airVZ = stepZ / dt;
+      state.airVX = state.groundVX;
+      state.airVZ = state.groundVZ;
     }
+    state.wasAirborne = !!state.airborne;
     player.x += stepX;
     player.z += stepZ;
     this.confineToArena(player, true);

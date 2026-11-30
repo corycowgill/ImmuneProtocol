@@ -108,7 +108,9 @@ function foldInput(older, newer) {
 // A tick with no command waiting: the suit holds Aim, Repair and Carry, but neither moves nor
 // fires, so the command still on its way is not run on top of a step the client never predicted.
 function idleInput(input) {
-  return { aim: !!input.aim, repair: !!input.repair, carry: !!input.carry };
+  // `idle`: no command arrived for this tick; the suit holds still on the ground rather than
+  // coasting on its momentum, so where it ends depends only on the commands (as the client predicts).
+  return { aim: !!input.aim, repair: !!input.repair, carry: !!input.carry, idle: true };
 }
 
 export class CoopRooms {
