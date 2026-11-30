@@ -4,6 +4,7 @@
 // the bash's impact rings. The camera side (dash lean, landing dip, dodge flash) lives in world.mjs.
 import * as THREE from './vendor/three.module.js';
 import { baseFloorHeight, floorHeight } from './arena-scene.mjs';
+import { groundRing, layRing } from './ground-ring.mjs';
 
 const JADE = 0x6dffc1;
 const VOLT = 0x7fd8ff;
@@ -115,21 +116,27 @@ export class AbilityFX {
   }
 
   ring(x, y, z, color, radius, life, flat = true) {
-    let ring = this.rings.find(item => item.life <= 0);
+    // A flat ring is laid over the ground (each vertex at the floor's height under it), so uneven
+    // ground never cuts it into dashes; its edges fade out (vertex brightness, additive), so it
+    // never draws as a hard white line that bloom turns into a band.
+    let ring = this.rings.find(item => item.life <= 0 && item.flat === flat);
     if (!ring) {
-      const mesh = new THREE.Mesh(new THREE.RingGeometry(.86, 1, 48), new THREE.MeshBasicMaterial({
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      const mesh = new THREE.Mesh(flat ? groundRing() : new THREE.RingGeometry(.86, 1, 48), new THREE.MeshBasicMaterial({
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexColors: flat,
       }));
       mesh.renderOrder = 5;
+      mesh.frustumCulled = !flat;
       this.scene.add(mesh);
-      ring = { mesh, life: 0 };
+      ring = { mesh, life: 0, flat };
       this.rings.push(ring);
     }
     ring.mesh.visible = true;
     ring.mesh.material.color.setHex(color);
-    ring.mesh.position.set(x, y, z);
-    ring.mesh.rotation.set(flat ? -Math.PI / 2 : 0, 0, 0);
-    Object.assign(ring, { life, duration: life, radius, flat });
+    if (flat) ring.mesh.position.set(0, 0, 0);
+    else ring.mesh.position.set(x, y, z);
+    ring.mesh.rotation.set(0, 0, 0);
+    ring.mesh.scale.setScalar(1);
+    Object.assign(ring, { life, duration: life, radius, flat, x, y, z, facing: false });
     return ring;
   }
 
@@ -145,7 +152,8 @@ export class AbilityFX {
     if (event.type === 'stun') {
       const ground = floorHeight(event.x, event.z) + .06;
       this.ring(event.x, ground, event.z, VOLT, event.radius, .55);
-      this.ring(event.x, ground + .02, event.z, 0xffffff, event.radius * .55, .3);
+      // The inner flash: a pale tint of the charge's colour (pure white blew out under bloom).
+      this.ring(event.x, ground + .02, event.z, 0xb8ecff, event.radius * .55, .3);
       this.flash(event.x, event.y + 1, event.z, VOLT, reduceMotion ? 18 : 60, .45);
       this.shocks.push({ x: event.x, y: event.y, z: event.z, life: .45, targets: event.stunned ?? [] });
     }
@@ -216,7 +224,8 @@ export class AbilityFX {
       ring.life -= dt;
       const t = 1 - Math.max(0, ring.life) / ring.duration;
       const scale = Math.max(.01, ring.radius * (.15 + .85 * (1 - (1 - t) ** 3)));
-      ring.mesh.scale.setScalar(scale);
+      if (ring.flat) layRing(ring.mesh.geometry, ring.x, ring.z, scale, ring.y - floorHeight(ring.x, ring.z), floorHeight);
+      else ring.mesh.scale.setScalar(scale);
       ring.mesh.material.opacity = (1 - t) * .9;
       if (ring.facing) ring.mesh.quaternion.copy(camera.quaternion);
       if (ring.life <= 0) ring.mesh.visible = false;

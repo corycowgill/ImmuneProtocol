@@ -1,5 +1,6 @@
 // Rocket flights and explosions: fireball, flash, smoke column, ground shockwave, sparks and light.
 import * as THREE from './vendor/three.module.js';
+import { groundRing, layRing } from './ground-ring.mjs';
 
 function radialTexture(stops, size = 128) {
   const canvas = document.createElement('canvas');
@@ -62,7 +63,6 @@ export class ExplosionFX {
     this.glow = radialTexture([[0, 'rgba(255,255,240,1)'], [.25, 'rgba(255,214,120,.95)'], [.6, 'rgba(255,110,40,.45)'], [1, 'rgba(255,60,20,0)']]);
     this.flare = radialTexture([[0, 'rgba(255,255,255,1)'], [.2, 'rgba(255,240,200,.8)'], [1, 'rgba(255,200,120,0)']]);
     this.smoke = smokeTexture();
-    this.ringTexture = radialTexture([[0, 'rgba(255,200,140,0)'], [.72, 'rgba(255,200,140,0)'], [.86, 'rgba(255,230,190,.9)'], [1, 'rgba(255,160,80,0)']]);
     this.sprites = [];
     this.rings = [];
     this.rockets = [];
@@ -85,10 +85,11 @@ export class ExplosionFX {
       scene.add(sprite);
       return { sprite };
     });
-    const ringGeometry = new THREE.PlaneGeometry(1, 1);
+    // The ground shockwave follows the floor (ground-ring.mjs), so uneven ground never cuts it up.
     this.ringPool = Array.from({ length: 16 }, () => {
-      const ring = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({ map: this.ringTexture, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-      ring.rotation.x = -Math.PI / 2;
+      const ring = new THREE.Mesh(groundRing([[.72, 0], [.86, .9], [1, 0]]), new THREE.MeshBasicMaterial({
+        color: 0xffd9a8, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+      ring.frustumCulled = false;
       ring.visible = false;
       scene.add(ring);
       return { ring };
@@ -187,11 +188,10 @@ export class ExplosionFX {
     }
     const item = this.ringPool.pop();
     if (item) {
-      item.ring.position.set(x, this.floorHeight(x, z) + .06, z);
-      item.ring.scale.setScalar(.5);
+      layRing(item.ring.geometry, x, z, .25, .06, this.floorHeight);
       item.ring.material.opacity = 1;
       item.ring.visible = true;
-      Object.assign(item, { life: .45, remaining: .45, size: radius * 2.8 });
+      Object.assign(item, { life: .45, remaining: .45, size: radius * 2.8, x, z });
       this.rings.push(item);
     }
     const light = this.lights.reduce((low, item) => (item.userData.remaining < low.userData.remaining ? item : low));
@@ -270,7 +270,7 @@ export class ExplosionFX {
         continue;
       }
       const age = 1 - item.remaining / item.life;
-      item.ring.scale.setScalar(.5 + item.size * Math.sqrt(age));
+      layRing(item.ring.geometry, item.x, item.z, (.5 + item.size * Math.sqrt(age)) / 2, .06, this.floorHeight);
       item.ring.material.opacity = 1 - age;
       this.rings[count++] = item;
     }
