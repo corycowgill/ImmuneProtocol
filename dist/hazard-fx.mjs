@@ -254,8 +254,8 @@ function exhale(root, u) {
     float chevron = smoothstep(.0, .06, lane) * smoothstep(.22, .12, lane) * smoothstep(.74, .9, edge) * inside;
     float rim = smoothstep(.9, .97, edge) * inside;
     float pulse = .6 + .4 * sin(time * 6.);
-    col = tint * (streak + chevron * 1.2 + rim * .6);
-    alpha = inside * (streak * .4 * live + chevron * (.45 * warn * pulse + .5 * live) + rim * (.2 + .3 * warn * pulse) * max(warn, live));
+    col = tint * (streak + chevron + rim * .6);
+    alpha = inside * (streak * .28 * live + chevron * (.32 * warn * pulse + .32 * live) + rim * (.16 + .26 * warn * pulse) * max(warn, live));
   `, { additive: true });
   // Wind streaks: long thin ribbons flying down the corridor at different heights.
   // Before the exhale only a few faint streaks stir; the gale itself stays strong.
@@ -270,8 +270,9 @@ function exhale(root, u) {
     D = normalize(vec3(sin(time + seed.w * 9.) * .05, .02, sign(speed)));
     L = mix(.6, 4.5, live) * (.5 + seed.y);
     W = .035 + seed.w * .04;
-    A = (live * .42 + warn * .05) * smoothstep(0., .08, t) * smoothstep(1., .9, t) * (1. - smoothstep(.85, 1., abs(lane.x)));
-    C = mix(tint, vec3(1., .86, .9), .3);
+    A = (live * .24 + warn * .04) * smoothstep(0., .08, t) * smoothstep(1., .9, t) * (1. - smoothstep(.85, 1., abs(lane.x)));
+    // The air's own colour (a whitened streak bloomed into a hard white line).
+    C = tint;
   `);
   // Haze gusts: large soft puffs drifting with the air, giving it body.
   quadField(root, u, 48, /* glsl */ `
@@ -294,7 +295,7 @@ function exhale(root, u) {
     P.y = floorH(P.xz) + .2 + seed.w * 6. + sin(time * 4. + seed.x * 40.) * .35 * live;
     W = .07 + seed.y * .12;
     A = (live * .8 + warn * .45) * smoothstep(0., .05, t) * smoothstep(1., .93, t);
-    C = mix(tint, vec3(1., .96, .9), seed.x * .35);
+    C = mix(tint, vec3(1., .96, .9), seed.x * .15);
   `);
   return { light: [0xcfe6ff, 0], height: 5 };
 }
@@ -620,7 +621,8 @@ function overload(root, u) {
 // ---------------------------------------------------------------------------------------------
 
 const HAZARDS = {
-  lungs: { build: exhale, tint: 0xa8d4ff, accent: 0xc8e2ff },
+  // A clear sky blue, not a near-white: additive streaks of a pale tint piled up into white lines.
+  lungs: { build: exhale, tint: 0x7fb8e8, accent: 0xa8cdee },
   stomach: { build: acid, tint: 0xb4e83a, accent: 0x4a6a0a, lightFloor: true },
   // The crests stop short of the raised ground that rides them out (terrain.mjs HAZARD_CLEARANCE).
   intestines: { build: (root, u) => contraction(root, u, 'x'), tint: 0xd85a50, accent: 0x5a1418, crest: 1.7 },
