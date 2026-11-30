@@ -15,6 +15,8 @@ from mathutils import Vector
 argv = sys.argv[sys.argv.index('--') + 1:]
 SOURCE, OUT, NAMES = argv[0], argv[1], argv[2].split(',')
 os.environ['CLIPS'] = ','.join(NAMES)
+# build_nanonaut writes its clip report under its CHARACTER's name: keep the shipped reports intact.
+os.environ['CHARACTER'] = 'add_clips'
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import build_nanonaut as bn   # noqa: E402  (its main() only runs as a script)
