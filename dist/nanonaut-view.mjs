@@ -70,8 +70,29 @@ function carbine() {
 
 // The animated rig for one placed copy of the model: its mixer, both layers and the carbine. A co-op
 // suit passes its own weapon (`gun`, built at carbine scale, with its `muzzle` point) to carry instead.
+// The built suits' captured clips were exported at twice their real rate: Kimodo's 30 fps takes
+// landed in half their length (the run's loop is 0.37 s against the 0.70 s captured; see
+// tools/nanonaut/reports/clips.json), so every step, breath and sway played double-time. The
+// loops are put back to their captured length once per clip, when the run's loop shows it.
+// The one-shots (dodges, stagger, deaths) stay as they are: they were timed to the game's moves
+// at this rate, and the reload is retimed to the weapon anyway.
+const TRUE_TIME = ['Stand', 'Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Crouch', 'CrouchWalk', 'Aim', 'LowReady', 'Cover', 'AtEase'];
+const retimed = new WeakSet();
+function retime(clips) {
+  const run = clips.get('Run');
+  if (!run || run.duration > .5) return;
+  for (const name of TRUE_TIME) {
+    const clip = clips.get(name);
+    if (!clip || retimed.has(clip)) continue;
+    retimed.add(clip);
+    for (const track of clip.tracks) track.times = track.times.map(t => t * 2);
+    clip.duration *= 2;
+  }
+}
+
 export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle = null, support = null } = {}) {
   const clips = new Map((model.userData.clips ?? []).map(clip => [clip.name, clip]));
+  retime(clips);
   const mixer = new THREE.AnimationMixer(model);
   const actions = {};
   const add = (name, clip, loop = true) => {
@@ -410,6 +431,43 @@ function jumpLegs(rig, model, state, dt) {
   model.updateMatrixWorld(true);
 }
 
+// The game moves a suit much faster than the clips were captured at (a 6.9 m/s run, a 10.8 m/s
+// sprint, against a 2.8 m/s captured run). Playing a clip fast enough to keep its feet planted
+// would churn the legs at four times a real cadence. A runner speeds up mostly by lengthening the
+// stride and only partly by quickening it, so the clips do the same: the cadence rises by under a
+// third of the extra speed (capped), and the rest goes into a longer stride (strideSwing).
+const CADENCE = { share: .3, cap: 1.6, swing: .32, swingCap: 1.45 };
+function cadence(speed, clipSpeed, cap = CADENCE.cap) {
+  const ratio = speed / clipSpeed;
+  return ratio <= 1 ? Math.max(.4, ratio) : Math.min(cap, 1 + (ratio - 1) * CADENCE.share);
+}
+// How much longer the stride must be at this speed, for the cadence above.
+function strideLength(speed, clipSpeed) {
+  const ratio = speed / clipSpeed;
+  return ratio <= 1 ? 1 : ratio / cadence(speed, clipSpeed);
+}
+// Swings the thighs (and less, the knees) further from the standing pose than the clip does: a
+// longer, more powerful stride. Each bone's turn away from its Stand rotation is scaled.
+const swingTemp = { d: new THREE.Quaternion(), r: new THREE.Quaternion(), v: new THREE.Vector3() };
+function strideSwing(rig, model, amount) {
+  if (amount < .005) return;
+  const legs = rig.legs ??= measureLegs(rig, model);
+  if (!legs?.rest) return;
+  for (const [name, gain] of [['upLegL', 1], ['upLegR', 1], ['legL', .55], ['legR', .55]]) {
+    const bone = rig.bones[name], rest = legs.rest[name];
+    if (!bone || !rest) continue;
+    // The clip's turn from rest, in the parent's frame: animated = delta * rest.
+    const d = swingTemp.d.copy(bone.quaternion).multiply(swingTemp.r.copy(rest).invert());
+    if (d.w < 0) { d.x = -d.x; d.y = -d.y; d.z = -d.z; d.w = -d.w; }
+    const half = Math.acos(Math.min(1, d.w)), sin = Math.sin(half);
+    if (sin < 1e-5) continue;
+    const angle = 2 * half * (1 + amount * gain);
+    d.setFromAxisAngle(swingTemp.v.set(d.x / sin, d.y / sin, d.z / sin), angle);
+    bone.quaternion.copy(d.multiply(rest));
+  }
+  model.updateMatrixWorld(true);
+}
+
 // The legs' length (hip joint to ankle) and the ankles' height when standing, from the Stand clip.
 function measureLegs(rig, model) {
   const { actions, mixer, bones: b } = rig;
@@ -422,6 +480,7 @@ function measureLegs(rig, model) {
   const at = bone => bone.getWorldPosition(new THREE.Vector3());
   const hip = at(b.upLegL), knee = at(b.legL), ankle = at(b.footL);
   const legs = { length: hip.distanceTo(knee) + knee.distanceTo(ankle), ankle: Math.max(.03, ankle.y - model.getWorldPosition(new THREE.Vector3()).y) };
+  legs.rest = Object.fromEntries(['upLegL', 'upLegR', 'legL', 'legR'].filter(n => b[n]).map(n => [n, b[n].quaternion.clone()]));
   for (const [n, w] of Object.entries(saved)) actions[n].weight = w;
   mixer.update(0);
   model.updateMatrixWorld(true);
@@ -445,6 +504,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   const local = state.local ?? { forward: 0, right: 0, speed: 0 };
   const crouch = state.stance === 'crouch';
   const aiming = state.aiming;
+  let strideLen = 1;
   // Full-body moments (a dodge, a stagger) take over both layers until they finish. A downed co-op
   // suit falls as a death does and stays down until revived.
   if (state.downed) { if (rig.full !== 'DeathBack') { rig.full = null; playFull(rig, 'DeathBack'); } }
@@ -474,13 +534,15 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   else {
     // Legs.
     const speed = local.speed;
+    strideLen = 1;
     if (crouch) {
       if (speed < .18) targets.Crouch = 1;
-      else { targets.CrouchWalk = 1; actions.CrouchWalk.timeScale = Math.max(.5, speed / CLIP_SPEED.CrouchWalk) * Math.sign(local.forward || 1); }
+      else { targets.CrouchWalk = 1; actions.CrouchWalk.timeScale = Math.max(.5, cadence(speed, CLIP_SPEED.CrouchWalk, 1.8)) * Math.sign(local.forward || 1); strideLen = strideLength(speed, CLIP_SPEED.CrouchWalk); }
     } else if (speed < .15) targets.Stand = 1;
     else if (!aiming && speed > 2.6) {
       targets.Run = 1;
-      actions.Run.timeScale = speed / CLIP_SPEED.Run;
+      actions.Run.timeScale = cadence(speed, CLIP_SPEED.Run);
+      strideLen = strideLength(speed, CLIP_SPEED.Run);
     } else {
       // A directional blend: forward, back, left and right walks, weighted by the direction of travel.
       const f = local.forward / Math.max(speed, 1e-3), r = local.right / Math.max(speed, 1e-3);
@@ -488,9 +550,10 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
       const sum = Object.values(parts).reduce((a, b) => a + b, 0) || 1;
       for (const [name, part] of Object.entries(parts)) {
         targets[name] = part / sum;
-        if (actions[name]) actions[name].timeScale = THREE.MathUtils.clamp(speed / CLIP_SPEED[name], .4, 2.2);
+        if (actions[name]) actions[name].timeScale = cadence(speed, CLIP_SPEED[name]);
+        strideLen += (part / sum) * (strideLength(speed, CLIP_SPEED[name]) - 1);
       }
-      if (speed > 2.6) { targets.Run = .6; for (const name of Object.keys(parts)) targets[name] *= .4; actions.Run.timeScale = speed / CLIP_SPEED.Run; }
+      if (speed > 2.6) { targets.Run = .6; for (const name of Object.keys(parts)) targets[name] *= .4; actions.Run.timeScale = cadence(speed, CLIP_SPEED.Run); }
     }
     // Airtime and landings, over the legs: tucked toward the top of a jump and reaching for the
     // floor as the suit falls faster, then a squat on landing as deep as the fall was fast.
@@ -525,6 +588,11 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   blend(rig, targets, dt, rig.full ? 14 : 9);
   rig.mixer.update(reduceMotion ? dt * .9 : dt);
   model.updateMatrixWorld(true);
+  // The longer stride of a fast run (see CADENCE), not over the tuck, the landing or a slide.
+  const swingWant = rig.full || state.mantleProgress != null || reduceMotion ? 0
+    : Math.min(CADENCE.swingCap - 1, (strideLen - 1) * CADENCE.swing) * (1 - Math.min(1, rig.tuck + rig.squat + rig.slide));
+  rig.swing = (rig.swing ?? 0) + (swingWant - (rig.swing ?? 0)) * Math.min(1, dt * 6);
+  strideSwing(rig, model, rig.swing);
   // In the air the tucked legs come up under the body rather than the body sinking onto them.
   if (rig.tuck > .01 && rig.bones.hips && !rig.full) {
     rig.tuckLift ??= measureTuck(rig, model);
