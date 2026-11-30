@@ -182,5 +182,23 @@
   "space": "hugging-apps/kimodo-motion",
   "chosen_seed": 45,
   "info": "Generated 78 frames (2.6 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 3.4 s, total 3.5 s."
+ },
+ "Jump": {
+  "prompt": "A soldier holding a rifle across his chest with both hands bends his knees, jumps straight up, tucks his legs in the air, and lands on both feet, absorbing the landing with bent knees, then stands ready.",
+  "seconds": 2.2,
+  "seed": 41,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 41,
+  "info": "Generated 66 frames (2.2 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 5.4 s, total 5.5 s."
+ },
+ "Throw": {
+  "prompt": "A soldier holding a rifle in his right hand throws a grenade overhand with his left hand, stepping into the throw, then brings his left hand back to the rifle.",
+  "seconds": 1.6,
+  "seed": 51,
+  "model": "nvidia/Kimodo-SOMA-RP",
+  "space": "hugging-apps/kimodo-motion",
+  "chosen_seed": 51,
+  "info": "Generated 48 frames (1.6 s @ 30 fps), 1 segment(s), 0 constraint set(s) \u2014 generation 1.5 s, total 1.6 s."
  }
 }
