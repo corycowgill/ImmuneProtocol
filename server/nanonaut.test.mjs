@@ -183,10 +183,11 @@ test('the rigged co-op suits share the Nanonaut skeleton and clips', () => {
     assert.ok(json.nodes.some(node => node.name === 'weapon'), suit + ' weapon bone');
     const clips = json.animations.map(a => a.name);
     for (const name of ['Stand', 'Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Crouch', 'CrouchWalk', 'Aim', 'LowReady', 'Cover', 'Reload',
-      'DeathBack', 'AtEase']) assert.ok(clips.includes(name), suit + ' ' + name);
+      'DeathBack', 'AtEase', 'Bash', 'Mantle', 'Sprint', 'RunL', 'RunR', 'RunBack', 'Vault']) assert.ok(clips.includes(name), suit + ' ' + name);
     // 2K maps from the AAA texture pass with MikkTSpace tangents (tools/suits); the High tier's 4K
-    // copies live in rigged/hd and stream in for the player's own suit only.
-    assert.ok(file.length < 6.5e6, suit + ' under 6.5 MB');
+    // copies live in rigged/hd and stream in for the player's own suit only. The game-pace runs and
+    // the captured moves (tools/nanonaut/add_clips.py) add about 1.3 MB of clips.
+    assert.ok(file.length < 7e6, suit + ' under 7 MB');
   }
 });
 
