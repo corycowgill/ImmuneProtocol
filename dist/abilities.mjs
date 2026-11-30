@@ -287,6 +287,8 @@ function startMantle(sim, suit, state, fromX, fromZ, ground) {
     state.mantle = vault
       ? { t: 0, time: VAULT.time, fromX, fromZ, toX: vault.x, toZ: vault.z, fromFeet: state.feet, toFeet: vault.feet, peak: vault.peak + VAULT.clear, vault: true }
       : { t: 0, time: MANTLE.time + rise * MANTLE.perMetre, fromX, fromZ, toX, toZ, fromFeet: state.feet, toFeet: Math.max(top, landing) };
+    // The lip the hands grab (nanonaut-view.mjs puts them on it): the edge it ran into, at its top.
+    Object.assign(state.mantle, { lipX: x, lipZ: z, lipY: top, dirX: nx, dirZ: nz });
     player.x = fromX; player.z = fromZ;
     state.vy = 0;
     sim.events.push({ type: 'mantle', playerId: player.id, rise, vault: !!vault, x: player.x, y: player.y, z: player.z });
@@ -344,6 +346,7 @@ function climbLedge(sim, suit, state, dt) {
   // How far through the climb (0..1), for the body's captured mantle (nanonaut-view.mjs).
   player.mantleProgress = state.mantle ? Math.min(1, k) : null;
   player.vaulting = !!state.mantle?.vault;
+  player.mantleLip = state.mantle ? { x: state.mantle.lipX, y: state.mantle.lipY, z: state.mantle.lipZ, dx: state.mantle.dirX, dz: state.mantle.dirZ } : null;
   state.crouched = false;
   settleStance(player, state, dt);
   player.y = state.eye - state.crouch * CROUCH.drop + state.feet;

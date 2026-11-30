@@ -38,7 +38,16 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     flash.rotation.z = world.random() * TAU;
     flash.userData.fire?.(world.random);
   }
-  const aim = pose.aim;
+  // Aiming down the sights eases in and out (slow-fast-slow) rather than sliding at an even rate,
+  // and dips and rolls a little on the way, as Call of Duty's raise does.
+  const aimRaw = pose.aim, aim = aimRaw * aimRaw * (3 - 2 * aimRaw);
+  const aimArc = reduceMotion ? 0 : Math.sin(Math.PI * aimRaw);
+  // The weapon trails the suit's movement a little (and cants into a strafe while aiming).
+  pose.strafe = damp(pose.strafe ?? 0, reduceMotion ? 0 : clamp(input.moveX || 0, -1, 1), 7, dt);
+  pose.advance = damp(pose.advance ?? 0, reduceMotion ? 0 : clamp(input.moveZ || 0, -1, 1), 7, dt);
+  // Holding the sights, the breath sways them in a slow figure eight.
+  const breath = reduceMotion ? 0 : aim;
+  const breathX = Math.sin(world.clock * 1.25) * .0016 * breath, breathY = Math.sin(world.clock * 2.5) * .0011 * breath;
   // The reload (reload-motion.mjs): its own choreography per weapon, blended in and out so a
   // reload cut short by a swap or a sprint eases away instead of snapping.
   const reloading = sim.reloading > 0;
@@ -67,6 +76,12 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     lerp(.18, 0, aim) + rp.gun.ry - pose.swayX,
     lerp(-.06, 0, aim) + walk * .035 + rp.gun.rz - pose.lowered * .25,
   );
+  model.position.x += -pose.strafe * .012 * (1 - aim * .65) + breathX;
+  model.position.y += -aimArc * .012 + breathY;
+  model.position.z += pose.advance * .01 * (1 - aim * .6);
+  model.rotation.z += aimArc * .05 - pose.strafe * (.02 + .035 * aim);
+  model.rotation.x += breathY * 1.5;
+  model.rotation.y += breathX * -1.5;
   // The suit's moves: a rifle-butt bash, a throw that dips the weapon out of the way, a dash that
   // drags it against the direction of travel, and a landing that drops it.
   const feel = world.feel;

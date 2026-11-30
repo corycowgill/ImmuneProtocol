@@ -383,7 +383,7 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
       aiming: (aim || firedHold > 0) && !repair, reloading: reloading && !prone, reloadTime, downed: prone, atEase: !!player.atEase,
       aimYaw: facing, aimPitch: clamp(player.pitch || 0, -1.2, 1.2),
       airborne: !!player.airborne && !player.mantling, vy: player.vy ?? 0, sliding: !!player.sliding,
-      mantleProgress: player.mantling ? player.mantleProgress ?? null : null, vaulting: !!player.vaulting, sprinting: !!player.sprinting, bash: takeAct('bash'),
+      mantleProgress: player.mantling ? player.mantleProgress ?? null : null, vaulting: !!player.vaulting, mantleLip: player.mantleLip ?? null, sprinting: !!player.sprinting, bash: takeAct('bash'),
       throw: takeAct('throw'), dash: takeAct('dash') ? lastDash : null,
     }, dt > 0 ? dt : .5, reduceMotion); // a still (the lobby's portraits pass no time) settles straight into its pose
   }

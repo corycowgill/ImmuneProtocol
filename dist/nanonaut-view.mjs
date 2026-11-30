@@ -143,7 +143,8 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   const bones = { spine: bone('Spine1'), chest: bone('Spine2'), neck: bone('Neck'), head: bone('Head'), weapon: bone('weapon'),
     hips: bone('Hips'), armL: bone('LeftArm'), foreL: bone('LeftForeArm'), handL: bone('LeftHand'),
     upLegL: bone('LeftUpLeg'), legL: bone('LeftLeg'), footL: bone('LeftFoot'), toeL: bone('LeftToeBase'),
-    upLegR: bone('RightUpLeg'), legR: bone('RightLeg'), footR: bone('RightFoot'), toeR: bone('RightToeBase') };
+    upLegR: bone('RightUpLeg'), legR: bone('RightLeg'), footR: bone('RightFoot'), toeR: bone('RightToeBase'),
+    armR: bone('RightArm'), foreR: bone('RightForeArm'), handR: bone('RightHand') };
   // The carbine.
   const { model: gunTemplate, muzzle: muzzlePoint } = ownGun ? { model: ownGun, muzzle: ownMuzzle } : carbine();
   const gun = ownGun ?? gunTemplate.clone();
@@ -530,6 +531,32 @@ function twistLegs(rig, model, d) {
   model.updateMatrixWorld(true);
 }
 
+// Hands on the ledge, over the captured climb: a mantle reaches both hands to the lip as it
+// starts, holds them there through the pull and lets go as the suit tops out (the rifle, in the
+// right hand, comes with it); a vault plants the left hand on the top as the legs swing over.
+// The lip and the direction of the climb come from the game (abilities.mjs startMantle).
+const ledgeTemp = { t: new THREE.Vector3(), r: new THREE.Vector3(), f: new THREE.Vector3(), p: new THREE.Vector3() };
+function handsOnLedge(rig, model, state) {
+  const lip = state.mantleLip, k = state.mantleProgress;
+  if (!lip || k == null) return;
+  const smooth = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
+  const w = state.vaulting ? smooth(.05, .2, k) * (1 - smooth(.45, .65, k)) : smooth(0, .14, k) * (1 - smooth(.5, .74, k));
+  if (w < .01) return;
+  const { t, r, f, p } = ledgeTemp, b = rig.bones;
+  f.set(lip.dx, 0, lip.dz).normalize();
+  r.set(lip.dz, 0, -lip.dx);                    // the climb's right
+  // On the edge's top, a little back from where the ledge was found, shoulder width apart.
+  p.set(lip.x, lip.y + .03, lip.z).addScaledVector(f, -.06);
+  const hands = state.vaulting ? [[b.armL, b.foreL, b.handL, -.08]] : [[b.armL, b.foreL, b.handL, -.24], [b.armR, b.foreR, b.handR, .24]];
+  for (const [top, mid, end, side] of hands) {
+    if (!top) continue;
+    t.copy(p).addScaledVector(r, side);
+    // Elbows bend down, out and back, as when pushing up off a ledge.
+    limbIK(top, mid, end, t, w, slideTemp.a.set(0, -1, 0).addScaledVector(r, Math.sign(side) * .6).addScaledVector(f, -.3));
+  }
+  model.updateMatrixWorld(true);
+}
+
 // The legs' length (hip joint to ankle) and the ankles' height when standing, from the Stand clip.
 function measureLegs(rig, model) {
   const { actions, mixer, bones: b } = rig;
@@ -718,6 +745,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   rig.legTwist = (rig.legTwist ?? 0) + (legTwist - (rig.legTwist ?? 0)) * Math.min(1, dt * 20);
   twistLegs(rig, model, rig.legTwist);
   if (!rig.full && !reduceMotion) { slidePose(rig, model, state, dt); jumpLegs(rig, model, state, dt); }
+  if (!rig.full && !reduceMotion && state.mantleProgress != null) handsOnLedge(rig, model, state);
   // Aim correction: turn the spine and chest so the barrel points where the simulation aims.
   const aimWeight = rig.full ? 0 : (rig.weights.Aim ?? 0) * (1 - (rig.weights.Reload ?? 0));
   if (aimWeight > .01 && rig.bones.weapon) {
