@@ -254,8 +254,9 @@ function exhale(root, u) {
     float chevron = smoothstep(.0, .06, lane) * smoothstep(.22, .12, lane) * smoothstep(.74, .9, edge) * inside;
     float rim = smoothstep(.9, .97, edge) * inside;
     float pulse = .6 + .4 * sin(time * 6.);
-    col = tint * (streak + chevron + rim * .6);
-    alpha = inside * (streak * .28 * live + chevron * (.32 * warn * pulse + .32 * live) + rim * (.16 + .26 * warn * pulse) * max(warn, live));
+    // Kept soft: over the airway's pale floor, additive chevrons and a bright rim read as a white dashed line.
+    col = tint * (streak + chevron * .8 + rim * .5);
+    alpha = inside * (streak * .28 * live + chevron * (.22 * warn * pulse + .16 * live) + rim * (.08 + .2 * warn * pulse) * max(warn, live));
   `, { additive: true });
   // Wind streaks: long thin ribbons flying down the corridor at different heights.
   // Before the exhale only a few faint streaks stir; the gale itself stays strong.
