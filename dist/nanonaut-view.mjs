@@ -104,7 +104,9 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   add('AtEase', clips.get('AtEase'));
   const bone = name => model.getObjectByName(name);
   const bones = { spine: bone('Spine1'), chest: bone('Spine2'), neck: bone('Neck'), head: bone('Head'), weapon: bone('weapon'),
-    hips: bone('Hips'), armL: bone('LeftArm'), foreL: bone('LeftForeArm'), handL: bone('LeftHand') };
+    hips: bone('Hips'), armL: bone('LeftArm'), foreL: bone('LeftForeArm'), handL: bone('LeftHand'),
+    upLegL: bone('LeftUpLeg'), legL: bone('LeftLeg'), footL: bone('LeftFoot'), toeL: bone('LeftToeBase'),
+    upLegR: bone('RightUpLeg'), legR: bone('RightLeg'), footR: bone('RightFoot'), toeR: bone('RightToeBase') };
   // The carbine.
   const { model: gunTemplate, muzzle: muzzlePoint } = ownGun ? { model: ownGun, muzzle: ownMuzzle } : carbine();
   const gun = ownGun ?? gunTemplate.clone();
@@ -129,7 +131,7 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
     lastPosition: null, full: null, facing: null, lean: 0,
     support: typeof support === 'function' ? support : () => support ?? DEFAULT_SUPPORT,
     // Airtime and landing (procedural over the clips): how tucked the legs are, the landing's squat.
-    tuck: 0, squat: 0, wasAirborne: false, fallSpeed: 0, tuckLift: null, ik: 1 };
+    tuck: 0, squat: 0, wasAirborne: false, fallSpeed: 0, tuckLift: null, ik: 1, slide: 0, air: 0, legs: null };
 }
 
 const temp = { q: new THREE.Quaternion(), p: new THREE.Quaternion(), v: new THREE.Vector3(), w: new THREE.Vector3(), d: new THREE.Vector3() };
@@ -261,7 +263,7 @@ function measureTuck(rig, model) {
 // elbow staying on the side it was animated toward, blended by `weight`. Run after everything that
 // moves the rifle (aim correction, recoil), so the hand stays on the gun.
 const ik = { s: new THREE.Vector3(), e: new THREE.Vector3(), w: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(),
-  a: new THREE.Vector3(), b: new THREE.Vector3(), q: new THREE.Quaternion(), qp: new THREE.Quaternion(), qb: new THREE.Quaternion() };
+  a: new THREE.Vector3(), b: new THREE.Vector3(), d: new THREE.Vector3(), q: new THREE.Quaternion(), qp: new THREE.Quaternion(), qb: new THREE.Quaternion() };
 function aimBone(bone, from, to, weight) {
   // Turns `bone` (in world terms) so the direction `from` becomes `to`.
   ik.q.setFromUnitVectors(from, to);
@@ -278,29 +280,152 @@ function supportHandIK(rig, weight) {
   rig.gun.localToWorld(target);
   armIK(rig, target, weight);
 }
-// The left wrist to a world point (ik.t), the elbow kept on its animated side.
-function armIK(rig, target, weight) {
-  const { armL, foreL, handL } = rig.bones;
-  if (!armL || !foreL || !handL) return;
+// Two-bone IK: `end` (the wrist or ankle) to a world point (ik.t), the middle joint bending toward
+// `pole` (a world direction across the root-to-target line), or toward the side it was animated
+// on when no pole is given.
+function limbIK(top, mid, end, target, weight, pole = null) {
+  if (!top || !mid || !end) return;
   if (target !== ik.t) ik.t.copy(target);
-  armL.getWorldPosition(ik.s); foreL.getWorldPosition(ik.e); handL.getWorldPosition(ik.w);
+  top.getWorldPosition(ik.s); mid.getWorldPosition(ik.e); end.getWorldPosition(ik.w);
   const upper = ik.s.distanceTo(ik.e), lower = ik.e.distanceTo(ik.w);
   if (upper < 1e-4 || lower < 1e-4) return;
   const toTarget = ik.a.subVectors(ik.t, ik.s);
   const reach = THREE.MathUtils.clamp(toTarget.length(), Math.abs(upper - lower) + 1e-3, upper + lower - 1e-3);
   const dir = toTarget.normalize();
-  // The elbow's side: where it was animated, across the shoulder-to-target line.
-  ik.pole.subVectors(ik.e, ik.s).addScaledVector(dir, -ik.b.subVectors(ik.e, ik.s).dot(dir));
+  // Where the end goes: the target, or as far toward it as the limb reaches.
+  const endTarget = ik.d.copy(ik.s).addScaledVector(dir, reach);
+  // The bend's side, made perpendicular to the root-to-target line.
+  if (pole) ik.pole.copy(pole); else ik.pole.subVectors(ik.e, ik.s);
+  ik.pole.addScaledVector(dir, -ik.pole.dot(dir));
   if (ik.pole.lengthSq() < 1e-8) ik.pole.set(0, -1, 0);
   ik.pole.normalize();
   const along = (upper * upper - lower * lower + reach * reach) / (2 * reach);
   const out = Math.sqrt(Math.max(0, upper * upper - along * along));
-  const elbow = ik.b.copy(ik.s).addScaledVector(dir, along).addScaledVector(ik.pole, out);
-  // Upper arm: point at the new elbow; forearm: point at the target.
-  aimBone(armL, ik.pole.subVectors(ik.e, ik.s).normalize(), elbow.sub(ik.s).normalize(), weight);
-  foreL.getWorldPosition(ik.e); handL.getWorldPosition(ik.w);
-  const wristTarget = ik.a.copy(ik.s).addScaledVector(dir, reach);
-  aimBone(foreL, ik.pole.subVectors(ik.w, ik.e).normalize(), wristTarget.sub(ik.e).normalize(), weight);
+  const joint = ik.b.copy(ik.s).addScaledVector(dir, along).addScaledVector(ik.pole, out);
+  // Upper bone: point at the new joint; lower bone: point at the target.
+  aimBone(top, ik.pole.subVectors(ik.e, ik.s).normalize(), joint.sub(ik.s).normalize(), weight);
+  mid.getWorldPosition(ik.e); end.getWorldPosition(ik.w);
+  aimBone(mid, ik.pole.subVectors(ik.w, ik.e).normalize(), endTarget.sub(ik.e).normalize(), weight);
+}
+
+// The left wrist to a world point, the elbow kept on its animated side.
+function armIK(rig, target, weight) {
+  const { armL, foreL, handL } = rig.bones;
+  limbIK(armL, foreL, handL, target, weight);
+}
+
+// The slide, over the clips: hips dropped low, the right leg driven out ahead with the heel on the
+// floor, the left folded under with its knee out to the side, the body leaning back over them,
+// as a sprint slide is done. Eased in fast and out slower, so dropping into it has impact and
+// coming up does not snap. The legs' lengths and the ankles' standing height are measured once
+// from the rig's own Stand pose, so every suit slides on its own proportions.
+const slideTemp = { f: new THREE.Vector3(), r: new THREE.Vector3(), o: new THREE.Vector3(), h: new THREE.Vector3(), t: new THREE.Vector3(),
+  p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3() };
+function slidePose(rig, model, state, dt) {
+  const want = state.sliding ? 1 : 0;
+  rig.slide += (want - rig.slide) * Math.min(1, dt * (want ? 16 : 7));
+  const w = rig.slide * rig.slide * (3 - 2 * rig.slide);
+  if (w < .005) return;
+  const b = rig.bones, legs = rig.legs ??= measureLegs(rig, model);
+  if (!b.hips || !legs) return;
+  const { f, r, o, h, t, p } = slideTemp;
+  f.set(Math.sin(state.aimYaw), 0, Math.cos(state.aimYaw));
+  r.set(Math.cos(state.aimYaw), 0, -Math.sin(state.aimYaw));
+  const ground = model.getWorldPosition(o).y;
+  // Hips: down until the hip joints sit at about a third of a leg above the ankles, a little back.
+  b.upLegR.getWorldPosition(h); b.upLegL.getWorldPosition(t);
+  const hipY = (h.y + t.y) / 2, wantY = ground + legs.ankle + legs.length * .36;
+  const hips = b.hips.getWorldPosition(p);
+  hips.y += (wantY - hipY) * w;
+  hips.addScaledVector(f, -.06 * w);
+  b.hips.parent.worldToLocal(hips);
+  b.hips.position.copy(hips);
+  // The pelvis turns a little toward the tucked leg's side, opening the lead leg ahead.
+  turnWorld(b.hips, UP, -.22 * w);
+  model.updateMatrixWorld(true);
+  // Lead leg: nearly straight, the heel on the floor ahead.
+  b.upLegR.getWorldPosition(h);
+  const ahead = Math.sqrt(Math.max(0, (legs.length * .97) ** 2 - (h.y - ground - legs.ankle) ** 2));
+  t.copy(h).addScaledVector(f, ahead).addScaledVector(r, .05);
+  t.y = ground + legs.ankle * .8;
+  limbIK(b.upLegR, b.legR, b.footR, t, w, slideTemp.a.copy(UP).addScaledVector(f, .3));
+  // Trailing leg: folded under the hips, knee out to the side and forward, the shin on the floor.
+  b.upLegL.getWorldPosition(h);
+  t.copy(h).addScaledVector(f, -.12).addScaledVector(r, .12);
+  t.y = ground + legs.ankle * .9;
+  limbIK(b.upLegL, b.legL, b.footL, t, w, slideTemp.a.copy(r).multiplyScalar(-.75).addScaledVector(f, .65).addScaledVector(UP, -.15));
+  // Feet: the lead toes up off the floor, the trailing foot laid along the floor behind.
+  if (b.toeR) {
+    b.footR.getWorldPosition(h); b.toeR.getWorldPosition(t);
+    aimBone(b.footR, slideTemp.b.subVectors(t, h).normalize(), slideTemp.a.copy(f).addScaledVector(UP, .8).normalize(), w);
+  }
+  if (b.toeL) {
+    b.footL.getWorldPosition(h); b.toeL.getWorldPosition(t);
+    aimBone(b.footL, slideTemp.b.subVectors(t, h).normalize(), slideTemp.a.copy(f).multiplyScalar(-1).addScaledVector(r, .3).addScaledVector(UP, -.25).normalize(), w);
+  }
+  // The body leans back over the legs, the head kept up to look ahead.
+  turnWorld(b.spine, r, .3 * w);
+  turnWorld(b.chest, r, .08 * w);
+  turnWorld(b.head, r, -.25 * w);
+  model.updateMatrixWorld(true);
+}
+
+// Airtime, over the clips: a running jump's legs, by the suit's vertical speed. Taking off, the
+// right knee drives up and the left leg trails from the push; over the top both gather under the
+// body; falling, they reach down for the floor, one a little ahead of the other. The feet are
+// placed relative to the hip joints (two-bone IK, knees bending forward), on the suit's own
+// proportions; the landing's squat follows from the clips (rig.squat).
+const JUMP_LEGS = {
+  // [right forward, right down, left forward, left down], in leg lengths from the hip joint.
+  rise: [.3, .5, -.3, .9], top: [.16, .58, -.02, .64], fall: [.14, .9, -.1, .84],
+};
+const jumpTemp = { k: [0, 0, 0, 0] };
+function jumpLegs(rig, model, state, dt) {
+  const airborne = !!state.airborne && !state.sliding && state.mantleProgress == null;
+  rig.air += ((airborne ? 1 : 0) - rig.air) * Math.min(1, dt * (airborne ? 12 : 20));
+  const w = rig.air * rig.air * (3 - 2 * rig.air);
+  if (w < .005) return;
+  const b = rig.bones, legs = rig.legs ??= measureLegs(rig, model);
+  if (!legs) return;
+  const vy = state.vy ?? 0;
+  const from = JUMP_LEGS.top, to = vy > 0 ? JUMP_LEGS.rise : JUMP_LEGS.fall;
+  const k = vy > 0 ? THREE.MathUtils.smoothstep(vy, .5, 5) : THREE.MathUtils.smoothstep(-vy, .5, 6);
+  for (let i = 0; i < 4; i++) jumpTemp.k[i] = from[i] + (to[i] - from[i]) * k;
+  const { f, h, t, a } = slideTemp;
+  f.set(Math.sin(state.aimYaw), 0, Math.cos(state.aimYaw));
+  const legsOf = [[b.upLegR, b.legR, b.footR, b.toeR, 0], [b.upLegL, b.legL, b.footL, b.toeL, 2]];
+  for (const [top, mid, end, toe, i] of legsOf) {
+    if (!top) continue;
+    top.getWorldPosition(h);
+    t.copy(h).addScaledVector(f, jumpTemp.k[i] * legs.length);
+    t.y -= jumpTemp.k[i + 1] * legs.length;
+    limbIK(top, mid, end, t, w, a.copy(f).addScaledVector(UP, .2));
+    if (toe) {
+      // Toes pointed down a little from the push, flatter as the foot reaches for the floor.
+      end.getWorldPosition(h); toe.getWorldPosition(t);
+      const point = vy > 0 ? .7 : .3;
+      aimBone(end, slideTemp.b.subVectors(t, h).normalize(), a.copy(f).addScaledVector(UP, -point).normalize(), w * .8);
+    }
+  }
+  model.updateMatrixWorld(true);
+}
+
+// The legs' length (hip joint to ankle) and the ankles' height when standing, from the Stand clip.
+function measureLegs(rig, model) {
+  const { actions, mixer, bones: b } = rig;
+  if (!actions.Stand || !b.upLegL || !b.legL || !b.footL) return null;
+  const saved = Object.fromEntries(Object.entries(actions).map(([n, a]) => [n, a.weight]));
+  for (const a of Object.values(actions)) a.weight = 0;
+  actions.Stand.weight = 1;
+  mixer.update(0);
+  model.updateMatrixWorld(true);
+  const at = bone => bone.getWorldPosition(new THREE.Vector3());
+  const hip = at(b.upLegL), knee = at(b.legL), ankle = at(b.footL);
+  const legs = { length: hip.distanceTo(knee) + knee.distanceTo(ankle), ankle: Math.max(.03, ankle.y - model.getWorldPosition(new THREE.Vector3()).y) };
+  for (const [n, w] of Object.entries(saved)) actions[n].weight = w;
+  mixer.update(0);
+  model.updateMatrixWorld(true);
+  return legs;
 }
 
 function playFull(rig, name) {
@@ -411,11 +536,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     model.updateMatrixWorld(true);
   }
   if (!rig.full && !state.atEase && !reduceMotion && state.mantleProgress == null && rig.bashTime == null) torsoFromStride(rig, model, state, local, dt);
-  // A slide leans back, rifle across the chest.
-  if (state.sliding && !rig.full && !reduceMotion) {
-    const right = temp.w.set(Math.cos(state.aimYaw), 0, -Math.sin(state.aimYaw));
-    turnWorld(rig.bones.spine, right, .28);
-  }
+  if (!rig.full && !reduceMotion) { slidePose(rig, model, state, dt); jumpLegs(rig, model, state, dt); }
   // Aim correction: turn the spine and chest so the barrel points where the simulation aims.
   const aimWeight = rig.full ? 0 : (rig.weights.Aim ?? 0) * (1 - (rig.weights.Reload ?? 0));
   if (aimWeight > .01 && rig.bones.weapon) {
