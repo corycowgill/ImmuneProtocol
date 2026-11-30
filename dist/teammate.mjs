@@ -122,7 +122,7 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
       const model = Object.assign(cloneSkinned(rigged), { userData: rigged.userData });
       model.rotation.y = Math.PI; // the rig faces +Z; a teammate faces -Z
       root.add(model);
-      skinned = { model, rig: createNanonautRig(model, { gun: arsenal.model, muzzle: arsenal.muzzle.position.clone() }) };
+      skinned = { model, rig: createNanonautRig(model, { gun: arsenal.model, muzzle: arsenal.muzzle.position.clone(), support: () => arsenal.supportRest }) };
       return;
     }
     fitRig(parts?.rig);
@@ -382,6 +382,7 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
       stance: player.crouched || player.sliding ? 'crouch' : 'stand',
       aiming: (aim || firedHold > 0) && !repair, reloading: reloading && !prone, reloadTime, downed: prone, atEase: !!player.atEase,
       aimYaw: facing, aimPitch: clamp(player.pitch || 0, -1.2, 1.2),
+      airborne: !!player.airborne && !player.mantling, vy: player.vy ?? 0, sliding: !!player.sliding,
     }, dt > 0 ? dt : .5, reduceMotion); // a still (the lobby's portraits pass no time) settles straight into its pose
   }
 

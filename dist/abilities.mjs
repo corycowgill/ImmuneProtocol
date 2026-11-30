@@ -205,6 +205,9 @@ export function settleOnTerrain(sim, suit, fromX, fromZ, dt) {
   player.y = state.eye - state.crouch * CROUCH.drop + state.feet;
   player.lift = state.feet - floor;
   player.feet = state.feet;
+  // For the body's animation (nanonaut-view.mjs): in the air, and how fast it rises or falls.
+  player.airborne = state.airborne;
+  player.vy = state.airborne ? state.vy : 0;
 }
 
 // Footsteps: one each `length` metres walked (longer strides at a run), on whatever the suit

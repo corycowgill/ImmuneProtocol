@@ -11,6 +11,13 @@ import { createArsenalView } from './arsenal-models.mjs';
 const LOWER = new Set(['root', 'Hips', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot', 'LeftToeBase', 'RightToeBase']);
 const LOWER_CLIPS = ['Stand', 'Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Crouch', 'CrouchWalk'];
 const UPPER_CLIPS = ['Aim', 'LowReady', 'Cover', 'Reload'];
+// Moving with a weapon, as shooters build it: the arms keep the carry (the rifle across the chest in
+// both hands) and the torso is driven from the legs' own captured stride: it counter-rotates against
+// the hips' twist, leans into the pace and the head stays level (torsoFromStride).
+// The carbine's support-hand point (carbine.mjs supportHand, at carbine scale) for a rig without
+// its own arsenal; the wrist sits a little below and behind the palm.
+const DEFAULT_SUPPORT = new THREE.Vector3(-.075, -.074, -.378);
+const WRIST_FROM_PALM = new THREE.Vector3(.005, -.045, .07);
 const FULL_CLIPS = ['DodgeL', 'DodgeR', 'Stagger', 'DeathBack', 'DeathFront'];
 // The speed each locomotion clip was captured at (tools/nanonaut/reports/clips.json): playback
 // is scaled to the real speed so feet do not slide.
@@ -58,7 +65,7 @@ function carbine() {
 
 // The animated rig for one placed copy of the model: its mixer, both layers and the carbine. A co-op
 // suit passes its own weapon (`gun`, built at carbine scale, with its `muzzle` point) to carry instead.
-export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle = null } = {}) {
+export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle = null, support = null } = {}) {
   const clips = new Map((model.userData.clips ?? []).map(clip => [clip.name, clip]));
   const mixer = new THREE.AnimationMixer(model);
   const actions = {};
@@ -74,12 +81,17 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   };
   for (const name of LOWER_CLIPS) add(name, clips.get(name) && split(clips.get(name), bone => LOWER.has(bone)));
   for (const name of UPPER_CLIPS) add(name, clips.get(name) && split(clips.get(name), bone => !LOWER.has(bone)), name !== 'Reload');
+  // A second copy of the crouch-walk's legs, held at one frame: both knees deeply bent, the shape of
+  // a tuck in the air and of a landing squat.
+  add('Tuck', clips.get('CrouchWalk') && split(clips.get('CrouchWalk'), bone => LOWER.has(bone)));
+  if (actions.Tuck) { actions.Tuck.timeScale = 0; actions.Tuck.time = clips.get('CrouchWalk').duration * .25; }
   for (const name of FULL_CLIPS) add(name, clips.get(name), false);
   for (const name of FULL_CLIPS) actions[name]?.stop();
   // At ease (the co-op lobby): standing relaxed, rifle held low; the whole body, looping.
   add('AtEase', clips.get('AtEase'));
   const bone = name => model.getObjectByName(name);
-  const bones = { spine: bone('Spine1'), chest: bone('Spine2'), neck: bone('Neck'), head: bone('Head'), weapon: bone('weapon') };
+  const bones = { spine: bone('Spine1'), chest: bone('Spine2'), neck: bone('Neck'), head: bone('Head'), weapon: bone('weapon'),
+    hips: bone('Hips'), armL: bone('LeftArm'), foreL: bone('LeftForeArm'), handL: bone('LeftHand') };
   // The carbine.
   const { model: gunTemplate, muzzle: muzzlePoint } = ownGun ? { model: ownGun, muzzle: ownMuzzle } : carbine();
   const gun = ownGun ?? gunTemplate.clone();
@@ -101,7 +113,10 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   muzzle.add(flash);
   const weights = Object.fromEntries(Object.keys(actions).map(name => [name, 0]));
   return { mixer, actions, weights, bones, gun, muzzle, flash, recoil: 0, flashTime: 0, flinch: new THREE.Vector3(), phase: Math.random(),
-    lastPosition: null, full: null, facing: null, lean: 0 };
+    lastPosition: null, full: null, facing: null, lean: 0,
+    support: typeof support === 'function' ? support : () => support ?? DEFAULT_SUPPORT,
+    // Airtime and landing (procedural over the clips): how tucked the legs are, the landing's squat.
+    tuck: 0, squat: 0, wasAirborne: false, fallSpeed: 0, tuckLift: null, ik: 1 };
 }
 
 const temp = { q: new THREE.Quaternion(), p: new THREE.Quaternion(), v: new THREE.Vector3(), w: new THREE.Vector3(), d: new THREE.Vector3() };
@@ -124,6 +139,105 @@ function blend(rig, targets, dt, rate = 9) {
     rig.weights[name] += (want - rig.weights[name]) * Math.min(1, dt * rate);
     action.weight = rig.weights[name];
   }
+}
+
+// The torso from the legs' stride: the hips twist and roll with the captured gait; the chest turns
+// back against that twist (overshooting a little, as a runner's shoulders do), leans into the pace,
+// and the head is held level and on its line. Strong at a run, gentle at a walk, off while aiming
+// down the sights (the aim correction owns the spine then) and in the air.
+const stride = { f: new THREE.Vector3(), h: new THREE.Vector3(), q: new THREE.Quaternion() };
+function torsoFromStride(rig, model, state, local, dt) {
+  const { hips, spine, chest, head } = rig.bones;
+  if (!hips || !spine || !chest) return;
+  const pace = THREE.MathUtils.smoothstep(local.speed, .3, 3.2);
+  const amount = pace * (state.aiming ? .25 : 1) * (state.airborne ? 0 : 1);
+  rig.strideAmount = (rig.strideAmount ?? 0) + (amount - (rig.strideAmount ?? 0)) * Math.min(1, dt * 8);
+  if (rig.strideAmount < .01) return;
+  // The hips' twist: their side-to-side line against the body's facing, about the vertical.
+  model.getWorldDirection(stride.f).setY(0).normalize();
+  hips.getWorldQuaternion(stride.q);
+  stride.h.set(1, 0, 0).applyQuaternion(stride.q).setY(0).normalize();
+  const side = stride.f.clone().cross(UP).normalize();   // the body's right
+  // The hips' side axis may point either way along the body; a line has no direction, so the twist
+  // is folded into a quarter turn either side, and a real stride's twist is small.
+  let twist = Math.atan2(stride.h.dot(stride.f), stride.h.dot(side));
+  if (twist > Math.PI / 2) twist -= Math.PI;
+  if (twist < -Math.PI / 2) twist += Math.PI;
+  // Measured against the rest stance so only the stride's swing counts, not how the rig stands.
+  rig.twistRest ??= twist;
+  if (local.speed < .2) rig.twistRest += (twist - rig.twistRest) * Math.min(1, dt * 2);
+  twist = THREE.MathUtils.clamp(twist - rig.twistRest, -.45, .45);
+  const w = rig.strideAmount;
+  turnWorld(spine, UP, -twist * .65 * w);
+  turnWorld(chest, UP, -twist * .55 * w);
+  // Lean into the pace (about the body's right axis), a touch more at a sprint.
+  const lean = .16 * THREE.MathUtils.smoothstep(local.speed, 1.5, 4.5) * Math.sign(local.forward || 1);
+  turnWorld(spine, side, lean * w);
+  // The head stays level and looking down the line of travel.
+  if (head) {
+    turnWorld(head, UP, twist * .5 * w);
+    turnWorld(head, side, -lean * .7 * w);
+  }
+}
+
+// How far the hips drop in the tuck pose below standing: lifting the hips by this (times the tuck)
+// in the air brings the feet up under the body. Measured once per rig from its own clips.
+function measureTuck(rig, model) {
+  const { actions, mixer, bones } = rig;
+  const saved = Object.fromEntries(Object.entries(actions).map(([n, a]) => [n, a.weight]));
+  const height = name => {
+    for (const a of Object.values(actions)) a.weight = 0;
+    if (!actions[name]) return null;
+    actions[name].weight = 1;
+    mixer.update(0);
+    model.updateMatrixWorld(true);
+    return bones.hips.getWorldPosition(new THREE.Vector3()).y;
+  };
+  const stand = height('Stand'), tuck = height('Tuck');
+  for (const [n, w] of Object.entries(saved)) actions[n].weight = w;
+  mixer.update(0);
+  model.updateMatrixWorld(true);
+  return stand != null && tuck != null ? THREE.MathUtils.clamp(stand - tuck, 0, .6) : .3;
+}
+
+// Two-bone IK for the left arm: the wrist goes to the rifle's support point (the handguard), the
+// elbow staying on the side it was animated toward, blended by `weight`. Run after everything that
+// moves the rifle (aim correction, recoil), so the hand stays on the gun.
+const ik = { s: new THREE.Vector3(), e: new THREE.Vector3(), w: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(),
+  a: new THREE.Vector3(), b: new THREE.Vector3(), q: new THREE.Quaternion(), qp: new THREE.Quaternion(), qb: new THREE.Quaternion() };
+function aimBone(bone, from, to, weight) {
+  // Turns `bone` (in world terms) so the direction `from` becomes `to`.
+  ik.q.setFromUnitVectors(from, to);
+  if (weight < 1) ik.q.slerp(ik.qb.identity(), 1 - weight);
+  bone.getWorldQuaternion(ik.qb);
+  bone.parent.getWorldQuaternion(ik.qp);
+  bone.quaternion.copy(ik.qp.invert().multiply(ik.q).multiply(ik.qb));
+  bone.updateMatrixWorld(true);
+}
+function supportHandIK(rig, weight) {
+  const { armL, foreL, handL } = rig.bones;
+  if (!armL || !foreL || !handL || !rig.gun.parent) return;
+  rig.gun.updateMatrixWorld(true);
+  const target = ik.t.copy(rig.support()).add(WRIST_FROM_PALM);
+  rig.gun.localToWorld(target);
+  armL.getWorldPosition(ik.s); foreL.getWorldPosition(ik.e); handL.getWorldPosition(ik.w);
+  const upper = ik.s.distanceTo(ik.e), lower = ik.e.distanceTo(ik.w);
+  if (upper < 1e-4 || lower < 1e-4) return;
+  const toTarget = ik.a.subVectors(ik.t, ik.s);
+  const reach = THREE.MathUtils.clamp(toTarget.length(), Math.abs(upper - lower) + 1e-3, upper + lower - 1e-3);
+  const dir = toTarget.normalize();
+  // The elbow's side: where it was animated, across the shoulder-to-target line.
+  ik.pole.subVectors(ik.e, ik.s).addScaledVector(dir, -ik.b.subVectors(ik.e, ik.s).dot(dir));
+  if (ik.pole.lengthSq() < 1e-8) ik.pole.set(0, -1, 0);
+  ik.pole.normalize();
+  const along = (upper * upper - lower * lower + reach * reach) / (2 * reach);
+  const out = Math.sqrt(Math.max(0, upper * upper - along * along));
+  const elbow = ik.b.copy(ik.s).addScaledVector(dir, along).addScaledVector(ik.pole, out);
+  // Upper arm: point at the new elbow; forearm: point at the target.
+  aimBone(armL, ik.pole.subVectors(ik.e, ik.s).normalize(), elbow.sub(ik.s).normalize(), weight);
+  foreL.getWorldPosition(ik.e); handL.getWorldPosition(ik.w);
+  const wristTarget = ik.a.copy(ik.s).addScaledVector(dir, reach);
+  aimBone(foreL, ik.pole.subVectors(ik.w, ik.e).normalize(), wristTarget.sub(ik.e).normalize(), weight);
 }
 
 function playFull(rig, name) {
@@ -175,6 +289,22 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
       }
       if (speed > 2.6) { targets.Run = .6; for (const name of Object.keys(parts)) targets[name] *= .4; actions.Run.timeScale = speed / CLIP_SPEED.Run; }
     }
+    // Airtime and landings, over the legs: tucked toward the top of a jump and reaching for the
+    // floor as the suit falls faster, then a squat on landing as deep as the fall was fast.
+    const airborne = !!state.airborne;
+    if (airborne) rig.fallSpeed = Math.max(0, -(state.vy ?? 0));
+    if (rig.wasAirborne && !airborne && !reduceMotion) rig.squat = Math.max(rig.squat, THREE.MathUtils.clamp(rig.fallSpeed / 9, .22, .85));
+    rig.wasAirborne = airborne;
+    const tuckTarget = airborne && !reduceMotion ? THREE.MathUtils.clamp(1 - Math.max(0, -(state.vy ?? 0)) / 7, .3, 1) * .9 : 0;
+    rig.tuck += (tuckTarget - rig.tuck) * Math.min(1, dt * (airborne ? 9 : 16));
+    rig.squat *= Math.exp(-dt * 5.5);
+    // A slide drops low on bent legs.
+    const slide = state.sliding ? .95 : 0;
+    const override = Math.min(1, Math.max(rig.tuck, rig.squat, slide));
+    if (override > .001 && actions.Tuck) {
+      for (const name of LOWER_CLIPS) if (targets[name]) targets[name] *= 1 - override;
+      targets.Tuck = override;
+    }
     // Upper body.
     if (state.reloading) {
       targets.Reload = 1;
@@ -187,6 +317,22 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   blend(rig, targets, dt, rig.full ? 14 : 9);
   rig.mixer.update(reduceMotion ? dt * .9 : dt);
   model.updateMatrixWorld(true);
+  // In the air the tucked legs come up under the body rather than the body sinking onto them.
+  if (rig.tuck > .01 && rig.bones.hips && !rig.full) {
+    rig.tuckLift ??= measureTuck(rig, model);
+    const hips = rig.bones.hips;
+    const at = hips.getWorldPosition(temp.v);
+    at.y += rig.tuck * rig.tuckLift;
+    hips.parent.worldToLocal(at);
+    hips.position.copy(at);
+    model.updateMatrixWorld(true);
+  }
+  if (!rig.full && !state.atEase && !reduceMotion) torsoFromStride(rig, model, state, local, dt);
+  // A slide leans back, rifle across the chest.
+  if (state.sliding && !rig.full && !reduceMotion) {
+    const right = temp.w.set(Math.cos(state.aimYaw), 0, -Math.sin(state.aimYaw));
+    turnWorld(rig.bones.spine, right, .28);
+  }
   // Aim correction: turn the spine and chest so the barrel points where the simulation aims.
   const aimWeight = rig.full ? 0 : (rig.weights.Aim ?? 0) * (1 - (rig.weights.Reload ?? 0));
   if (aimWeight > .01 && rig.bones.weapon) {
@@ -216,6 +362,12 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     turnWorld(rig.bones.chest, temp.w.set(0, 0, 1), rig.flinch.z);
     rig.flinch.multiplyScalar(Math.exp(-dt * 10));
   }
+  // The support hand on the handguard, through everything that holds the rifle with both hands.
+  const free = rig.full || state.downed || state.atEase;
+  const reload = rig.weights.Reload ?? 0;
+  const ikWant = free || !rig.gun.visible ? 0 : 1 - reload;
+  rig.ik += (ikWant - rig.ik) * Math.min(1, dt * 12);
+  if (rig.ik > .01) supportHandIK(rig, rig.ik);
   rig.flashTime = Math.max(0, rig.flashTime - dt);
   rig.flash.visible = !reduceMotion && rig.flashTime > 0;
   if (rig.flash.visible) rig.flash.rotation.z = Math.random() * Math.PI;
