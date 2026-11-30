@@ -207,8 +207,18 @@ cb = sample(ref_b, rc)
 # The scan's own colour at matching scales, blurred within the atlas's islands.
 tex_s = masked_blur(albedo, cover, 4)[yy, xx]
 tex_b = masked_blur(albedo, cover, 30)[yy, xx]
-ratio_s = np.clip((cs + .02) / (tex_s + .02), .2, 5)
-ratio_b = np.clip((cb + .02) / (tex_b + .02), .25, 4)
+# Colour and brightness are moved separately: the hue and saturation freely, the brightness only
+# darker freely but brighter only a little, since the concept's studio lighting (bright rim light along the figure's
+# edges, which the model's sides look up) is lighting, not paint.
+def transfer(target, source, lum_range):
+    lt = target.mean(1, keepdims=True) + .02
+    ls = source.mean(1, keepdims=True) + .02
+    tint = np.clip((target + .02) / lt / ((source + .02) / ls), .35, 2.8)
+    return tint * np.clip(lt / ls, *lum_range)
+
+
+ratio_s = transfer(cs, tex_s, (.3, 1.3))
+ratio_b = transfer(cb, tex_b, (.4, 1.12))
 wf = facing * inside_ref
 # How far the sides and back take the concept's colours (a white suit with red straps on its front
 # must not turn pink behind; a grey scan of an olive suit must turn olive all round).
