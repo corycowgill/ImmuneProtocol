@@ -92,6 +92,22 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     model.rotation.x -= climb * .45;
     model.rotation.z -= climb * .6;
   }
+  // The sprint: the rifle comes down and cants across the body, swinging with the stride; in the
+  // opening burst of a sprint (the tactical sprint) it is carried muzzle-up beside the head instead,
+  // as Call of Duty's are. It comes back up fast, within the sprint-to-fire time (simulation.mjs).
+  const sprinting = !!sim.player?.sprinting && !reloading && !(sim.switching > 0) && !sim.repairing;
+  pose.sprint = damp(pose.sprint ?? 0, sprinting ? 1 : 0, sprinting ? 9 : 20, dt);
+  pose.tac = damp(pose.tac ?? 0, sim.player?.tacSprint ? 1 : 0, 6, dt);
+  const sp = reduceMotion ? 0 : pose.sprint * (1 - aim);
+  if (sp > .001) {
+    const run = sp * (1 - pose.tac), tac = sp * pose.tac;
+    model.position.x += run * .035 + tac * .015 + walk * .035 * sp;
+    model.position.y += -run * .075 - tac * .03 + step * .022 * sp;
+    model.position.z += run * .05 + tac * .03;
+    model.rotation.x += -run * .26 + tac * .8;
+    model.rotation.y += run * .62 + tac * .18;
+    model.rotation.z += -run * .38 + tac * .45 + walk * .09 * sp;
+  }
   // The off hand leaves the weapon to wipe the visor: the gun drops and cants as it is held one-handed.
   const wipeHand = world.visor?.handRaise ?? 0;
   if (wipeHand > .001) {

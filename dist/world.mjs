@@ -230,7 +230,8 @@ export class World {
     this.abilityFx = new AbilityFX(this.scene, this.glow, this.random);
     this.terrainViews = new Map();
     // How the suit's own moves feel through the camera and the weapon (see applyFeel).
-    this.feel = { rush: 0, side: 0, forward: 0, dip: 0, dipV: 0, focus: 0, bash: 0, throw: 0, climb: 0, climbTime: .4, slide: 0, crouch: 0 };
+    this.feel = { rush: 0, side: 0, forward: 0, dip: 0, dipV: 0, focus: 0, bash: 0, throw: 0, climb: 0, climbTime: .4, slide: 0, crouch: 0,
+      kickP: 0, kickPV: 0, kickY: 0, kickYV: 0, kickR: 0, kickRV: 0 };
     for (const view of this.turretViews) this.scene.add(view.model);
     // Medic drones, one per suit in the largest squad, built once their model has loaded.
     this.droneViews = null;
@@ -749,8 +750,29 @@ export class World {
           feel.bash = 1;
           if (event.hits && !reduceMotion) this.explosions.shake = Math.min(1, this.explosions.shake + .2);
         }
-        if (event.type === 'throw' && event.stage === 'release') feel.throw = 1;
+        if (event.type === 'throw' && event.stage === 'windup') feel.throw = 1;
+        // Camera recoil: each of the player's own shots kicks the view up (and a little to a
+        // side), springing back with a slight overshoot, as Call of Duty's view kick does; the
+        // weapon's own recoil (weapon-view.mjs) rides on top. The aim itself is not moved.
+        if (event.type === 'shot' && !event.echo && !reduceMotion) {
+          const kick = sim.weapon?.recoil ?? 1;
+          feel.kickPV += .55 * kick;
+          feel.kickYV += (Math.random() - .5) * .35 * kick;
+        }
+        // A hit on the suit jolts the view away from where it came from.
+        if (event.type === 'damage' && event.target === 'player' && !reduceMotion && event.x != null) {
+          const toward = Math.atan2(event.x - sim.player.x, event.z - sim.player.z) - sim.player.yaw;
+          const amount = Math.min(1, .35 + (event.amount ?? 10) / 25);
+          feel.kickRV += -Math.sin(toward) * .9 * amount;
+          feel.kickPV += -Math.cos(toward) * .5 * amount;
+        }
       }
+    }
+    // The view kick's springs (stiff, a touch under-damped).
+    for (const [p, v] of [['kickP', 'kickPV'], ['kickY', 'kickYV'], ['kickR', 'kickRV']]) {
+      const step = Math.min(dt, .033);
+      feel[v] += (-feel[p] * 220 - feel[v] * 26) * step;
+      feel[p] = THREE.MathUtils.clamp(feel[p] + feel[v] * step, -.06, .06);
     }
     feel.rush = Math.max(0, feel.rush - dt * 4.2);
     feel.focus = Math.max(0, feel.focus - dt * 1.5);
@@ -1065,7 +1087,7 @@ export class World {
           if (event.ability === 'engulf') this.visor.engulf(new THREE.Color(0xe8dcf0), new THREE.Color(BOSS_GORE.macrophage));
         }
         // A suit's moves play on its body: the player's own (third person) or a teammate's.
-        const move = event.type === 'melee' ? 'bash' : event.type === 'throw' && event.stage === 'release' ? 'throw' : event.type === 'dash' ? 'dash' : null;
+        const move = event.type === 'melee' ? 'bash' : event.type === 'throw' && event.stage === 'windup' ? 'throw' : event.type === 'dash' ? 'dash' : null;
         if (move) {
           const detail = move === 'dash' ? { side: event.side ?? 0, forward: event.forward ?? 0 } : null;
           if (event.playerId == null || event.playerId === playerId) this.selfView.act('self', move, detail);
@@ -1199,7 +1221,8 @@ export class World {
       this.spectateView = null;
       this.camera.position.set(player.x, player.y + feel.dip, player.z);
       // A sideways dash leans the view into it.
-      this.camera.rotation.set(player.pitch, player.yaw, reduceMotion ? 0 : -feel.side * .085 * Math.sin(Math.min(1, feel.rush) * Math.PI * .5));
+      this.camera.rotation.set(player.pitch + feel.kickP, player.yaw + feel.kickY,
+        (reduceMotion ? 0 : -feel.side * .085 * Math.sin(Math.min(1, feel.rush) * Math.PI * .5)) + feel.kickR);
     }
     this.updateSelfView(sim, input, dt, reduceMotion);
     const aiming = input.aim && !sim.reloading && !sim.repairing;

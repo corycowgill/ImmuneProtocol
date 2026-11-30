@@ -236,6 +236,8 @@ const REPAIR_TIME = SEALER_BASE.interval;
 const REPAIR_PER_CYCLE = SEALER_BASE.repair;
 const INTERMISSION_TIME = 4.5;
 const SPRINT_BURST = { seconds: 2.5, recharge: 4, boost: 1.18 };
+// The sprint-to-fire time: how long the weapon takes to come up out of the sprint pose.
+const SPRINT_OUT = .14;
 // Pause between the final kill of a wave and the wave-clear / armory screen.
 export const WAVE_OUTRO_TIME = 4;
 // Nodes sit much farther apart in the enlarged arenas, so each one soaks a little more punishment.
@@ -1377,6 +1379,7 @@ export class Simulation {
     // A dash carries the suit on its own; it still cannot pass through scenery.
     const fromX = player.x;
     const fromZ = player.z;
+    player.sprinting = player.tacSprint = false;
     if (moveAbilities(this, suit, input, dt)) {
       this.confineToArena(player, true);
       settleOnTerrain(this, suit, fromX, fromZ, dt);
@@ -1386,7 +1389,8 @@ export class Simulation {
     const forward = input.moveZ || 0;
     const diagonal = Math.max(1, Math.hypot(strafe, forward));
     // The arenas grew by a third, so suits cover ground a little faster than they used to.
-    let speed = (input.aim ? 3.6 : input.sprint && !input.fire ? 10.8 : 6.9) * (weapon.moveSpeed ?? 1);
+    // A sprint is a forward move, as in Call of Duty: sideways or backward the suit runs.
+    let speed = (input.aim ? 3.6 : input.sprint && !input.fire && forward > .3 ? 10.8 : 6.9) * (weapon.moveSpeed ?? 1);
     if (this.organ?.phase === 'active' && this.organMission.hazard.slow && withinHazard(player, this.organ)) {
       speed *= this.organMission.hazard.slow;
     }
@@ -1398,6 +1402,12 @@ export class Simulation {
     burstState.sprintBurst = sprintingForward ? Math.max(0, burstState.sprintBurst - dt)
       : Math.min(SPRINT_BURST.seconds, burstState.sprintBurst + dt * SPRINT_BURST.seconds / SPRINT_BURST.recharge);
     if (sprintingForward && burstState.sprintBurst > 0) speed *= SPRINT_BURST.boost;
+    // Out of a sprint the weapon has to come back up before it fires (the sprint-to-fire time).
+    const sprinting = sprintingForward && Math.hypot(strafe, forward) > .1 && !abilityState(suit).crouched;
+    if (burstState.sprinting && !sprinting) suit.fireCooldown = Math.max(suit.fireCooldown, SPRINT_OUT);
+    burstState.sprinting = sprinting;
+    player.sprinting = sprinting;
+    player.tacSprint = sprinting && burstState.sprintBurst > 0;
     // A Grip Phage on the visor drags the suit down.
     if (grippedBy(this, player)) speed *= GRIP_SPEC.grip.slow;
     if (abilityState(suit).crouched) speed = Math.min(speed, 6.9 * (weapon.moveSpeed ?? 1)) * CROUCH.speed;

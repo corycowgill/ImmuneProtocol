@@ -420,6 +420,13 @@ export function throwItems(sim, suit, input, dt) {
   const { player } = suit;
   const state = abilityState(suit);
   state.throwCooldown = Math.max(0, state.throwCooldown - dt);
+  // A throw in its wind-up leaves the hand when the arm comes through (THROW_WINDUP), aimed where
+  // the suit looks at that moment.
+  if (state.pendingThrow) {
+    state.pendingThrow.t -= dt;
+    if (player.health <= 0) state.pendingThrow = null;
+    else if (state.pendingThrow.t <= 0) { release(sim, suit, state.pendingThrow.kind); state.pendingThrow = null; }
+  }
   const kind = input.grenade ? 'grenade' : input.stun ? 'stun' : null;
   if (!kind || state.throwCooldown > 0 || player.health <= 0) return;
   const key = kind === 'grenade' ? 'grenades' : 'stuns';
@@ -429,6 +436,16 @@ export function throwItems(sim, suit, input, dt) {
   }
   state[key] -= 1;
   state.throwCooldown = ABILITIES.throwCooldown;
+  state.pendingThrow = { kind, t: THROW_WINDUP };
+  sim.events.push({ type: 'throw', stage: 'windup', kind, playerId: player.id, x: player.x, y: player.y, z: player.z });
+}
+
+// The arm's wind-up before a grenade or stun charge leaves the hand: the body's throw (nanonaut-view)
+// and the first-person dip (weapon-view) are timed to release at its end.
+export const THROW_WINDUP = .2;
+
+function release(sim, suit, kind) {
+  const { player } = suit;
   const spec = ABILITIES[kind];
   const pitch = player.pitch ?? 0;
   const forwardX = -Math.sin(player.yaw) * Math.cos(pitch);

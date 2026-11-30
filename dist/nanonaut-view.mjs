@@ -118,6 +118,9 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   // The rifle-butt bash (motion capture), on the upper body so the legs keep moving through it.
   add('BashUpper', clips.get('Bash') && split(clips.get('Bash'), bone => !LOWER.has(bone)), false);
   actions.BashUpper?.stop();
+  // A sprint's arms: the rifle carried low in the right hand, the left arm pumping (the Sprint
+  // clip's upper body, kept in step with its legs).
+  add('SprintUpper', clips.get('Sprint') && split(clips.get('Sprint'), bone => !LOWER.has(bone)));
   // The captured climb, whole body, scrubbed by the mantle's own progress (MANTLE_SPAN of the take).
   // The game lifts the body up the ledge itself, so the take's own hip travel is left out.
   const mantle = clips.get('Mantle');
@@ -226,7 +229,9 @@ function torsoFromStride(rig, model, state, local, dt) {
 
 // A grenade or stun charge thrown overhand with the left hand, and the lean of a dash; both from
 // the game's events on this suit (state.throw, state.dash = { side, forward }).
-const THROW_TIME = .62;
+// Started on the throw's wind-up (abilities.mjs THROW_WINDUP, .2 s): the whip forward reaches the
+// release (about k = .42) as the grenade leaves the hand.
+const THROW_TIME = .48;
 const tw = { f: new THREE.Vector3(), r: new THREE.Vector3(), s: new THREE.Vector3(), p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3() };
 function throwAndDash(rig, model, state, dt) {
   if (state.throw) rig.throwT = 0;
@@ -641,6 +646,14 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     } else if (state.hidden) targets.Cover = 1;
     else if (aiming) targets.Aim = 1;
     else targets.LowReady = 1;
+    // Sprinting, the arms pump with the stride instead of holding the rifle up.
+    rig.sprintArms = (rig.sprintArms ?? 0) + ((state.sprinting && !aiming && !state.reloading && actions.SprintUpper ? 1 : 0) - (rig.sprintArms ?? 0)) * Math.min(1, dt * (state.sprinting ? 8 : 16));
+    if (rig.sprintArms > .01 && actions.SprintUpper && actions.Sprint) {
+      for (const name of UPPER_CLIPS) if (targets[name]) targets[name] *= 1 - rig.sprintArms;
+      targets.SprintUpper = rig.sprintArms;
+      actions.SprintUpper.timeScale = actions.Sprint.timeScale;
+      actions.SprintUpper.time = actions.Sprint.time;
+    }
     // The bash takes the upper body while it plays.
     if (rig.bashTime != null) {
       for (const name of UPPER_CLIPS) if (targets[name]) targets[name] = 0;
@@ -705,7 +718,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   // The support hand on the handguard, through everything that holds the rifle with both hands.
   const free = rig.full || state.downed || state.atEase || state.mantleProgress != null;
   const reload = rig.weights.Reload ?? 0;
-  const ikWant = free || !rig.gun.visible ? 0 : 1 - reload;
+  const ikWant = free || !rig.gun.visible ? 0 : (1 - reload) * (1 - (rig.sprintArms ?? 0));
   rig.ik += (ikWant - rig.ik) * Math.min(1, dt * 12);
   if (rig.ik > .01) supportHandIK(rig, rig.ik);
   if (!reduceMotion) throwAndDash(rig, model, state, dt);

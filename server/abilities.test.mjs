@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Simulation } from '../dist/simulation.mjs';
-import { ABILITIES, abilityState } from '../dist/abilities.mjs';
+import { ABILITIES, THROW_WINDUP, abilityState } from '../dist/abilities.mjs';
 
 const DT = 1 / 60;
 function field() {
@@ -86,6 +86,9 @@ test('an antibody grenade arcs out, bursts on a pathogen and restocks each wave'
   sim.enemies.push(virus);
   sim.actSuits(DT, { grenade: true });
   assert.equal(abilityState(sim).grenades, ABILITIES.grenade.carry - 1);
+  // It leaves the hand after the arm's wind-up.
+  assert.equal(sim.throwables?.length ?? 0, 0);
+  for (let t = 0; t < THROW_WINDUP + DT; t += DT) sim.actSuits(DT, {});
   assert.equal(sim.throwables.length, 1);
   let burst = null;
   for (let i = 0; i < 180 && !burst; i++) {
@@ -106,6 +109,7 @@ test('a stun charge freezes pathogens in place for seconds', () => {
   sim.enemies.push(virus);
   sim.player.pitch = -.2;
   sim.actSuits(DT, { stun: true });
+  for (let t = 0; t < THROW_WINDUP + DT; t += DT) sim.actSuits(DT, {});
   let stun = null;
   for (let i = 0; i < 180 && !stun; i++) {
     sim.events = [];
