@@ -1221,8 +1221,13 @@ export class World {
       this.spectateView = null;
       this.camera.position.set(player.x, player.y + feel.dip, player.z);
       // A sideways dash leans the view into it.
-      this.camera.rotation.set(player.pitch + feel.kickP, player.yaw + feel.kickY,
-        (reduceMotion ? 0 : -feel.side * .085 * Math.sin(Math.min(1, feel.rush) * Math.PI * .5)) + feel.kickR);
+      // Climbing a ledge, the view dips toward the hands on the lip and rolls with the pull, easing
+      // back level as the suit tops out.
+      const climb = reduceMotion || feel.climb <= 0 ? 0 : Math.sin(Math.min(1, (1 - feel.climb) * 1.1) * Math.PI);
+      this.camera.rotation.set(player.pitch + feel.kickP - climb * .11, player.yaw + feel.kickY,
+        (reduceMotion ? 0 : -feel.side * .085 * Math.sin(Math.min(1, feel.rush) * Math.PI * .5)) + feel.kickR + climb * .05
+        // A slide tilts the view a little into it.
+        + (reduceMotion ? 0 : feel.slide * .06));
     }
     this.updateSelfView(sim, input, dt, reduceMotion);
     const aiming = input.aim && !sim.reloading && !sim.repairing;

@@ -398,8 +398,8 @@ function slidePose(rig, model, state, dt) {
     aimBone(b.footL, slideTemp.b.subVectors(t, h).normalize(), slideTemp.a.copy(f).multiplyScalar(-1).addScaledVector(r, .3).addScaledVector(UP, -.25).normalize(), w);
   }
   // The body leans back over the legs, the head kept up to look ahead.
-  turnWorld(b.spine, r, .3 * w);
-  turnWorld(b.chest, r, .08 * w);
+  turnWorld(b.spine, r, .2 * w);
+  turnWorld(b.chest, r, .06 * w);
   turnWorld(b.head, r, -.25 * w);
   model.updateMatrixWorld(true);
 }
@@ -425,15 +425,17 @@ function jumpLegs(rig, model, state, dt) {
   const from = JUMP_LEGS.top, to = vy > 0 ? JUMP_LEGS.rise : JUMP_LEGS.fall;
   const k = vy > 0 ? THREE.MathUtils.smoothstep(vy, .5, 5) : THREE.MathUtils.smoothstep(-vy, .5, 6);
   for (let i = 0; i < 4; i++) jumpTemp.k[i] = from[i] + (to[i] - from[i]) * k;
-  const { f, h, t, a } = slideTemp;
+  const { f, r, h, t, a } = slideTemp;
   f.set(Math.sin(state.aimYaw), 0, Math.cos(state.aimYaw));
-  const legsOf = [[b.upLegR, b.legR, b.footR, b.toeR, 0], [b.upLegL, b.legL, b.footL, b.toeL, 2]];
-  for (const [top, mid, end, toe, i] of legsOf) {
+  r.set(Math.cos(state.aimYaw), 0, -Math.sin(state.aimYaw));
+  // Each knee bends forward and a little out over its own foot, so they never cave in together.
+  const legsOf = [[b.upLegR, b.legR, b.footR, b.toeR, 0, 1], [b.upLegL, b.legL, b.footL, b.toeL, 2, -1]];
+  for (const [top, mid, end, toe, i, side] of legsOf) {
     if (!top) continue;
     top.getWorldPosition(h);
     t.copy(h).addScaledVector(f, jumpTemp.k[i] * legs.length);
     t.y -= jumpTemp.k[i + 1] * legs.length;
-    limbIK(top, mid, end, t, w, a.copy(f).addScaledVector(UP, .2));
+    limbIK(top, mid, end, t, w, a.copy(f).addScaledVector(UP, .2).addScaledVector(r, side * .35));
     if (toe) {
       // Toes pointed down a little from the push, flatter as the foot reaches for the floor.
       end.getWorldPosition(h); toe.getWorldPosition(t);
@@ -644,7 +646,8 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
       targets.Reload = 1;
       if (!rig.reloading) { actions.Reload.reset().play(); actions.Reload.timeScale = actions.Reload.getClip().duration / Math.max(.5, state.reloadTime); }
     } else if (state.hidden) targets.Cover = 1;
-    else if (aiming) targets.Aim = 1;
+    // Sliding, the rifle comes up ready to fire, as it can.
+    else if (aiming || state.sliding) targets.Aim = 1;
     else targets.LowReady = 1;
     // Sprinting, the arms pump with the stride instead of holding the rifle up.
     rig.sprintArms = (rig.sprintArms ?? 0) + ((state.sprinting && !aiming && !state.reloading && actions.SprintUpper ? 1 : 0) - (rig.sprintArms ?? 0)) * Math.min(1, dt * (state.sprinting ? 8 : 16));
