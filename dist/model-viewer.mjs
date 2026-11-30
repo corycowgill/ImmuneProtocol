@@ -5,7 +5,7 @@
 import * as THREE from './vendor/three.module.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { publishUiFrame, uiViewport } from './ui-media.mjs';
-import { COOP_SUITS, SUITS, loadHdSuit, loadRiggedSuit, riggedSuit } from './suits.mjs';
+import { COOP_SUITS, SUITS, loadRiggedSuit, riggedSuit } from './suits.mjs';
 import { ENEMY_MODELS, animatePathogen, cloneEnemyModel, loadEnemyModel, pathogenMotion } from './enemy-models.mjs';
 import { cloneSkinned, retime } from './nanonaut-view.mjs';
 
@@ -23,10 +23,13 @@ const PATHOGEN_MOTIONS = ['Idle', 'Attack', 'Flare'];
 class Viewer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
+    // Kept light: every frame is copied into the menu's canvas (ui-media.mjs), which waits for the
+    // GPU to finish it, so a heavy frame stalls the whole page. No preserved buffer (the copy is
+    // taken straight after the render) and a capped resolution.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x10181d);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -38,8 +41,7 @@ class Viewer {
     const rim = new THREE.DirectionalLight(0x9fd8ff, 2.2); rim.position.set(-3, 3, -4);
     this.scene.add(key, rim, new THREE.HemisphereLight(0xb8d4ff, 0x20262a, .7));
     // A studio floor: a disc with a faint grid, so scale and foot contact read.
-    const grid = new THREE.GridHelper(6, 24, 0x3c5560, 0x223038);
-    grid.material.transparent = true; grid.material.opacity = .5;
+    const grid = new THREE.GridHelper(6, 24, 0x2c3f47, 0x1a252b);
     this.floor = new THREE.Group();
     this.floor.add(grid);
     this.scene.add(this.floor);
@@ -70,9 +72,10 @@ class Viewer {
     const [kind, key] = id.split(':');
     let template = null;
     if (kind === 'suit') {
+      // The standard (2K) suit: the 4K copy would be uploaded again into this viewer's own
+      // graphics context and slow every frame.
       await loadRiggedSuit(key);
-      await loadHdSuit(key);
-      template = riggedSuit(key, true);
+      template = riggedSuit(key, false);
     } else template = await loadEnemyModel(key);
     if (this.id !== id || this.disposed) return [];
     this.turntable.clear();
@@ -127,6 +130,9 @@ class Viewer {
 
   frame(now) {
     if (!this.running || this.disposed) return;
+    // A machine where a frame (render and copy) costs more than ~10 ms draws every other frame,
+    // so the menu around the viewer stays responsive.
+    if ((this.cost ?? 0) > 10 && now - this.last < 30) { requestAnimationFrame(this.frame); return; }
     const dt = Math.min(.05, (now - this.last) / 1000) * (this.paused ? 0 : this.speed);
     this.last = now;
     if (!this.dragging && !this.paused) this.yaw += dt * .25;
@@ -155,8 +161,10 @@ class Viewer {
       const distance = Math.max(h / (2 * Math.tan(fov / 2) * .78), (this.radius ?? 1) / (Math.tan(fov / 2) * Math.min(1, this.camera.aspect) * .85));
       this.camera.position.set(0, h * .5 + Math.sin(this.pitch) * distance, Math.cos(this.pitch) * distance);
       this.camera.lookAt(0, h * .48, 0);
+      const start = performance.now();
       this.renderer.render(this.scene, this.camera);
       publishUiFrame(this.canvas);
+      this.cost = (this.cost ?? 0) * .9 + (performance.now() - start) * .1;
     }
     requestAnimationFrame(this.frame);
   }
