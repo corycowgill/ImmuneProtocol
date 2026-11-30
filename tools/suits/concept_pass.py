@@ -41,14 +41,14 @@ DEBUG = '--debug' in sys.argv
 # and which lights glow. Colours are judged in HSV (0-1).
 SUITS = {
     # A black visor with two cyan eye lights.
-    'lifeline': dict(back=.2, visor=lambda h, s, v: v < .28, visor_rough=.07, visor_metal=0., glow=lambda h, s, v: (v > .55) & (s > .35) & (h > .42) & (h < .6)),
+    'lifeline': dict(back=.2, sharp=1.2, visor=lambda h, s, v: v < .28, visor_rough=.07, visor_metal=0., glow=lambda h, s, v: (v > .55) & (s > .35) & (h > .42) & (h < .6)),
     # A gold-orange visor; small amber lamps.
-    'vanguard': dict(back=.8, visor=lambda h, s, v: (h > .05) & (h < .15) & (s > .45) & (v > .35), visor_rough=.12, visor_metal=.85, glow=lambda h, s, v: (v > .85) & (s > .5) & (h < .14)),
+    'vanguard': dict(back=.8, sharp=3.5, visor=lambda h, s, v: (h > .05) & (h < .15) & (s > .45) & (v > .35), visor_rough=.12, visor_metal=.85, glow=lambda h, s, v: (v > .85) & (s > .5) & (h < .14)),
     # A black visor; violet light strips.
-    'wraith': dict(back=.5, visor=lambda h, s, v: v < .2, visor_rough=.06, visor_metal=0., glow=lambda h, s, v: (v > .5) & (s > .3) & (h > .68) & (h < .85)),
+    'wraith': dict(back=.5, sharp=2, visor=lambda h, s, v: v < .2, visor_rough=.06, visor_metal=0., glow=lambda h, s, v: (v > .5) & (s > .3) & (h > .68) & (h < .85)),
     # A glass porthole (lit teal) in a copper helmet; amber lamps at the knees, belt and boots.
-    'bathysphere': dict(back=.6, visor=lambda h, s, v: (h > .4) & (h < .58) & (s > .2) & (v > .35), visor_rough=.05, visor_metal=0.,
-                        glow=lambda h, s, v: ((v > .8) & (s > .45) & (h > .06) & (h < .16)) | ((v > .6) & (s > .3) & (h > .4) & (h < .58))),
+    'bathysphere': dict(back=.6, sharp=2, contrast=1.35, visor=lambda h, s, v: (h > .4) & (h < .58) & (s > .2) & (v > .35), visor_rough=.05, visor_metal=0.,
+                        glow=lambda h, s, v: ((v > .9) & (s > .4) & (h > .07) & (h < .16)) | ((v > .6) & (s > .3) & (h > .4) & (h < .58))),
 }
 spec = SUITS[suit]
 
@@ -200,7 +200,9 @@ def masked_blur(img, m, sigma):
 
 # The concept, blurred inside its silhouette (no backdrop bleeding in), sharp-ish and broad.
 mm = core.astype(np.float32)
-ref_s = masked_blur(ref, mm, 1.2)
+# How sharp the front takes the concept: fine for clean emblems (Lifeline's cross), softer for a
+# grimy concept whose texture would come out as blotches once it is off by a few millimetres.
+ref_s = masked_blur(ref, mm, spec['sharp'])
 ref_b = masked_blur(ref, mm, 12)
 cs = sample(ref_s, rc)
 cb = sample(ref_b, rc)
@@ -243,7 +245,7 @@ head = pts[:, 1] > neck_y - .02
 front = (facing > .3) & inside_ref
 # Lights stand out from what is around them.
 local = sample(ref_b, rc).max(1)
-glow = spec['glow'](h, s, v) & (v > local * 1.08) & front
+glow = spec['glow'](h, s, v) & (v > local * spec.get('contrast', 1.08)) & front
 visor = spec['visor'](h, s, v) & head & front & ~glow
 emissive = np.zeros_like(albedo)
 emissive[yy[glow], xx[glow]] = np.clip(cs[glow] * 1.25, 0, 1)
