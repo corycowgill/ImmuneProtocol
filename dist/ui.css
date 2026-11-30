@@ -16,3 +16,9 @@ html[data-ui="canvas"] [aria-label="Tactical AI debug"]{z-index:2147483003!impor
 #view-options .view-option { display: grid; gap: 6px; text-align: left; padding: 10px; border: 1px solid #ffffff30; background: #111b22e6; color: inherit; }
 #view-options .view-option img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
 #view-options .view-option[aria-checked="true"] { border-color: #b8f08a; }
+
+/* Settings > Tools > View models (model-viewer.mjs). */
+#models-canvas { width: 100%; height: 380px; display: block; background: #10181d; touch-action: none; }
+#models-anims { display: flex; flex-wrap: wrap; gap: 6px; }
+#models-anims [aria-checked="true"] { border-color: #b8f08a; }
+.models-controls { display: flex; gap: 10px; align-items: center; margin-top: 10px; }

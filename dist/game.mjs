@@ -228,6 +228,30 @@ addEventListener('immune-protocol:profile', () => { if (options.values['camera-v
   compare.addEventListener('click', () => askView());
   row?.append(compare);
 }
+// Settings > Tools: the model viewer (every character model and its animations).
+{
+  const list = byId('settings-dialog').querySelector('.settings-list');
+  const heading = document.createElement('h3');
+  heading.className = 'settings-group';
+  heading.textContent = 'Tools';
+  const row = document.createElement('div');
+  row.className = 'setting-row';
+  row.dataset.option = 'view-models';
+  const label = document.createElement('span');
+  label.textContent = 'Models and animations';
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.id = 'setting-view-models';
+  open.className = 'button outline';
+  open.textContent = 'View models';
+  let viewer = null;
+  open.addEventListener('click', async () => {
+    viewer ??= (await import('./model-viewer.mjs')).createModelViewer(byId('models-dialog'));
+    viewer.open();
+  });
+  row.append(label, open);
+  list?.append(heading, row);
+}
 const keybinds = createKeybindSettings(byId('settings-dialog'));
 byId('settings-reset').addEventListener('click', () => {
   options.reset();

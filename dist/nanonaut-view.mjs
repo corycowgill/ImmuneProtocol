@@ -82,7 +82,7 @@ function carbine() {
 // at this rate, and the reload is retimed to the weapon anyway.
 const TRUE_TIME = ['Stand', 'Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Crouch', 'CrouchWalk', 'Aim', 'LowReady', 'Cover', 'AtEase'];
 const retimed = new WeakSet();
-function retime(clips) {
+export function retime(clips) {
   const run = clips.get('Run');
   if (!run || run.duration > .5) return;
   for (const name of TRUE_TIME) {

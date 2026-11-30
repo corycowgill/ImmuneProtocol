@@ -310,6 +310,15 @@ export class BrowserUiBindings {
       model.body = [{ kind: 'text', text: this.value('language-note'), size: 14, color: '#a8b7bf' },
         grid(this.controls('#language-options button', root), 190, 2)];
       model.defaultFocus = this.id(root.querySelector('[data-language][aria-checked="true"]') ?? root.querySelector('[data-language]'));
+    } else if (id === 'models-dialog') {
+      // Settings > Tools > View models (model-viewer.mjs): a picker, the live stage, the clips.
+      model.title = this.text(root.querySelector('h2'));
+      const stage = this.block(this.get('models-canvas'));
+      model.body = [this.control(this.get('models-pick')), stage && { ...stage, height: 380, cover: true },
+        { kind: 'text', text: this.value('models-info'), size: 13, color: '#a8b7bf' },
+        heading('Animations'), grid(this.controls('#models-anims [data-clip]', root).map(item => ({ ...item, height: 44 })), 130, 6),
+        grid([this.control(this.get('models-speed')), this.control(this.get('models-pause'))], 200, 2)].filter(Boolean);
+      model.defaultFocus = this.id(this.get('models-pick'));
     } else if (id === 'view-dialog') {
       // First or third person, each as a large screenshot card (view-choice.mjs). At operator setup
       // the choice is required, so there is no way back.
