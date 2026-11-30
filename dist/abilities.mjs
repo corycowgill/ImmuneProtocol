@@ -341,6 +341,9 @@ function climbLedge(sim, suit, state, dt) {
     sim.events.push({ type: 'land', playerId: player.id, speed: 1.5, mantle: true, x: player.x, y: state.eye + state.feet, z: player.z });
   }
   player.mantling = !!state.mantle;
+  // How far through the climb (0..1), for the body's captured mantle (nanonaut-view.mjs).
+  player.mantleProgress = state.mantle ? Math.min(1, k) : null;
+  player.vaulting = !!state.mantle?.vault;
   state.crouched = false;
   settleStance(player, state, dt);
   player.y = state.eye - state.crouch * CROUCH.drop + state.feet;

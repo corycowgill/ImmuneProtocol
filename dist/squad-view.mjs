@@ -16,6 +16,9 @@ export function createSquadView(mask, createView = createTeammate) {
         view.update(player, player ? Math.max(floorHeight(player.x, player.z), player.feet ?? 0) : 0, dt, reduceMotion);
       });
     },
+    act(playerId, kind) {
+      return views.some(view => view.act?.(playerId, kind));
+    },
     fire(playerId, reduceMotion, position) {
       return views.some(view => view.fire(playerId, reduceMotion, position));
     },

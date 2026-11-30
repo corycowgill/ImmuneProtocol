@@ -383,6 +383,7 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
       aiming: (aim || firedHold > 0) && !repair, reloading: reloading && !prone, reloadTime, downed: prone, atEase: !!player.atEase,
       aimYaw: facing, aimPitch: clamp(player.pitch || 0, -1.2, 1.2),
       airborne: !!player.airborne && !player.mantling, vy: player.vy ?? 0, sliding: !!player.sliding,
+      mantleProgress: player.mantling ? player.mantleProgress ?? null : null, bash: takeAct('bash'),
     }, dt > 0 ? dt : .5, reduceMotion); // a still (the lobby's portraits pass no time) settles straight into its pose
   }
 
@@ -410,5 +411,14 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
   // The skinned suit's bones (spine, chest, neck, head, weapon), or null for the jointed body.
   const bones = () => skinned?.rig.bones ?? null;
 
-  return { root, hide, update, fire, wearSuit, toolTip, bones, upper };
+  // One-shot moves from the game's events (world.mjs): this body plays them if they are its player's.
+  const acts = new Set();
+  function act(playerId, kind) {
+    if (playerId !== actorId || !root.visible) return false;
+    acts.add(kind);
+    return true;
+  }
+  function takeAct(kind) { return acts.delete(kind); }
+
+  return { root, hide, update, fire, wearSuit, toolTip, bones, upper, act };
 }

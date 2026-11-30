@@ -18,6 +18,11 @@ const UPPER_CLIPS = ['Aim', 'LowReady', 'Cover', 'Reload'];
 // its own arsenal; the wrist sits a little below and behind the palm.
 const DEFAULT_SUPPORT = new THREE.Vector3(-.075, -.074, -.378);
 const WRIST_FROM_PALM = new THREE.Vector3(.005, -.045, .07);
+// The part of the captured mantle the game's climb covers (fractions of the take): hands on the
+// ledge, the pull and the knee up; the walk-in and the standing-up after are left out.
+const MANTLE_SPAN = [.18, .78];
+// The bash plays a little faster than captured: the game's swing lands within a fifth of a second.
+const BASH_SPEED = 1.35;
 const FULL_CLIPS = ['DodgeL', 'DodgeR', 'Stagger', 'DeathBack', 'DeathFront'];
 // The speed each locomotion clip was captured at (tools/nanonaut/reports/clips.json): playback
 // is scaled to the real speed so feet do not slide.
@@ -85,6 +90,14 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   // a tuck in the air and of a landing squat.
   add('Tuck', clips.get('CrouchWalk') && split(clips.get('CrouchWalk'), bone => LOWER.has(bone)));
   if (actions.Tuck) { actions.Tuck.timeScale = 0; actions.Tuck.time = clips.get('CrouchWalk').duration * .25; }
+  // The rifle-butt bash (motion capture), on the upper body so the legs keep moving through it.
+  add('BashUpper', clips.get('Bash') && split(clips.get('Bash'), bone => !LOWER.has(bone)), false);
+  actions.BashUpper?.stop();
+  // The captured climb, whole body, scrubbed by the mantle's own progress (MANTLE_SPAN of the take).
+  // The game lifts the body up the ledge itself, so the take's own hip travel is left out.
+  const mantle = clips.get('Mantle');
+  add('Mantle', mantle && new THREE.AnimationClip('Mantle', mantle.duration, mantle.tracks.filter(t => t.name !== 'Hips.position')), false);
+  if (actions.Mantle) { actions.Mantle.timeScale = 0; }
   for (const name of FULL_CLIPS) add(name, clips.get(name), false);
   for (const name of FULL_CLIPS) actions[name]?.stop();
   // At ease (the co-op lobby): standing relaxed, rifle held low; the whole body, looping.
@@ -266,8 +279,23 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   }
   if (state.dodge && !rig.full) playFull(rig, state.dodgeDir > 0 ? 'DodgeL' : 'DodgeR');
   if (state.stagger && !rig.full) playFull(rig, 'Stagger');
+  // A mantle or vault: the captured climb, scrubbed by its progress, takes the whole body.
+  const climbing = state.mantleProgress != null && actions.Mantle && !rig.full;
+  if (state.bash && actions.BashUpper && !rig.full) {
+    actions.BashUpper.reset().play();
+    actions.BashUpper.timeScale = BASH_SPEED;
+    rig.bashTime = 0;
+  }
+  if (rig.bashTime != null) {
+    rig.bashTime += dt;
+    if (rig.bashTime * BASH_SPEED >= actions.BashUpper.getClip().duration - .02) rig.bashTime = null;
+  }
   if (rig.full) targets[rig.full] = 1;
-  else if (state.atEase && actions.AtEase) targets.AtEase = 1;
+  else if (climbing) {
+    const [from, to] = MANTLE_SPAN, d = actions.Mantle.getClip().duration;
+    actions.Mantle.time = d * (from + (to - from) * THREE.MathUtils.clamp(state.mantleProgress, 0, 1));
+    targets.Mantle = 1;
+  } else if (state.atEase && actions.AtEase) targets.AtEase = 1;
   else {
     // Legs.
     const speed = local.speed;
@@ -312,6 +340,11 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     } else if (state.hidden) targets.Cover = 1;
     else if (aiming) targets.Aim = 1;
     else targets.LowReady = 1;
+    // The bash takes the upper body while it plays.
+    if (rig.bashTime != null) {
+      for (const name of UPPER_CLIPS) if (targets[name]) targets[name] = 0;
+      targets.BashUpper = 1;
+    }
     rig.reloading = state.reloading;
   }
   blend(rig, targets, dt, rig.full ? 14 : 9);
@@ -327,7 +360,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     hips.position.copy(at);
     model.updateMatrixWorld(true);
   }
-  if (!rig.full && !state.atEase && !reduceMotion) torsoFromStride(rig, model, state, local, dt);
+  if (!rig.full && !state.atEase && !reduceMotion && state.mantleProgress == null && rig.bashTime == null) torsoFromStride(rig, model, state, local, dt);
   // A slide leans back, rifle across the chest.
   if (state.sliding && !rig.full && !reduceMotion) {
     const right = temp.w.set(Math.cos(state.aimYaw), 0, -Math.sin(state.aimYaw));
@@ -363,7 +396,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     rig.flinch.multiplyScalar(Math.exp(-dt * 10));
   }
   // The support hand on the handguard, through everything that holds the rifle with both hands.
-  const free = rig.full || state.downed || state.atEase;
+  const free = rig.full || state.downed || state.atEase || state.mantleProgress != null;
   const reload = rig.weights.Reload ?? 0;
   const ikWant = free || !rig.gun.visible ? 0 : 1 - reload;
   rig.ik += (ikWant - rig.ik) * Math.min(1, dt * 12);
