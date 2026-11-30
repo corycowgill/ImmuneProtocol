@@ -7,19 +7,19 @@
 //   highlight knee   albedo above .5 is compressed toward .7, as real white paint reflects
 //   shadow lift      a little light scattered into the shadow side, with an albedo floor, so
 //                    dark suits keep their shape
-//   accent rim       a faint, narrow fresnel edge in the suit's accent colour (from the smooth
-//                    surface, so it never speckles) that lifts it off the floor
+//   accent rim       a faint fresnel edge on the silhouette only, in the suit's accent colour (from
+//                    the smooth surface, so it never speckles) that lifts it off the floor
 //   ambient shape    the fill light is shaded in the scan's seams and cavities and falls off
 //                    from shoulders to boots, so a back-lit suit keeps its form
 //   character key   a soft light from above-left of the view, so the suit has form from any
 //                    camera angle, with the flat fill trimmed to make room for it
-//   detail normals   a fine tiling micro-surface (pitting and brushed grain) over the baked normal
+//   detail normals   a fine tiling micro-surface (soft pitting) over the baked normal
 //                    map, on rough surfaces more than smooth plating, fading out with distance
 //   filtering        anisotropic filtering on its maps, so plating seen edge-on stays sharp
 import * as THREE from './vendor/three.module.js';
 
 export const SUIT_LOOK = Object.freeze({
-  knee: .5, ceiling: .7, lift: .06, rim: .16, detail: .22, detailScale: 34, detailNear: 1.5, detailFar: 8, anisotropy: 8, cavity: .8, skyShade: .45, directCavity: .65, keyLight: .9, ambientTrim: .8, microShadow: .7,
+  knee: .5, ceiling: .7, lift: .05, rim: .07, detail: .12, detailScale: 34, detailNear: 1.5, detailFar: 8, anisotropy: 8, cavity: .8, skyShade: .45, directCavity: .65, keyLight: .9, ambientTrim: .8, microShadow: .4,
 });
 
 const ACCENTS = { vanguard: 0xff9a35, wraith: 0xc86bff, lifeline: 0x5dffc8, bathysphere: 0x3fe6d6 };
@@ -42,15 +42,8 @@ function suitDetail(size = 256) {
       if (d < 1) add(Math.round(cx) + dx, Math.round(cy) + dy, -depth * (1 - d * d));
     }
   }
-  // Fine brushed grain along one axis (no regular weave: a repeating pattern reads as cloth on
-  // hard plating).
-  for (let y = 0; y < size; y++) {
-    let grain = 0;
-    for (let x = 0; x < size; x++) {
-      grain = grain * .9 + (random() - .5) * .3;
-      height[y * size + x] += grain;
-    }
-  }
+  // (No brushed grain: the repacked UV islands lie at every angle, so a directional grain turned
+  // from island to island and read as paper.)
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const context = canvas.getContext('2d');
@@ -92,6 +85,9 @@ export function dressSuitMaterial(material, id) {
     Object.assign(shader.uniforms, uniforms);
     let fragment = shader.fragmentShader
       .replace('void main() {', `uniform vec3 suitRim;\n${detail ? 'uniform sampler2D suitDetail;\n' : ''}void main() {`)
+      // No real material is part metal: the scan's in-between metalness is pushed to either side.
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        metalnessFactor = smoothstep(.3, .7, metalnessFactor);`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           // Highlight knee: bright albedo eases toward the ceiling instead of clipping.
@@ -103,10 +99,12 @@ export function dressSuitMaterial(material, id) {
           // From the smooth surface, not the scan's bumpy normal map: a clean silhouette edge
           // rather than a speckle of lit facets.
           float suitFacing = 1. - saturate(abs(dot(normalize(vNormal), normalize(vViewPosition))));
-          float suitEdge = suitFacing * suitFacing;
+          // Steep, so only the true silhouette catches it, not the folds facing a little away.
+          float suitEdge = suitFacing * suitFacing * suitFacing;
           totalEmissiveRadiance += suitRim * ${f(rim)} * suitEdge * suitEdge;
-          // Shadow-side lift with an albedo floor, so dark plating keeps its form.
-          totalEmissiveRadiance += max(diffuseColor.rgb, vec3(.05)) * suitRim * ${f(lift)};
+          // Shadow-side lift with an albedo floor, so dark plating keeps its form: neutral, so the
+          // suit keeps its own colours (an accent-tinted lift turned white plating mint).
+          totalEmissiveRadiance += max(diffuseColor.rgb, vec3(.05)) * ${f(lift)};
         }`);
     if (detail) {
       fragment = fragment.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -143,7 +141,8 @@ export function dressSuitMaterial(material, id) {
             // Micro-shadowing: the baked occlusion (tools/suits/refine_textures.py) also shades
             // the direct light, as AAA character shaders do, so contact shadows hold up under
             // the arena's strong direct lights and not only in the ambient fill.
-            suitDirect *= mix(1., ambientOcclusion, ${f(microShadow)});
+            // Eased (pow .6) so the scan's deepest occlusion does not crush folds into blotches.
+            suitDirect *= mix(1., pow(ambientOcclusion, .6), ${f(microShadow)});
           #endif
           reflectedLight.directDiffuse *= suitDirect;
           reflectedLight.directSpecular *= suitDirect;

@@ -31,6 +31,7 @@ import { ENDLESS_RECORDS_KEY, ENDLESS_RULES, applyEndless, endlessWavesCleared, 
 import './interface-setup.mjs';
 import { session } from './session.mjs';
 import { createSettings } from './game-settings.mjs';
+import { askView, onViewChosen, savedView } from './view-choice.mjs';
 import { isDown } from './keybinds.mjs';
 import { createKeybindSettings } from './keybind-settings.mjs';
 import { clearAbilityHints, reloadAbilityHints, resetAbilityHints, updateAbilityHints } from './ability-hints.mjs';
@@ -213,6 +214,20 @@ function previewRumble() {
   rumblePreview = requestAnimationFrame(tick);
 }
 const options = createSettings(byId('settings-dialog'), applyOptions);
+// The camera view is chosen per operator (view-choice.mjs): picking applies it like the setting,
+// switching operator brings back theirs, and Settings can reopen the screenshots to compare.
+onViewChosen(id => options.set('camera-view', id));
+addEventListener('immune-protocol:profile', () => { if (options.values['camera-view'] !== savedView()) options.set('camera-view', savedView()); });
+{
+  const row = byId('settings-dialog').querySelector('[data-option="camera-view"]');
+  const compare = document.createElement('button');
+  compare.type = 'button';
+  compare.id = 'setting-camera-compare';
+  compare.className = 'button outline';
+  compare.textContent = 'Compare views';
+  compare.addEventListener('click', () => askView());
+  row?.append(compare);
+}
 const keybinds = createKeybindSettings(byId('settings-dialog'));
 byId('settings-reset').addEventListener('click', () => {
   options.reset();

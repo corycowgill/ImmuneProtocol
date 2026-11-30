@@ -10,3 +10,9 @@ html[data-ui="canvas"] #world{pointer-events:none}
 #game-ui-editor{position:fixed;z-index:2147483002;margin:0;padding:8px 12px;border:1px solid #c8f794;border-radius:2px;background:#152129;color:#edf2f2;caret-color:#c8f794;font:16px/1.4 Inter,"Segoe UI",sans-serif;touch-action:manipulation;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;outline:none;box-sizing:border-box}
 #game-ui-safe-area{position:fixed;inset:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 html[data-ui="canvas"] [aria-label="Tactical AI debug"]{z-index:2147483003!important}
+
+/* The camera view choice (view-choice.mjs): two screenshot cards. */
+#view-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+#view-options .view-option { display: grid; gap: 6px; text-align: left; padding: 10px; border: 1px solid #ffffff30; background: #111b22e6; color: inherit; }
+#view-options .view-option img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+#view-options .view-option[aria-checked="true"] { border-color: #b8f08a; }

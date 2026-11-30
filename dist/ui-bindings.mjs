@@ -284,6 +284,7 @@ export class BrowserUiBindings {
         grid([...root.querySelectorAll('[data-emblem]')].map(el => ({ ...this.control(el), kind: 'emblem', color: active?.color, height: 92 })), 82, 7),
         { kind: 'section', text: 'Suit' },
         grid([...root.querySelectorAll('#profile-suits [data-suit]')].map(el => ({ ...this.control(el), kind: 'emblem', color: active?.color, height: 92 })), 82, 4),
+        { kind: 'section', text: 'Camera view' }, this.control(this.get('profile-view')),
         { kind: 'section', text: 'Save data' }, this.control(this.get('profile-export')),
         ...(this.shown(this.get('profile-delete')) ? [{ ...this.control(this.get('profile-delete')), tone: 'danger' }] : []),
       ].filter(Boolean);
@@ -309,6 +310,16 @@ export class BrowserUiBindings {
       model.body = [{ kind: 'text', text: this.value('language-note'), size: 14, color: '#a8b7bf' },
         grid(this.controls('#language-options button', root), 190, 2)];
       model.defaultFocus = this.id(root.querySelector('[data-language][aria-checked="true"]') ?? root.querySelector('[data-language]'));
+    } else if (id === 'view-dialog') {
+      // First or third person, each as a large screenshot card (view-choice.mjs). At operator setup
+      // the choice is required, so there is no way back.
+      const required = root.dataset.required === 'true';
+      model.canBack = !required;
+      model.title = this.text(root.querySelector('h2'));
+      model.body = [{ kind: 'text', text: this.value('view-note'), size: 14, color: '#a8b7bf' },
+        grid([...root.querySelectorAll('#view-options [data-view]')].map(el => ({ ...this.control(el), kind: 'view-card',
+          src: this.resource(el.querySelector('img')), text: this.text(el.querySelector('strong')), detail: this.text(el.querySelector('span')), height: 330 })), 300, 2)];
+      model.defaultFocus = this.id(root.querySelector('[data-view][aria-checked="true"]') ?? root.querySelector('[data-view]'));
     } else if (id === 'new-campaign-dialog') {
       model.body = [this.block(this.get('new-campaign-detail'))].filter(Boolean);
       model.defaultFocus = model.footer[0]?.id;

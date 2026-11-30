@@ -13,6 +13,7 @@ import { gameUi } from './ui-browser.mjs';
 import { LANGUAGES, LANGUAGE_EVENT, language } from './i18n.mjs';
 import { askLanguage, chooseLanguage } from './language.mjs';
 import { COOP_SUITS, SUITS, SUIT_EVENT, savedSuit, saveSuit } from './suits.mjs';
+import { askView, savedView, viewChosen, viewName } from './view-choice.mjs';
 
 const dialog = byId('profiles-dialog');
 const list = byId('profiles-list');
@@ -115,6 +116,7 @@ function render() {
     button.addEventListener('click', () => { saveSuit(id); render(); });
     return button;
   }));
+  setText(byId('profile-view-detail'), viewName(savedView()) + ' · Change');
   if (document.activeElement !== nameField) nameField.value = active?.name ?? '';
   languagePicker.value = language();
   newButton.disabled = !profiles.canCreate;
@@ -146,8 +148,16 @@ export function openProfiles(mode = 'manage') {
 // then names their operator.
 export function promptOperatorAtStartup(intro) {
   const mode = profiles.profiles.length > 1 ? 'choose' : profiles.fresh ? 'setup' : null;
-  if (!mode) return;
-  const open = () => mode === 'setup' ? askLanguage().then(() => openProfiles(mode)) : openProfiles(mode);
+  // An operator from before the camera choice existed is asked for it once, as at setup.
+  if (!mode) {
+    if (viewChosen()) return;
+    const ask = () => askView({ required: true });
+    if (intro?.open) intro.addEventListener('close', ask, { once: true });
+    else ask();
+    return;
+  }
+  // Setup: language, then first or third person (with screenshots of each), then the operator.
+  const open = () => mode === 'setup' ? askLanguage().then(() => askView({ required: true })).then(() => openProfiles(mode)) : openProfiles(mode);
   if (intro?.open) intro.addEventListener('close', open, { once: true });
   else open();
 }
@@ -170,13 +180,16 @@ newButton.addEventListener('click', () => {
   profiles.select(profile.id);
   dispatchEvent(new Event(PROFILE_EVENT));
   render();
-  // A new operator picks their language first, then a callsign and an emblem.
-  askLanguage().then(() => {
+  // A new operator picks their language first, then first or third person, then a callsign, an
+  // emblem and a suit.
+  askLanguage().then(() => askView({ required: true })).then(() => {
     render();
     setText(nameNote, 'New operator created with a fresh save. Give them a callsign, an emblem and a suit (Lifeline unless you pick another).');
     nameField.focus();
   });
 });
+
+byId('profile-view').addEventListener('click', () => askView().then(render));
 
 deleteButton.addEventListener('click', () => {
   const active = profiles.active, s = profiles.summary(active.id);

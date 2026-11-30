@@ -740,6 +740,7 @@
         <p id="profile-name-note"></p>
         <div id="profile-emblems" role="radiogroup" aria-label="Emblem"></div>
         <div id="profile-suits" role="radiogroup" aria-label="Suit"></div>
+        <button id="profile-view" class="button outline" type="button"><strong>Camera view</strong><span id="profile-view-detail">First person</span></button>
         <button id="profile-export" class="button outline" type="button"><strong>Back up operator</strong><span>Download this save to keep it safe or move it to another device</span></button>
         <button id="profile-delete" class="button outline" type="button">Delete operator</button>
       </section>
@@ -753,6 +754,14 @@
       <h2 id="language-title" tabindex="-1">Language</h2>
       <p id="language-note">You can change it at any time in Operators.</p>
       <div id="language-options" role="radiogroup" aria-labelledby="language-title"></div>
+    </dialog>
+
+    <dialog id="view-dialog" class="panel" aria-labelledby="view-title" aria-describedby="view-note">
+      <button id="view-close" class="icon-button close-dialog" data-close="view-dialog" type="button" aria-label="Close camera view"><svg aria-hidden="true"><use href="#close"></use></svg></button>
+      <p class="eyebrow">How do you want to play?</p>
+      <h2 id="view-title" tabindex="-1">Choose your view</h2>
+      <p id="view-note">You can change it at any time in Settings or Operators.</p>
+      <div id="view-options" role="radiogroup" aria-labelledby="view-title"></div>
     </dialog>
 
     <dialog id="profile-delete-dialog" class="panel" aria-labelledby="profile-delete-title" aria-describedby="profile-delete-detail">

@@ -389,6 +389,18 @@ export class CanvasUiRenderer {
     }
     if (kind === 'profile-chip') return this.profileChip(item, r, focused || hot);
     if (kind === 'profile-card') return this.profileCard(item, r, focused || hot);
+    if (kind === 'view-card') {
+      // A camera view to choose: its screenshot, name and what it is like (view-choice.mjs).
+      const on = item.selected, ring = focused ? t.green : on ? t.green : t.line;
+      this.box(r, on ? '#1c2d27f0' : active ? '#1a272ff0' : '#111b22e6', ring);
+      const shot = { x: r.x + 10, y: r.y + 10, w: r.w - 20, h: Math.min((r.w - 20) * 9 / 16, r.h - 96) };
+      this.box(shot, '#060a0d', null, 0);
+      this.image(item.src, shot, true);
+      if (on || focused) { c.strokeStyle = t.green; c.lineWidth = 2; c.strokeRect(shot.x + 1, shot.y + 1, shot.w - 2, shot.h - 2); }
+      this.text(upper(item.text), { x: r.x + 14, y: shot.y + shot.h + 12, w: r.w - 28, h: 26 }, 20, on || focused ? t.green : t.paper, 800, 'left', 1, 1.05);
+      this.text(item.detail ?? '', { x: r.x + 14, y: shot.y + shot.h + 42, w: r.w - 28, h: r.h - shot.h - 52 }, 13, t.muted, 500, 'left', 3, 1.35);
+      return;
+    }
     if (kind === 'emblem') {
       const on = item.selected, color = item.color ?? t.green;
       this.box(r, on ? '#1c2d27f0' : active ? '#1a272ff0' : '#111b22e6', focused ? t.green : on ? color : t.line);
