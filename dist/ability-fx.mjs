@@ -4,7 +4,7 @@
 // the bash's impact rings. The camera side (dash lean, landing dip, dodge flash) lives in world.mjs.
 import * as THREE from './vendor/three.module.js';
 import { baseFloorHeight, floorHeight } from './arena-scene.mjs';
-import { groundRing, layRing } from './ground-ring.mjs';
+import { groundRing, layRing, softRing } from './ground-ring.mjs';
 
 const JADE = 0x6dffc1;
 const VOLT = 0x7fd8ff;
@@ -121,8 +121,8 @@ export class AbilityFX {
     // never draws as a hard white line that bloom turns into a band.
     let ring = this.rings.find(item => item.life <= 0 && item.flat === flat);
     if (!ring) {
-      const mesh = new THREE.Mesh(flat ? groundRing() : new THREE.RingGeometry(.86, 1, 48), new THREE.MeshBasicMaterial({
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexColors: flat,
+      const mesh = new THREE.Mesh(flat ? groundRing() : softRing(), new THREE.MeshBasicMaterial({
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexColors: true,
       }));
       mesh.renderOrder = 5;
       mesh.frustumCulled = !flat;

@@ -37,3 +37,16 @@ export function layRing(geometry, x, z, radius, lift, floorHeight) {
   position.needsUpdate = true;
   geometry.computeBoundingSphere();
 }
+
+// The same soft ring standing up (in the XY plane, unit radius), for rings that face the camera.
+export function softRing(rows = [[.72, 0], [.9, 1], [1, 0]]) {
+  const geometry = groundRing(rows);
+  const position = geometry.attributes.position, fractions = geometry.userData.rows;
+  for (let i = 0; i <= SEGMENTS; i++) {
+    const a = i / SEGMENTS * Math.PI * 2;
+    fractions.forEach((fraction, r) => position.setXYZ(i * fractions.length + r, Math.cos(a) * fraction, Math.sin(a) * fraction, 0));
+  }
+  position.needsUpdate = true;
+  geometry.computeBoundingSphere();
+  return geometry;
+}
