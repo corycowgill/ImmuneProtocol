@@ -1,0 +1,96 @@
+"""Regenerates a co-op suit's model with Hunyuan3D 3.1 Pro (multi-view, PBR) on fal.ai.
+
+    python3 tools/suits/regen.py <suit> <out_dir> [--helmet] [--seed N]
+
+Research (Dec 2026) found whole-body generation from several orthographic views gives the most
+consistent proportions and materials (part-by-part generation drifts in scale and style and
+leaves seams), with the helmet, the character's focal point, optionally generated again on its
+own at higher detail and put on the head bone. The views are the concept art in
+tools/suits/reference: <suit>.jpg (front, T-pose) and <suit>-back.jpg (back, T-pose). The side
+views there are not in the same pose, so they are not used (views must agree).
+
+Each view is cropped to the figure and padded to a square at one shared scale, so front and back
+line up. --helmet crops the head instead (the top of the figure) and generates the helmet alone.
+The fal key comes from the session's network proxy (queue.fal.run), never from here.
+"""
+import base64, io, json, sys, time
+import numpy as np
+import httpx
+from PIL import Image
+
+sys.path.insert(0, __file__.rsplit('/', 1)[0])
+from concept_common import silhouette  # noqa: E402
+
+suit, out = sys.argv[1], sys.argv[2]
+helmet = '--helmet' in sys.argv
+seed = int(sys.argv[sys.argv.index('--seed') + 1]) if '--seed' in sys.argv else 7
+MODEL = 'fal-ai/hunyuan-3d/v3.1/pro/image-to-3d'
+
+
+def prepared(path):
+    img = Image.open(path).convert('RGB')
+    a = np.asarray(img)
+    mask = silhouette(img)
+    rows, cols = np.where(mask.any(1))[0], np.where(mask.any(0))[0]
+    top, bottom, left, right = rows.min(), rows.max(), cols.min(), cols.max()
+    if helmet:
+        # The head: the top ~14% of the figure, centred on its middle column there.
+        h = int((bottom - top) * .15)
+        band = mask[top:top + h]
+        hc = np.where(band.any(0))[0]
+        cx = (hc.min() + hc.max()) // 2
+        half = int(h * .62)
+        box = (cx - half, top - int(h * .08), cx + half, top - int(h * .08) + 2 * half)
+    else:
+        pad = int((bottom - top) * .04)
+        side = max(bottom - top, right - left) + 2 * pad
+        cx, cy = (left + right) // 2, (top + bottom) // 2
+        box = (cx - side // 2, cy - side // 2, cx + side // 2, cy + side // 2)
+    # Letterbox bars (near-black columns or rows) become the backdrop.
+    a = a.copy()
+    bars = (a.max(2) < 32)
+    bg = tuple(int(v) for v in np.median(a[~mask & ~bars], 0))
+    a[:, bars.all(0)] = bg
+    a[bars.all(1)] = bg
+    img = Image.fromarray(a)
+    canvas = Image.new('RGB', (box[2] - box[0], box[3] - box[1]), bg)
+    canvas.paste(img.crop((max(box[0], 0), max(box[1], 0), min(box[2], img.width), min(box[3], img.height))),
+                 (max(0, -box[0]), max(0, -box[1])))
+    canvas = canvas.resize((1024, 1024), Image.LANCZOS)
+    tag = 'helmet-' if helmet else ''
+    view = 'back' if path.endswith('-back.jpg') else 'front'
+    canvas.save(f'{out}/{suit}-{tag}{view}-input.png')
+    buf = io.BytesIO(); canvas.save(buf, 'PNG')
+    return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+
+
+body = {
+    'input_image_url': prepared(f'tools/suits/reference/{suit}.jpg'),
+    'back_image_url': prepared(f'tools/suits/reference/{suit}-back.jpg'),
+    'generate_type': 'Normal', 'enable_pbr': True,
+    'face_count': 300000 if helmet else 800000,
+}
+client = httpx.Client(timeout=120)
+r = client.post(f'https://queue.fal.run/{MODEL}', json=body)
+r.raise_for_status()
+job = r.json()
+print('queued', job.get('request_id'), flush=True)
+while True:
+    time.sleep(8)
+    s = client.get(job['status_url']).json()
+    if s.get('status') == 'COMPLETED':
+        break
+    if s.get('status') not in ('IN_QUEUE', 'IN_PROGRESS'):
+        sys.exit(f'failed: {json.dumps(s)[:400]}')
+result = client.get(job['response_url']).json()
+json.dump(result, open(f'{out}/{suit}{"-helmet" if helmet else ""}-result.json', 'w'), indent=1)
+url = (result.get('model_glb') or result.get('model_mesh') or {}).get('url')
+if not url:
+    files = [v for v in result.values() if isinstance(v, dict) and str(v.get('url', '')).endswith('.glb')]
+    url = files[0]['url'] if files else None
+if not url:
+    sys.exit('no GLB in the result: ' + json.dumps(result)[:400])
+data = httpx.get(url, timeout=300, follow_redirects=True).content
+path = f'{out}/{suit}{"-helmet" if helmet else ""}-hunyuan31.glb'
+open(path, 'wb').write(data)
+print('wrote', path, len(data), flush=True)
