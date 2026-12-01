@@ -2,7 +2,7 @@ import { translate } from './i18n.mjs';
 import * as THREE from './vendor/three.module.js';
 import { createArsenalView } from './arsenal-models.mjs';
 import { riggedSuit, suitModelVersion, suitParts } from './suits.mjs';
-import { cloneSkinned, createNanonautRig, fireNanonaut, poseNanonaut } from './nanonaut-view.mjs';
+import { cloneSkinned, createNanonautRig, fireNanonaut, flinchNanonaut, poseNanonaut } from './nanonaut-view.mjs';
 import { createRepairTool } from './repair-tool.mjs';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -377,6 +377,8 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
     firedHold = Math.max(0, firedHold - dt);
     arsenal.model.visible = !repair;
     holdSealer(repair);
+    // A hit rocks the body away from where it came from (the enemy soldiers' flinch).
+    if (takeAct('hit') && lastHit && !reduceMotion) flinchNanonaut(rig, lastHit, { position: root.position, rotation: { y: facing } }, lastHit.heavy);
     poseNanonaut(rig, model, {
       local: { forward, right, speed: Math.hypot(velocity.x, velocity.y) },
       stance: player.crouched || player.sliding ? 'crouch' : 'stand',
@@ -414,11 +416,12 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
 
   // One-shot moves from the game's events (world.mjs): this body plays them if they are its player's.
   const acts = new Set();
-  let lastDash = null;
+  let lastDash = null, lastHit = null;
   function act(playerId, kind, detail) {
     if (playerId !== actorId || !root.visible) return false;
     acts.add(kind);
     if (kind === 'dash') lastDash = detail ?? { side: 0, forward: 1 };
+    if (kind === 'hit') lastHit = detail;
     return true;
   }
   function takeAct(kind) { return acts.delete(kind); }

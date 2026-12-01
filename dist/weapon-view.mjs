@@ -7,6 +7,9 @@ import { reloadPose, scalePose } from './reload-motion.mjs';
 
 const ADS_DEPTH = -.25;
 
+// How far through a weapon switch the one in hand is put away and the next taken out.
+export const SWAP_AT = .4;
+
 export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   const pose = world.weaponPose;
   if (pose.sim !== sim) {
@@ -21,8 +24,12 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   pose.stride += dt * (sprint ? 14 : 9) * pose.movement;
   pose.aim = damp(pose.aim, aiming ? 1 : 0, 18, dt);
   pose.lowered = damp(pose.lowered, sim.repairing ? 1 : 0, 12, dt);
-  // A freshly drawn weapon rises from below the frame.
-  pose.swap = sim.switching > 0 ? 1 - smoothstep(sim.switchProgress ?? 1, 0, 1) : damp(pose.swap, 0, 20, dt);
+  // Switching: the weapon in hand drops out of view (put away), and the new one (world.mjs takes
+  // it out at SWAP_AT) rises from below the frame.
+  const switchAt = sim.switchProgress ?? 1;
+  pose.swap = sim.switching > 0
+    ? (switchAt < SWAP_AT ? smoothstep(switchAt / SWAP_AT, 0, 1) : 1 - smoothstep((switchAt - SWAP_AT) / (1 - SWAP_AT), 0, 1))
+    : damp(pose.swap, 0, 20, dt);
   pose.recoil = damp(pose.recoil, 0, 16, dt);
   pose.flash = Math.max(0, pose.flash - dt);
   pose.swayX = damp(pose.swayX, reduceMotion ? 0 : clamp(input.lookX * .001, -.027, .027), 15, dt);
@@ -76,6 +83,9 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     lerp(.18, 0, aim) + rp.gun.ry - pose.swayX,
     lerp(-.06, 0, aim) + walk * .035 + rp.gun.rz - pose.lowered * .25,
   );
+  // Put away and taken out with a roll, as a weapon is swung down to the side and back up.
+  model.rotation.z += pose.swap * .38;
+  model.position.x += pose.swap * .06;
   model.position.x += -pose.strafe * .012 * (1 - aim * .65) + breathX;
   model.position.y += -aimArc * .012 + breathY;
   model.position.z += pose.advance * .01 * (1 - aim * .6);

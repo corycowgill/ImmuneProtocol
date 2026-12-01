@@ -48,6 +48,7 @@ import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
 import { TracerPool } from './shot-fx.mjs';
 import { spectatePose } from './spectate.mjs';
 import { createThrowArm } from './throw-arm.mjs';
+import { SWAP_AT } from './weapon-view.mjs';
 import { VisorGoo, VisorCracks, createVisorOverlay } from './visor-fx.mjs';
 import { updateWeapon as updateWeaponOf, updateRepairTool as updateRepairToolOf, addShot as addShotOf, addTracer as addTracerOf, addTeammateShot as addTeammateShotOf, addTurretShot as addTurretShotOf } from './weapon-view.mjs';
 
@@ -1091,6 +1092,12 @@ export class World {
         }
         // A suit's moves play on its body: the player's own (third person) or a teammate's.
         const move = event.type === 'melee' ? 'bash' : event.type === 'throw' && event.stage === 'windup' ? 'throw' : event.type === 'dash' ? 'dash' : null;
+        // A hit on a suit rocks its body away from where it came from (third person and teammates).
+        if (event.type === 'damage' && event.target === 'player' && event.x != null) {
+          const hit = { x: event.x, z: event.z, heavy: (event.amount ?? 0) >= 15 };
+          if (event.playerId == null || event.playerId === playerId) this.selfView.act('self', 'hit', hit);
+          else this.teammateView.act(event.playerId, 'hit', hit);
+        }
         if (move) {
           const detail = move === 'dash' ? { side: event.side ?? 0, forward: event.forward ?? 0 } : null;
           if (event.playerId == null || event.playerId === playerId) this.selfView.act('self', move, detail);
@@ -1287,7 +1294,10 @@ export class World {
     this.abilityFx.update(sim, this.camera, dt, reduceMotion, this.enemyViews);
     this.terrainView?.userData.update?.(sim.clock ?? 0);
     const { weaponLoadout, tutorial } = sim;
-    if (weaponLoadout !== this.weaponSource || tutorial !== this.weaponTutorial) {
+    // Switching weapons, the one in hand is put away first (weapon-view.mjs lowers it out of view);
+    // the new one is taken out once that is done (SWAP_AT of the switch time) and rises into place.
+    const puttingAway = sim.switching > 0 && (sim.switchProgress ?? 1) < SWAP_AT && this.weaponSource;
+    if (!puttingAway && (weaponLoadout !== this.weaponSource || tutorial !== this.weaponTutorial)) {
       this.setWeaponLoadout(tutorial ? {
         ...DEFAULT_WEAPON_LOADOUT, finish: weaponLoadout.finish, accent: weaponLoadout.accent,
       } : weaponLoadout);

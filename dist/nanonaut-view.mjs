@@ -551,6 +551,47 @@ function handsOnLedge(rig, model, state) {
   }
 }
 
+// Planted feet, standing: each foot stays where it was put down while the body turns and sways
+// above it, and steps (lifted in a little arc, one foot at a time) once the pose wants it more
+// than PLANT.reach away. A turn on the spot is then taken in pivot steps rather than with the feet
+// sliding round under it; moving off releases them at once.
+const PLANT = { reach: .1, step: .24, lift: .07 };
+const plantTemp = { d: new THREE.Vector3(), t: new THREE.Vector3(), f: new THREE.Vector3() };
+function plantFeet(rig, model, state, standing, dt) {
+  rig.plant = (rig.plant ?? 0) + ((standing ? 1 : 0) - (rig.plant ?? 0)) * Math.min(1, dt * (standing ? 8 : 24));
+  if (rig.plant < .01) { rig.planted = null; return; }
+  const b = rig.bones;
+  const feet = rig.planted ??= { L: { at: null, step: null }, R: { at: null, step: null } };
+  const legs = { L: [b.upLegL, b.legL, b.footL], R: [b.upLegR, b.legR, b.footR] };
+  const want = {};
+  for (const side of ['L', 'R']) {
+    const [, , foot] = legs[side];
+    if (!foot) return;
+    want[side] = foot.getWorldPosition(new THREE.Vector3());
+    feet[side].at ??= want[side].clone();
+  }
+  // One foot steps at a time: the one furthest from where the pose wants it.
+  if (!feet.L.step && !feet.R.step) {
+    const gap = side => Math.hypot(want[side].x - feet[side].at.x, want[side].z - feet[side].at.z);
+    const side = gap('L') > gap('R') ? 'L' : 'R';
+    if (gap(side) > PLANT.reach) feet[side].step = { from: feet[side].at.clone(), t: 0 };
+  }
+  const { t, f } = plantTemp;
+  f.set(Math.sin(state.aimYaw), 0, Math.cos(state.aimYaw));
+  for (const side of ['L', 'R']) {
+    const foot = feet[side];
+    if (foot.step) {
+      foot.step.t = Math.min(1, foot.step.t + dt / PLANT.step);
+      const k = foot.step.t * foot.step.t * (3 - 2 * foot.step.t);
+      t.lerpVectors(foot.step.from, want[side], k);
+      t.y += Math.sin(Math.PI * foot.step.t) * PLANT.lift;
+      if (foot.step.t >= 1) { foot.at.copy(want[side]); foot.step = null; }
+    } else t.copy(foot.at);
+    const [top, mid, end] = legs[side];
+    limbIK(top, mid, end, t, rig.plant, plantTemp.d.copy(f).addScaledVector(UP, .2));
+  }
+}
+
 // The legs' length (hip joint to ankle) and the ankles' height when standing, from the Stand clip.
 function measureLegs(rig, model) {
   const { actions, mixer, bones: b } = rig;
@@ -636,13 +677,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
       else { targets.CrouchWalk = 1; actions.CrouchWalk.timeScale = Math.max(.5, cadence(speed, CLIP_SPEED.CrouchWalk, 1.8)) * Math.sign(local.forward || 1); strideLen = strideLength(speed, CLIP_SPEED.CrouchWalk); }
     } else if (speed < .15) {
       targets.Stand = 1;
-      // Stepping round to catch up with a turn on the spot.
-      if (rig.turning && actions.StrafeL && actions.StrafeR) {
-        targets.Stand = .35;
-        const step = rig.turning > 0 ? 'StrafeL' : 'StrafeR';
-        targets[step] = .65;
-        actions[step].timeScale = 1.3;
-      }
+      // A turn on the spot is stepped round by the planted feet (plantFeet).
     }
     else {
       // A directional blend by the direction of travel, from the walks into the runs as the pace
@@ -737,6 +772,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   const legTwist = planted ? legTurn(rig, model, local.speed < .3, dt) : (rig.legYaw = null, rig.turning = 0, 0);
   rig.legTwist = (rig.legTwist ?? 0) + (legTwist - (rig.legTwist ?? 0)) * Math.min(1, dt * 20);
   twistLegs(rig, model, rig.legTwist);
+  plantFeet(rig, model, state, planted && local.speed < .3 && state.stance !== 'crouch', dt);
   if (!rig.full && !reduceMotion) { slidePose(rig, model, state, dt); jumpLegs(rig, model, state, dt); }
   if (!rig.full && !reduceMotion && state.mantleProgress != null) handsOnLedge(rig, model, state);
   // Aim correction: turn the spine and chest so the barrel points where the simulation aims.
@@ -764,8 +800,10 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     turnWorld(rig.bones.head, right, rig.recoil * .03);
   }
   if (rig.flinch.lengthSq() > 1e-5 && !reduceMotion) {
-    turnWorld(rig.bones.spine, temp.w.set(1, 0, 0), rig.flinch.x);
-    turnWorld(rig.bones.chest, temp.w.set(0, 0, 1), rig.flinch.z);
+    // About the body's own axes: back about its right, aside about its forward (the world's X and Z
+    // were only right for a suit facing one way).
+    turnWorld(rig.bones.spine, temp.w.set(Math.cos(state.aimYaw), 0, -Math.sin(state.aimYaw)), rig.flinch.x);
+    turnWorld(rig.bones.chest, temp.w.set(Math.sin(state.aimYaw), 0, Math.cos(state.aimYaw)), rig.flinch.z);
     rig.flinch.multiplyScalar(Math.exp(-dt * 10));
   }
   // The support hand on the handguard, through everything that holds the rifle with both hands.
