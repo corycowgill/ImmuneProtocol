@@ -181,7 +181,6 @@ function turnWorld(bone, axis, angle) {
   temp.v.copy(axis).applyQuaternion(temp.p.invert());
   temp.q.setFromAxisAngle(temp.v.normalize(), angle);
   bone.quaternion.premultiply(temp.q);
-  bone.updateMatrixWorld(true);
 }
 
 // Blends each layer's weights toward their targets (crossfading at `rate` per second).
@@ -317,11 +316,11 @@ function aimBone(bone, from, to, weight) {
   bone.getWorldQuaternion(ik.qb);
   bone.parent.getWorldQuaternion(ik.qp);
   bone.quaternion.copy(ik.qp.invert().multiply(ik.q).multiply(ik.qb));
-  bone.updateMatrixWorld(true);
 }
 function supportHandIK(rig, weight) {
   if (!rig.gun.parent) return;
-  rig.gun.updateMatrixWorld(true);
+  // Its ancestors (the hand, the arm) may have turned since: bring the chain up to date.
+  rig.gun.updateWorldMatrix(true, false);
   const target = ik.t.copy(rig.support()).add(WRIST_FROM_PALM);
   rig.gun.localToWorld(target);
   armIK(rig, target, weight);
@@ -384,11 +383,11 @@ function slidePose(rig, model, state, dt) {
   const hips = b.hips.getWorldPosition(p);
   hips.y += (wantY - hipY) * w;
   hips.addScaledVector(f, -.06 * w);
+  b.hips.parent.updateWorldMatrix(true, false);
   b.hips.parent.worldToLocal(hips);
   b.hips.position.copy(hips);
   // The pelvis turns a little toward the tucked leg's side, opening the lead leg ahead.
   turnWorld(b.hips, UP, -.22 * w);
-  model.updateMatrixWorld(true);
   // Lead leg: nearly straight, the heel on the floor ahead.
   b.upLegR.getWorldPosition(h);
   const ahead = Math.sqrt(Math.max(0, (legs.length * .97) ** 2 - (h.y - ground - legs.ankle) ** 2));
@@ -413,7 +412,6 @@ function slidePose(rig, model, state, dt) {
   turnWorld(b.spine, r, .2 * w);
   turnWorld(b.chest, r, .06 * w);
   turnWorld(b.head, r, -.25 * w);
-  model.updateMatrixWorld(true);
 }
 
 // Airtime, over the clips: a running jump's legs, by the suit's vertical speed. Taking off, the
@@ -455,7 +453,6 @@ function jumpLegs(rig, model, state, dt) {
       aimBone(end, slideTemp.b.subVectors(t, h).normalize(), a.copy(f).addScaledVector(UP, -point).normalize(), w * .8);
     }
   }
-  model.updateMatrixWorld(true);
 }
 
 // The game moves a suit much faster than the clips were captured at (a 6.9 m/s run, a 10.8 m/s
@@ -492,7 +489,6 @@ function strideSwing(rig, model, amount) {
     d.setFromAxisAngle(swingTemp.v.set(d.x / sin, d.y / sin, d.z / sin), angle);
     bone.quaternion.copy(d.multiply(rest));
   }
-  model.updateMatrixWorld(true);
 }
 
 // Turning on the spot: the legs hold their facing while the body turns above them (the hips
@@ -528,7 +524,6 @@ function twistLegs(rig, model, d) {
   turnWorld(hips, UP, -d);
   turnWorld(spine, UP, d * .55);
   turnWorld(chest ?? spine, UP, d * .45);
-  model.updateMatrixWorld(true);
 }
 
 // Hands on the ledge, over the captured climb: a mantle reaches both hands to the lip as it
@@ -554,7 +549,6 @@ function handsOnLedge(rig, model, state) {
     // Elbows bend down, out and back, as when pushing up off a ledge.
     limbIK(top, mid, end, t, w, slideTemp.a.set(0, -1, 0).addScaledVector(r, Math.sign(side) * .6).addScaledVector(f, -.3));
   }
-  model.updateMatrixWorld(true);
 }
 
 // The legs' length (hip joint to ankle) and the ankles' height when standing, from the Stand clip.
@@ -722,7 +716,6 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   }
   blend(rig, targets, dt, rig.full ? 14 : 9);
   rig.mixer.update(reduceMotion ? dt * .9 : dt);
-  model.updateMatrixWorld(true);
   // The longer stride of a fast run (see CADENCE), not over the tuck, the landing or a slide.
   const swingWant = rig.full || state.mantleProgress != null || reduceMotion ? 0
     : Math.min(CADENCE.swingCap - 1, (strideLen - 1) * CADENCE.swing) * (1 - Math.min(1, rig.tuck + rig.squat + rig.slide));
@@ -734,9 +727,9 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     const hips = rig.bones.hips;
     const at = hips.getWorldPosition(temp.v);
     at.y += rig.tuck * rig.tuckLift;
+    hips.parent.updateWorldMatrix(true, false);
     hips.parent.worldToLocal(at);
     hips.position.copy(at);
-    model.updateMatrixWorld(true);
   }
   if (!rig.full && !state.atEase && !reduceMotion && state.mantleProgress == null && rig.bashTime == null) torsoFromStride(rig, model, state, local, dt);
   // The legs' own facing on a turn on the spot (not in the air, a slide, a climb or a full-body move).
@@ -782,6 +775,10 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   rig.ik += (ikWant - rig.ik) * Math.min(1, dt * 12);
   if (rig.ik > .01) supportHandIK(rig, rig.ik);
   if (!reduceMotion) throwAndDash(rig, model, state, dt);
+  // The layers above turn bones without updating everything under them each time (reading a
+  // bone's world position or rotation brings its own ancestors up to date, as three.js does):
+  // one full update here leaves the finished pose for whatever reads it next.
+  model.updateMatrixWorld(true);
   rig.flashTime = Math.max(0, rig.flashTime - dt);
   rig.flash.visible = !reduceMotion && rig.flashTime > 0;
   if (rig.flash.visible) rig.flash.rotation.z = Math.random() * Math.PI;
