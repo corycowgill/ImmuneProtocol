@@ -1068,6 +1068,7 @@ export function createArsenalView({ showHands = true } = {}) {
     carbine.setBodyVisible(active === 'carbine');
     for (const [kind, body] of Object.entries(bodies)) body.root.visible = kind === active;
     carbine.placeGrip(bodies[active]?.gripRest ?? carbineGripRest);
+    carbine.setModelHandsAllowed(active !== 'pistol');
     let decor = carbineDecor;
     if (active === 'carbine') {
       carbine.setLoadout(next);

@@ -445,7 +445,11 @@ export function createCarbine({ showHands = true } = {}) {
     return group;
   }
 
-  let modelHands = false;
+  // The suit's own hands are worn on the long guns. On the pistol, small and held close to the camera,
+  // their captured rifle grip is too big and the support hand covers the sight: the procedural gloves,
+  // made for it, stay there (setModelHandsAllowed, from arsenal-models.mjs per weapon).
+  let modelHands = false, handsAllowed = true, suitHands = null;
+  const wearingModelHands = () => modelHands && handsAllowed;
   function sleeve(shoulder, hand, wristOffset) {
     const cuff = new THREE.Group();
     const origin = new THREE.Vector3(...shoulder);
@@ -466,8 +470,8 @@ export function createCarbine({ showHands = true } = {}) {
       wrist.copy(offset).applyQuaternion(hand.quaternion).add(hand.position);
       // The suit's own skinned arms and hands (first-person-arms.mjs registerSuitHands) replace
       // every procedural part once they are in.
-      const suited = !modelHands && arm?.place(origin, wrist);
-      cuff.visible = showHands && !suited && !modelHands;
+      const suited = !wearingModelHands() && arm?.place(origin, wrist);
+      cuff.visible = showHands && !suited && !wearingModelHands();
       if (arm) arm.root.visible = !!suited && hand.visible;
       direction.subVectors(wrist,origin);
       wristCuff.visible = !!suited && hand.visible;
@@ -535,15 +539,22 @@ export function createCarbine({ showHands = true } = {}) {
   // The gloves take on the operator's suit too.
   if (showHands) registerGloves({ fabric, leather, armor });
   // Then the suit's own hands take over from the procedural ones.
-  if (showHands) registerSuitHands({
+  const applyHands = () => {
+    const on = wearingModelHands();
+    for (const hand of [gripHand, supportHand]) for (const part of hand.children) part.visible = !on;
+    if (suitHands?.root) suitHands.root.visible = on;
+    updateGripSleeve();
+    updateSupportSleeve();
+  };
+  if (showHands) registerSuitHands(suitHands = {
     model, gripHand, supportHand, supportRest: supportHand.position.clone(),
-    useModelHands(on) {
-      modelHands = on;
-      for (const hand of [gripHand, supportHand]) for (const part of hand.children) part.visible = !on;
-      updateGripSleeve();
-      updateSupportSleeve();
-    },
+    useModelHands(on) { modelHands = on; applyHands(); },
   });
+  function setModelHandsAllowed(allowed) {
+    if (allowed === handsAllowed) return;
+    handsAllowed = allowed;
+    applyHands();
+  }
   updateGripSleeve();
   poseHands(0,0);
 
@@ -614,7 +625,7 @@ export function createCarbine({ showHands = true } = {}) {
 
   return {
     model, muzzle, flash, sight, magazine, magazineGrip, supportHand, gripHand, bolt, poseHands, placeGrip, setLoadout, setBodyVisible,
-    replaceBody, shell: ivory,
+    replaceBody, setModelHandsAllowed, shell: ivory,
     materials: { shell: ivory, steel: metal, dark, edge, rubber, accent: green, glass, cellGlass },
   };
 }
