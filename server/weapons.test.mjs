@@ -62,3 +62,17 @@ test('every weapon has a modelled body, a bolt node and a weathering atlas', asy
     assert.equal(atlas.toString('ascii', 8, 12), 'WEBP');
   }
 });
+
+test('the AI-generated attachments are glTF parts drawn only with weapon kit roles', async () => {
+  const { AI_PARTS } = await import('../dist/ai-parts.mjs');
+  const { readFileSync } = await import('node:fs');
+  const roles = ['shell', 'steel', 'dark', 'edge', 'rubber', 'accent', 'glass', 'cellGlass', 'shellCasing', 'brass'];
+  assert.ok(Object.keys(AI_PARTS).length >= 5);
+  for (const key of Object.keys(AI_PARTS)) {
+    const file = readFileSync(new URL('../dist/assets/weapons/parts/' + key.replace(':', '-') + '.glb', import.meta.url));
+    assert.equal(file.toString('latin1', 0, 4), 'glTF', key);
+    const json = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12)));
+    for (const material of json.materials) assert.ok(roles.includes(material.name), key + ' uses ' + material.name);
+    assert.ok(!json.images?.length, key + ' carries no textures (the kit colours it)');
+  }
+});
