@@ -25,6 +25,8 @@ const WRIST_FROM_PALM = new THREE.Vector3(.005, -.045, .07);
 const MANTLE_SPAN = [.18, .78];
 // The take's run-up is left out: from the last stride into the jump (0.5) to the landing (0.82).
 const VAULT_SPAN = [.5, .82];
+// Meshy's vault: the take is the hurdle itself, from take-off to landing.
+const MVAULT_SPAN = [0, .85];
 // The bash plays a little faster than captured: the game's swing lands within a fifth of a second.
 const BASH_SPEED = 1.35;
 const FULL_CLIPS = ['DodgeL', 'DodgeR', 'Stagger', 'DeathBack', 'DeathFront', 'MDeathBack', 'MDeathFront', 'MDeathBlown', 'MHit'];
@@ -113,7 +115,10 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
     actions[name] = action;
   };
   for (const name of LOWER_CLIPS) add(name, clips.get(name) && split(clips.get(name), bone => LOWER.has(bone)));
-  for (const name of UPPER_CLIPS) add(name, clips.get(name) && split(clips.get(name), bone => !LOWER.has(bone)), name !== 'Reload');
+  // The reload is Meshy's captured magazine change (MReload, rifle lowered, the left hand at the
+  // magazine well) where the rig has it, else the Kimodo take.
+  const upperSource = name => name === 'Reload' ? clips.get('MReload') ?? clips.get('Reload') : clips.get(name);
+  for (const name of UPPER_CLIPS) add(name, upperSource(name) && split(upperSource(name), bone => !LOWER.has(bone)), name !== 'Reload');
   // A second copy of the crouch-walk's legs, held at one frame: both knees deeply bent, the shape of
   // a tuck in the air and of a landing squat.
   add('Tuck', clips.get('CrouchWalk') && split(clips.get('CrouchWalk'), bone => LOWER.has(bone)));
@@ -135,7 +140,9 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   add('Mantle', mantle && new THREE.AnimationClip('Mantle', mantle.duration, mantle.tracks.filter(t => t.name !== 'Hips.position')), false);
   if (actions.Mantle) { actions.Mantle.timeScale = 0; }
   // The captured vault (hand planted, legs swung over), scrubbed the same way through VAULT_SPAN.
-  const vault = clips.get('Vault');
+  // Meshy's vault with the rifle kept shouldered (MVault, the whole take) where the rig has it.
+  const vault = clips.get('MVault') ?? clips.get('Vault');
+  const vaultSpan = clips.has('MVault') ? MVAULT_SPAN : VAULT_SPAN;
   add('Vault', vault && new THREE.AnimationClip('Vault', vault.duration, vault.tracks.filter(t => t.name !== 'Hips.position')), false);
   if (actions.Vault) { actions.Vault.timeScale = 0; }
   for (const name of FULL_CLIPS) add(name, clips.get(name), false);
@@ -168,7 +175,7 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   flash.visible = false;
   muzzle.add(flash);
   const weights = Object.fromEntries(Object.keys(actions).map(name => [name, 0]));
-  return { mixer, actions, weights, bones, gun, muzzle, flash, recoil: 0, flashTime: 0, flinch: new THREE.Vector3(), phase: Math.random(),
+  return { mixer, actions, weights, bones, gun, muzzle, flash, recoil: 0, flashTime: 0, flinch: new THREE.Vector3(), phase: Math.random(), vaultSpan,
     lastPosition: null, full: null, facing: null, lean: 0,
     support: typeof support === 'function' ? support : () => support ?? DEFAULT_SUPPORT,
     // Airtime and landing (procedural over the clips): how tucked the legs are, the landing's squat.
@@ -641,7 +648,9 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
     if (!action || !action.isRunning() || action.time >= action.getClip().duration - .02 || rig.full === downClip) rig.full = null;
   }
   if (state.dodge && !rig.full) playFull(rig, state.dodgeDir > 0 ? 'DodgeL' : 'DodgeR');
-  if (state.stagger && !rig.full) playFull(rig, prefer(actions, 'MHit', 'Stagger'));
+  if (state.stagger && !rig.full) playFull(rig, 'Stagger');
+  // A heavy hit (flinchNanonaut): the captured hit reaction, where the rig has it.
+  if (rig.hitReact) { rig.hitReact = false; if (!rig.full && actions.MHit && !state.downed) playFull(rig, 'MHit'); }
   // A mantle or vault: the captured climb, scrubbed by its progress, takes the whole body.
   const climbing = state.mantleProgress != null && actions.Mantle && !rig.full;
   if (state.bash && actions.BashUpper && !rig.full) {
@@ -668,7 +677,7 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   if (rig.full) targets[rig.full] = 1;
   else if (climbing) {
     const clip = state.vaulting && actions.Vault ? 'Vault' : 'Mantle';
-    const [from, to] = clip === 'Vault' ? VAULT_SPAN : MANTLE_SPAN, d = actions[clip].getClip().duration;
+    const [from, to] = clip === 'Vault' ? rig.vaultSpan : MANTLE_SPAN, d = actions[clip].getClip().duration;
     actions[clip].time = d * (from + (to - from) * THREE.MathUtils.clamp(state.mantleProgress, 0, 1));
     targets[clip] = 1;
   } else if (state.atEase && actions.AtEase) targets.AtEase = 1;
@@ -840,6 +849,7 @@ export function flinchNanonaut(rig, from, model, heavy) {
   const back = (dx / d) * Math.sin(facing) + (dz / d) * Math.cos(facing);
   const side = (dx / d) * Math.cos(facing) - (dz / d) * Math.sin(facing);
   const kick = heavy ? .28 : .12;
+  if (heavy) rig.hitReact = true;
   rig.flinch.x -= back * kick;
   rig.flinch.z += side * kick;
 }

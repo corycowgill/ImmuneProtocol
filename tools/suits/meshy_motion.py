@@ -1,6 +1,9 @@
 """Turns Meshy library animations into the joint-position takes the suit build retargets.
 
-    blender -b -P tools/suits/meshy_motion.py -- <meshy-anim.glb> <Action=Clip> [<Action=Clip> ...]
+    blender -b -P tools/suits/meshy_motion.py -- <meshy-anim.glb> <Action=Clip[@travel]> [...]
+
+@travel scales the take's ground travel (0.35 keeps a third of it): Meshy's blown-back death
+carries the body 4.6 m, too far for a corpse that should lie where it fell.
 
 Meshy's clips ride on its own rig (Mixamo bone names; meshy_anim.py fetches them). retarget.py
 reads Kimodo's SOMA takes: per-frame joint positions (y up, z forward, x to the character's left)
@@ -14,6 +17,7 @@ import numpy as np
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 SOURCE, PAIRS = argv[0], [a.split('=') for a in argv[1:]]
+PAIRS = [(a, c.split('@')[0], float(c.split('@')[1]) if '@' in c else 1.0) for a, c in PAIRS]
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'nanonaut', 'motion')
 FPS = 30
 
@@ -77,7 +81,7 @@ def main():
     arm = next(o for o in bpy.context.scene.objects if o.type == 'ARMATURE')
     arm.animation_data_create()
     scene = bpy.context.scene
-    for action_name, clip in PAIRS:
+    for action_name, clip, travel in PAIRS:
         action = bpy.data.actions[action_name]
         arm.animation_data.action = action
         start, end = action.frame_range
@@ -90,6 +94,10 @@ def main():
             frames.append(frame_joints(arm))
             t += step
         pj = to_kimodo(np.array(frames))
+        if travel != 1:
+            # The hips' ground path, shortened: every joint moves with it.
+            path = pj[:, 0, [0, 2]] - pj[0, 0, [0, 2]]
+            pj[:, :, [0, 2]] -= (1 - travel) * path[:, None, :]
         root = pj[:, 0].copy()
         root[:, 1] = 0
         # Foot contacts: the ankle near its lowest and barely moving.

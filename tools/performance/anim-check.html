@@ -1,0 +1,73 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Animation check</title></head>
+<body style="margin:0;background:#10181d"><canvas id="stage" style="width:100vw;height:100vh;display:block"></canvas>
+<script type="module">
+// Plays the game's own one-shot moments through nanonaut-view.mjs (the rig code teammates and
+// enemy soldiers use) on any rigged model, stepped by hand for review screenshots:
+// window.check.run(model, moment, seconds) with model 'nanonaut' (the enemy soldier) or a suit id,
+// and moment 'death-front' | 'death-back' | 'death-blown' | 'downed' | 'hit' | 'stand'.
+import * as THREE from './vendor/three.module.js';
+import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+import { loadEnemyModel, cloneEnemyModel } from './enemy-models.mjs';
+import { loadRiggedSuit } from './suits.mjs';
+import { cloneSkinned, createNanonautRig, poseNanonaut, dieNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
+const canvas = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.setSize(innerWidth, innerHeight, false);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x10181d);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), .04).texture;
+scene.environmentIntensity = .4;
+const key = new THREE.DirectionalLight(0xffffff, 1.8); key.position.set(2, 4, 3); scene.add(key);
+scene.add(new THREE.GridHelper(10, 20, 0x2a3a44, 0x1c262d));
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, .05, 50);
+const templates = {};
+async function template(name) {
+  if (!templates[name]) templates[name] = name === 'nanonaut' ? await loadEnemyModel('nanonaut') : await loadRiggedSuit(name);
+  return templates[name];
+}
+let current = null;
+window.check = {
+  async run(name, moment, seconds, yaw = .6) {
+    if (current) scene.remove(current);
+    const t = await template(name);
+    let model = name === 'nanonaut' ? cloneEnemyModel(t) : Object.assign(cloneSkinned(t), { userData: t.userData });
+    // 'reload-m': Meshy's standing reload in the Reload slot, to compare with the Kimodo one.
+    if (moment === 'reload-m') {
+      const clips = t.userData.clips.filter(c => c.name !== 'Reload').map(c => c.name === 'MReload' ? Object.assign(c.clone(), { name: 'Reload' }) : c);
+      model.userData = { ...t.userData, clips };
+    }
+    scene.add(model); current = model;
+    const rig = createNanonautRig(model);
+    const state = { local: { forward: 0, right: 0, speed: 0 }, stance: 'stand', aiming: true, aimYaw: 0, aimPitch: 0 };
+    const dt = 1 / 30;
+    for (let i = 0; i < 20; i++) poseNanonaut(rig, model, state, dt, false);
+    const corpse = { dir: { x: 0, z: moment === 'death-front' ? 1 : -1 } };
+    if (moment === 'death-blown') corpse.dir.z = -1;
+    if (moment === 'death-back') corpse.dir = { x: .6, z: -.6 };
+    if (moment === 'hit') flinchNanonaut(rig, { x: 0, z: 5 }, model, true);
+    if (moment.startsWith('raw-')) {
+      // A clip at a time, straight from the file (no game layering): raw-<Clip>.
+      const mixer = new THREE.AnimationMixer(model);
+      const action = mixer.clipAction(t.userData.clips.find(c => c.name === moment.slice(4))).play();
+      action.time = seconds; action.paused = true; mixer.update(0);
+      model.updateMatrixWorld(true);
+      camera.position.set(Math.sin(yaw) * 4.2, 1.6, Math.cos(yaw) * 4.2); camera.lookAt(0, .8, 0);
+      renderer.render(scene, camera);
+      return moment.slice(4) + ' of ' + action.getClip().duration.toFixed(2);
+    }
+    const frames = moment === 'vault' ? 10 : Math.round(seconds * 30);
+    for (let i = 0; i < frames; i++) {
+      if (moment.startsWith('death')) dieNanonaut(rig, model, corpse, dt);
+      else poseNanonaut(rig, model, { ...state, downed: moment === 'downed', reloading: moment.startsWith('reload'), reloadTime: 2.2,
+        // 'vault': the game scrubs the vault by its progress; here seconds is that progress (0-1).
+        ...(moment === 'vault' ? { mantleProgress: Math.min(1, seconds), vaulting: true } : {}) }, dt, false);
+    }
+    model.updateMatrixWorld(true);
+    camera.position.set(Math.sin(yaw) * 4.2, 1.6, Math.cos(yaw) * 4.2);
+    camera.lookAt(0, .8, 0);
+    renderer.render(scene, camera);
+    return rig.full ?? (corpse.humanDeath || 'none');
+  },
+};
+window.check.ready = true;
+</script></body></html>

@@ -186,7 +186,7 @@ test('the rigged co-op suits share the Nanonaut skeleton and clips', () => {
     for (const name of ['Stand', 'Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Crouch', 'CrouchWalk', 'Aim', 'LowReady', 'Cover', 'Reload',
       'DeathBack', 'AtEase', 'Bash', 'Mantle', 'Sprint', 'RunL', 'RunR', 'RunBack', 'Vault',
       // Meshy's motion-captured deaths and hit reaction (tools/suits/meshy_motion.py), which the game prefers.
-      'MDeathBack', 'MDeathFront', 'MDeathBlown', 'MHit']) assert.ok(clips.includes(name), suit + ' ' + name);
+      'MDeathBack', 'MDeathFront', 'MDeathBlown', 'MHit', 'MReload', 'MVault']) assert.ok(clips.includes(name), suit + ' ' + name);
     // 2K maps from the AAA texture pass with MikkTSpace tangents (tools/suits); the High tier's 4K
     // copies live in rigged/hd and stream in for the player's own suit only. The game-pace runs and
     // the captured moves (tools/nanonaut/add_clips.py) add about 1.3 MB of clips.
