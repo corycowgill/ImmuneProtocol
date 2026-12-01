@@ -1,4 +1,6 @@
-// The first-person arms wear the operator's suit. The posable gloves (carbine.mjs: woven backs,
+// The first-person arms wear the operator's suit: its own skinned arms, hands and fingers, posed
+// by the suit's rig around the gun (registerSuitHands, at the end of this file). Before those are
+// in, and where the suit has no rig, the fallback follows. The posable gloves (carbine.mjs: woven backs,
 // palms and finger segments, knuckle plates) are re-dressed in patches of the suit model's own
 // baked textures, the glove's for the hand and the forearm's for the armour, and each plain
 // sleeve is replaced by the suit's scanned upper arm and forearm (dist/assets/suits/<id>.glb),
@@ -307,12 +309,16 @@ export async function wearSuit(id = savedSuit()) {
       const sharp = armPartsFromRigged(hd);
       if (!sharp) return;
       wornParts = sharp;
+      wornTemplate = hd;
+      for (const set of handSets) dressHands(set, hd);
       for (const set of gloveSets) dressGloves(set);
       for (const arm of arms) arm.wear(sharp);
     });
   }
   wornSuit = parts ? suit : null;
   wornParts = parts;
+  wornTemplate = rigged ?? null;
+  for (const set of handSets) wornTemplate ? dressHands(set, wornTemplate) : set.useModelHands(false);
   for (const set of gloveSets) dressGloves(set);
   for (const arm of arms) arm.wear(parts);
 }
@@ -324,4 +330,166 @@ export const wornArmParts = () => wornParts;
 if (typeof addEventListener === 'function') {
   addEventListener(SUIT_EVENT, () => wearSuit());
   addEventListener('immune-protocol:profile', () => wearSuit());
+}
+
+// ---------------------------------------------------------------------------------------------
+// The suit's own hands. The weapon's first-person view (carbine.mjs) registers its two hand
+// anchors (gripHand on the pistol grip, supportHand on the handguard, both in the gun model's
+// space). The worn suit is posed once by its own rig (nanonaut-view.mjs) aiming the very same gun
+// model, the way a teammate holds it: every bone is recorded in the gun's space, so the suit's
+// real arms, hands and motion-captured finger grips can be drawn in first person, skinned, fixed
+// to the gun as the rig holds it. Each frame the hand follows its anchor (the reload moves the
+// support hand to the magazine and back), the elbow bends by two-bone IK from the rig's shoulder,
+// and the fingers keep their grip. The procedural gloves and sleeves stand in only until the suit
+// has loaded, or where it has no rig.
+const handSets = new Set();
+let wornTemplate = null;
+const posesByTemplate = new WeakMap();
+
+export function registerSuitHands(set) {
+  handSets.add(set);
+  if (wornTemplate) dressHands(set, wornTemplate);
+}
+
+async function gripPose(template, support) {
+  if (posesByTemplate.has(template)) return posesByTemplate.get(template);
+  const pose = (async () => {
+    const { cloneSkinned, createNanonautRig, poseNanonaut } = await import('./nanonaut-view.mjs');
+    const model = Object.assign(cloneSkinned(template), { userData: template.userData });
+    const gun = new THREE.Group();
+    const rig = createNanonautRig(model, { gun, muzzle: new THREE.Vector3(), support: () => support });
+    const state = { local: { forward: 0, right: 0, speed: 0 }, stance: 'stand', aiming: true, aimYaw: 0, aimPitch: 0 };
+    for (let i = 0; i < 40; i++) poseNanonaut(rig, model, state, 1 / 30, true);
+    model.updateMatrixWorld(true);
+    let skinned = null;
+    model.traverse(o => { if (o.isSkinnedMesh && !skinned) skinned = o; });
+    if (!skinned) return null;
+    const toGun = gun.matrixWorld.clone().invert();
+    const bones = skinned.skeleton.bones;
+    return {
+      skinned: template.getObjectByName(skinned.name) ?? null,
+      names: bones.map(b => b.name),
+      matrices: bones.map(b => toGun.clone().multiply(b.matrixWorld)),
+    };
+  })().catch(error => { console.warn('Could not pose the suit hands', error); return null; });
+  posesByTemplate.set(template, pose);
+  return pose;
+}
+
+// The triangles of one arm (upper arm, forearm, hand and fingers), by each vertex's strongest bone.
+function armGeometry(geometry, bones, side) {
+  const chain = new Set(bones.map((b, i) => [b.name, i]).filter(([name]) => {
+    const n = name.replace(/^mixamorig:/, '');
+    return n === side + 'Arm' || n === side + 'ForeArm' || n.startsWith(side + 'Hand');
+  }).map(([, i]) => i));
+  const joints = geometry.attributes.skinIndex, weights = geometry.attributes.skinWeight, index = geometry.index;
+  const strongest = new Int32Array(joints.count);
+  for (let v = 0; v < joints.count; v++) {
+    let best = -1, weight = -1;
+    for (let k = 0; k < 4; k++) { const w = weights.getComponent(v, k); if (w > weight) { weight = w; best = joints.getComponent(v, k); } }
+    strongest[v] = best;
+  }
+  const kept = [];
+  for (let t = 0; t < index.count; t += 3) {
+    const a = index.getX(t), b = index.getX(t + 1), c = index.getX(t + 2);
+    if (chain.has(strongest[a]) + chain.has(strongest[b]) + chain.has(strongest[c]) >= 2) kept.push(a, b, c);
+  }
+  const out = geometry.clone();
+  out.setIndex(kept);
+  return out;
+}
+
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3(), v5 = new THREE.Vector3();
+const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4();
+
+// Turns a gun-space bone matrix by rotation `q` about the point `about`, then moves it by `shift`.
+function turned(matrix, q, about, shift, out) {
+  m1.makeTranslation(-about.x, -about.y, -about.z);
+  m2.makeRotationFromQuaternion(q);
+  out.copy(m1).premultiply(m2);
+  m1.makeTranslation(about.x + shift.x, about.y + shift.y, about.z + shift.z);
+  return out.premultiply(m1).multiply(matrix);
+}
+
+async function dressHands(set, template) {
+  const ticket = set.ticket = (set.ticket ?? 0) + 1;
+  const pose = await gripPose(template, set.supportRest);
+  if (ticket !== set.ticket) return;
+  set.root?.removeFromParent();
+  set.root = null;
+  let source = null;
+  template.traverse(o => { if (o.isSkinnedMesh && !source) source = o; });
+  if (!pose || !source || !source.geometry.attributes.skinIndex) { set.useModelHands(false); return; }
+  const bones = pose.names.map(name => {
+    const bone = new THREE.Bone();
+    bone.name = name;
+    bone.matrixAutoUpdate = false;
+    bone.matrixWorldAutoUpdate = false;
+    return bone;
+  });
+  const skeleton = new THREE.Skeleton(bones, source.skeleton.boneInverses);
+  const root = new THREE.Group();
+  root.name = 'suit hands (skinned)';
+  const meshes = {};
+  for (const side of ['Left', 'Right']) {
+    const mesh = new THREE.SkinnedMesh(armGeometry(source.geometry, source.skeleton.bones, side), source.material);
+    mesh.bind(skeleton, source.bindMatrix);
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+    meshes[side] = mesh;
+  }
+  const at = name => pose.names.findIndex(n => n.replace(/^mixamorig:/, '') === name);
+  const chains = {};
+  for (const [side, anchor] of [['Left', set.supportHand], ['Right', set.gripHand]]) {
+    const hand = pose.names.map((n, i) => n.replace(/^mixamorig:/, '').startsWith(side + 'Hand') ? i : -1).filter(i => i >= 0);
+    chains[side] = { arm: at(side + 'Arm'), fore: at(side + 'ForeArm'), wrist: at(side + 'Hand'), hand, anchor,
+      rest: anchor.position.clone(), restQ: anchor.quaternion.clone() };
+  }
+  if (Object.values(chains).some(c => c.arm < 0 || c.fore < 0 || c.wrist < 0)) { set.useModelHands(false); return; }
+  if (set.supportRest) chains.Left.rest.copy(set.supportRest);
+  const local = pose.matrices.map(m => m.clone());
+  const position = (matrix, out) => out.setFromMatrixPosition(matrix);
+  function solve() {
+    for (let i = 0; i < local.length; i++) local[i].copy(pose.matrices[i]);
+    for (const side of ['Left', 'Right']) {
+      const c = chains[side];
+      // The anchor's move from where the rig held the hand, and its turn.
+      const shift = v1.subVectors(c.anchor.position, c.rest);
+      const turn = q1.copy(c.anchor.quaternion).multiply(q2.copy(c.restQ).invert());
+      const wrist0 = position(pose.matrices[c.wrist], v2);
+      for (const i of c.hand) turned(pose.matrices[i], turn, wrist0, shift, local[i]);
+      // Two-bone reach from the rig's shoulder to the moved wrist, bending as the rig bent.
+      const s = position(pose.matrices[c.arm], v3), e0 = position(pose.matrices[c.fore], v4);
+      const w = v5.copy(wrist0).add(shift);
+      const upper = s.distanceTo(e0), lower = e0.distanceTo(wrist0);
+      const toW = new THREE.Vector3().subVectors(w, s);
+      const reach = THREE.MathUtils.clamp(toW.length(), Math.abs(upper - lower) + 1e-4, upper + lower - 1e-4);
+      const dir = toW.normalize();
+      const pole = new THREE.Vector3().subVectors(e0, s);
+      pole.addScaledVector(dir, -pole.dot(dir));
+      if (pole.lengthSq() < 1e-10) pole.set(0, -1, 0);
+      pole.normalize();
+      const along = (upper * upper - lower * lower + reach * reach) / (2 * reach);
+      const e = new THREE.Vector3().copy(s).addScaledVector(dir, along).addScaledVector(pole, Math.sqrt(Math.max(0, upper * upper - along * along)));
+      const wEnd = new THREE.Vector3().copy(s).addScaledVector(dir, reach);
+      // Upper arm: swung about the shoulder onto the new elbow; forearm: moved to the elbow and
+      // swung onto the wrist. Each keeps the rig's own twist.
+      turned(pose.matrices[c.arm], new THREE.Quaternion().setFromUnitVectors(e0.clone().sub(s).normalize(), e.clone().sub(s).normalize()), s, new THREE.Vector3(), local[c.arm]);
+      turned(pose.matrices[c.fore], new THREE.Quaternion().setFromUnitVectors(wrist0.clone().sub(e0).normalize(), wEnd.clone().sub(e).normalize()), e0, e.clone().sub(e0), local[c.fore]);
+      meshes[side].visible = c.anchor.visible;
+    }
+  }
+  // Every frame, once the gun's world matrix is known: each bone's world matrix from its pose.
+  const update = root.updateMatrixWorld.bind(root);
+  root.updateMatrixWorld = force => {
+    update(force);
+    const gun = set.model.matrixWorld;
+    solve();
+    for (let i = 0; i < bones.length; i++) bones[i].matrixWorld.multiplyMatrices(gun, local[i]);
+  };
+  set.model.add(root);
+  set.root = root;
+  set.useModelHands(true);
 }

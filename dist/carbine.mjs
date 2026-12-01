@@ -1,5 +1,5 @@
 import * as THREE from './vendor/three.module.js';
-import { createSuitArm, registerGloves } from './first-person-arms.mjs';
+import { createSuitArm, registerGloves, registerSuitHands } from './first-person-arms.mjs';
 import { createMuzzleFlash, createHoloReticle } from './shot-fx.mjs';
 import { DEFAULT_WEAPON_LOADOUT, WEAPON_ACCENTS, WEAPON_FINISHES, normalizeWeaponLoadout } from './weapon-mods.mjs';
 import { makeWeathered } from './weapon-skins.mjs';
@@ -445,6 +445,7 @@ export function createCarbine({ showHands = true } = {}) {
     return group;
   }
 
+  let modelHands = false;
   function sleeve(shoulder, hand, wristOffset) {
     const cuff = new THREE.Group();
     const origin = new THREE.Vector3(...shoulder);
@@ -463,8 +464,10 @@ export function createCarbine({ showHands = true } = {}) {
     const arm = showHands ? createSuitArm(model, origin.x < 0 ? 'L' : 'R', { onChange: () => update?.() }) : null;
     update = () => {
       wrist.copy(offset).applyQuaternion(hand.quaternion).add(hand.position);
-      const suited = arm?.place(origin, wrist);
-      cuff.visible = showHands && !suited;
+      // The suit's own skinned arms and hands (first-person-arms.mjs registerSuitHands) replace
+      // every procedural part once they are in.
+      const suited = !modelHands && arm?.place(origin, wrist);
+      cuff.visible = showHands && !suited && !modelHands;
       if (arm) arm.root.visible = !!suited && hand.visible;
       direction.subVectors(wrist,origin);
       wristCuff.visible = !!suited && hand.visible;
@@ -531,6 +534,16 @@ export function createCarbine({ showHands = true } = {}) {
 
   // The gloves take on the operator's suit too.
   if (showHands) registerGloves({ fabric, leather, armor });
+  // Then the suit's own hands take over from the procedural ones.
+  if (showHands) registerSuitHands({
+    model, gripHand, supportHand, supportRest: supportHand.position.clone(),
+    useModelHands(on) {
+      modelHands = on;
+      for (const hand of [gripHand, supportHand]) for (const part of hand.children) part.visible = !on;
+      updateGripSleeve();
+      updateSupportSleeve();
+    },
+  });
   updateGripSleeve();
   poseHands(0,0);
 
