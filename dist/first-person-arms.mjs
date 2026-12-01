@@ -318,6 +318,8 @@ export async function wearSuit(id = savedSuit()) {
 }
 
 export const wornFirstPersonSuit = () => wornSuit;
+// The worn suit's arm parts (bicep, forearm and glove per side), for the throwing arm (throw-arm.mjs).
+export const wornArmParts = () => wornParts;
 
 if (typeof addEventListener === 'function') {
   addEventListener(SUIT_EVENT, () => wearSuit());

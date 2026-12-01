@@ -47,6 +47,7 @@ import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf,
 import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
 import { TracerPool } from './shot-fx.mjs';
 import { spectatePose } from './spectate.mjs';
+import { createThrowArm } from './throw-arm.mjs';
 import { VisorGoo, VisorCracks, createVisorOverlay } from './visor-fx.mjs';
 import { updateWeapon as updateWeaponOf, updateRepairTool as updateRepairToolOf, addShot as addShotOf, addTracer as addTracerOf, addTeammateShot as addTeammateShotOf, addTurretShot as addTurretShotOf } from './weapon-view.mjs';
 
@@ -166,6 +167,8 @@ export class World {
     this.weaponScene.add(this.visorOverlay);
     this.repairTool = createRepairTool(this.carbine.supportHand);
     this.weaponScene.add(this.repairTool.model);
+    // The off hand that throws grenades and stun charges in first person (throw-arm.mjs).
+    this.throwArm = createThrowArm(this.weaponScene);
     // The first-person gloves and arms wear the operator's suit (Lifeline unless they picked one).
     wearSuit();
     this.carbine.model.traverse(part => {
@@ -750,7 +753,7 @@ export class World {
           feel.bash = 1;
           if (event.hits && !reduceMotion) this.explosions.shake = Math.min(1, this.explosions.shake + .2);
         }
-        if (event.type === 'throw' && event.stage === 'windup') feel.throw = 1;
+        if (event.type === 'throw' && event.stage === 'windup') { feel.throw = 1; feel.throwKind = event.kind; }
         // Camera recoil: each of the player's own shots kicks the view up (and a little to a
         // side), springing back with a slight overshoot, as Call of Duty's view kick does; the
         // weapon's own recoil (weapon-view.mjs) rides on top. The aim itself is not moved.
@@ -1293,6 +1296,7 @@ export class World {
       this.repairTool.setBuild(tutorial ? null : weaponLoadout.arsenal?.sealer);
     }
     this.updateWeapon(sim, dt, input, aiming, reduceMotion);
+    this.throwArm?.update(this.feel, reduceMotion);
     this.processEvents(sim.events, dt, reduceMotion, sim.weapon.muzzleFlash, player.id);
     this.updateParticles(dt);
     this.scene.updateMatrixWorld();

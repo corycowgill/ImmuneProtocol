@@ -9,7 +9,7 @@ import { groundRing, layRing } from './ground-ring.mjs';
 const JADE = 0x6dffc1;
 const VOLT = 0x7fd8ff;
 
-function grenadeModel() {
+export function grenadeModel() {
   const group = new THREE.Group();
   const shell = new THREE.MeshStandardMaterial({ color: 0xd9dfd4, metalness: .55, roughness: .32 });
   const core = new THREE.MeshStandardMaterial({ color: 0x1b3a2c, emissive: JADE, emissiveIntensity: 2.2, roughness: .25 });
@@ -42,7 +42,7 @@ function grenadeModel() {
   return group;
 }
 
-function stunModel() {
+export function stunModel() {
   const group = new THREE.Group();
   const casing = new THREE.MeshStandardMaterial({ color: 0x2b3138, metalness: .75, roughness: .3 });
   const coil = new THREE.MeshStandardMaterial({ color: 0x0f2a3a, emissive: VOLT, emissiveIntensity: 2.4, roughness: .2 });
