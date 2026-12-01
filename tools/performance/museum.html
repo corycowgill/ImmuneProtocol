@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Suit museum</title></head>
+<body style="margin:0;background:#10181d;color:#dfe9ee;font:13px monospace">
+<div style="position:fixed;left:10px;top:10px;z-index:9">Suit museum: current (left) and regenerated (right). <span id="status">Loading…</span></div>
+<canvas id="stage" style="width:100vw;height:100vh;display:block"></canvas>
+<script type="module">
+// The model viewer's museum stage on its own (model-viewer.mjs), for review screenshots:
+// ?suit=vanguard&clip=Stand. window.museum.show(suit), .play(clip), .step(seconds).
+import { Viewer } from './model-viewer.mjs';
+const query = new URLSearchParams(location.search);
+const viewer = new Viewer(document.getElementById('stage'));
+viewer.running = false; // stepped by hand
+const status = document.getElementById('status');
+window.museum = {
+  viewer,
+  async show(suit) { const names = await viewer.show('museum:' + suit); status.textContent = suit + ': ' + names.length + ' clips'; return names; },
+  play(clip) { viewer.play(clip); },
+  step(seconds = .5, yaw = null) {
+    const frames = Math.max(1, Math.round(seconds * 30));
+    for (let i = 0; i < frames; i++) { viewer.running = true; viewer.last = performance.now() - 33; viewer.frame(performance.now()); viewer.running = false; }
+    if (yaw != null) { viewer.yaw = yaw; viewer.running = true; viewer.last = performance.now(); viewer.frame(performance.now()); viewer.running = false; }
+  },
+};
+await window.museum.show(query.get('suit') ?? 'vanguard');
+window.museum.ready = true;
+</script></body></html>

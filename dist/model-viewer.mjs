@@ -22,7 +22,7 @@ export const VIEWABLE = [
 // Pathogens have one captured loop and a procedural attack (a coil and a flare).
 const PATHOGEN_MOTIONS = ['Idle', 'Attack', 'Flare'];
 
-class Viewer {
+export class Viewer {
   constructor(canvas) {
     this.canvas = canvas;
     // Kept light: every frame is copied into the menu's canvas (ui-media.mjs), which waits for the
@@ -38,9 +38,10 @@ class Viewer {
     this.environment = pmrem.fromScene(new RoomEnvironment(), .04).texture;
     pmrem.dispose();
     this.scene.environment = this.environment;
-    this.scene.environmentIntensity = .6;
-    const key = new THREE.DirectionalLight(0xfff0e0, 2.4); key.position.set(3, 5, 4);
-    const rim = new THREE.DirectionalLight(0x9fd8ff, 2.2); rim.position.set(-3, 3, -4);
+    // A neutral, game-like exposure (a bright studio washed the suits out next to how they read in the arenas).
+    this.scene.environmentIntensity = .35;
+    const key = new THREE.DirectionalLight(0xffffff, 1.7); key.position.set(3, 5, 4);
+    const rim = new THREE.DirectionalLight(0x9fd8ff, 1.6); rim.position.set(-3, 3, -4);
     this.scene.add(key, rim, new THREE.HemisphereLight(0xb8d4ff, 0x20262a, .7));
     // A studio floor: a disc with a faint grid, so scale and foot contact read.
     const grid = new THREE.GridHelper(6, 24, 0x2c3f47, 0x1a252b);

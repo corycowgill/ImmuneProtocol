@@ -83,8 +83,11 @@ def half(a):
     return a.reshape(n // 2, 2, n // 2, 2, -1).mean((1, 3))
 
 
-albedo = np.asarray(Image.open(f'{work}/{suit}-concept-albedo-hd.webp').convert('RGB')).astype(np.float32) / 255
-orm = np.asarray(Image.open(f'{work}/{suit}-concept-orm-hd.webp').convert('RGB')).astype(np.float32) / 255
+# --albedo / --orm / --out: another suit build's maps (the regenerated suits, tools/suits/finish_v2.mjs).
+opt = lambda name, default: sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+albedo = np.asarray(Image.open(opt('--albedo', f'{work}/{suit}-concept-albedo-hd.webp')).convert('RGB')).astype(np.float32) / 255
+orm = np.asarray(Image.open(opt('--orm', f'{work}/{suit}-concept-orm-hd.webp')).convert('RGB')).astype(np.float32) / 255
+OUT_PREFIX = opt('--out', None)
 # Classify on the colour a little blurred, so a material is decided by its area and not by
 # single-texel scan noise.
 smooth = np.stack([gaussian_filter(albedo[..., k], 2) for k in range(3)], -1)
@@ -119,7 +122,8 @@ print(f'{suit}: ' + ', '.join(f'{names[i]} {np.mean(dominant[covered] == i) * 10
 
 
 def save(img, name):
-    Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)).save(f'{work}/{suit}-material-{name}.webp', 'WEBP', quality=90, method=6)
+    path = f'{OUT_PREFIX}-{name}.webp' if OUT_PREFIX else f'{work}/{suit}-material-{name}.webp'
+    Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)).save(path, 'WEBP', quality=90, method=6)
 
 
 save(out, 'orm-hd')
