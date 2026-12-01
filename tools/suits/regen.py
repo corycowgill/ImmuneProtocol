@@ -24,6 +24,9 @@ from concept_common import silhouette  # noqa: E402
 suit, out = sys.argv[1], sys.argv[2]
 helmet = '--helmet' in sys.argv
 seed = int(sys.argv[sys.argv.index('--seed') + 1]) if '--seed' in sys.argv else 7
+SHARPEN = ('Sharpen and re-render this exact character at high resolution as a crisp, clean 3D character turnaround '
+           'render: identical design, colours, armour pieces, proportions and T-pose; studio lighting, plain light '
+           'grey background, ultra detailed, no blur, no noise.')
 MODEL = 'fal-ai/hunyuan-3d/v3.1/pro/image-to-3d'
 
 
@@ -67,27 +70,41 @@ def prepared(path):
 if '--hunyuan21' in sys.argv:
     # The open Hunyuan3D-2.1 on its ZeroGPU Space (the account's token rides on the proxy):
     # front and back views together, with its PBR texture stage.
-    import shutil
+    import os, shutil
     from gradio_client import Client, handle_file
     for view in ('front', 'back'):
         prepared(f'tools/suits/reference/{suit}' + ('.jpg' if view == 'front' else '-back.jpg'))
     tag = 'helmet-' if helmet else ''
     front, back = f'{out}/{suit}-{tag}front-input.png', f'{out}/{suit}-{tag}back-input.png'
+    if '--sharp' in sys.argv:
+        # The concept art is small (the figure ~580 px) and JPEG-soft, and the generator can only
+        # rebuild what it sees: FLUX.1 Kontext re-renders each view crisp at 1024, design unchanged.
+        from huggingface_hub import InferenceClient
+        kontext = InferenceClient(provider='fal-ai', api_key='hf_placeholder')
+        for view in ('front', 'back'):
+            src, dst = f'{out}/{suit}-{tag}{view}-input.png', f'{out}/{suit}-{tag}{view}-sharp.png'
+            if not os.path.exists(dst):
+                kontext.image_to_image(src, prompt=SHARPEN, model='black-forest-labs/FLUX.1-Kontext-dev',
+                                       guidance_scale=2.5, num_inference_steps=40).save(dst)
+        front, back = f'{out}/{suit}-{tag}front-sharp.png', f'{out}/{suit}-{tag}back-sharp.png'
     c = Client('tencent/Hunyuan3D-2.1', httpx_kwargs={'timeout': 1200})
     result = c.predict(handle_file(front), handle_file(front), handle_file(back), None, None,
                        50, 5.0, seed, 512, True, 8000, False, api_name='/generation_all')
-    item = result[1] or result[0]
-    remote = item if isinstance(item, str) else item.get('path') or item.get('value')
-    path = f'{out}/{suit}{"-helmet" if helmet else ""}-hunyuan21.glb'
-    import os
-    if os.path.exists(remote):
-        shutil.copy(remote, path)
-    else:
-        # A path on the Space's own server: fetch it through the Space's file route.
-        data = httpx.get(c.src.rstrip('/') + '/gradio_api/file=' + remote, timeout=600, follow_redirects=True)
-        data.raise_for_status()
-        open(path, 'wb').write(data.content)
-    print('wrote', path, flush=True)
+    # result[1]: the textured model (reduced to 40k faces for texturing); result[0]: the shape at
+    # full octree detail, kept for the normal-map bake (prepare_mesh.py DETAIL=).
+    name = f'{out}/{suit}{"-helmet" if helmet else ""}{"-s" + str(seed) if "--seed" in sys.argv else ""}'
+    for item, path in ((result[1], name + '-hunyuan21.glb'), (result[0], name + '-hunyuan21-shape.glb')):
+        if not item:
+            continue
+        remote = item if isinstance(item, str) else item.get('path') or item.get('value')
+        if os.path.exists(remote):
+            shutil.copy(remote, path)
+        else:
+            # A path on the Space's own server: fetch it through the Space's file route.
+            data = httpx.get(c.src.rstrip('/') + '/gradio_api/file=' + remote, timeout=600, follow_redirects=True)
+            data.raise_for_status()
+            open(path, 'wb').write(data.content)
+        print('wrote', path, flush=True)
     sys.exit(0)
 
 body = {
