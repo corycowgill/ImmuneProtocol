@@ -64,6 +64,32 @@ def prepared(path):
     return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
 
 
+if '--hunyuan21' in sys.argv:
+    # The open Hunyuan3D-2.1 on its ZeroGPU Space (the account's token rides on the proxy):
+    # front and back views together, with its PBR texture stage.
+    import shutil
+    from gradio_client import Client, handle_file
+    for view in ('front', 'back'):
+        prepared(f'tools/suits/reference/{suit}' + ('.jpg' if view == 'front' else '-back.jpg'))
+    tag = 'helmet-' if helmet else ''
+    front, back = f'{out}/{suit}-{tag}front-input.png', f'{out}/{suit}-{tag}back-input.png'
+    c = Client('tencent/Hunyuan3D-2.1', httpx_kwargs={'timeout': 1200})
+    result = c.predict(handle_file(front), handle_file(front), handle_file(back), None, None,
+                       50, 5.0, seed, 512, True, 8000, False, api_name='/generation_all')
+    item = result[1] or result[0]
+    remote = item if isinstance(item, str) else item.get('path') or item.get('value')
+    path = f'{out}/{suit}{"-helmet" if helmet else ""}-hunyuan21.glb'
+    import os
+    if os.path.exists(remote):
+        shutil.copy(remote, path)
+    else:
+        # A path on the Space's own server: fetch it through the Space's file route.
+        data = httpx.get(c.src.rstrip('/') + '/gradio_api/file=' + remote, timeout=600, follow_redirects=True)
+        data.raise_for_status()
+        open(path, 'wb').write(data.content)
+    print('wrote', path, flush=True)
+    sys.exit(0)
+
 body = {
     'input_image_url': prepared(f'tools/suits/reference/{suit}.jpg'),
     'back_image_url': prepared(f'tools/suits/reference/{suit}-back.jpg'),

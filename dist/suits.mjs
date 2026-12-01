@@ -145,6 +145,17 @@ export function loadHdSuit(id) {
   return hdLoads.get(id);
 }
 
+// Another build of a suit (assets/suits/rigged/<file>.glb, e.g. the regenerated '<id>_v2'), prepared
+// as the shipped one is, for the model viewer's side-by-side museum. Null when the file is missing.
+const variantLoads = new Map();
+export function loadSuitVariant(id, file) {
+  if (!variantLoads.has(file)) {
+    const url = new URL('./assets/suits/rigged/' + file + '.glb', import.meta.url).href;
+    variantLoads.set(file, loadModel(url).then(gltf => prepareRigged(id, gltf, file)).catch(() => null));
+  }
+  return variantLoads.get(file);
+}
+
 export function loadRiggedSuit(id) {
   if (!COOP_SUITS.includes(id)) return Promise.resolve(null);
   if (!riggedLoads.has(id)) {

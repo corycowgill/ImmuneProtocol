@@ -5,12 +5,14 @@
 import * as THREE from './vendor/three.module.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { publishUiFrame, uiViewport } from './ui-media.mjs';
-import { COOP_SUITS, SUITS, loadRiggedSuit, riggedSuit } from './suits.mjs';
+import { COOP_SUITS, SUITS, loadRiggedSuit, loadSuitVariant, riggedSuit } from './suits.mjs';
 import { ENEMY_MODELS, animatePathogen, cloneEnemyModel, loadEnemyModel, pathogenMotion } from './enemy-models.mjs';
 import { cloneSkinned, retime } from './nanonaut-view.mjs';
 
 const label = type => type.replace(/^boss-/, '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 export const VIEWABLE = [
+  // The suit museum: the shipped suit (left) and its regenerated build (right) side by side.
+  ...COOP_SUITS.map(id => ({ id: 'museum:' + id, name: 'Museum · ' + SUITS[id].name + ' (current | new)' })),
   ...COOP_SUITS.map(id => ({ id: 'suit:' + id, name: 'Suit · ' + SUITS[id].name, group: 'Operator suits' })),
   ...Object.keys(ENEMY_MODELS).map(type => ({
     id: 'enemy:' + type,
@@ -71,6 +73,7 @@ class Viewer {
     this.id = id;
     const [kind, key] = id.split(':');
     let template = null;
+    if (kind === 'museum') return this.showMuseum(id, key);
     if (kind === 'suit') {
       // The standard (2K) suit: the 4K copy would be uploaded again into this viewer's own
       // graphics context and slow every frame.
@@ -81,6 +84,7 @@ class Viewer {
     this.turntable.clear();
     this.mixer?.stopAllAction();
     this.mixer = this.motion = this.action = null;
+    this.mixers = null; this.museum = null;
     if (!template) { this.clips = []; return []; }
     const humanoid = !!template.userData.humanoid;
     const model = humanoid ? Object.assign(cloneSkinned(template), { userData: template.userData }) : cloneEnemyModel(template);
@@ -103,6 +107,50 @@ class Viewer {
     return this.clips.map(clip => clip.name);
   }
 
+  // Two builds of one suit on one stage, the current on the left and the regenerated one on the
+  // right, turning together and playing the same clip (by name) at the same time.
+  async showMuseum(id, key) {
+    await loadRiggedSuit(key);
+    const [current, fresh] = [riggedSuit(key, false), await loadSuitVariant(key, key + '_v2')];
+    if (this.id !== id || this.disposed) return [];
+    this.turntable.clear();
+    this.mixers = [];
+    this.mixer = this.motion = this.action = null;
+    const stage = new THREE.Group();
+    const placed = [];
+    for (const template of [current, fresh]) {
+      if (!template) { placed.push(null); continue; }
+      const model = Object.assign(cloneSkinned(template), { userData: template.userData });
+      const clips = new Map((template.userData.clips ?? []).map(clip => [clip.name, clip]));
+      retime(clips);
+      const mixer = new THREE.AnimationMixer(model);
+      this.mixers.push({ mixer, clips });
+      stage.add(model);
+      placed.push(model);
+    }
+    // Each stood on the floor, a little over a body width apart.
+    placed.forEach((model, i) => {
+      if (!model) return;
+      model.updateMatrixWorld(true);
+      model.traverse(part => { if (part.isSkinnedMesh) { part.skeleton.update(); part.computeBoundingBox(); } });
+      const box = new THREE.Box3().setFromObject(model, true), center = box.getCenter(new THREE.Vector3());
+      model.position.set(-center.x + (i ? .65 : -.65), -box.min.y, -center.z);
+    });
+    this.model = stage;
+    this.turntable.add(stage);
+    // The clips both have, so either side can be compared.
+    const names = [...(this.mixers[0]?.clips.keys() ?? [])].filter(name => this.mixers.every(m => m.clips.has(name)));
+    this.clips = names.map(name => ({ name }));
+    this.museum = { missing: !fresh };
+    this.height = Math.max(...placed.filter(Boolean).map(m => new THREE.Box3().setFromObject(m, true).getSize(new THREE.Vector3()).y));
+    this.radius = 1.5;
+    this.floor.scale.setScalar(1.2);
+    this.needsFit = true;
+    const first = names.includes('Stand') ? 'Stand' : names[0];
+    if (first) this.play(first);
+    return names;
+  }
+
   fit() {
     // Pose the first frame, then frame the model and stand it on the floor.
     this.mixer?.update(0);
@@ -119,6 +167,15 @@ class Viewer {
   play(name) {
     this.clipName = name;
     this.clench = 0; this.attackTime = name === 'Idle' ? null : 0;
+    if (this.mixers?.length && !this.mixer) {
+      this.action = null;
+      for (const { mixer, clips } of this.mixers) {
+        mixer.stopAllAction();
+        const clip = clips.get(name);
+        if (clip) this.action = mixer.clipAction(clip).reset().setLoop(THREE.LoopRepeat, Infinity).play();
+      }
+      return;
+    }
     if (!this.mixer) return;
     this.mixer.stopAllAction();
     const clip = this.clips.find(item => item.name === name);
@@ -138,6 +195,7 @@ class Viewer {
     if (!this.dragging && !this.paused) this.yaw += dt * .25;
     this.turntable.rotation.set(0, this.yaw, 0);
     if (this.mixer) this.mixer.update(dt);
+    else if (this.mixers?.length) for (const { mixer } of this.mixers) mixer.update(dt);
     else if (this.motion) {
       // A pathogen's attack: coil, strike, flare, over 1.6 s, repeating.
       if (this.attackTime != null) {
@@ -196,7 +254,8 @@ export function createModelViewer(dialog) {
     const entry = VIEWABLE.find(item => item.id === pick.value);
     const clip = viewer?.clipName;
     const length = viewer?.duration;
-    info.textContent = (entry?.name ?? '') + ' · ' + (viewer?.clips?.length ?? 0) + ' animations' + (clip ? ' · playing ' + clip + (length ? ' (' + length.toFixed(2) + ' s)' : '') : '') + '. Drag to turn.';
+    const museum = viewer?.museum ? (viewer.museum.missing ? ' · the new build is not in yet' : ' · left: current, right: new') : '';
+    info.textContent = (entry?.name ?? '') + museum + ' · ' + (viewer?.clips?.length ?? 0) + ' animations' + (clip ? ' · playing ' + clip + (length ? ' (' + length.toFixed(2) + ' s)' : '') : '') + '. Drag to turn.';
   }
 
   async function select(id) {
