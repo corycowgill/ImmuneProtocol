@@ -33,6 +33,14 @@ NEW = {
     # The dash's lunge (legs only in the game, scrubbed through its burst).
     'DashF': dict(loop=False, in_place=True), 'DashB': dict(loop=False, in_place=True),
     'DashL': dict(loop=False, in_place=True), 'DashR': dict(loop=False, in_place=True, mirror_of='DashL'),
+    # From Meshy's animation library (tools/suits/meshy_anim.py, meshy_motion.py): motion-captured
+    # deaths, hit reactions, reloads and traversal. Its hands are its own (no rifle to grip).
+    'MDeathBack': dict(loop=False, in_place=False, free_hands=True), 'MDeathFront': dict(loop=False, in_place=False, free_hands=True),
+    'MDeathBlown': dict(loop=False, in_place=False, free_hands=True),
+    'MHitGunshot': dict(loop=False, in_place=True, free_hands=True), 'MHit': dict(loop=False, in_place=True, free_hands=True),
+    'MReload': dict(loop=False, in_place=True, free_hands=True), 'MReloadKneel': dict(loop=False, in_place=True, free_hands=True),
+    'MVault': dict(loop=False, in_place=True, free_hands=True), 'MSlide': dict(loop=False, in_place=True, free_hands=True),
+    'MRoll': dict(loop=False, in_place=True, free_hands=True),
 }
 
 

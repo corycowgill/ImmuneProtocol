@@ -22,6 +22,13 @@ export const VIEWABLE = [
 // Pathogens have one captured loop and a procedural attack (a coil and a flare).
 const PATHOGEN_MOTIONS = ['Idle', 'Attack', 'Flare'];
 
+// The museum's Meshy library clips (on the regenerated suits only) and the current suit's clip
+// each is shown beside.
+const MUSEUM_PAIR = {
+  MDeathBack: 'DeathBack', MDeathFront: 'DeathFront', MDeathBlown: 'DeathBack', MHit: 'Stagger', MHitGunshot: 'Stagger',
+  MReload: 'Reload', MReloadKneel: 'Reload', MVault: 'Vault', MSlide: 'Crouch', MRoll: 'DodgeL',
+};
+
 export class Viewer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -139,8 +146,10 @@ export class Viewer {
     });
     this.model = stage;
     this.turntable.add(stage);
-    // The clips both have, so either side can be compared.
+    // The clips both have, so either side can be compared, then the new suit's own (the Meshy
+    // library clips, M...), each beside the current suit's nearest clip (MUSEUM_PAIR).
     const names = [...(this.mixers[0]?.clips.keys() ?? [])].filter(name => this.mixers.every(m => m.clips.has(name)));
+    if (this.mixers.length === 2) names.push(...[...this.mixers[1].clips.keys()].filter(name => !names.includes(name) && MUSEUM_PAIR[name]));
     this.clips = names.map(name => ({ name }));
     this.museum = { missing: !fresh };
     this.height = Math.max(...placed.filter(Boolean).map(m => new THREE.Box3().setFromObject(m, true).getSize(new THREE.Vector3()).y));
@@ -172,7 +181,7 @@ export class Viewer {
       this.action = null;
       for (const { mixer, clips } of this.mixers) {
         mixer.stopAllAction();
-        const clip = clips.get(name);
+        const clip = clips.get(name) ?? clips.get(MUSEUM_PAIR[name]);
         if (clip) this.action = mixer.clipAction(clip).reset().setLoop(THREE.LoopRepeat, Infinity).play();
       }
       return;
