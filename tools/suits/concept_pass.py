@@ -29,7 +29,7 @@ import sys
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter, binary_dilation, binary_erosion
+from scipy.ndimage import gaussian_filter, binary_dilation, binary_erosion, label
 
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 from concept_common import load_suit, zbuffer, silhouette  # noqa: E402
@@ -69,8 +69,12 @@ def align(path, mirror):
     img = Image.open(path).convert('RGB')
     ref = np.asarray(img).astype(np.float32) / 255
     mask = silhouette(img)
-    # The figure's largest blob (drop specks of backdrop noise).
+    # The figure: its largest blob (no specks of backdrop noise, no stray part of a neighbouring
+    # figure where a generated view came as a turnaround sheet).
     mask = binary_dilation(binary_erosion(mask, iterations=1), iterations=1)
+    blobs, count = label(mask)
+    if count > 1:
+        mask = blobs == (np.bincount(blobs.ravel())[1:].argmax() + 1)
     # The figure's outline is anti-aliased into the backdrop: colour is only taken from well inside it.
     core = binary_erosion(mask, iterations=3)
     rows = np.where(mask.any(1))[0]
@@ -138,6 +142,41 @@ back_path = f'tools/suits/reference/{suit}-back.jpg'
 back_view = align(back_path, True) if os.path.exists(back_path) else None
 
 
+def align_side(path, right):
+    """A side view (tools/suits/reference/<suit>-side.jpg: the suit's left side, facing the image's
+    left) laid over the model: the image's horizontal is the model's depth (its front, +z, to the
+    left). The right side is the same view mirrored. Returns where a model point lands on it."""
+    img = Image.open(path).convert('RGB')
+    if right:
+        img = img.transpose(Image.FLIP_LEFT_RIGHT)
+    ref = np.asarray(img).astype(np.float32) / 255
+    mask = silhouette(img)
+    mask = binary_dilation(binary_erosion(mask, iterations=1), iterations=1)
+    blobs, count = label(mask)
+    if count > 1:
+        mask = blobs == (np.bincount(blobs.ravel())[1:].argmax() + 1)
+    core = binary_erosion(mask, iterations=3)
+    rows = np.where(mask.any(1))[0]
+    top, foot = rows.min(), rows.max()
+    scale = (foot - top) / height
+    # The torso's mid-line between hips and chest, set on the hips' depth.
+    y_hips, y_chest = joints['Hips'][1], joints['Spine2'][1] if 'Spine2' in joints else joints['Neck'][1] - .2
+    band = [int(foot - (y - floor_y) * scale) for y in (y_chest, y_hips)]
+    cols = np.where(mask[band[0]:band[1]].any(0))[0]
+    cx = (cols.min() + cols.max()) / 2
+    z0 = joints['Hips'][2]
+    flip = 1 if right else -1          # left view: the front (+z) toward the image's left
+
+    def coords(p):
+        return np.stack([cx + flip * (p[:, 2] - z0) * scale, foot - (p[:, 1] - floor_y) * scale], 1)
+
+    return dict(ref=ref, core=core, coords=coords)
+
+
+side_path = f'tools/suits/reference/{suit}-side.jpg'
+side_views = [align_side(side_path, right) for right in (False, True)] if os.path.exists(side_path) else []
+
+
 # --- The front view's depth buffer ----------------------------------------------------------------------
 bounds = (P[:, 0].min() - .01, P[:, 0].max() + .01, P[:, 1].min() - .01, P[:, 1].max() + .01)
 ZW = 900
@@ -153,6 +192,21 @@ def back_depth(p):
     px = np.clip(((p[:, 0] - back_bounds[0]) / (back_bounds[1] - back_bounds[0]) * zsize[0]).astype(int), 0, zsize[0] - 1)
     py = np.clip(((bounds[3] - p[:, 1]) / (bounds[3] - bounds[2]) * zsize[1]).astype(int), 0, zsize[1] - 1)
     return zb_back[py, px]
+
+
+# From each side: the model turned so that side faces the depth buffer's camera.
+def side_buffer(sign):
+    Q = np.stack([-sign * P[:, 2], P[:, 1], sign * P[:, 0]], 1)
+    b = (Q[:, 0].min() - .01, Q[:, 0].max() + .01, bounds[2], bounds[3])
+    size = (int(ZW * (b[1] - b[0]) / (b[3] - b[2])) + 1, ZW)
+    zbs, _ = zbuffer(Q, T, size, b, 1)
+
+    def depth(p):
+        q0, q2 = -sign * p[:, 2], sign * p[:, 0]
+        px = np.clip(((q0 - b[0]) / (b[1] - b[0]) * size[0]).astype(int), 0, size[0] - 1)
+        py = np.clip(((b[3] - p[:, 1]) / (b[3] - b[2]) * size[1]).astype(int), 0, size[1] - 1)
+        return q2 >= zbs[py, px] - .012
+    return depth
 
 
 def front_depth(p):
@@ -251,10 +305,29 @@ if back_view:
     ck = sample(back_s, rk)
     ratio_k = transfer(ck, tex_s, (.3, 1.3))
     wk = facing_back * inside_k * (1 - wf)
+# The sides: what a view from each side shows (the left view, and the right as its mirror image).
+ws = np.zeros_like(wf)
+ratio_side = np.ones_like(ratio_s)
+if side_views:
+    nx = nrm_map[yy, xx, 0] / np.maximum(np.linalg.norm(nrm_map[yy, xx], axis=1), 1e-6)
+    for view, sign in zip(side_views, (1, -1)):
+        seen = side_buffer(sign)(pts) & (sign * nx > 0)
+        facing_side = np.clip((sign * nx - .15) / .4, 0, 1) * seen
+        rs = view['coords'](pts)
+        cs_core = view['core']
+        inside_s = cs_core[np.clip(rs[:, 1].astype(int), 0, cs_core.shape[0] - 1), np.clip(rs[:, 0].astype(int), 0, cs_core.shape[1] - 1)]
+        side_s = masked_blur(view['ref'], cs_core.astype(np.float32), max(spec['sharp'], 2))
+        w = facing_side * inside_s
+        ratio_side = np.where(w[:, None] > ws[:, None], transfer(sample(side_s, rs), tex_s, (.3, 1.3)), ratio_side)
+        ws = np.maximum(ws, w)
+    # Where a surface faces both a side and the front or back, the views share it by how squarely it faces each.
+    total = wf + wk + ws
+    over = np.maximum(total, 1)
+    wf, wk, ws = wf / over, wk / over, ws / over
 # How far the sides (and a back without its own view) take the concept's broad colours (a white
 # suit with red straps on its front must not turn pink behind; an olive suit is olive all round).
-wb = (1 - wf - wk) * spec['back'] * inside_ref
-scaleRGB = wf[:, None] * ratio_s + wk[:, None] * ratio_k + wb[:, None] * ratio_b + (1 - wf - wk - wb)[:, None]
+wb = np.clip(1 - wf - wk - ws, 0, 1) * spec['back'] * inside_ref
+scaleRGB = wf[:, None] * ratio_s + wk[:, None] * ratio_k + ws[:, None] * ratio_side + wb[:, None] * ratio_b + np.clip(1 - wf - wk - ws - wb, 0, 1)[:, None]
 out = albedo.copy()
 out[yy, xx] = np.clip(albedo[yy, xx] * scaleRGB, 0, 1)
 
@@ -279,15 +352,23 @@ visor = spec['visor'](h, s, v) & head & front & ~glow
 emissive = np.zeros_like(albedo)
 emissive[yy[glow], xx[glow]] = np.clip(cs[glow] * 1.25, 0, 1)
 orm_out = orm.copy()
-orm_out[yy[visor], xx[visor], 1] = spec['visor_rough']
-orm_out[yy[visor], xx[visor], 2] = spec['visor_metal']
-orm_out[yy[visor], xx[visor], 0] = np.maximum(orm[yy[visor], xx[visor], 0], .85)
-# The visor's colour: the concept's own (a glass reads by its reflections, not its texture).
-out[yy[visor], xx[visor]] = cs[visor]
+# The visor, feathered over a few texels at its edge (a hard mask stepped along the concept's own
+# pixels and drew a jagged line where glass meets shell): its colour is the concept's own (a glass
+# reads by its reflections, not its texture), its surface glossy.
+vis = np.zeros((H, H), np.float32); vis[yy[visor], xx[visor]] = 1
+cov = cover.astype(np.float32)
+vis = np.clip(gaussian_filter(vis, 2.2) / np.maximum(gaussian_filter(cov, 2.2), 1e-4), 0, 1) * cover
+vis = np.clip((vis - .25) / .5, 0, 1)
+vis = vis * vis * (3 - 2 * vis)
+vw = vis[yy, xx][:, None]
+out[yy, xx] = out[yy, xx] * (1 - vw) + cs * vw
+orm_out[yy, xx, 1] = orm[yy, xx, 1] * (1 - vw[:, 0]) + spec['visor_rough'] * vw[:, 0]
+orm_out[yy, xx, 2] = orm[yy, xx, 2] * (1 - vw[:, 0]) + spec['visor_metal'] * vw[:, 0]
+orm_out[yy, xx, 0] = np.maximum(orm[yy, xx, 0], .85 * vw[:, 0])
 # Lights carry their colour in the albedo too.
 out[yy[glow], xx[glow]] = cs[glow]
 print(f'{suit}: {glow.sum()} light texels, {visor.sum()} visor texels, {(wf > .5).mean() * 100:.0f}% of texels take the front '
-      f'sharp, {(wk > .5).mean() * 100:.0f}% the back, {(wb > .3).mean() * 100:.0f}% broad')
+      f'sharp, {(wk > .5).mean() * 100:.0f}% the back, {(ws > .5).mean() * 100:.0f}% the sides, {(wb > .3).mean() * 100:.0f}% broad')
 
 # Seams: grow the edits a few texels past the islands so mip levels do not pull in the old colours.
 def grow(img, m, n=4):
@@ -321,8 +402,15 @@ def half(a):
 # The visor's texels, for tools/suits/smooth_pass.py (which makes the lens a clean dome).
 vm = np.zeros((H, H), bool); vm[yy[visor], xx[visor]] = True
 np.save(f'{work}/{suit}-visor-mask.npy', vm[::4, ::4] | vm[1::4, 1::4] | vm[2::4, 2::4])
-save(out, 'albedo-hd', 92); save(orm_out, 'orm-hd', 88); save(emissive, 'emissive-hd', 90)
-save(half(out), 'albedo', 92); save(half(orm_out), 'orm', 88); save(half(emissive), 'emissive', 90)
+# The lights are small soft spots: 1K is plenty for them, in both suit files (a 2K or 4K map of
+# mostly black cost every suit on screen tens of megabytes of graphics memory).
+def quarter(a):
+    n = a.shape[0]
+    return a.reshape(n // 4, 4, n // 4, 4, -1).mean((1, 3))
+
+
+save(out, 'albedo-hd', 92); save(orm_out, 'orm-hd', 88); save(quarter(emissive), 'emissive-hd', 90)
+save(half(out), 'albedo', 92); save(half(orm_out), 'orm', 88); save(quarter(emissive), 'emissive', 90)
 
 if DEBUG:
     # The model from the front coloured by the concept as aligned, and by the new albedo.
