@@ -106,7 +106,7 @@ function render() {
     button.setAttribute('aria-checked', String(id === worn));
     button.setAttribute('aria-label', SUITS[id].name + ' suit, ' + SUITS[id].archetype);
     const image = document.createElement('img');
-    image.src = 'assets/suits/helmets/' + id + '.webp';
+    image.src = 'assets/suits/helmets/' + id + '.webp?v=meshy-1';
     image.alt = '';
     const label = document.createElement('strong');
     label.textContent = SUITS[id].name;

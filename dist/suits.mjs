@@ -31,6 +31,11 @@ export const SUITS = Object.freeze({
 });
 
 export { COOP_SUITS, DEFAULT_COOP_SUIT };
+// Bumped whenever the suit files change: the offline cache (sw.js) serves models from its own copy
+// first and rechecks them only daily, so a rebuilt suit at the same path would keep showing the
+// old one. A new query is a new file to the cache.
+export const SUIT_ASSET_VERSION = 'meshy-1';
+const versioned = path => new URL(path + '?v=' + SUIT_ASSET_VERSION, import.meta.url).href;
 export const normalizeSuit = id => COOP_SUITS.includes(id) ? id : DEFAULT_COOP_SUIT;
 
 const SUIT_KEY = 'immune-protocol.coop-suit';
@@ -83,7 +88,7 @@ function prepareRigged(id, gltf, label) {
 export function loadHdSuit(id) {
   if (!COOP_SUITS.includes(id) || !hdSuitsAllowed()) return Promise.resolve(null);
   if (!hdLoads.has(id)) {
-    const url = new URL('./assets/suits/rigged/hd/' + id + '.glb', import.meta.url).href;
+    const url = versioned('./assets/suits/rigged/hd/' + id + '.glb');
     hdLoads.set(id, loadModel(url).then(gltf => {
       hdModels.set(id, prepareRigged(id, gltf, 'rigged, 4K'));
       modelVersion++;
@@ -96,7 +101,7 @@ export function loadHdSuit(id) {
 export function loadRiggedSuit(id) {
   if (!COOP_SUITS.includes(id)) return Promise.resolve(null);
   if (!riggedLoads.has(id)) {
-    const url = new URL('./assets/suits/rigged/' + id + '.glb', import.meta.url).href;
+    const url = versioned('./assets/suits/rigged/' + id + '.glb');
     riggedLoads.set(id, loadModel(url).then(gltf => {
       const root = prepareRigged(id, gltf, 'rigged');
       riggedModels.set(id, root);
