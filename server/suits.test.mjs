@@ -38,20 +38,14 @@ async function connect(t, origin) {
 
 const lobbyWith = check => message => message.type === 'room' && message.phase === 'lobby' && check(message.players);
 
-test('every suit ships a textured Blender model with a node per rig joint', () => {
-  const joints = ['hips', 'upper', 'head', ...['thigh', 'shin', 'boot', 'bicep', 'forearm', 'glove'].flatMap(part => [part + '_L', part + '_R'])];
+test('every suit ships its rigged model, a 4K copy and a helmet portrait', () => {
   assert.ok(COOP_SUITS.includes(DEFAULT_COOP_SUIT));
   for (const id of COOP_SUITS) {
-    const file = readFileSync(new URL('../dist/assets/suits/' + id + '.glb', import.meta.url));
-    assert.equal(file.toString('latin1', 0, 4), 'glTF', id);
-    const json = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12)));
-    const sceneNodes = json.scenes[json.scene ?? 0].nodes.map(index => json.nodes[index].name);
-    assert.deepEqual([...sceneNodes].sort(), [...joints].sort(), id);
-    assert.ok(json.materials.some(material => material.pbrMetallicRoughness?.baseColorTexture), id + ' has baked textures');
-    assert.ok(json.materials.some(material => material.normalTexture), id + ' has a normal map');
-    for (const extension of json.extensionsRequired ?? []) {
-      assert.ok(['EXT_meshopt_compression', 'KHR_mesh_quantization', 'EXT_texture_webp'].includes(extension), id + ' needs ' + extension);
+    for (const path of ['rigged/' + id + '.glb', 'rigged/hd/' + id + '.glb']) {
+      const file = readFileSync(new URL('../dist/assets/suits/' + path, import.meta.url));
+      assert.equal(file.toString('latin1', 0, 4), 'glTF', path);
     }
+    assert.ok(readFileSync(new URL('../dist/assets/suits/helmets/' + id + '.webp', import.meta.url)).length > 1000, id + ' helmet');
   }
 });
 

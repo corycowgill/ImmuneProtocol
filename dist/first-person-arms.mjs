@@ -1,14 +1,11 @@
 // The first-person arms wear the operator's suit: its own skinned arms, hands and fingers, posed
-// by the suit's rig around the gun (registerSuitHands, at the end of this file). Before those are
-// in, and where the suit has no rig, the fallback follows. The posable gloves (carbine.mjs: woven backs,
-// palms and finger segments, knuckle plates) are re-dressed in patches of the suit model's own
-// baked textures, the glove's for the hand and the forearm's for the armour, and each plain
-// sleeve is replaced by the suit's scanned upper arm and forearm (dist/assets/suits/<id>.glb),
-// bent at the elbow and reaching to the wrist of whichever hand holds the gun or the sealer.
-// Until the suit's model has loaded (or on a low-memory device that skips it) the procedural
-// gloves and sleeves stay as they are.
+// by the suit's rig around the gun (registerSuitHands, at the end of this file), cut from the
+// rigged suit (dist/assets/suits/rigged/<id>.glb). The posable procedural gloves (carbine.mjs)
+// and sleeves stand in only until the rigged suit has loaded, or on a low-memory device that skips it;
+// they are dressed in patches of the suit's textures (dressGloves) and the cut arm segments
+// (createSuitArm) where those are available.
 import * as THREE from './vendor/three.module.js';
-import { hdSuitsAllowed, loadHdSuit, loadRiggedSuit, loadSuitModel, normalizeSuit, riggedSuit, savedSuit, suitParts, SUIT_EVENT } from './suits.mjs';
+import { hdSuitsAllowed, loadHdSuit, loadRiggedSuit, normalizeSuit, riggedSuit, savedSuit, SUIT_EVENT } from './suits.mjs';
 import { skinOf } from './death-debris.mjs';
 
 const arms = new Set();
@@ -300,8 +297,6 @@ export async function wearSuit(id = savedSuit()) {
   const rigged = riggedSuit(suit) ?? await loadRiggedSuit(suit);
   if (ticket !== request) return;
   try { parts = armPartsFromRigged(rigged); } catch (error) { console.warn('Could not cut the first-person arms from the rigged suit', error); }
-  if (!parts) parts = suitParts(suit) ?? await loadSuitModel(suit);
-  if (ticket !== request) return;
   if (parts?.cut && hdSuitsAllowed()) {
     // The 4K copy replaces it once it has streamed in.
     loadHdSuit(suit).then(hd => {

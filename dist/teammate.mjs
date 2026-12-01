@@ -1,7 +1,7 @@
 import { translate } from './i18n.mjs';
 import * as THREE from './vendor/three.module.js';
 import { createArsenalView } from './arsenal-models.mjs';
-import { riggedSuit, suitModelVersion, suitParts } from './suits.mjs';
+import { riggedSuit, suitModelVersion } from './suits.mjs';
 import { cloneSkinned, createNanonautRig, fireNanonaut, flinchNanonaut, poseNanonaut } from './nanonaut-view.mjs';
 import { createRepairTool } from './repair-tool.mjs';
 
@@ -44,8 +44,8 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
     return group;
   }
 
-  // The rig's joints. Scanned suit parts attach to them; the arm segments are stretched
-  // between shoulder, elbow and wrist every frame.
+  // The jointed body's joints: it carries the rifle until the rigged suit has loaded (it is not
+  // drawn; the skinned suit below replaces it).
   const upper = joint(body, 0, 1.09);
   const head = joint(upper, 0, .561, -.003);
   const hips = joint(body, 0, .918);
@@ -60,53 +60,21 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
     bicep: joint(upper), forearm: joint(upper), glove: joint(upper),
   }));
 
-  const suitJoints = { upper, head, hips };
-  for (const [index, side] of ['L', 'R'].entries()) {
-    suitJoints['thigh_' + side] = legs[index].thigh;
-    suitJoints['shin_' + side] = legs[index].shin;
-    suitJoints['boot_' + side] = legs[index].boot;
-    suitJoints['bicep_' + side] = arms[index].bicep;
-    suitJoints['forearm_' + side] = arms[index].forearm;
-    suitJoints['glove_' + side] = arms[index].glove;
-  }
   // The skinned suit: once a suit's rigged model has loaded it replaces the jointed body, animated by
   // the Nanonaut's motion-captured layers (nanonaut-view.mjs) and carrying this teammate's own rifle.
   let skinned = null; // { model, rig }
   let suitId = null;
   let suitWorn = false;
   let wornVersion = -1;
-  const worn = [];
-  // Default joint layout, restored for suits without their own pivots.
-  const defaultLayout = new Map([upper, head, hips, ...legs.flatMap(leg => [leg.thigh, leg.shin, leg.boot])]
-    .map(group => [group, group.position.clone()]));
-  const defaultShoulders = arms.map(arm => arm.shoulder.clone());
-
-  function fitRig(rig) {
-    for (const [group, position] of defaultLayout) group.position.copy(position);
-    arms.forEach((arm, index) => arm.shoulder.copy(defaultShoulders[index]));
-    if (!rig) return;
-    upper.position.copy(rig.upper);
-    head.position.subVectors(rig.head, rig.upper);
-    hips.position.copy(rig.hips);
-    for (const [index, side] of ['L', 'R'].entries()) {
-      legs[index].thigh.position.subVectors(rig['thigh_' + side], rig.hips);
-      legs[index].shin.position.subVectors(rig['shin_' + side], rig['thigh_' + side]);
-      legs[index].boot.position.subVectors(rig['boot_' + side], rig['shin_' + side]);
-      arms[index].shoulder.subVectors(rig['bicep_' + side], rig.upper);
-    }
-  }
-
   function wearSuit(id) {
     // Dress once the suit's model has loaded; until then the teammate is not drawn.
     if (id === suitId && suitWorn && wornVersion === suitModelVersion()) return;
-    const parts = id ? suitParts(id) : null;
     // The player's own body (hd) streams in its suit's 4K copy on the High tier.
     const rigged = id ? riggedSuit(id, hd) : null;
     suitId = id;
-    suitWorn = !!(parts || rigged);
+    suitWorn = !!rigged;
     wornVersion = suitModelVersion();
     shadow.visible = suitWorn;
-    for (const part of worn.splice(0)) part.removeFromParent();
     if (skinned) {
       skinned.model.removeFromParent();
       skinned.rig.mixer.stopAllAction();
@@ -124,16 +92,6 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
       root.add(model);
       skinned = { model, rig: createNanonautRig(model, { gun: arsenal.model, muzzle: arsenal.muzzle.position.clone(), support: () => arsenal.supportRest }) };
       return;
-    }
-    fitRig(parts?.rig);
-    if (!parts) return;
-    for (const [name, template] of parts) {
-      const parent = suitJoints[name];
-      if (!parent) continue;
-      const part = template.clone();
-      part.position.set(0, 0, 0);
-      parent.add(part);
-      worn.push(part);
     }
   }
 

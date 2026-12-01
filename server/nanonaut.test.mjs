@@ -174,7 +174,8 @@ test('its model is a skinned, animated glTF with baked maps, and the guide has i
 
 test('the rigged co-op suits share the Nanonaut skeleton and clips', () => {
   // Regenerated with Meshy and built by the same pipeline (tools/suits/build_v2.sh, tools/nanonaut);
-  // a teammate wears one when it exists. The earlier scan-based builds are kept in rigged/v1 for the museum.
+  // a teammate wears one when it exists. Old-versus-new pictures of the earlier scan-based suits
+  // are in docs/suit-snapshots.
   for (const suit of ['vanguard', 'wraith', 'lifeline', 'bathysphere']) {
     const file = readFileSync(new URL(`../dist/assets/suits/rigged/${suit}.glb`, import.meta.url));
     const json = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12)));
