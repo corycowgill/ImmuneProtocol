@@ -50,6 +50,14 @@ def silhouette(image, threshold=28):
     """The figure's mask in a concept image (a plain light or dark backdrop): pixels that differ
     from the backdrop colour sampled at the corners."""
     a = np.asarray(image.convert('RGB')).astype(np.float64)
-    corners = np.concatenate([a[:8, :8].reshape(-1, 3), a[:8, -8:].reshape(-1, 3), a[-8:, :8].reshape(-1, 3), a[-8:, -8:].reshape(-1, 3)])
+    # Letterbox bars (columns or rows of near-black, as some concepts have) are not the backdrop
+    # and not the figure.
+    bar_cols = (a.max(2) < 32).all(0)
+    bar_rows = (a.max(2) < 32).all(1)
+    inner = a[~bar_rows][:, ~bar_cols]
+    corners = np.concatenate([inner[:8, :8].reshape(-1, 3), inner[:8, -8:].reshape(-1, 3), inner[-8:, :8].reshape(-1, 3), inner[-8:, -8:].reshape(-1, 3)])
     bg = np.median(corners, 0)
-    return np.abs(a - bg).max(2) > threshold
+    mask = np.abs(a - bg).max(2) > threshold
+    mask[:, bar_cols] = False
+    mask[bar_rows] = False
+    return mask

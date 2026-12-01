@@ -58,78 +58,84 @@ albedo = np.asarray(Image.open(f'{work}/{suit}-albedo-hd.webp').convert('RGB')).
 orm = np.asarray(Image.open(f'{work}/{suit}-orm-hd.webp').convert('RGB')).astype(np.float32) / 255
 H = albedo.shape[0]
 
-# --- The concept, aligned to the model -------------------------------------------------------------
-ref_img = Image.open(f'tools/suits/reference/{suit}.jpg').convert('RGB')
-ref = np.asarray(ref_img).astype(np.float32) / 255
-mask = silhouette(ref_img)
-# The figure's largest blob (drop specks of backdrop noise).
-mask = binary_erosion(mask, iterations=1)
-mask = binary_dilation(mask, iterations=1)
-# The figure's outline is anti-aliased into the backdrop: colour is only taken from well inside it.
-core = binary_erosion(mask, iterations=3)
-rows = np.where(mask.any(1))[0]
-top, foot = rows.min(), rows.max()
+# --- The concepts, aligned to the model -------------------------------------------------------------
 height = P[:, 1].max() - P[:, 1].min()
-scale = (foot - top) / height            # concept pixels per metre
 floor_y = P[:, 1].min()
-# Centre: the figure's mid-line across the hips and chest.
-y_hips, y_chest = joints['Hips'][1], joints['Spine2'][1] if 'Spine2' in joints else joints['Neck'][1] - .2
-band = [int(foot - (y - floor_y) * scale) for y in (y_chest, y_hips)]
-cols = np.where(mask[band[0]:band[1]].any(0))[0]
-# The torso columns only (not the arms): those filled in most of the band's rows.
-fill = mask[band[0]:band[1]].mean(0)
-torso_cols = np.where(fill > .8)[0]
-cx = torso_cols.mean() if len(torso_cols) else cols.mean()
 
 
-def to_ref(x, y):
-    return cx + x * scale, foot - (y - floor_y) * scale
+def align(path, mirror):
+    """A concept image laid over the model: its pixels, silhouette, and where a model point lands
+    on it. `mirror`: a view from behind, where the model's +x is on the image's left."""
+    img = Image.open(path).convert('RGB')
+    ref = np.asarray(img).astype(np.float32) / 255
+    mask = silhouette(img)
+    # The figure's largest blob (drop specks of backdrop noise).
+    mask = binary_dilation(binary_erosion(mask, iterations=1), iterations=1)
+    # The figure's outline is anti-aliased into the backdrop: colour is only taken from well inside it.
+    core = binary_erosion(mask, iterations=3)
+    rows = np.where(mask.any(1))[0]
+    top, foot = rows.min(), rows.max()
+    scale = (foot - top) / height            # concept pixels per metre
+    # Centre: the figure's mid-line across the hips and chest (the torso's columns, not the arms).
+    y_hips, y_chest = joints['Hips'][1], joints['Spine2'][1] if 'Spine2' in joints else joints['Neck'][1] - .2
+    band = [int(foot - (y - floor_y) * scale) for y in (y_chest, y_hips)]
+    fill = mask[band[0]:band[1]].mean(0)
+    torso_cols = np.where(fill > .8)[0]
+    cx = torso_cols.mean() if len(torso_cols) else np.where(mask[band[0]:band[1]].any(0))[0].mean()
+    flip = -1 if mirror else 1
+
+    def to_ref(x, y):
+        return cx + flip * x * scale, foot - (y - floor_y) * scale
+
+    # Arms: the concept's own arm angle (from its silhouette) against the model's (shoulder to hand).
+    def concept_arm_angle(side):
+        sx, sy = to_ref(joints[f'{side}Arm'][0], joints[f'{side}Arm'][1])
+        hx, _ = to_ref(joints[f'{side}Hand'][0], joints[f'{side}Hand'][1])
+        pts = []
+        for x in np.linspace(sx + (hx - sx) * .35, sx + (hx - sx) * 1.6, 12):
+            x = int(np.clip(x, 0, ref.shape[1] - 1))
+            ys = np.where(mask[:, x])[0]
+            near = ys[np.abs(ys - sy) < scale * .35]
+            if len(near):
+                pts.append((x - sx, near.mean() - sy))
+        if len(pts) < 3:
+            return 0.
+        d = np.array(pts)
+        return np.arctan(np.polyfit(d[:, 0], d[:, 1], 1)[0])      # radians, image y down
+
+    arms = {}
+    for side, sign in (('Left', 1), ('Right', -1)):
+        sh = np.array(joints[f'{side}Arm'][:2]); hd = np.array(joints[f'{side}Hand'][:2])
+        model = np.arctan2(hd[1] - sh[1], (hd[0] - sh[0]) * sign)          # below horizontal: negative
+        concept = -concept_arm_angle(side) * sign * flip                   # image y down -> up positive
+        arms[side] = dict(shoulder=sh, sign=sign, turn=concept - model)
+        print(f'{suit} {"back" if mirror else "front"} {side} arm: model {np.degrees(model):.0f} deg, concept {np.degrees(concept):.0f} deg')
+
+    def coords(p):
+        """Concept pixel coordinates for model points (n,3), the arms turned into the concept's pose."""
+        x, y = p[:, 0].copy(), p[:, 1].copy()
+        for a in arms.values():
+            sh, sign = a['shoulder'], a['sign']
+            rel = np.stack([(x - sh[0]) * sign, y - sh[1]], 1)
+            # How much of the arm's turn applies: none at the shoulder's inside, all a hand's width out.
+            k = np.clip((rel[:, 0] + .02) / .1, 0, 1) * (sign * x > abs(sh[0]) * .8)
+            ang = a['turn'] * k
+            c, sn = np.cos(ang), np.sin(ang)
+            rx = rel[:, 0] * c - rel[:, 1] * sn
+            ry = rel[:, 0] * sn + rel[:, 1] * c
+            x = np.where(k > 0, sh[0] + rx * sign, x)
+            y = np.where(k > 0, sh[1] + ry, y)
+        return np.stack(to_ref(x, y), 1)
+
+    return dict(img=img, ref=ref, mask=mask, core=core, coords=coords)
 
 
-# Arms: the concept's own arm angle (from its silhouette) against the model's (shoulder to hand).
-def concept_arm_angle(side):
-    sx, sy = to_ref(joints[f'{side}Arm'][0], joints[f'{side}Arm'][1])
-    hx, _ = to_ref(joints[f'{side}Hand'][0], joints[f'{side}Hand'][1])
-    xs = np.linspace(sx + (hx - sx) * .35, sx + (hx - sx) * 1.6, 12)
-    pts = []
-    for x in xs:
-        x = int(np.clip(x, 0, ref.shape[1] - 1))
-        ys = np.where(mask[:, x])[0]
-        near = ys[np.abs(ys - sy) < scale * .35]
-        if len(near):
-            pts.append((x - sx, near.mean() - sy))
-    if len(pts) < 3:
-        return 0.
-    d = np.array(pts)
-    slope = np.polyfit(d[:, 0], d[:, 1], 1)[0]
-    return np.arctan(slope)      # radians, image y down
-
-
-arms = {}
-for side, sign in (('Left', 1), ('Right', -1)):
-    s = np.array(joints[f'{side}Arm'][:2]); h = np.array(joints[f'{side}Hand'][:2])
-    model = np.arctan2(h[1] - s[1], (h[0] - s[0]) * sign)          # below horizontal: negative
-    concept = -concept_arm_angle(side) * sign                        # image y down -> up positive
-    arms[side] = dict(shoulder=s, sign=sign, turn=concept - model)
-    print(f'{suit} {side} arm: model {np.degrees(model):.0f} deg, concept {np.degrees(concept):.0f} deg')
-
-
-def ref_coords(p):
-    """Concept pixel coordinates for model points (n,3), the arms turned into the concept's pose."""
-    x, y = p[:, 0].copy(), p[:, 1].copy()
-    for side, a in arms.items():
-        s, sign = a['shoulder'], a['sign']
-        rel = np.stack([(x - s[0]) * sign, y - s[1]], 1)
-        # How much of the arm's turn applies: none at the shoulder's inside, all from a hand's width out.
-        k = np.clip((rel[:, 0] + .02) / .1, 0, 1)
-        k *= (sign * x > abs(s[0]) * .8)
-        ang = a['turn'] * k
-        c, sn = np.cos(ang), np.sin(ang)
-        rx = rel[:, 0] * c - rel[:, 1] * sn
-        ry = rel[:, 0] * sn + rel[:, 1] * c
-        x = np.where(k > 0, s[0] + rx * sign, x)
-        y = np.where(k > 0, s[1] + ry, y)
-    return np.stack(to_ref(x, y), 1)
+front_view = align(f'tools/suits/reference/{suit}.jpg', False)
+ref_img, ref, mask, core, ref_coords = (front_view[k] for k in ('img', 'ref', 'mask', 'core', 'coords'))
+# A view from behind (tools/suits/reference/<suit>-back.jpg), when there is one.
+import os  # noqa: E402
+back_path = f'tools/suits/reference/{suit}-back.jpg'
+back_view = align(back_path, True) if os.path.exists(back_path) else None
 
 
 # --- The front view's depth buffer ----------------------------------------------------------------------
@@ -137,6 +143,16 @@ bounds = (P[:, 0].min() - .01, P[:, 0].max() + .01, P[:, 1].min() - .01, P[:, 1]
 ZW = 900
 zsize = (int(ZW * (bounds[1] - bounds[0]) / (bounds[3] - bounds[2])), ZW)
 zb, _ = zbuffer(P, T, zsize, bounds, 1)
+
+
+back_bounds = (bounds[1], bounds[0], bounds[2], bounds[3])
+zb_back, _ = zbuffer(P, T, zsize, back_bounds, -1)
+
+
+def back_depth(p):
+    px = np.clip(((p[:, 0] - back_bounds[0]) / (back_bounds[1] - back_bounds[0]) * zsize[0]).astype(int), 0, zsize[0] - 1)
+    py = np.clip(((bounds[3] - p[:, 1]) / (bounds[3] - bounds[2]) * zsize[1]).astype(int), 0, zsize[1] - 1)
+    return zb_back[py, px]
 
 
 def front_depth(p):
@@ -222,10 +238,23 @@ def transfer(target, source, lum_range):
 ratio_s = transfer(cs, tex_s, (.3, 1.3))
 ratio_b = transfer(cb, tex_b, (.4, 1.12))
 wf = facing * inside_ref
-# How far the sides and back take the concept's colours (a white suit with red straps on its front
-# must not turn pink behind; a grey scan of an olive suit must turn olive all round).
-wb = (1 - wf) * spec['back'] * inside_ref
-scaleRGB = wf[:, None] * ratio_s + wb[:, None] * ratio_b + (1 - wf - wb)[:, None]
+# The back: what the view from behind shows, taken the same way.
+wk = np.zeros_like(wf)
+ratio_k = np.ones_like(ratio_s)
+if back_view:
+    rk = back_view['coords'](pts)
+    seen = (-pts[:, 2] >= back_depth(pts) - .012) & (nz < 0)
+    facing_back = np.clip((-nz - .15) / .4, 0, 1) * seen
+    core_k = back_view['core']
+    inside_k = core_k[np.clip(rk[:, 1].astype(int), 0, core_k.shape[0] - 1), np.clip(rk[:, 0].astype(int), 0, core_k.shape[1] - 1)]
+    back_s = masked_blur(back_view['ref'], core_k.astype(np.float32), spec['sharp'])
+    ck = sample(back_s, rk)
+    ratio_k = transfer(ck, tex_s, (.3, 1.3))
+    wk = facing_back * inside_k * (1 - wf)
+# How far the sides (and a back without its own view) take the concept's broad colours (a white
+# suit with red straps on its front must not turn pink behind; an olive suit is olive all round).
+wb = (1 - wf - wk) * spec['back'] * inside_ref
+scaleRGB = wf[:, None] * ratio_s + wk[:, None] * ratio_k + wb[:, None] * ratio_b + (1 - wf - wk - wb)[:, None]
 out = albedo.copy()
 out[yy, xx] = np.clip(albedo[yy, xx] * scaleRGB, 0, 1)
 
@@ -257,8 +286,8 @@ orm_out[yy[visor], xx[visor], 0] = np.maximum(orm[yy[visor], xx[visor], 0], .85)
 out[yy[visor], xx[visor]] = cs[visor]
 # Lights carry their colour in the albedo too.
 out[yy[glow], xx[glow]] = cs[glow]
-print(f'{suit}: {glow.sum()} light texels, {visor.sum()} visor texels, '
-      f'{(wf > .5).sum() / len(wf) * 100:.0f}% of texels take the concept sharp, {(wb > .3).sum() / len(wb) * 100:.0f}% broad')
+print(f'{suit}: {glow.sum()} light texels, {visor.sum()} visor texels, {(wf > .5).mean() * 100:.0f}% of texels take the front '
+      f'sharp, {(wk > .5).mean() * 100:.0f}% the back, {(wb > .3).mean() * 100:.0f}% broad')
 
 # Seams: grow the edits a few texels past the islands so mip levels do not pull in the old colours.
 def grow(img, m, n=4):
