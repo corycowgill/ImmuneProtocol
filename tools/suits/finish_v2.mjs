@@ -4,6 +4,9 @@
 //
 //   node tools/suits/finish_v2.mjs export <suit> <work_dir>
 //   node tools/suits/finish_v2.mjs apply  <suit> <work_dir>
+//   node tools/suits/finish_v2.mjs hd     <suit> <work_dir>   the High tier's 4K copy, rigged/hd/<suit>.glb:
+//     the same file with <work_dir>/<suit>_v2-4k-albedo.webp, -4k-normal.webp and -4k-orm.webp (the
+//     build's own 4K bakes; tools/suits/hd_v2.sh makes them) in place of its 2K maps.
 import { readFile, writeFile } from 'node:fs/promises';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
@@ -19,6 +22,14 @@ if (command === 'export') {
   await writeFile(`${work}/${suit}_v2-albedo.png`, material.getBaseColorTexture().getImage());
   await writeFile(`${work}/${suit}_v2-orm.png`, material.getMetallicRoughnessTexture().getImage());
   console.log('exported', suit, material.getBaseColorTexture().getMimeType());
+} else if (command === 'hd') {
+  const swap = async (texture, name) => texture.setImage(await readFile(`${work}/${suit}_v2-4k-${name}.webp`)).setMimeType('image/webp');
+  await swap(material.getBaseColorTexture(), 'albedo');
+  await swap(material.getNormalTexture(), 'normal');
+  await swap(material.getMetallicRoughnessTexture(), 'orm');
+  const out = `dist/assets/suits/rigged/hd/${suit}.glb`;
+  await io.write(out, doc);
+  console.log('wrote', out, (await readFile(out)).length);
 } else {
   const orm = await readFile(`${work}/${suit}_v2-material-orm-hd.webp`);
   const texture = material.getMetallicRoughnessTexture();

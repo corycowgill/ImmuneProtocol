@@ -145,7 +145,7 @@ export function loadHdSuit(id) {
   return hdLoads.get(id);
 }
 
-// Another build of a suit (assets/suits/rigged/<file>.glb, e.g. the regenerated '<id>_v2'), prepared
+// Another build of a suit (assets/suits/rigged/<file>.glb, e.g. the earlier scan-based 'v1/<id>'), prepared
 // as the shipped one is, for the model viewer's side-by-side museum. Null when the file is missing.
 const variantLoads = new Map();
 export function loadSuitVariant(id, file) {

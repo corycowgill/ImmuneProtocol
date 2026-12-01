@@ -22,3 +22,6 @@ node tools/nanonaut/merge_clips.mjs $R/$C-extra.glb dist/assets/suits/rigged/$C.
 node tools/suits/finish_v2.mjs export $suit $R
 python3 tools/suits/v2_materials.py $R $suit
 node tools/suits/finish_v2.mjs apply $suit $R
+# The High tier's 4K copy, then the build becomes the suit the game wears (rigged/<suit>.glb).
+tools/suits/hd_v2.sh $suit $R/hd
+mv dist/assets/suits/rigged/$C.glb dist/assets/suits/rigged/$suit.glb

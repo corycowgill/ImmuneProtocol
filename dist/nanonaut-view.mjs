@@ -27,7 +27,10 @@ const MANTLE_SPAN = [.18, .78];
 const VAULT_SPAN = [.5, .82];
 // The bash plays a little faster than captured: the game's swing lands within a fifth of a second.
 const BASH_SPEED = 1.35;
-const FULL_CLIPS = ['DodgeL', 'DodgeR', 'Stagger', 'DeathBack', 'DeathFront'];
+const FULL_CLIPS = ['DodgeL', 'DodgeR', 'Stagger', 'DeathBack', 'DeathFront', 'MDeathBack', 'MDeathFront', 'MDeathBlown', 'MHit'];
+// The motion-captured deaths and hit reaction from Meshy's library (the regenerated suits carry
+// them, tools/suits/meshy_motion.py), each falling back to the Kimodo clip on a rig without them.
+const prefer = (actions, ...names) => names.find(name => actions[name]) ?? names[names.length - 1];
 // The speed each locomotion clip was captured at (tools/nanonaut/reports/clips.json): playback
 // is scaled to the real speed so feet do not slide.
 const CLIP_SPEED = { Walk: 1.78, WalkBack: 1.38, StrafeL: 1.65, StrafeR: 1.16, Run: 2.78, CrouchWalk: .61, Sprint: 3.18, RunBack: 3.07, RunL: 2.9, RunR: 2.91 };
@@ -631,13 +634,14 @@ export function poseNanonaut(rig, model, state, dt, reduceMotion) {
   let strideLen = 1;
   // Full-body moments (a dodge, a stagger) take over both layers until they finish. A downed co-op
   // suit falls as a death does and stays down until revived.
-  if (state.downed) { if (rig.full !== 'DeathBack') { rig.full = null; playFull(rig, 'DeathBack'); } }
+  const downClip = prefer(actions, 'MDeathBack', 'DeathBack');
+  if (state.downed) { if (rig.full !== downClip) { rig.full = null; playFull(rig, downClip); } }
   else if (rig.full) {
     const action = actions[rig.full];
-    if (!action || !action.isRunning() || action.time >= action.getClip().duration - .02 || rig.full === 'DeathBack') rig.full = null;
+    if (!action || !action.isRunning() || action.time >= action.getClip().duration - .02 || rig.full === downClip) rig.full = null;
   }
   if (state.dodge && !rig.full) playFull(rig, state.dodgeDir > 0 ? 'DodgeL' : 'DodgeR');
-  if (state.stagger && !rig.full) playFull(rig, 'Stagger');
+  if (state.stagger && !rig.full) playFull(rig, prefer(actions, 'MHit', 'Stagger'));
   // A mantle or vault: the captured climb, scrubbed by its progress, takes the whole body.
   const climbing = state.mantleProgress != null && actions.Mantle && !rig.full;
   if (state.bash && actions.BashUpper && !rig.full) {
@@ -891,7 +895,10 @@ export function dieNanonaut(rig, model, corpse, dt) {
   if (!corpse.humanDeath) {
     const facing = model.rotation.y;
     const along = corpse.dir.x * Math.sin(facing) + corpse.dir.z * Math.cos(facing);
-    corpse.humanDeath = along > .2 ? 'DeathFront' : 'DeathBack';
+    // Pushed forward: falls on its face; a shot from the front knocks it back, blown off its feet
+    // when the push is square.
+    corpse.humanDeath = along > .2 ? prefer(rig.actions, 'MDeathFront', 'DeathFront')
+      : along < -.75 ? prefer(rig.actions, 'MDeathBlown', 'MDeathBack', 'DeathBack') : prefer(rig.actions, 'MDeathBack', 'DeathBack');
     rig.full = null;
     playFull(rig, corpse.humanDeath);
     rig.flash.visible = false;

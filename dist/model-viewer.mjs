@@ -12,7 +12,7 @@ import { cloneSkinned, retime } from './nanonaut-view.mjs';
 const label = type => type.replace(/^boss-/, '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 export const VIEWABLE = [
   // The suit museum: the shipped suit (left) and its regenerated build (right) side by side.
-  ...COOP_SUITS.map(id => ({ id: 'museum:' + id, name: 'Museum · ' + SUITS[id].name + ' (current | new)' })),
+  ...COOP_SUITS.map(id => ({ id: 'museum:' + id, name: 'Museum · ' + SUITS[id].name + ' (old | new)' })),
   ...COOP_SUITS.map(id => ({ id: 'suit:' + id, name: 'Suit · ' + SUITS[id].name, group: 'Operator suits' })),
   ...Object.keys(ENEMY_MODELS).map(type => ({
     id: 'enemy:' + type,
@@ -119,7 +119,8 @@ export class Viewer {
   // right, turning together and playing the same clip (by name) at the same time.
   async showMuseum(id, key) {
     await loadRiggedSuit(key);
-    const [current, fresh] = [riggedSuit(key, false), await loadSuitVariant(key, key + '_v2')];
+    // Left: the earlier scan-based suit (rigged/v1/); right: the regenerated suit the game wears.
+    const [current, fresh] = [await loadSuitVariant(key, 'v1/' + key), riggedSuit(key, false)];
     if (this.id !== id || this.disposed) return [];
     this.turntable.clear();
     this.mixers = [];
@@ -151,7 +152,7 @@ export class Viewer {
     const names = [...(this.mixers[0]?.clips.keys() ?? [])].filter(name => this.mixers.every(m => m.clips.has(name)));
     if (this.mixers.length === 2) names.push(...[...this.mixers[1].clips.keys()].filter(name => !names.includes(name) && MUSEUM_PAIR[name]));
     this.clips = names.map(name => ({ name }));
-    this.museum = { missing: !fresh };
+    this.museum = { missing: !current };
     this.height = Math.max(...placed.filter(Boolean).map(m => new THREE.Box3().setFromObject(m, true).getSize(new THREE.Vector3()).y));
     this.radius = 1.5;
     this.floor.scale.setScalar(1.2);
@@ -264,7 +265,7 @@ export function createModelViewer(dialog) {
     const entry = VIEWABLE.find(item => item.id === pick.value);
     const clip = viewer?.clipName;
     const length = viewer?.duration;
-    const museum = viewer?.museum ? (viewer.museum.missing ? ' · the new build is not in yet' : ' · left: current, right: new') : '';
+    const museum = viewer?.museum ? (viewer.museum.missing ? ' · the old build is not available' : ' · left: old scan-based suit, right: the suit in the game') : '';
     info.textContent = (entry?.name ?? '') + museum + ' · ' + (viewer?.clips?.length ?? 0) + ' animations' + (clip ? ' · playing ' + clip + (length ? ' (' + length.toFixed(2) + ' s)' : '') : '') + '. Drag to turn.';
   }
 

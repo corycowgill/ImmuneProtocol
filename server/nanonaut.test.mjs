@@ -173,7 +173,8 @@ test('its model is a skinned, animated glTF with baked maps, and the guide has i
 });
 
 test('the rigged co-op suits share the Nanonaut skeleton and clips', () => {
-  // Built by the same pipeline (tools/nanonaut, CHARACTER=<suit>); a teammate wears one when it exists.
+  // Regenerated with Meshy and built by the same pipeline (tools/suits/build_v2.sh, tools/nanonaut);
+  // a teammate wears one when it exists. The earlier scan-based builds are kept in rigged/v1 for the museum.
   for (const suit of ['vanguard', 'wraith', 'lifeline', 'bathysphere']) {
     const file = readFileSync(new URL(`../dist/assets/suits/rigged/${suit}.glb`, import.meta.url));
     const json = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12)));
@@ -183,7 +184,9 @@ test('the rigged co-op suits share the Nanonaut skeleton and clips', () => {
     assert.ok(json.nodes.some(node => node.name === 'weapon'), suit + ' weapon bone');
     const clips = json.animations.map(a => a.name);
     for (const name of ['Stand', 'Walk', 'WalkBack', 'StrafeL', 'StrafeR', 'Run', 'Crouch', 'CrouchWalk', 'Aim', 'LowReady', 'Cover', 'Reload',
-      'DeathBack', 'AtEase', 'Bash', 'Mantle', 'Sprint', 'RunL', 'RunR', 'RunBack', 'Vault']) assert.ok(clips.includes(name), suit + ' ' + name);
+      'DeathBack', 'AtEase', 'Bash', 'Mantle', 'Sprint', 'RunL', 'RunR', 'RunBack', 'Vault',
+      // Meshy's motion-captured deaths and hit reaction (tools/suits/meshy_motion.py), which the game prefers.
+      'MDeathBack', 'MDeathFront', 'MDeathBlown', 'MHit']) assert.ok(clips.includes(name), suit + ' ' + name);
     // 2K maps from the AAA texture pass with MikkTSpace tangents (tools/suits); the High tier's 4K
     // copies live in rigged/hd and stream in for the player's own suit only. The game-pace runs and
     // the captured moves (tools/nanonaut/add_clips.py) add about 1.3 MB of clips.
