@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.js';
+import { versionQuery } from './asset-versions.mjs';
 import { loadModel } from './asset-loading.mjs';
 import { cloneSkinned, createNanonautDisplay } from './nanonaut-view.mjs';
 
@@ -31,7 +32,7 @@ export const ENEMY_MODELS = Object.freeze({
   crawler: { size: 1, glow: 0xffffff },
   // A human soldier: a skinned, motion-captured TRELLIS scan (tools/nanonaut/build_nanonaut.py), not
   // a morphing membrane, animated by nanonaut-view.mjs.
-  nanonaut: { size: 1, glow: 0xffffff, humanoid: true, version: 'meshy-1' },
+  nanonaut: { size: 1, glow: 0xffffff, humanoid: true },
   // The brood nest (field-objectives.mjs) is modelled in Blender by tools/enemies/build_nest.py.
   nest: { size: 1, glow: 0x4a1608 },
   // Level bosses (level-bosses.mjs), sculpted by tools/enemies/build_bosses.py.
@@ -231,8 +232,8 @@ function prepare(type, gltf) {
 export function loadEnemyModel(type) {
   if (!Object.hasOwn(ENEMY_MODELS, type)) return Promise.resolve(null);
   if (!loads.has(type)) {
-    // A model's `version` makes a rebuilt file a new one to the offline cache (sw.js).
-    const url = new URL('./assets/enemies/' + (ENEMY_MODELS[type].file ?? type) + '.glb' + (ENEMY_MODELS[type].version ? '?v=' + ENEMY_MODELS[type].version : ''), import.meta.url).href;
+    // A rebuilt model's version makes it a new file to the offline cache (asset-versions.mjs).
+    const url = new URL('./assets/enemies/' + (ENEMY_MODELS[type].file ?? type) + '.glb' + versionQuery(type), import.meta.url).href;
     loads.set(type, loadModel(url)
       .then(gltf => prepare(type, gltf))
       .catch(error => {

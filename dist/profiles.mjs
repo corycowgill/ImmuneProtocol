@@ -7,6 +7,7 @@
 // maps the game's existing keys onto the active profile, so the rest of the game reads and writes
 // them exactly as before. This module only needs a Storage-like object, so it runs under node --test.
 import { ACHIEVEMENT_STORAGE_KEY, parseRecord, ACHIEVEMENTS } from './achievements.mjs';
+import { versionQuery } from './asset-versions.mjs';
 
 export const PROFILE_INDEX_KEY = 'immune-protocol.profiles';
 export const MAX_PROFILES = 8;
@@ -46,7 +47,7 @@ export const PROFILE_EMBLEMS = Object.freeze([
   { id: 'boss-tapeworm', name: 'Tapeworm' }, { id: 'boss-macrophage', name: 'Macrophage' }, { id: 'boss-screamer', name: 'Screamer' },
   { id: 'boss-bloom', name: 'Mold Crown' }, { id: 'boss-drill', name: 'Pylori Drill' },
   { id: 'boss-nanobot', name: 'Mega Nano Bot' },
-].map(emblem => Object.freeze({ src: 'assets/enemies/portraits/' + emblem.id + '.webp', ...emblem })));
+].map(emblem => Object.freeze({ src: 'assets/enemies/portraits/' + emblem.id + '.webp' + versionQuery(emblem.id), ...emblem })));
 const EMBLEM_IDS = new Set(PROFILE_EMBLEMS.map(emblem => emblem.id));
 // Accent colours for the emblem ring, so operators are told apart at a glance.
 export const PROFILE_COLORS = Object.freeze(['#c8f794', '#8fe4dd', '#ffb37a', '#dbafef', '#ff8fae', '#f4c94e', '#9cc3ff', '#ff977d']);

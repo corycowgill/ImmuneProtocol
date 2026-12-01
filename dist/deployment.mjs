@@ -1,6 +1,7 @@
 // The deployment briefing (shared by the campaign and Free Mode) and the title screen's
 // operator card: mission intel, the expected pathogens, field-upgrade cards and loadout.
 import { Simulation, speciesHabitats } from './simulation.mjs';
+import { versionQuery } from './asset-versions.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { FIELD_UPGRADES } from './loadouts.mjs';
 import { COMPANIONS, WEAPON_TYPES } from './weapon-mods.mjs';
@@ -63,7 +64,7 @@ export function drawIntel(list, threats, area, bossPractice, endless = null) {
       const item = document.createElement('li');
       if (type !== 'mega') {
         const portrait = new Image(96, 96);
-        portrait.src = new URL('./assets/enemies/portraits/' + type + '.webp', import.meta.url).href;
+        portrait.src = new URL('./assets/enemies/portraits/' + type + '.webp' + versionQuery(type), import.meta.url).href;
         portrait.alt = '';
         portrait.decoding = 'async';
         portrait.loading = 'eager';

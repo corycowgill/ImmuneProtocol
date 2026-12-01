@@ -1,4 +1,5 @@
 import { Simulation, JUNCTION_INLETS, RULES, TISSUE_NODES, TURN_SENSITIVITY, shotStandIn } from './simulation.mjs';
+import { versionQuery } from './asset-versions.mjs';
 import { AimAssist } from './aim-assist.mjs';
 import { AIDebugSystem } from './ai-debug.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
@@ -436,7 +437,7 @@ async function prepareGame() {
       session.audio.prepare(),
       ...Object.keys(ENEMY_MODELS).map(type => {
         const portrait = new Image();
-        portrait.src = new URL('./assets/enemies/portraits/' + type + '.webp', import.meta.url).href;
+        portrait.src = new URL('./assets/enemies/portraits/' + type + '.webp' + versionQuery(type), import.meta.url).href;
         return portrait.decode();
       }),
       LOW_MEMORY ? Promise.resolve() : loadLab().then(lab => { if (!lab) throw new Error('The miniaturization lab could not load'); }),

@@ -124,7 +124,9 @@ if '--meshy' in sys.argv:
                 guidance_scale=2.5, num_inference_steps=40).save(sharp)
         views.append('data:image/png;base64,' + base64.b64encode(open(sharp, 'rb').read()).decode())
     body = {'image_urls': views, 'texture_image_urls': views, 'ai_model': 'latest', 'geometry_resolution': '2k',
-            'should_remesh': True, 'topology': 'triangle', 'target_polycount': 300000, 'pose_mode': 't-pose',
+            'should_remesh': True, 'topology': 'triangle', 'target_polycount': 300000,
+            # --pose a-pose: the enemy soldier (the Nanonaut) is rigged and animated from an A-pose.
+            'pose_mode': sys.argv[sys.argv.index('--pose') + 1] if '--pose' in sys.argv else 't-pose',
             'should_texture': True, 'enable_pbr': True, 'texture_resolution': '4k', 'target_formats': ['glb']}
     api = 'https://api.meshy.ai/openapi/v1/multi-image-to-3d'
     client = httpx.Client(timeout=120, headers={'Authorization': 'Bearer proxy-injected'})

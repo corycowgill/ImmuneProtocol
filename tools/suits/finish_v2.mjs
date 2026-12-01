@@ -15,7 +15,8 @@ import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 const [, , command, suit, work] = process.argv;
 await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
-const path = `dist/assets/suits/rigged/${suit}_v2.glb`;
+// FILE= another model built the same way (the enemy soldier: dist/assets/enemies/nanonaut.glb).
+const path = process.env.FILE ?? `dist/assets/suits/rigged/${suit}_v2.glb`;
 const doc = await io.read(path);
 const material = doc.getRoot().listMaterials()[0];
 if (command === 'export') {

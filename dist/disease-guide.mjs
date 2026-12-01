@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.js';
+import { versionQuery } from './asset-versions.mjs';
 import { publishUiFrame, uiViewport } from './ui-media.mjs';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { ENEMY_MODELS, animatePathogen, cloneEnemyModel, loadEnemyModel, pathogenMotion } from './enemy-models.mjs';
@@ -388,7 +389,7 @@ export function createDiseaseGuide(dialog, { missionName, onStudy }) {
     card.setAttribute('role', 'tab');
     card.dataset.type = entry.type;
     const portrait = new Image();
-    portrait.src = new URL('./assets/enemies/portraits/' + entry.type + '.webp', import.meta.url).href;
+    portrait.src = new URL('./assets/enemies/portraits/' + entry.type + '.webp' + versionQuery(entry.type), import.meta.url).href;
     portrait.alt = '';
     portrait.loading = 'lazy';
     portrait.decoding = 'async';
