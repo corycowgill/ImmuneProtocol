@@ -20,6 +20,10 @@ SOURCE = ARGS[0] if ARGS else os.path.join(HERE, 'originals', 'nanonaut-trellis2
 TRIS = int(ARGS[1]) if len(ARGS) > 1 else 60000
 SIZE = int(os.environ.get('BAKE_SIZE', 2048))
 HEIGHT = float(os.environ.get('HEIGHT', 1.84))  # metres, floor to helmet top
+# DETAIL: the same model's shape at full detail (regen.py's -shape.glb, the generator's mesh before
+# it was reduced for texturing). The game mesh is then decimated from it and its normal map baked
+# from it; colour and roughness still come from the textured model.
+DETAIL = os.environ.get('DETAIL')
 
 
 def log(*args):
@@ -146,6 +150,31 @@ def emit_image(img, channel=None):
     return build
 
 
+def load(path, keep=()):
+    scene = bpy.context.scene
+    bpy.ops.import_scene.gltf(filepath=path)
+    obj = next(o for o in scene.objects if o.type == 'MESH' and o not in keep)
+    for o in list(scene.objects):
+        if o is not obj and o not in keep:
+            bpy.data.objects.remove(o)
+    obj.parent = None
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    co = np.array([v.co[:] for v in obj.data.vertices])
+    lo, hi = co.min(0), co.max(0)
+    centre = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]])
+    obj.data.vertices.foreach_set('co', ((co - centre) * HEIGHT / (hi[2] - lo[2])).ravel())
+    obj.data.update()
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    bm.to_mesh(obj.data)
+    bm.free()
+    return obj
+
+
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -176,8 +205,16 @@ def main():
     base_img, mr_img = source_maps(high)
     log('source maps', base_img and base_img.name, mr_img and mr_img.name)
 
-    low = high.copy()
-    low.data = high.data.copy()
+    detail = None
+    if DETAIL:
+        detail = load(DETAIL, keep=(high,))
+        detail.name = 'detail'
+        log('detail', health(detail))
+    src = detail or high
+    low = src.copy()
+    low.data = src.data.copy()
+    while low.data.materials:
+        low.data.materials.pop()
     low.name = low.data.name = 'nanonaut_game'
     scene.collection.objects.link(low)
     # Protect the hands and the helmet from the decimator: they hold the detail that reads first.
@@ -223,7 +260,7 @@ def main():
     bake_onto(high, low, albedo, 'EMIT', emit_image(base_img))
     bake_onto(high, low, rough_metal, 'EMIT', emit_image(mr_img))
     scene.render.bake.normal_space = 'TANGENT'
-    bake_onto(high, low, normal, 'NORMAL', lambda nt, out: nt.links.new(nt.nodes.new('ShaderNodeBsdfPrincipled').outputs[0], out.inputs['Surface']), samples=4)
+    bake_onto(detail or high, low, normal, 'NORMAL', lambda nt, out: nt.links.new(nt.nodes.new('ShaderNodeBsdfPrincipled').outputs[0], out.inputs['Surface']), samples=4)
     # Occlusion, roughness and metallic in one ORM map, as glTF reads it.
     mr = np.empty(SIZE * SIZE * 4, np.float32); rough_metal.pixels.foreach_get(mr); mr = mr.reshape(-1, 4)
     orm = image('nanonaut_orm')
@@ -254,6 +291,8 @@ def main():
     nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
 
     bpy.data.objects.remove(high)
+    if detail:
+        bpy.data.objects.remove(detail)
     bpy.ops.object.select_all(action='DESELECT')
     low.select_set(True)
     bpy.context.view_layer.objects.active = low
