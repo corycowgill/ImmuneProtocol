@@ -11,8 +11,11 @@ suit=$1; R=$2; C=${suit}_v2
 GEN=${3:-meshy}
 if [ $GEN = meshy ]; then TRIS=${TRIS:-60000}; else TRIS=${TRIS:-40000}; fi
 mkdir -p tools/nanonaut/work/$C
+# FROM=build: rebuild from the rigged mesh already in work/ (after a change to the build or clips).
+if [ "$FROM" != build ]; then
 CHARACTER=$C SKIP_STRIP=1 BAKE_SIZE=${BAKE_SIZE:-4096} blender -b -P tools/nanonaut/prepare_mesh.py -- $R/$suit-$GEN.glb $TRIS 2>&1 | grep -E "\[prep\] (high|low|wrote)"
 CHARACTER=$C POSE=T-pose env -u HF_TOKEN python3 tools/nanonaut/autorig.py tools/nanonaut/work/$C/rig_input.glb 2>&1 | grep -E "^pipeline"
+fi
 CHARACTER=$C blender -b -P tools/nanonaut/build_nanonaut.py 2>&1 | grep -E "exported"
 blender -b -P tools/nanonaut/add_clips.py -- dist/assets/suits/rigged/$C.glb $R/$C-extra.glb Bash,Mantle,Sprint,RunL,RunR,RunBack,Vault,DashF,DashB,DashL,DashR 2>&1 | grep -E "add_clips\] authored"
 node tools/nanonaut/merge_clips.mjs $R/$C-extra.glb dist/assets/suits/rigged/$C.glb 2>&1 | grep -o "rest check worst [0-9.]* mm"

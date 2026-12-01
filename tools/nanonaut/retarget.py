@@ -185,7 +185,11 @@ class Retargeter:
             'Spine1': frame(head('Spine2') - head('Spine1'), shoulders),
             'Spine2': frame(head('Neck') - head('Spine2'), shoulders),
             'Neck': frame(head('Head') - head('Neck'), shoulders),
-            'Head': frame(b['Head'].tail_local - head('Head'), shoulders),
+            # The head's rest frame is upright, not the fitted bone's direction: the auto-rigger tilts
+            # the head bone to the helmet's shape (back 27 degrees on a big diving helmet), and the
+            # source head points straight up at rest, so aiming the fitted bone at it pitched every
+            # clip's helmet forward by that tilt.
+            'Head': frame(Vector((0, 0, 1)), shoulders),
         }
         for side, _ in SIDES:
             arm, fore, hand = head(side + 'Arm'), head(side + 'ForeArm'), head(side + 'Hand')
