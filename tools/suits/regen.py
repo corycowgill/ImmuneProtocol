@@ -90,10 +90,10 @@ if '--hunyuan21' in sys.argv:
     c = Client('tencent/Hunyuan3D-2.1', httpx_kwargs={'timeout': 1200})
     result = c.predict(handle_file(front), handle_file(front), handle_file(back), None, None,
                        50, 5.0, seed, 512, True, 8000, False, api_name='/generation_all')
-    # result[1]: the textured model (reduced to 40k faces for texturing); result[0]: the shape at
-    # full octree detail, kept for the normal-map bake (prepare_mesh.py DETAIL=).
+    # result[1]: the textured model (the Space reduces the shape to 40k faces before texturing;
+    # result[0], its untextured shape, is reduced too, so only the textured model is kept).
     name = f'{out}/{suit}{"-helmet" if helmet else ""}{"-s" + str(seed) if "--seed" in sys.argv else ""}'
-    for item, path in ((result[1], name + '-hunyuan21.glb'), (result[0], name + '-hunyuan21-shape.glb')):
+    for item, path in ((result[1], name + '-hunyuan21.glb'),):
         if not item:
             continue
         remote = item if isinstance(item, str) else item.get('path') or item.get('value')
