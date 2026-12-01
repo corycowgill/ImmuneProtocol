@@ -6,7 +6,7 @@
   "frames": 48,
   "seconds": 1.6,
   "speed": 0.0,
-  "scale": 0.969
+  "scale": 0.968
  },
  "Walk": {
   "source": "Walk.npz",
@@ -14,8 +14,8 @@
   "handedness": 0.89,
   "frames": 28,
   "seconds": 0.933,
-  "speed": 1.736,
-  "scale": 0.968
+  "speed": 1.734,
+  "scale": 0.967
  },
  "WalkBack": {
   "source": "WalkBack.npz",
@@ -23,8 +23,8 @@
   "handedness": 0.83,
   "frames": 30,
   "seconds": 1.0,
-  "speed": 1.342,
-  "scale": 0.968
+  "speed": 1.34,
+  "scale": 0.967
  },
  "StrafeL": {
   "source": "StrafeL.npz",
@@ -32,8 +32,8 @@
   "handedness": -0.4,
   "frames": 28,
   "seconds": 0.933,
-  "speed": 1.602,
-  "scale": 0.969
+  "speed": 1.6,
+  "scale": 0.968
  },
  "StrafeR": {
   "source": "StrafeR.npz",
@@ -41,8 +41,8 @@
   "handedness": 0.8,
   "frames": 47,
   "seconds": 1.567,
-  "speed": 1.132,
-  "scale": 0.969
+  "speed": 1.131,
+  "scale": 0.968
  },
  "Run": {
   "source": "Run.npz",
@@ -50,8 +50,8 @@
   "handedness": -0.09,
   "frames": 21,
   "seconds": 0.7,
-  "speed": 2.708,
-  "scale": 0.969
+  "speed": 2.706,
+  "scale": 0.968
  },
  "Crouch": {
   "source": "Crouch.npz",
@@ -60,7 +60,7 @@
   "frames": 30,
   "seconds": 1.0,
   "speed": 0.017,
-  "scale": 0.968
+  "scale": 0.967
  },
  "CrouchWalk": {
   "source": "CrouchWalk.npz",
@@ -68,8 +68,8 @@
   "handedness": 0.88,
   "frames": 54,
   "seconds": 1.8,
-  "speed": 0.597,
-  "scale": 0.969
+  "speed": 0.596,
+  "scale": 0.968
  },
  "Aim": {
   "source": "Aim.npz",
@@ -78,7 +78,7 @@
   "frames": 48,
   "seconds": 1.6,
   "speed": 0.0,
-  "scale": 0.969
+  "scale": 0.968
  },
  "LowReady": {
   "source": "LowReady.npz",
@@ -87,7 +87,7 @@
   "frames": 52,
   "seconds": 1.733,
   "speed": 0.0,
-  "scale": 0.968
+  "scale": 0.967
  },
  "AtEase": {
   "source": "AtEase.npz",
@@ -96,7 +96,7 @@
   "frames": 72,
   "seconds": 2.4,
   "speed": 0.0,
-  "scale": 0.969
+  "scale": 0.968
  },
  "Cover": {
   "source": "Cover.npz",
@@ -105,7 +105,7 @@
   "frames": 42,
   "seconds": 1.4,
   "speed": 0.001,
-  "scale": 0.969
+  "scale": 0.968
  },
  "Reload": {
   "source": "Reload.npz",
@@ -114,7 +114,7 @@
   "frames": 89,
   "seconds": 2.967,
   "speed": 0.0,
-  "scale": 0.968
+  "scale": 0.967
  },
  "DodgeL": {
   "source": "DodgeL.npz",
@@ -123,7 +123,7 @@
   "frames": 59,
   "seconds": 1.967,
   "speed": 0.0,
-  "scale": 0.969
+  "scale": 0.968
  },
  "DodgeR": {
   "source": "DodgeR.npz",
@@ -132,7 +132,7 @@
   "frames": 59,
   "seconds": 1.967,
   "speed": 0.0,
-  "scale": 0.969
+  "scale": 0.968
  },
  "Stagger": {
   "source": "Stagger.npz",
@@ -141,7 +141,7 @@
   "frames": 59,
   "seconds": 1.967,
   "speed": 0.0,
-  "scale": 0.969
+  "scale": 0.968
  },
  "DeathBack": {
   "source": "DeathBack.npz",
@@ -150,7 +150,7 @@
   "frames": 89,
   "seconds": 2.967,
   "speed": 0.0,
-  "scale": 0.969
+  "scale": 0.968
  },
  "DeathFront": {
   "source": "DeathFront.npz",
@@ -159,6 +159,6 @@
   "frames": 89,
   "seconds": 2.967,
   "speed": 0.0,
-  "scale": 0.969
+  "scale": 0.968
  }
 }

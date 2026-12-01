@@ -171,7 +171,8 @@ def main():
     bm.to_mesh(high.data)
     bm.free()
     high.name = 'high'
-    strip_inner(high)
+    if not os.environ.get('SKIP_STRIP'):  # generated (closed) meshes have no inner shell
+        strip_inner(high)
     log('high', health(high))
     base_img, mr_img = source_maps(high)
     log('source maps', base_img and base_img.name, mr_img and mr_img.name)

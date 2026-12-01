@@ -107,6 +107,46 @@ if '--hunyuan21' in sys.argv:
         print('wrote', path, flush=True)
     sys.exit(0)
 
+if '--meshy' in sys.argv:
+    # Meshy multi-image to 3D (Meshy 7.1): the sharpened front and back views, 2k geometry in T-pose,
+    # remeshed to 300k triangles (the high-poly source prepare_mesh.py bakes the game mesh from),
+    # 4K PBR textures guided by the same views. The token rides on the proxy (api.meshy.ai).
+    import os
+    tag = 'helmet-' if helmet else ''
+    views = []
+    for view in ('front', 'back'):
+        prepared(f'tools/suits/reference/{suit}' + ('.jpg' if view == 'front' else '-back.jpg'))
+        sharp = f'{out}/{suit}-{tag}{view}-sharp.png'
+        if not os.path.exists(sharp):
+            from huggingface_hub import InferenceClient
+            InferenceClient(provider='fal-ai', api_key='hf_placeholder').image_to_image(
+                f'{out}/{suit}-{tag}{view}-input.png', prompt=SHARPEN, model='black-forest-labs/FLUX.1-Kontext-dev',
+                guidance_scale=2.5, num_inference_steps=40).save(sharp)
+        views.append('data:image/png;base64,' + base64.b64encode(open(sharp, 'rb').read()).decode())
+    body = {'image_urls': views, 'texture_image_urls': views, 'ai_model': 'latest', 'geometry_resolution': '2k',
+            'should_remesh': True, 'topology': 'triangle', 'target_polycount': 300000, 'pose_mode': 't-pose',
+            'should_texture': True, 'enable_pbr': True, 'texture_resolution': '4k', 'target_formats': ['glb']}
+    api = 'https://api.meshy.ai/openapi/v1/multi-image-to-3d'
+    client = httpx.Client(timeout=120, headers={'Authorization': 'Bearer proxy-injected'})
+    r = client.post(api, json=body)
+    if r.status_code >= 400:
+        sys.exit(f'meshy {r.status_code}: {r.text[:400]}')
+    task = r.json()['result']
+    print('meshy task', task, flush=True)
+    while True:
+        time.sleep(15)
+        t = client.get(f'{api}/{task}').json()
+        if t.get('status') == 'SUCCEEDED':
+            break
+        if t.get('status') in ('FAILED', 'CANCELED'):
+            sys.exit(f'meshy {t.get("status")}: {json.dumps(t.get("task_error"))}')
+        print('progress', t.get('progress'), flush=True)
+    json.dump(t, open(f'{out}/{suit}-{tag}meshy.json', 'w'), indent=1)
+    path = f'{out}/{suit}{"-helmet" if helmet else ""}-meshy.glb'
+    open(path, 'wb').write(httpx.get(t['model_urls']['glb'], timeout=600, follow_redirects=True).content)
+    print('wrote', path, os.path.getsize(path), 'credits', t.get('consumed_credits'), flush=True)
+    sys.exit(0)
+
 body = {
     'input_image_url': prepared(f'tools/suits/reference/{suit}.jpg'),
     'back_image_url': prepared(f'tools/suits/reference/{suit}-back.jpg'),
