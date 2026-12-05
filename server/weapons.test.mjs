@@ -62,3 +62,14 @@ test('every weapon has a modelled body, a bolt node and a weathering atlas', asy
     assert.equal(atlas.toString('ascii', 8, 12), 'WEBP');
   }
 });
+
+test('weathering noise tiles seamlessly and stays in range', async () => {
+  const { fractalNoise, latticeNoise } = await import('../dist/weapon-skins.mjs');
+  const lattice = latticeNoise(7, 8), fractal = fractalNoise(7, 4, 3);
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20;
+    assert.ok(Math.abs(lattice(0, t) - lattice(1, t)) < 1e-6 && Math.abs(lattice(t, 0) - lattice(t, 1)) < 1e-6, 'lattice tiles');
+    assert.ok(Math.abs(fractal(0, t) - fractal(1, t)) < 1e-6, 'fractal tiles');
+    for (const value of [lattice(t, t * .7), fractal(t * .3, t)]) assert.ok(value >= 0 && value <= 1, 'in range');
+  }
+});

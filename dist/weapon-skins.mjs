@@ -636,19 +636,71 @@ export function extendShader(material, key, patch) {
 // edge mask wears the coating back to `color` with its own roughness and metalness.
 // `edge` wears sharp edges procedurally too, wherever the surface normal turns quickly on screen,
 // so modelled bevels on every part (baked atlas or not) catch a bright worn line.
+// `grime` is how much handling dirt and dust settle into the broad recesses (the atlas's wide
+// occlusion), patchy rather than even; `breakup` varies roughness across large flat faces, so no
+// panel reads as one uniform sheen.
 const WEAR = {
-  shell: { color: 0xc9c4b8, amount: .45, rough: .62, metal: .05, occlusion: .85, edge: .3 },
-  dark: { color: 0x9a9c9c, amount: .75, rough: .32, metal: .9, occlusion: .9, edge: .6 },
-  steel: { color: 0xd4d7d8, amount: .55, rough: .18, metal: 1, occlusion: .85, edge: .45 },
-  edge: { color: 0xe3e5e5, amount: .35, rough: .16, metal: 1, occlusion: .7, edge: .3 },
-  rubber: { color: 0x2a2b2d, amount: .25, rough: .9, metal: 0, occlusion: .9, edge: .1 },
+  shell: { color: 0xc9c4b8, amount: .45, rough: .62, metal: .05, occlusion: .9, edge: .3, grime: .7, breakup: .45 },
+  dark: { color: 0x9a9c9c, amount: .75, rough: .32, metal: .9, occlusion: .95, edge: .6, grime: .65, breakup: .6 },
+  steel: { color: 0xd4d7d8, amount: .55, rough: .18, metal: 1, occlusion: .9, edge: .45, grime: .6, breakup: .7 },
+  edge: { color: 0xe3e5e5, amount: .35, rough: .16, metal: 1, occlusion: .75, edge: .3, grime: .4, breakup: .5 },
+  rubber: { color: 0x2a2b2d, amount: .25, rough: .9, metal: 0, occlusion: .95, edge: .1, grime: .5, breakup: .3 },
 };
 
-// Weathered materials read a baked atlas (R occlusion, G worn edges) through a
+// Lattice noise that tiles over [0, 1): random values on a `cells` grid, smoothly interpolated.
+// Unlike a sum of waves it has no direction or rhythm the eye can pick out.
+export function latticeNoise(seed, cells) {
+  const random = randomSource(seed);
+  const grid = Float32Array.from({ length: cells * cells }, random);
+  const at = (x, y) => grid[((y % cells + cells) % cells) * cells + (x % cells + cells) % cells];
+  return (u, v) => {
+    const x = u * cells, y = v * cells, x0 = Math.floor(x), y0 = Math.floor(y);
+    const fx = smooth(0, 1, x - x0), fy = smooth(0, 1, y - y0);
+    const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * fx;
+    const bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * fx;
+    return top + (bottom - top) * fy;
+  };
+}
+
+// Octaves of lattice noise, 0..1.
+export function fractalNoise(seed, cells, octaves = 3) {
+  const layers = Array.from({ length: octaves }, (_, octave) => latticeNoise(seed + octave * 131, cells << octave));
+  const total = layers.reduce((sum, _, octave) => sum + .5 ** octave, 0);
+  return (u, v) => layers.reduce((sum, layer, octave) => sum + layer(u, v) * .5 ** octave, 0) / total;
+}
+
+// Tiling noise for grime patches and roughness breakup, sampled triplanar in object space:
+// R broad patches, G mid-scale smudges, B fine grain.
+let grimeNoise = null;
+function grimeTexture() {
+  if (grimeNoise) return grimeNoise;
+  const size = 256;
+  const fields = [fractalNoise(811, 4, 3), fractalNoise(353, 8, 3), fractalNoise(97, 64, 2)];
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const index = (y * size + x) * 4;
+      fields.forEach((field, channel) => {
+        // Stretched about the middle: fractal sums bunch up around one half.
+        data[index + channel] = Math.round(255 * Math.min(1, Math.max(0, .5 + (field(x / size, y / size) - .5) * 2.2)));
+      });
+      data[index + 3] = 255;
+    }
+  }
+  grimeNoise = new THREE.DataTexture(data, size, size);
+  grimeNoise.wrapS = grimeNoise.wrapT = THREE.RepeatWrapping;
+  grimeNoise.magFilter = THREE.LinearFilter;
+  grimeNoise.minFilter = THREE.LinearMipmapLinearFilter;
+  grimeNoise.generateMipmaps = true;
+  grimeNoise.needsUpdate = true;
+  return grimeNoise;
+}
+
+// Weathered materials read a baked atlas (R occlusion, G worn edges, B wide occlusion) through a
 // `weatheringUv` attribute. The Blender models carry their own; procedural parts point at
-// the atlas corner the bake leaves clear: no occlusion, no wear.
+// the atlas corner the bake leaves clear: no occlusion, no wear, no grime.
 const CLEAR_CORNER = [.99, .01];
-const CLEAR_ATLAS = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
+const CLEAR_ATLAS = new THREE.DataTexture(new Uint8Array([255, 0, 255, 255]), 1, 1);
 CLEAR_ATLAS.needsUpdate = true;
 
 export function ensureWeathering(root) {
@@ -680,26 +732,48 @@ export function makeWeathered(material, role) {
     weatherMetal: { value: wear.metal },
     weatherOcclusion: { value: wear.occlusion },
     weatherEdge: { value: wear.edge },
+    weatherGrime: { value: wear.grime },
+    weatherBreakup: { value: wear.breakup },
+    grimeNoise: { value: grimeTexture() },
   };
   return extendShader(material, 'weathered', shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 weatheringUv;\nvarying vec2 vWeatheringUv;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWeatheringUv = weatheringUv;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 weatheringUv;\nvarying vec2 vWeatheringUv;\n' +
+        'varying vec3 vWeatherPoint;\nvarying vec3 vWeatherNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWeatheringUv = weatheringUv;\n' +
+        'vWeatherPoint = position;\nvWeatherNormal = normal;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vWeatheringUv;\nuniform sampler2D weatheringAtlas;\n' +
         'uniform vec3 weatherColor;\nuniform float weatherAmount;\nuniform float weatherRough;\nuniform float weatherMetal;\n' +
-        'uniform float weatherOcclusion;\nuniform float weatherEdge;')
+        'uniform float weatherOcclusion;\nuniform float weatherEdge;\nuniform float weatherGrime;\nuniform float weatherBreakup;\n' +
+        'uniform sampler2D grimeNoise;\nvarying vec3 vWeatherPoint;\nvarying vec3 vWeatherNormal;\n' +
+        'vec3 weatherNoise(float scale) {\n' +
+        '  vec3 w = pow(abs(normalize(vWeatherNormal)), vec3(4.0)); w /= w.x + w.y + w.z;\n' +
+        '  vec3 p = vWeatherPoint * scale;\n' +
+        '  return texture2D(grimeNoise, p.zy).rgb * w.x + texture2D(grimeNoise, p.xz).rgb * w.y + texture2D(grimeNoise, p.xy).rgb * w.z;\n' +
+        '}')
       .replace('#include <color_fragment>', '#include <color_fragment>\n' +
-        'vec2 weathering = texture2D(weatheringAtlas, vWeatheringUv).rg;\n' +
+        'vec3 weathering = texture2D(weatheringAtlas, vWeatheringUv).rgb;\n' +
+        'vec3 weatherBroad = weatherNoise(2.5);\nvec3 weatherFine = weatherNoise(9.0);\n' +
         '#ifndef FLAT_SHADED\nfloat weatherCurve = smoothstep(0.06, 0.32, length(fwidth(normalize(vNormal))));\n#else\nfloat weatherCurve = 0.0;\n#endif\n' +
         'float weatherWear = clamp(max(weathering.g * weatherAmount, weatherCurve * weatherEdge), 0.0, 1.0);\n' +
         'diffuseColor.rgb = mix(diffuseColor.rgb, weatherColor, weatherWear);\n' +
-        'diffuseColor.rgb *= mix(1.0, weathering.r, weatherOcclusion);')
+        'diffuseColor.rgb *= mix(1.0, weathering.r, weatherOcclusion);\n' +
+        // Grime: settles where the wide occlusion is deep, in patches, and never on worn edges.
+        'float weatherDirt = smoothstep(0.1, 0.55, 1.0 - weathering.b) * smoothstep(0.1, 0.6, weatherBroad.r + 0.35 * weatherFine.g);\n' +
+        'weatherDirt = clamp(weatherDirt * weatherGrime * (1.0 - weatherWear) * (0.75 + 0.5 * weatherFine.b), 0.0, 1.0);\n' +
+        'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.42, 0.39, 0.35) + vec3(0.025, 0.022, 0.018), weatherDirt);\n' +
+        // Breakup: broad tone variation and smudged sheen across flat faces.
+        'diffuseColor.rgb *= 1.0 + weatherBreakup * 0.05 * (weatherBroad.g - 0.5);\n' +
+        'float weatherSheen = 1.0 + weatherBreakup * (0.3 * (weatherBroad.g - 0.5) + 0.35 * (weatherFine.b - 0.5));')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' +
-        'roughnessFactor = mix(roughnessFactor, weatherRough, weatherWear);')
+        'roughnessFactor = clamp(roughnessFactor * weatherSheen, 0.04, 1.0);\n' +
+        'roughnessFactor = mix(roughnessFactor, weatherRough, weatherWear);\n' +
+        'roughnessFactor = mix(roughnessFactor, 0.88, weatherDirt * 0.85);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' +
-        'metalnessFactor = mix(metalnessFactor, weatherMetal, weatherWear);');
+        'metalnessFactor = mix(metalnessFactor, weatherMetal, weatherWear);\n' +
+        'metalnessFactor *= 1.0 - 0.6 * weatherDirt;');
   });
 }
 

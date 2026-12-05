@@ -2,7 +2,7 @@ import * as THREE from './vendor/three.module.js';
 import { createSuitArm, registerGloves, registerSuitHands } from './first-person-arms.mjs';
 import { createMuzzleFlash, createHoloReticle } from './shot-fx.mjs';
 import { DEFAULT_WEAPON_LOADOUT, WEAPON_ACCENTS, WEAPON_FINISHES, normalizeWeaponLoadout } from './weapon-mods.mjs';
-import { makeWeathered } from './weapon-skins.mjs';
+import { fractalNoise, makeWeathered } from './weapon-skins.mjs';
 
 export const FINISH_COLORS = {
   factory: { shell: 0xbeb6a3, steel: 0x7d8588, receiver: 0x4b5257, trim: 0xa4a9a5 },
@@ -50,8 +50,10 @@ export function accentPalette(id) {
 }
 
 export function finishTexture(kind) {
-  const size = 192;
+  const size = 256;
   const pixels = new Uint8Array(size * size * 4);
+  // Soft mottling without a rhythm: lattice noise, not crossed waves (they read as a woven grid).
+  const mottle = fractalNoise(4409 + kind.length, 6, 3);
   const grain = new Float32Array(size);
   let state = 8971 + kind.length;
   const random = () => {
@@ -62,10 +64,10 @@ export function finishTexture(kind) {
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const noise = (random() - .5) * 13;
-      const stain = Math.sin(x * .077 + y * .083) * Math.cos(y * .057 - x * .096);
+      const stain = (mottle(x / size, y / size) - .5) * 2.2;
       let value = 224 + noise + stain * 7;
       if (kind === 'steel') value += (grain[y] * 14 + grain[(y + 1) % size] * 3) * (.73 + random() * .27);
-      if (kind === 'polymer') value += Math.sin(x * .219 - y * .39) * Math.sin(y * .375 + x * .46) * 6;
+      if (kind === 'polymer') value += (random() + random() - 1) * 6;
       if (kind === 'fabric') {
         const warp = Math.cos((x + y) * Math.PI / 4);
         const weft = Math.cos((x - y) * Math.PI / 4);
@@ -79,10 +81,10 @@ export function finishTexture(kind) {
     }
   }
   if (kind !== 'fabric') {
-    for (let scratch = 0; scratch < 31; scratch++) {
+    for (let scratch = 0; scratch < 55; scratch++) {
       const x = Math.floor(random() * size);
       const y = Math.floor(random() * size);
-      const length = 4 + Math.floor(random() * (kind === 'steel' ? 43 : 15));
+      const length = 5 + Math.floor(random() * (kind === 'steel' ? 57 : 20));
       const slope = (random() - .5) * (kind === 'steel' ? .22 : 1.8);
       for (let offset = 0; offset < length; offset++) {
         const row = (y + Math.round(offset * slope) + size) % size;

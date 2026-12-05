@@ -9,8 +9,8 @@ vents, slots and serrations. Every part is bevelled and given weighted normals, 
 flat faces stay flat and edges catch a rim of light.
 
 Ambient occlusion and a curvature edge-wear mask are baked into one texture atlas
-per weapon, dist/assets/weapons/<weapon>-weathering.webp (R occlusion, G worn
-edges), through a second UV layer. Materials are named after the
+per weapon, dist/assets/weapons/<weapon>-weathering.webp (R contact occlusion, G worn
+edges, B wide occlusion, where grime collects in recesses and corners), through a second UV layer. Materials are named after the
 roles the game's weapon kit uses (shell, steel, dark, edge, rubber, accent, glass,
 cellGlass, shellCasing, brass), so finishes, skins and accent colours keep working.
 
@@ -840,23 +840,33 @@ def bake(weapon, parts):
     ao = bpy.data.images.new('ao', ATLAS, ATLAS, alpha=False)
     ao.colorspace_settings.name = 'Non-Color'
     bake_into(parts, ao, kind='AO', samples=128)
+    # A longer reach finds the broad recesses (inside corners, under rails, around the grip and
+    # magazine well) where handling grime and dust build up.
+    scene.world.light_settings.distance = .06
+    wide = bpy.data.images.new('wide', ATLAS, ATLAS, alpha=False)
+    wide.colorspace_settings.name = 'Non-Color'
+    bake_into(parts, wide, kind='AO', samples=96)
     edge = bpy.data.images.new('edge', ATLAS, ATLAS, alpha=False)
     edge.colorspace_settings.name = 'Non-Color'
     bake_into(parts, edge, material=wear_material(), samples=16)
     size = ATLAS * ATLAS * 4
     a = np.empty(size, np.float32)
     e = np.empty(size, np.float32)
+    w = np.empty(size, np.float32)
     ao.pixels.foreach_get(a)
     edge.pixels.foreach_get(e)
+    wide.pixels.foreach_get(w)
     out = np.ones((ATLAS, ATLAS, 4), np.float32)
     out[..., 0] = a.reshape(ATLAS, ATLAS, 4)[..., 0]
     out[..., 1] = np.clip(e.reshape(ATLAS, ATLAS, 4)[..., 0], 0, 1)
-    out[..., 2] = 0
+    out[..., 2] = w.reshape(ATLAS, ATLAS, 4)[..., 0]
     corner = int(ATLAS * ATLAS_FILL) + 2
     out[corner:, :, 0] = 1
     out[:, corner:, 0] = 1
     out[corner:, :, 1] = 0
     out[:, corner:, 1] = 0
+    out[corner:, :, 2] = 1
+    out[:, corner:, 2] = 1
     atlas = bpy.data.images.new('weathering', ATLAS, ATLAS, alpha=False)
     atlas.colorspace_settings.name = 'Non-Color'
     atlas.pixels.foreach_set(out.ravel())
