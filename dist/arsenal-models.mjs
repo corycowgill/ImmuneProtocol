@@ -9,7 +9,6 @@ import {
   DEFAULT_WEAPON_LOADOUT, WEAPON_CHARMS, WEAPON_DECALS, WEAPON_STICKERS, WEAPON_SKINS, normalizeWeaponLoadout,
 } from './weapon-mods.mjs';
 import { loadModel, loadTexture } from './asset-loading.mjs';
-import { AI_PARTS, dressPart, loadAiParts } from './ai-parts.mjs';
 import {
   skinTexture, decalTexture, dressShell, ensureWeathering, makeSkinnable, makeWeathered, setWeatheringAtlas,
 } from './weapon-skins.mjs';
@@ -1138,28 +1137,6 @@ export function createArsenalView({ showHands = true } = {}) {
   ensureWeathering(model);
   if (weaponModels.size) useModels(weaponModels);
   else weaponModelsReady.then(useModels);
-  // The AI-generated attachments (ai-parts.mjs), into each weapon's matching option group with its
-  // own kit; skipped where there is no document (the tests build the views without loading files).
-  if (typeof document !== 'undefined') loadAiParts().then(parts => {
-    const owners = [['carbine', model, carbine.materials, new Set(Object.values(bodies).map(b => b.root))],
-      ...Object.entries(bodies).map(([kind, body]) => [kind, body.root, body.kit, null])];
-    for (const [key, scene] of parts) {
-      for (const [kind, root, materials, skip] of owners) {
-        if (AI_PARTS[key] && !AI_PARTS[key].includes(kind)) continue;
-        let group = null;
-        root.traverse(object => {
-          if (group || object.name !== key) return;
-          for (let up = object.parent; up; up = up.parent) if (skip?.has(up)) return;
-          group = object;
-        });
-        if (group) {
-          group.userData.weapon = kind;
-          dressPart(group, scene, materials);
-        }
-      }
-    }
-    setLoadout(current);
-  });
 
   return {
     model,

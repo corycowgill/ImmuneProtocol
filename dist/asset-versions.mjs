@@ -5,8 +5,6 @@
 export const ASSET_VERSIONS = Object.freeze({
   // The enemy soldier, regenerated with Meshy (tools/suits/build_soldier.sh): model and portrait.
   nanonaut: 'meshy-2',
-  // The AI-generated weapon attachments (assets/weapons/parts, ai-parts.mjs).
-  'weapon-parts': 'ai-1',
 });
 
 // '?v=<version>' for an enemy type's model or portrait, or '' when it has never been rebuilt.
