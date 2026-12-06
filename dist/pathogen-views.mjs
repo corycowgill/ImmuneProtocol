@@ -7,6 +7,7 @@ import { OBJECTIVE } from './simulation.mjs';
 import { addPathogenRim, animatePathogen, cloneEnemyModel, pathogenMotion, reapplyMachineGrime } from './enemy-models.mjs';
 import { createNanonautRig, updateNanonautView } from './nanonaut-view.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
+import { poseBoss } from './boss-motion.mjs';
 import { ELITES } from './elites.mjs';
 import { dressNanobot, hideNanobot, releaseNanobot } from './nanobot-view.mjs';
 import { membraneMaps } from './arena-textures.mjs';
@@ -170,6 +171,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       if (view) {
         view.model.visible = view.shadow.visible = true;
         view.hit = view.strike = view.clench = 0;
+        view.bossMotion = null;
         view.lastPosition = view.facing = null;
         view.knock?.set(0, 0, 0);
         view.phase = world.random() * TAU;
@@ -245,6 +247,13 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       if (view.attackMembrane) view.attackMembrane.emissiveIntensity = view.membraneIntensity + view.clench * .9 + view.hit * .5;
       if (!reduceMotion) animatePathogen(view.motion, dt, view.clench);
       placeShadow(world, enemy, view, 1.6, .06);
+      continue;
+    }
+    if ((enemy.boss || enemy.segmentOf) && enemy.boss !== 'nanobot') {
+      // A mission boss (or a Tapeworm segment): its body language is boss-motion.mjs's.
+      poseBoss(world, enemy, view, dt, reduceMotion);
+      if (!reduceMotion) animatePathogen(view.motion, dt, view.clench);
+      placeShadow(world, enemy, view, BOSS_FLOATS.includes(enemy.boss) ? 1.3 : 1.8);
       continue;
     }
     if (enemy.boss || enemy.segmentOf) {

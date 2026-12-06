@@ -43,6 +43,8 @@ import { chunkInstances, cullDecor } from './decor-chunks.mjs';
 import { randomSource, configureTile, glowTexture, contactShadowTexture, cloudTexture, fallbackTissue, normalFromImage, membraneMaps, reflectionTexture } from './arena-textures.mjs';
 import { TAU, UP, floorHeight, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, setInstance, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
 import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareArea as prepareAreaOf, prepareMission as prepareMissionOf } from './world-preparation.mjs';
+import { BossFX } from './boss-fx.mjs';
+import { noteBossEvent } from './boss-motion.mjs';
 import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf } from './pathogen-views.mjs';
 import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
 import { TracerPool } from './shot-fx.mjs';
@@ -232,6 +234,7 @@ export class World {
     this.turretViews = Array.from({ length: COOP_MAX_PLAYERS }, () => createTurret(this.glow));
     this.turretView = this.turretViews[0];
     this.abilityFx = new AbilityFX(this.scene, this.glow, this.random);
+    this.bossFx = new BossFX(this);
     this.terrainViews = new Map();
     // How the suit's own moves feel through the camera and the weapon (see applyFeel).
     this.feel = { rush: 0, side: 0, forward: 0, dip: 0, dipV: 0, focus: 0, bash: 0, throw: 0, climb: 0, climbTime: .4, slide: 0, crouch: 0,
@@ -573,6 +576,7 @@ export class World {
     for (const view of this.turretViews) view.reset();
     for (const view of this.droneViews ?? []) view.reset();
     this.abilityFx.reset();
+    this.bossFx?.reset();
     Object.assign(this.feel, { rush: 0, side: 0, forward: 0, dip: 0, dipV: 0, focus: 0, bash: 0, throw: 0 });
     this.camera.fov = 61;
     this.camera.updateProjectionMatrix();
@@ -1134,6 +1138,9 @@ export class World {
           if (Number.isFinite(event.x)) this.impacts.enemyHit(view, event, this.camera.position, event.damage ?? 20, event.crit, reduceMotion);
         }
         if (event.type === 'levelBoss') {
+          // Mission bosses: the body's response (boss-motion.mjs) and the world's (boss-fx.mjs).
+          noteBossEvent(this.enemyViews.get(event.id), event);
+          this.bossFx.note(event, reduceMotion);
           const ground = floorHeight(event.x, event.z) + .2;
           if (event.stage === 'tremor') this.burst(event.x, ground, event.z, 0xc9a07a, reduceMotion ? 3 : 10, 2.6);
           if (event.stage === 'arrive') this.burst(event.x, event.y, event.z, 0xffb38a, reduceMotion ? 20 : 70, 6);
@@ -1292,6 +1299,7 @@ export class World {
       view.update(drone, drone ? baseFloorHeight(drone.x, drone.z) : 0, dt, reduceMotion);
     });
     this.abilityFx.update(sim, this.camera, dt, reduceMotion, this.enemyViews);
+    this.bossFx.update(sim, dt, reduceMotion);
     this.terrainView?.userData.update?.(sim.clock ?? 0);
     const { weaponLoadout, tutorial } = sim;
     // Switching weapons, the one in hand is put away first (weapon-view.mjs lowers it out of view);
