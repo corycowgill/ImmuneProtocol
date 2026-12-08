@@ -99,6 +99,7 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
     const cut = Math.asin(weakPoint.radius * 1.03 / radius);
     // Each lobe has its own membrane so one can flash or flare without the others.
     const skin = membrane.clone();
+    skin.userData.base = skin.color.clone();
     const hull = surface(body, capsule(radius, cut), skin);
     const mouthZ = radius * Math.cos(cut) + .035;
     surface(body, new THREE.TorusGeometry(weakPoint.radius * 1.06, radius * .082, 13, 64), fibers, vector(0, 0, mouthZ));
@@ -281,10 +282,11 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
 
         const gulp = Math.sin(port.gulp * Math.PI);
         const grow = 1 + .028 * breathe + .07 * build + .06 * roaring + .1 * gulp + .25 * swell - .35 * torn;
-        body.scale.set(grow * (1 + .05 * port.flinch), grow * (1 + .03 * port.flinch), grow * (1 - .1 * port.flinch));
+        // A burst lobe deflates into a dark, sagging husk that stays until the wall sinks.
+        body.scale.set(grow * (1 + .05 * port.flinch + .12 * torn), grow * (1 + .03 * port.flinch) * (1 - .3 * torn), grow * (1 - .1 * port.flinch));
         body.position.set(
           rest.x + (!reduced ? (Math.random() - .5) * (.09 * build * build + .1 * swell) : 0),
-          rest.y + (reduced ? 0 : .12 * Math.sin(time * .8 + index * 1.7)) - 1.2 * torn,
+          rest.y + (reduced ? 0 : .12 * Math.sin(time * .8 + index * 1.7)) - .9 * torn,
           rest.z - .45 * port.flinch,
         );
         body.rotation.set(
@@ -303,12 +305,12 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
         lamp.intensity = port.ruptured ? 0 : warning ? 5 + 16 * beat * (.4 + build) : 42 * clamp(port.leaf, 0, 1) + 30 * port.flash;
         // The membrane: a warm throb through the warning, red as it roars or bursts, white on a hit.
         skin.emissive.setHex(0x000000);
+        skin.color.copy(skin.userData.base).multiplyScalar(1 - .6 * torn);
         let heat = 0;
         if (warning) { skin.emissive.copy(WARM); heat = .25 * build * beat; }
         if (roaring > 0 || swell > 0) { skin.emissive.copy(ROAR_RED); heat = Math.max(heat, .5 * roaring + .9 * swell); }
         if (port.flash > 0) { skin.emissive.lerp(HIT_WHITE, port.flash); heat = Math.max(heat, .35 * port.flash); }
         skin.emissiveIntensity = heat;
-        body.visible = torn < 1;
       }
       for (const { bead, path, slot } of signals) {
         bead.visible = !defeated && (boss.state !== 'sealed' || boss.phase > 1);
