@@ -1,3 +1,10 @@
+// The Mega Virus: a brain-wall of three lobes whose weak points open in turn (brain-boss.mjs).
+// Its body language: the lobes breathe and writhe out of step; a weak point about to open swells,
+// glows and shudders harder as its warning runs out; its petals spring open past their stops and
+// snap shut with a bounce; a hit makes the lobe flinch back and its core flash white; birthing
+// brood convulses the lobe; a new phase makes the whole brain heave and flare red with a
+// shockwave and a jolt; and its death is a chain of ruptures, lobe by lobe, before what is left
+// slumps into the floor.
 import * as THREE from './vendor/three.module.js';
 import { BRAIN_BOSS_LOBES } from './brain-boss.mjs';
 
@@ -55,7 +62,18 @@ function petalGeometry(radius) {
   return geometry;
 }
 
-export function createMegaVirus(membraneMaps, glow) {
+const { clamp } = THREE.MathUtils;
+const HIT_WHITE = new THREE.Color(0xfff4e8);
+const ROAR_RED = new THREE.Color(0xff2a1a);
+const WARM = new THREE.Color(0xff8a3a);
+// When each lobe ruptures in the death (seconds), and how long the whole death lasts.
+const RUPTURES = { left: .45, right: 1.1, center: 1.85 };
+const DEATH = 3.6;
+const NO_FX = { burst() {}, shockwave() {}, jolt() {}, explode() {} };
+
+// `fx` reaches the world's effects: burst(x, y, z, color, count, spread), shockwave(x, z, radius,
+// color, life, strength), jolt(x, z, amount, reach), explode(x, y, z, radius).
+export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
   const root = new THREE.Group();
   root.visible = false;
   const maps = membraneMaps(87191, [150, 89, 107]);
@@ -79,7 +97,9 @@ export function createMegaVirus(membraneMaps, glow) {
     body.position.set(lobe.x, lobe.y, lobe.z);
     root.add(body);
     const cut = Math.asin(weakPoint.radius * 1.03 / radius);
-    const hull = surface(body, capsule(radius, cut), membrane);
+    // Each lobe has its own membrane so one can flash or flare without the others.
+    const skin = membrane.clone();
+    const hull = surface(body, capsule(radius, cut), skin);
     const mouthZ = radius * Math.cos(cut) + .035;
     surface(body, new THREE.TorusGeometry(weakPoint.radius * 1.06, radius * .082, 13, 64), fibers, vector(0, 0, mouthZ));
     surface(body, new THREE.CircleGeometry(weakPoint.radius * 1.07, 42), throat, vector(0, 0, mouthZ - .24));
@@ -125,7 +145,10 @@ export function createMegaVirus(membraneMaps, glow) {
       const head = surface(body, cap, plates, ray.clone().multiplyScalar(radius + length * .91));
       head.scale.setScalar(length * .43);
     }
-    ports.push({ lobe, hull, core, sheen, lamp, leaves });
+    ports.push({
+      lobe, body, hull, core, sheen, lamp, leaves, skin, rest: body.position.clone(),
+      leaf: 0, leafSpeed: 0, flinch: 0, flinchSpeed: 0, flash: 0, gulp: 0, ruptured: false, index,
+    });
   }
 
   const signals = [];
@@ -153,39 +176,146 @@ export function createMegaVirus(membraneMaps, glow) {
   }
   cord(root, [vector(0, 4, -21), vector(.5, 1.8, -20.5), vector(-2, .1, -22), vector(-5, .1, -27)], .46, fibers);
 
-  let collapse = 0;
+  let roar = 0, death = 0, reducedNow = false;
+  const shake = new THREE.Vector3();
+  const nearest = x => ports.reduce((best, port) => Math.abs(port.lobe.x - x) < Math.abs(best.lobe.x - x) ? port : best);
+  const front = port => ({ x: port.lobe.x, y: port.lobe.y, z: port.lobe.z + port.lobe.radius });
+
+  function rupture(port) {
+    port.ruptured = true;
+    const { x, y, z } = front(port);
+    fx.burst(x, y, z, 0xfa9686, reducedNow ? 20 : 90, 8);
+    fx.burst(x, y, z, 0xffc26a, reducedNow ? 6 : 30, 5);
+    fx.explode(x, y, z, port.lobe.radius * 1.4);
+    fx.shockwave(x, z + 3, 9, 0xff6a4a, .8, 1.1);
+    if (!reducedNow) fx.jolt(x, z + 6, .55, 50);
+  }
+
   return {
     root,
+    // Boss events (world.mjs processEvents).
+    note(event) {
+      if (event.type !== 'boss') return;
+      const port = Number.isFinite(event.x) ? nearest(event.x) : null;
+      if (event.stage === 'hit' && port) {
+        port.flash = 1;
+        port.flinchSpeed += 3.2;
+      }
+      if (event.stage === 'block' && port) port.flinchSpeed += .6;
+      if (event.stage === 'expose' && port) {
+        // Bursting open: the lobe recoils and spits a cloud from its mouth.
+        port.flinchSpeed -= 2.4;
+        const { x, y, z } = front(port);
+        fx.burst(x, y, z + .4, 0xffb96a, reducedNow ? 8 : 34, 4.5);
+        fx.shockwave(x, z + 2.5, 6, 0xffa040, .6, .8);
+      }
+      if (event.stage === 'closing' && port) port.flinchSpeed += 1.2;
+      if (event.stage === 'spawn' && port) port.gulp = 1;
+      if (event.stage === 'phase' && (event.phase ?? 1) > 1) {
+        roar = 1.6;
+        fx.shockwave(0, -14, 16, 0xff3a1c, 1.1, 1.2);
+        fx.shockwave(0, -14, 26, 0xff8a5a, 1.5, .6);
+        if (!reducedNow) fx.jolt(0, -12, .5, 60);
+      }
+      if (event.stage === 'defeated') death = 0;
+    },
     update(boss, time, dt, reduced) {
+      reducedNow = reduced;
       root.visible = !!boss;
       if (!boss) {
-        collapse = 0;
+        death = 0;
+        roar = 0;
         root.scale.setScalar(1);
-        root.position.y = 0;
+        root.position.set(0, 0, 0);
+        for (const port of ports) {
+          Object.assign(port, { leaf: 0, leafSpeed: 0, flinch: 0, flinchSpeed: 0, flash: 0, gulp: 0, ruptured: false });
+          port.body.position.copy(port.rest);
+          port.body.scale.setScalar(1);
+          port.body.visible = true;
+        }
         return;
       }
       const defeated = boss.state === 'defeated';
-      collapse = defeated ? Math.min(1, collapse + dt / .85) : 0;
-      root.position.y = -3.5 * collapse;
-      root.scale.y = 1 - .28 * collapse;
-      root.visible = collapse < 1;
-      for (const { lobe, hull, core, sheen, lamp, leaves } of ports) {
+      death = defeated ? death + dt : 0;
+      roar = Math.max(0, roar - dt);
+      const roaring = reduced ? 0 : Math.sin(clamp(roar / 1.6, 0, 1) * Math.PI);
+      // The death: each lobe ruptures in turn, then the whole wall slumps into the floor.
+      const slump = clamp((death - 2.3) / (DEATH - 2.3), 0, 1);
+      root.position.y = -3.5 * slump * slump;
+      root.scale.y = 1 - .3 * slump;
+      root.visible = !defeated || death < DEATH;
+      // The whole brain heaves through a roar.
+      shake.set(0, 0, 0);
+      if (!reduced && (roaring > 0 || (defeated && death < 2.3))) {
+        const amount = .12 * roaring + (defeated ? .06 : 0);
+        shake.set((Math.random() - .5) * amount, (Math.random() - .5) * amount, 0);
+      }
+      root.position.x = shake.x;
+      root.position.z = shake.z;
+
+      for (const port of ports) {
+        const { lobe, body, hull, core, sheen, lamp, leaves, skin, rest, index } = port;
         const selected = !defeated && lobe.id === boss.weakPoint.id;
-        const openness = selected ? boss.openness : 0;
         const warning = selected && boss.state === 'warning';
-        const beat = reduced ? .5 : .5 + .5 * Math.sin(time * (warning ? 14 : 5) + lobe.x);
+        // How far through its warning (0 to 1): it swells and shakes harder toward the end.
+        const build = warning ? clamp(1 - boss.remaining / (boss.duration || 1), 0, 1) : 0;
+        const beat = reduced ? .5 : .5 + .5 * Math.sin(time * (warning ? 9 + 14 * build : 5) + lobe.x);
+        const breathe = reduced ? 0 : Math.sin(time * 1.25 + index * 2.1);
+
+        // Springs: the flinch (a hit pushes it back into the wall) and the petals.
+        const step = Math.min(dt, 1 / 30);
+        port.flinchSpeed += (-port.flinch * 120 - port.flinchSpeed * 11) * step;
+        port.flinch = clamp(port.flinch + port.flinchSpeed * step, -.6, .6);
+        const target = selected ? boss.openness : 0;
+        port.leafSpeed += ((target - port.leaf) * 260 - port.leafSpeed * 15) * step;
+        port.leaf = clamp(port.leaf + port.leafSpeed * step, -.1, 1.25);
+        port.flash = Math.max(0, port.flash - dt * 5);
+        port.gulp = Math.max(0, port.gulp - dt * 1.6);
+        if (reduced) { port.flinch = 0; port.leaf = target; }
+
+        // Rupturing in the death.
+        if (defeated && !port.ruptured && death >= RUPTURES[lobe.id]) rupture(port);
+        const until = defeated ? RUPTURES[lobe.id] - death : 1;
+        const swell = defeated && !port.ruptured ? clamp(1 - until / .5, 0, 1) : 0;
+        const torn = port.ruptured ? clamp((death - RUPTURES[lobe.id]) / .5, 0, 1) : 0;
+
+        const gulp = Math.sin(port.gulp * Math.PI);
+        const grow = 1 + .028 * breathe + .07 * build + .06 * roaring + .1 * gulp + .25 * swell - .35 * torn;
+        body.scale.set(grow * (1 + .05 * port.flinch), grow * (1 + .03 * port.flinch), grow * (1 - .1 * port.flinch));
+        body.position.set(
+          rest.x + (!reduced ? (Math.random() - .5) * (.09 * build * build + .1 * swell) : 0),
+          rest.y + (reduced ? 0 : .12 * Math.sin(time * .8 + index * 1.7)) - 1.2 * torn,
+          rest.z - .45 * port.flinch,
+        );
+        body.rotation.set(
+          reduced ? 0 : .025 * Math.sin(time * .6 + index), reduced ? 0 : .03 * Math.sin(time * .45 + index * 2.3),
+          reduced ? 0 : .02 * Math.sin(time * .7 + index * 1.1) + .2 * torn,
+        );
+
         hull.scale.setScalar(1 + (reduced ? 0 : .018 * beat));
-        for (const leaf of leaves) leaf.rotation.y = -openness * 1.23 - (warning ? .075 * beat : 0);
-        core.visible = openness > .16;
-        core.material.emissiveIntensity = .65 + .7 * beat;
-        sheen.visible = warning || openness > .16;
-        sheen.material.opacity = warning ? .14 + .19 * beat : .25 * openness;
-        lamp.intensity = warning ? 5 + 12 * beat : 42 * openness;
+        // Petals spring open past their stops and quiver through the warning.
+        for (const leaf of leaves) leaf.rotation.y = -port.leaf * 1.23 - (warning ? (.05 + .12 * build) * beat : 0);
+        core.visible = port.leaf > .16 && !port.ruptured;
+        core.material.emissiveIntensity = .65 + .7 * beat + port.flash * 3;
+        core.material.emissive.setHex(0xffb23d).lerp(HIT_WHITE, port.flash * .7);
+        sheen.visible = !port.ruptured && (warning || port.leaf > .16 || port.flash > .05);
+        sheen.material.opacity = warning ? .14 + .25 * beat * (.5 + build) : .25 * clamp(port.leaf, 0, 1) + .3 * port.flash;
+        lamp.intensity = port.ruptured ? 0 : warning ? 5 + 16 * beat * (.4 + build) : 42 * clamp(port.leaf, 0, 1) + 30 * port.flash;
+        // The membrane: a warm throb through the warning, red as it roars or bursts, white on a hit.
+        skin.emissive.setHex(0x000000);
+        let heat = 0;
+        if (warning) { skin.emissive.copy(WARM); heat = .25 * build * beat; }
+        if (roaring > 0 || swell > 0) { skin.emissive.copy(ROAR_RED); heat = Math.max(heat, .5 * roaring + .9 * swell); }
+        if (port.flash > 0) { skin.emissive.lerp(HIT_WHITE, port.flash); heat = Math.max(heat, .35 * port.flash); }
+        skin.emissiveIntensity = heat;
+        body.visible = torn < 1;
       }
       for (const { bead, path, slot } of signals) {
         bead.visible = !defeated && (boss.state !== 'sealed' || boss.phase > 1);
-        bead.position.copy(path.getPoint(reduced ? .5 : (time * (.54 + boss.phase * .12) + slot) % 1));
-        bead.scale.setScalar(.15 + .018 * boss.phase);
+        // Signals race along the cords faster as a weak point readies, and in a roar.
+        const speed = .54 + boss.phase * .12 + (boss.state === 'warning' ? .5 : 0) + roaring;
+        bead.position.copy(path.getPoint(reduced ? .5 : (time * speed + slot) % 1));
+        bead.scale.setScalar(.15 + .018 * boss.phase + .08 * roaring);
       }
     },
   };

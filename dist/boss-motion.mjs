@@ -279,3 +279,105 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     membrane.emissiveIntensity = (view.membraneIntensity ?? 1) + view.clench * .9 + exposed + glow + view.hit * 1.4 + roar * 1.2;
   }
 }
+
+// The Mega Nano Bot: a machine, so no squash and stretch. It hovers on its thrusters with a fine
+// vibration, banks into its turns and pitches into its travel; its salvo kicks it back, its laser
+// tips it nose-down and rattles it while it burns, an EMP lifts it as it charges and drops it when
+// it fires, losing its shield sets it reeling, a new phase jolts it, and hits knock it about.
+const jitter = (vector, amount) => vector.set(
+  vector.x + (Math.random() - .5) * amount, vector.y + (Math.random() - .5) * amount, vector.z + (Math.random() - .5) * amount);
+const NANOBOT_ACTS = { salvo: .7, 'emp': .9, 'shield-down': 1.6, phase: 1.2, 'shield-up': .8, drones: .7 };
+
+export function noteNanobotEvent(view, event) {
+  if (!view || event.type !== 'levelBoss' || event.boss !== 'nanobot') return;
+  const motion = motionOf(view);
+  const kind = event.stage === 'ability' ? event.ability : event.stage;
+  if (kind in NANOBOT_ACTS) start(motion, kind);
+}
+
+export function poseNanobot(world, enemy, view, dt, reduceMotion) {
+  const motion = motionOf(view);
+  const scale = enemy.scale ?? 1;
+  view.model.visible = view.shadow.visible = !enemy.hidden;
+  view.model.rotation.order = 'YXZ';
+  view.hit = Math.max(0, view.hit - dt * 7);
+  const heading = enemy.heading || 0;
+  let forward = 0, side = 0;
+  if (motion.last && dt > 0) {
+    const dx = enemy.x - motion.last.x, dz = enemy.z - motion.last.z;
+    if (Math.hypot(dx, dz) < 3) {
+      forward = (dx * Math.sin(heading) + dz * Math.cos(heading)) / dt;
+      side = (dx * Math.cos(heading) - dz * Math.sin(heading)) / dt;
+    }
+  }
+  motion.last = { x: enemy.x, z: enemy.z };
+  motion.lean = damp(motion.lean, clamp(forward / 25, -.12, .12), 3, dt);
+  motion.roll = damp(motion.roll, clamp(-side / 18, -.2, .2), 3, dt);
+  const clock = world.clock, phase = view.phase;
+  const tell = enemy.telegraph?.remaining > 0 ? enemy.telegraph : null;
+  const windup = tell ? clamp(1 - tell.remaining / (tell.duration || 1), 0, 1) : 0;
+  let pitch = motion.lean, roll = motion.roll, lift = 0;
+
+  if (!reduceMotion) {
+    // Hover: a slow float on its thrusters and a fine engine buzz.
+    lift += Math.sin(clock * 1.1 + phase) * .09 * scale + Math.sin(clock * 2.7 + phase) * .025 * scale;
+    roll += Math.sin(clock * .8 + phase) * .03;
+    pitch += Math.sin(clock * .65 + phase * 1.3) * .02;
+    const buzz = .004 * scale;
+    motion.shudder.set((Math.random() - .5) * buzz, (Math.random() - .5) * buzz, (Math.random() - .5) * buzz);
+    if (tell?.kind === 'salvo') pitch -= .1 * windup;            // pods raised to fire
+    if (tell?.kind === 'sweep' || enemy.state === 'sweep') pitch += .1 + (tell ? 0 : .02); // nose down to the cannon
+    if (enemy.laser?.stage === 'fire') {
+      const rattle = .02 * scale;
+      jitter(motion.shudder, rattle);
+    }
+    if (tell?.kind === 'emp') {
+      // Charging: rising, shaking harder toward the discharge.
+      lift += .35 * scale * ease(windup);
+      const amount = .03 * scale * windup * windup;
+      jitter(motion.shudder, amount);
+    }
+    if (enemy.state === 'drones') pitch += .06;
+  } else motion.shudder.set(0, 0, 0);
+
+  if (motion.act) {
+    motion.actTime += dt;
+    const t = motion.actTime, length = NANOBOT_ACTS[motion.act] ?? .6;
+    if (t >= length) motion.act = null;
+    else if (!reduceMotion) switch (motion.act) {
+      case 'salvo': pitch -= .14 * ring(t, 6, 18); lift -= .1 * scale * Math.max(0, ring(t, 6, 18)); break;
+      case 'emp': lift -= .3 * scale * Math.exp(-t * 4); pitch += .1 * ring(t, 5, 22); roll += .12 * ring(t, 5, 17); break;
+      case 'shield-down': {
+        // Knocked reeling: a big lurch that rings down, and a dip.
+        const s = ring(t, 2.6, 9);
+        roll += .3 * s; pitch -= .14 * s;
+        lift -= .5 * scale * Math.sin(clamp(t / length, 0, 1) * Math.PI);
+        break;
+      }
+      case 'phase': {
+        const s = ring(t, 3.5, 24);
+        roll += .1 * s; pitch += .08 * s;
+        const amount = .06 * scale * Math.exp(-t * 2.5);
+        jitter(motion.shudder, amount);
+        break;
+      }
+      case 'shield-up': lift += .15 * scale * Math.sin(clamp(t / length, 0, 1) * Math.PI); break;
+      case 'drones': pitch += .08 * ring(t, 6, 14); break;
+    }
+  }
+
+  // Hits knock it about a little.
+  if (view.knock) {
+    const kx = view.knock.x, kz = view.knock.z;
+    const along = kx * Math.sin(heading) + kz * Math.cos(heading);
+    const across = kx * Math.cos(heading) - kz * Math.sin(heading);
+    motion.tip.x = damp(motion.tip.x, clamp(along * 4, -.08, .08), 18, dt);
+    motion.tip.y = damp(motion.tip.y, clamp(-across * 4, -.08, .08), 18, dt);
+    view.knock.multiplyScalar(Math.exp(-dt * 10));
+  }
+  if (!reduceMotion) { pitch += motion.tip.x; roll += motion.tip.y; }
+
+  view.model.position.set(enemy.x, enemy.y + lift, enemy.z).add(motion.shudder);
+  view.model.rotation.set(pitch, heading, roll);
+  view.model.scale.setScalar(scale);
+}

@@ -116,7 +116,8 @@ export function dressNanobot(world, enemy, view, dt, reduceMotion, enemies = [])
   if (n.brainGlow) {
     const exposed = !enemy.shielded && enemy.state !== 'enter';
     const beat = reduceMotion ? .5 : .5 + .5 * Math.sin(world.clock * (exposed ? 7 : 2.4));
-    n.brainGlow.material.emissiveIntensity = n.brainGlow.base * (exposed ? 1.8 + beat * 1.6 : .8 + beat * .5);
+    // A hit on the exposed brain makes it flare.
+    n.brainGlow.material.emissiveIntensity = n.brainGlow.base * (exposed ? 1.8 + beat * 1.6 + view.hit * 2.5 : .8 + beat * .5);
   }
 
   // Belly cannon: an aiming line while it warns, a burning beam while it sweeps.

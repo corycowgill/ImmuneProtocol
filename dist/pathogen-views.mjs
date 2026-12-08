@@ -7,7 +7,7 @@ import { OBJECTIVE } from './simulation.mjs';
 import { addPathogenRim, animatePathogen, cloneEnemyModel, pathogenMotion, reapplyMachineGrime } from './enemy-models.mjs';
 import { createNanonautRig, updateNanonautView } from './nanonaut-view.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
-import { poseBoss } from './boss-motion.mjs';
+import { poseBoss, poseNanobot } from './boss-motion.mjs';
 import { ELITES } from './elites.mjs';
 import { dressNanobot, hideNanobot, releaseNanobot } from './nanobot-view.mjs';
 import { membraneMaps } from './arena-textures.mjs';
@@ -254,6 +254,14 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       poseBoss(world, enemy, view, dt, reduceMotion);
       if (!reduceMotion) animatePathogen(view.motion, dt, view.clench);
       placeShadow(world, enemy, view, BOSS_FLOATS.includes(enemy.boss) ? 1.3 : 1.8);
+      continue;
+    }
+    if (enemy.boss === 'nanobot') {
+      // The Mega Nano Bot: machine motion (boss-motion.mjs), then its parts (nanobot-view.mjs).
+      poseNanobot(world, enemy, view, dt, reduceMotion);
+      if (!reduceMotion) animatePathogen(view.motion, dt, 0);
+      dressNanobot(world, enemy, view, dt, reduceMotion, enemies);
+      placeShadow(world, enemy, view, 1.3);
       continue;
     }
     if (enemy.boss || enemy.segmentOf) {

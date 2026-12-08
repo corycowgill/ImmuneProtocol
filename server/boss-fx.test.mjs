@@ -69,10 +69,30 @@ test('a charge is painted as a lane toward its target', () => {
   assert.ok(box.max.z > 29 && box.min.z < 1 && box.max.x - box.min.x > 6.9, 'the lane runs its length, as wide as the boss');
 });
 
-test('the Mega Nano Bot keeps its own effects', () => {
-  const fx = new BossFX(fakeWorld());
-  fx.update({ enemies: [boss({ boss: 'nanobot', telegraph: { kind: 'slam', x: 0, z: 0, radius: 5, duration: 1, remaining: .5 } })] }, 1 / 30, false);
-  assert.ok(fx.zones.every(zone => !zone.tell));
+test('the Mega Nano Bot paints its missile circles and laser fan, and its laser burns a trail', () => {
+  const world = fakeWorld();
+  const fx = new BossFX(world);
+  const rings = [{ x: 10, z: 0, radius: 3 }, { x: -10, z: 5, radius: 3 }, { x: 0, z: 12, radius: 3 }];
+  const bot = boss({ boss: 'nanobot', telegraph: { kind: 'salvo', x: 0, z: 0, radius: 3, rings, duration: 1, remaining: .5 } });
+  fx.update({ enemies: [bot] }, 1 / 30, false);
+  const discs = fx.zones.filter(zone => zone.tell === bot.telegraph);
+  assert.equal(discs.length, 3, 'a circle per missile');
+  bot.telegraph.remaining = .05;
+  fx.update({ enemies: [bot] }, 1 / 30, false);
+  bot.telegraph = { kind: 'sweep', x: 0, z: 0, radius: 44, from: -.6, to: .6, duration: 1.2, remaining: 1.2 };
+  fx.update({ enemies: [bot] }, 1 / 30, false);
+  assert.ok(fx.rings.filter(ring => ring.mesh.visible).length >= 3, 'the missiles land');
+  const fan = fx.zones.find(zone => zone.tell === bot.telegraph);
+  assert.equal(fan.uniforms.shape.value, 2);
+  fan.fan.geometry.computeBoundingBox();
+  assert.ok(fan.fan.geometry.boundingBox.max.z > 40, 'the fan reaches out to the laser length');
+  bot.telegraph = null;
+  bot.laser = { stage: 'fire', to: { x: 5, z: 20 } };
+  const before = world.bursts;
+  for (let t = 0; t < .3; t += 1 / 30) fx.update({ enemies: [bot] }, 1 / 30, false);
+  assert.ok(world.bursts > before, 'the beam throws sparks where it burns');
+  fx.note({ type: 'levelBoss', boss: 'nanobot', stage: 'ability', ability: 'emp', x: 0, z: 0, radius: 18 }, false);
+  assert.ok(world.explosions.shake > 0, 'the EMP jolts the camera');
 });
 
 test('a boss rears back through its warning and slams forward as it lands', () => {
@@ -118,4 +138,36 @@ test('reduced motion keeps a boss still', () => {
   poseBoss(world, enemy, view, 1 / 30, true);
   assert.equal(view.model.rotation.x, 0);
   assert.ok(Math.abs(view.model.scale.y - enemy.scale) < 1e-9);
+});
+
+test('the Mega Nano Bot banks as it flies and winds up its attacks without squashing', async () => {
+  const { poseNanobot, noteNanobotEvent } = await import('../dist/boss-motion.mjs');
+  const world = fakeWorld();
+  const view = bossView();
+  const bot = boss({ boss: 'nanobot', vx: 8, vz: 0, telegraph: { kind: 'emp', x: 0, z: 0, radius: 18, duration: 1, remaining: .2 } });
+  for (let i = 0; i < 20; i++) { world.clock += 1 / 30; bot.x += 8 / 30; poseNanobot(world, bot, view, 1 / 30, false); }
+  assert.ok(Math.abs(view.model.rotation.z) > .02, 'banked into its turn');
+  assert.ok(Math.abs(view.model.scale.y - bot.scale) < 1e-9, 'never squashed');
+  noteNanobotEvent(view, { type: 'levelBoss', boss: 'nanobot', stage: 'ability', ability: 'shield-down' });
+  assert.equal(view.bossMotion.act, 'shield-down');
+  const still = bossView();
+  poseNanobot(world, bot, still, 1 / 30, true);
+  assert.equal(still.model.rotation.x, 0);
+});
+
+test('the Mega Virus flinches when hit and ruptures lobe by lobe as it dies', async () => {
+  const { createMegaVirus } = await import('../dist/mega-virus.mjs');
+  const calls = { burst: 0, explode: 0, shockwave: 0, jolt: 0 };
+  const fx = Object.fromEntries(Object.keys(calls).map(key => [key, () => calls[key]++]));
+  const { BRAIN_BOSS_LOBES } = await import('../dist/brain-boss.mjs');
+  const virus = createMegaVirus(() => ({}), new THREE.Texture(), fx);
+  const lobe = BRAIN_BOSS_LOBES[1];
+  const state = { state: 'sealed', phase: 1, remaining: 3, duration: 3, openness: 0, weakPoint: lobe.weakPoint };
+  for (let t = 0; t < .5; t += 1 / 60) virus.update(state, t, 1 / 60, false);
+  virus.note({ type: 'boss', stage: 'hit', x: lobe.x, y: lobe.y, z: lobe.z });
+  virus.update(state, .52, 1 / 60, false);
+  state.state = 'defeated';
+  virus.note({ type: 'boss', stage: 'defeated', x: 0, y: 6, z: 0 });
+  for (let t = 0; t < 4; t += 1 / 30) virus.update(state, .52 + t, 1 / 30, false);
+  assert.ok(calls.explode >= 3 && calls.shockwave >= 3, 'each lobe bursts in turn');
 });

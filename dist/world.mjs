@@ -44,7 +44,7 @@ import { randomSource, configureTile, glowTexture, contactShadowTexture, cloudTe
 import { TAU, UP, floorHeight, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, setInstance, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
 import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareArea as prepareAreaOf, prepareMission as prepareMissionOf } from './world-preparation.mjs';
 import { BossFX } from './boss-fx.mjs';
-import { noteBossEvent } from './boss-motion.mjs';
+import { noteBossEvent, noteNanobotEvent } from './boss-motion.mjs';
 import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf } from './pathogen-views.mjs';
 import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
 import { TracerPool } from './shot-fx.mjs';
@@ -468,7 +468,12 @@ export class World {
       this.organEnvironments.set(area, environment);
     }
     if (area === 'brain' && !this.megaVirus) {
-      this.megaVirus = createMegaVirus(membraneMaps, this.glow);
+      this.megaVirus = createMegaVirus(membraneMaps, this.glow, {
+        burst: (...args) => this.burst(...args),
+        shockwave: (...args) => this.bossFx.shockwave(...args),
+        jolt: (...args) => this.bossFx.jolt(...args),
+        explode: (x, y, z, radius) => this.explosions.explode(x, y, z, radius, false),
+      });
       this.scene.add(this.megaVirus.root);
     }
     if (!this.levelProps.has(this.area)) {
@@ -1140,6 +1145,7 @@ export class World {
         if (event.type === 'levelBoss') {
           // Mission bosses: the body's response (boss-motion.mjs) and the world's (boss-fx.mjs).
           noteBossEvent(this.enemyViews.get(event.id), event);
+          noteNanobotEvent(this.enemyViews.get(event.id), event);
           this.bossFx.note(event, reduceMotion);
           const ground = floorHeight(event.x, event.z) + .2;
           if (event.stage === 'tremor') this.burst(event.x, ground, event.z, 0xc9a07a, reduceMotion ? 3 : 10, 2.6);
@@ -1189,6 +1195,7 @@ export class World {
           this.burst(event.x, event.y, event.z, 0xc9a978, 4, 2.4);
         }
         if (event.type === 'boss') {
+          this.megaVirus?.note(event);
           if (event.stage === 'block') this.burst(event.x, event.y, event.z, 0xe6dbbd, 7, 1.7);
           if (event.stage === 'hit') this.burst(event.x, event.y, event.z, 0xf8ad58, 11, 2.5);
           if (event.stage === 'spawn') this.burst(event.x, event.y, event.z, 0xc576ba, 24, 3.7);

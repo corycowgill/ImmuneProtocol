@@ -21,15 +21,18 @@ export const BOSS_TINT = Object.freeze({
 const DUST = 0x8a5a50;
 const RINGS = 10;
 const PUFFS = 64;
-const ZONES = 2;
+const ZONES = 8;
 const LIFT = .07;
 // Ring rows from the centre out; the brightness channel carries the radius fraction to the shader.
 const DISC_ROWS = [0, .15, .3, .45, .6, .72, .82, .9, .94, .97, .99, 1].map(fraction => [fraction, fraction]);
 const LANE_STEPS = 40;
 const LANE_ACROSS = [-1, -.96, -.9, -.5, 0, .5, .9, .96, 1];
+const FAN_STEPS = 48;
+const FAN_ROWS = [.03, .2, .4, .6, .8, .9, .95, .98, 1];
 
-// The floor zone of a warning. `shape` is 0 for a disc, 1 for a lane; vColor.r is the radius
-// fraction (disc) or the distance down the lane, vColor.g how far across it.
+// The floor zone of a warning. `shape` is 0 for a disc, 1 for a lane, 2 for a fan; vColor.r is the
+// radius fraction (disc, fan) or the distance down the lane, vColor.g how far across it (lane) or
+// round it (fan).
 const ZONE_VERTEX = `
 varying vec3 vMark;
 void main() {
@@ -55,6 +58,16 @@ void main() {
     inside = step(r, fill);
     front = exp(-pow((r - fill) * 18.0, 2.0)) * step(.02, fill);
     pattern = .5 + .5 * sin(r * 40.0 - time * 6.0);
+  } else if (shape > 1.5) {
+    // A fan (the Nano Bot's laser sweep): its rim and two sides, the side the beam starts from
+    // brightest, filling across the arc the way the beam will travel, with bands running that way.
+    float r = along, t = across;
+    float sides = smoothstep(.02, .0, t) + smoothstep(.98, 1.0, t);
+    edge = (smoothstep(.95, .985, r) * (1.0 - smoothstep(.99, 1.0, r)) + sides * 1.5) * smoothstep(.0, .08, r);
+    inside = step(t, fill);
+    front = exp(-pow((t - fill) * 40.0, 2.0)) * smoothstep(.0, .1, r);
+    float band = fract(t * laneLength - time * 1.6);
+    pattern = smoothstep(.0, .15, band) * (1.0 - smoothstep(.3, .45, band)) * smoothstep(.05, .2, r);
   } else {
     // A lane: its two sides, filling from the boss down its length, chevrons running ahead.
     float side = abs(across);
@@ -117,6 +130,46 @@ function layLane(geometry, x, z, toX, toZ, length, width) {
   geometry.computeBoundingSphere();
 }
 
+function fanGeometry() {
+  const geometry = new THREE.BufferGeometry();
+  const count = (FAN_STEPS + 1) * FAN_ROWS.length;
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  const marks = new Float32Array(count * 3);
+  for (let i = 0; i <= FAN_STEPS; i++) FAN_ROWS.forEach((f, j) => marks.set([f, i / FAN_STEPS, 0], (i * FAN_ROWS.length + j) * 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(marks, 3));
+  const index = [];
+  for (let i = 0; i < FAN_STEPS; i++) for (let j = 0; j < FAN_ROWS.length - 1; j++) {
+    const a = i * FAN_ROWS.length + j, b = a + FAN_ROWS.length;
+    index.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  geometry.setIndex(index);
+  return geometry;
+}
+
+// Lays a fan round (x, z) out to `radius`, from bearing `from` to `to` (radians, as the simulation's:
+// x = sin, z = cos), over the floor.
+function layFan(geometry, x, z, radius, from, to) {
+  const position = geometry.attributes.position;
+  for (let i = 0; i <= FAN_STEPS; i++) {
+    const bearing = from + (to - from) * i / FAN_STEPS, s = Math.sin(bearing), c = Math.cos(bearing);
+    FAN_ROWS.forEach((f, j) => {
+      const wx = x + s * radius * f, wz = z + c * radius * f;
+      position.setXYZ(i * FAN_ROWS.length + j, wx, floorHeight(wx, wz) + LIFT, wz);
+    });
+  }
+  position.needsUpdate = true;
+  geometry.computeBoundingSphere();
+}
+
+// The floor footprints of a warning: several circles (a missile salvo), a fan (a laser sweep), a
+// lane (a charge or a pull) or one circle.
+function footprints(tell) {
+  if (tell.rings) return tell.rings.map(ring => ({ shape: 0, x: ring.x, z: ring.z, radius: ring.radius }));
+  if (tell.kind === 'sweep') return [{ shape: 2, x: tell.x, z: tell.z, radius: tell.radius, from: tell.from, to: tell.to }];
+  if (tell.kind === 'charge' || tell.kind === 'pull') return [{ shape: 1 }];
+  return [{ shape: 0, x: tell.x, z: tell.z, radius: tell.radius }];
+}
+
 export class BossFX {
   constructor(world) {
     this.world = world;
@@ -137,13 +190,14 @@ export class BossFX {
       });
       const disc = new THREE.Mesh(groundRing(DISC_ROWS), material);
       const lane = new THREE.Mesh(laneGeometry(), material);
-      for (const mesh of [disc, lane]) {
+      const fan = new THREE.Mesh(fanGeometry(), material);
+      for (const mesh of [disc, lane, fan]) {
         mesh.frustumCulled = false;
         mesh.visible = false;
         mesh.renderOrder = 2;
         this.scene.add(mesh);
       }
-      return { disc, lane, uniforms, tell: null, owner: null, release: 0, fadeOut: 0 };
+      return { disc, lane, fan, meshes: [disc, lane, fan], uniforms, tell: null, part: 0, owner: null, release: 0, fadeOut: 0 };
     });
     // Shockwave rings.
     this.rings = Array.from({ length: RINGS }, () => {
@@ -167,10 +221,11 @@ export class BossFX {
       return { sprite, age: 1, life: 1, vx: 0, vy: 0, vz: 0, size: 1, grow: 1, alpha: .5 };
     });
     this.nextPuff = 0;
+    this.trailAt = 0;
   }
 
   reset() {
-    for (const zone of this.zones) zone.disc.visible = zone.lane.visible = false, zone.tell = null, zone.owner = null;
+    for (const zone of this.zones) { for (const mesh of zone.meshes) mesh.visible = false; Object.assign(zone, { tell: null, owner: null, fadeOut: 0 }); zone.uniforms.fade.value = 0; }
     for (const ring of this.rings) ring.mesh.visible = false, ring.age = ring.life;
     for (const puff of this.puffs) puff.sprite.visible = false, puff.age = puff.life;
     this.tracked.clear();
@@ -226,7 +281,8 @@ export class BossFX {
 
   // Boss events (world.mjs processEvents).
   note(event, reduceMotion) {
-    if (event.type !== 'levelBoss' || event.boss === 'nanobot' || !Number.isFinite(event.x)) return;
+    if (event.type !== 'levelBoss' || !Number.isFinite(event.x)) return;
+    if (event.boss === 'nanobot') { this.noteNanobot(event, reduceMotion); return; }
     const tint = BOSS_TINT[event.boss] ?? 0xffb070;
     const { x, z } = event;
     const kind = event.stage === 'ability' ? event.ability : event.stage;
@@ -266,20 +322,59 @@ export class BossFX {
     }
   }
 
+  // The Mega Nano Bot's moments: its shield, its EMP, its phases, its drones.
+  noteNanobot(event, reduceMotion) {
+    const { x, z } = event;
+    const kind = event.stage === 'ability' ? event.ability : event.stage;
+    const ground = floorHeight(x, z);
+    switch (kind) {
+      case 'shield-down':
+        // The bubble bursts: a cyan shatter in the air, a ring across the floor and a jolt.
+        this.world.burst?.(x, event.y ?? ground + 6, z, 0x9ff6ff, reduceMotion ? 20 : 110, 9);
+        this.shockwave(x, z, 16, 0x7fe8ff, 1, 1.3);
+        if (!reduceMotion) this.jolt(x, z, .45, 55);
+        break;
+      case 'shield-up':
+        this.shockwave(x, z, 9, 0x7fe8ff, .8, .8);
+        break;
+      case 'emp':
+        // The discharge: rings of current racing out across the whole floor.
+        this.shockwave(x, z, event.radius ?? 18, 0xbfefff, .55, 1.6);
+        this.shockwave(x, z, (event.radius ?? 18) * 1.4, 0x7fd8ff, .9, 1);
+        this.shockwave(x, z, (event.radius ?? 18) * .5, 0xffffff, .35, 1.2);
+        if (!reduceMotion) this.jolt(x, z, .55, 60);
+        break;
+      case 'phase':
+        this.shockwave(x, z, 14, 0xff3a1c, 1, 1.2);
+        if (!reduceMotion) { this.world.burst?.(x, event.y ?? ground + 6, z, 0xffb060, 40, 6); this.jolt(x, z, .35, 50); }
+        break;
+      case 'drones':
+        this.shockwave(x, z, 5, 0xffc070, .5, .7);
+        break;
+      default:
+    }
+  }
+
   update(sim, dt, reduceMotion) {
     this.time += dt;
-    // Warnings: one zone per boss with a live floor footprint.
-    const bosses = (sim.enemies ?? []).filter(enemy => (enemy.boss && enemy.boss !== 'nanobot') && !enemy.segmentOf);
+    // Warnings: a zone per floor footprint of every boss's live warning.
+    const bosses = (sim.enemies ?? []).filter(enemy => enemy.boss && !enemy.segmentOf);
     const seen = new Set();
     for (const boss of bosses) {
       seen.add(boss.id);
       const tell = boss.telegraph?.remaining > 0 && boss.telegraph.kind !== 'pulse' ? boss.telegraph : null;
       const last = this.tracked.get(boss.id);
-      // A warning that ran out (rather than one cut short) lands its blow.
-      if (last?.tell && last.tell !== tell && last.left < .12 && SMASHES.has(last.tell.kind)) this.impact(last.tell, boss, reduceMotion);
       if (last?.tell && last.tell !== tell) {
-        const zone = this.zones.find(item => item.tell === last.tell);
-        if (zone) { zone.tell = null; zone.fadeOut = 1; zone.release = last.left < .12 ? 1 : 0; }
+        // A warning that ran out (rather than one cut short) lands its blow.
+        const landed = last.left < .12;
+        if (landed && SMASHES.has(last.tell.kind)) this.impact(last.tell, boss, reduceMotion);
+        if (landed && last.tell.rings) {
+          for (const ring of last.tell.rings) this.shockwave(ring.x, ring.z, ring.radius * 1.4, 0xff7a3a, .5, 1);
+        }
+        for (const zone of this.zones) {
+          if (zone.tell !== last.tell) continue;
+          zone.tell = null; zone.fadeOut = 1; zone.release = landed ? 1 : 0;
+        }
       }
       this.tracked.set(boss.id, { tell, left: tell?.remaining ?? 0 });
       if (tell) this.paint(boss, tell);
@@ -287,12 +382,26 @@ export class BossFX {
       if (boss.state === 'charge' && !reduceMotion && this.random() < dt * 14) {
         this.dust(boss.x, boss.z, boss.radius ?? 2, 1, 2.6, 1.2);
       }
+      // The Nano Bot's laser burns a trail of glowing rings across the floor, throwing sparks.
+      if (boss.laser?.stage === 'fire') {
+        this.trailAt -= dt;
+        if (this.trailAt <= 0) {
+          this.trailAt = .045;
+          const { x, z } = boss.laser.to;
+          this.shockwave(x, z, 1.3, 0xff4a1a, .9, 1.4);
+          if (!reduceMotion) {
+            this.world.burst?.(x, floorHeight(x, z) + .2, z, 0xffc070, 5, 2.6);
+            if (this.random() < .3) this.dust(x, z, .5, 1, 1.6, 1);
+            this.jolt(x, z, .015, 16);
+          }
+        }
+      }
     }
     for (const id of [...this.tracked.keys()]) if (!seen.has(id)) this.tracked.delete(id);
     // Zones: fade in while live, flash and fade out after.
     for (const zone of this.zones) {
-      const mesh = zone.uniforms.shape.value ? zone.lane : zone.disc;
       const { uniforms } = zone;
+      const mesh = zone.meshes[uniforms.shape.value];
       uniforms.time.value = reduceMotion ? 0 : this.time;
       if (zone.tell) {
         uniforms.fade.value = Math.min(1, uniforms.fade.value + dt * 8);
@@ -304,9 +413,8 @@ export class BossFX {
         uniforms.flash.value = zone.release * zone.fadeOut ** 2;
         uniforms.fill.value = zone.release ? 1 : uniforms.fill.value;
         if (!zone.fadeOut) zone.owner = null;
-      }
-      mesh.visible = uniforms.fade.value > .01;
-      (mesh === zone.lane ? zone.disc : zone.lane).visible = false;
+      } else uniforms.fade.value = 0;
+      for (const item of zone.meshes) item.visible = item === mesh && uniforms.fade.value > .01;
     }
     // Rings.
     for (const ring of this.rings) {
@@ -334,27 +442,32 @@ export class BossFX {
     }
   }
 
-  // Lays (or re-lays, as a charge re-aims) a warning's zone on the floor.
+  // Lays (or re-lays, as a charge re-aims) a warning's zones on the floor.
   paint(boss, tell) {
-    let zone = this.zones.find(item => item.tell === tell) ?? this.zones.find(item => item.owner === boss.id);
-    zone ??= this.zones.find(item => !item.tell && !item.fadeOut) ?? this.zones[0];
-    const lane = tell.kind === 'charge' || tell.kind === 'pull';
-    if (zone.tell !== tell) {
-      zone.tell = tell;
-      zone.owner = boss.id;
-      zone.fadeOut = 0;
-      zone.uniforms.fade.value = 0;
-      zone.uniforms.hot.value.set(BOSS_TINT[boss.boss] ?? 0xffb070);
-      zone.uniforms.shape.value = lane ? 1 : 0;
-      if (!lane) layRing(zone.disc.geometry, tell.x, tell.z, tell.radius, LIFT, floorHeight);
-    }
-    if (lane) {
-      const toX = tell.toX ?? boss.x, toZ = tell.toZ ?? boss.z;
-      const length = tell.kind === 'charge' ? tell.length ?? 40 : Math.hypot(toX - tell.x, toZ - tell.z);
-      // The charge lane leaves from where the boss stands as it aims.
-      const fromX = tell.kind === 'charge' ? boss.x : tell.x, fromZ = tell.kind === 'charge' ? boss.z : tell.z;
-      layLane(zone.lane.geometry, fromX, fromZ, toX, toZ, length, tell.radius);
-      zone.uniforms.laneLength.value = length;
-    }
+    footprints(tell).forEach((print, part) => {
+      let zone = this.zones.find(item => item.tell === tell && item.part === part);
+      if (!zone) {
+        zone = this.zones.find(item => !item.tell && !item.fadeOut) ??
+          this.zones.find(item => !item.tell) ?? this.zones.find(item => item.part === part) ?? this.zones[0];
+        Object.assign(zone, { tell, part, owner: boss.id, fadeOut: 0 });
+        zone.uniforms.fade.value = 0;
+        zone.uniforms.hot.value.set(BOSS_TINT[boss.boss] ?? 0xffb070);
+        zone.uniforms.shape.value = print.shape;
+        if (print.shape === 0) layRing(zone.disc.geometry, print.x, print.z, print.radius, LIFT, floorHeight);
+        if (print.shape === 2) {
+          layFan(zone.fan.geometry, print.x, print.z, print.radius, print.from, print.to);
+          // Bands about every four metres round the middle of the arc.
+          zone.uniforms.laneLength.value = Math.max(2, Math.abs(print.to - print.from) * print.radius * .5 / 4);
+        }
+      }
+      if (print.shape === 1) {
+        const toX = tell.toX ?? boss.x, toZ = tell.toZ ?? boss.z;
+        const length = tell.kind === 'charge' ? tell.length ?? 40 : Math.hypot(toX - tell.x, toZ - tell.z);
+        // The charge lane leaves from where the boss stands as it aims.
+        const fromX = tell.kind === 'charge' ? boss.x : tell.x, fromZ = tell.kind === 'charge' ? boss.z : tell.z;
+        layLane(zone.lane.geometry, fromX, fromZ, toX, toZ, length, tell.radius);
+        zone.uniforms.laneLength.value = length;
+      }
+    });
   }
 }
