@@ -147,6 +147,13 @@ let practice = null;
 let loading = false;
 let lastFrame = 0;
 let animation = 0;
+// A lost mission's closing shot, before the report: { start, until } in frame time.
+let missionOutro = null;
+const OUTRO_INPUT = Object.freeze({
+  moveX: 0, moveZ: 0, lookX: 0, lookY: 0, fire: false, aim: false, sprint: false, repair: false, reload: false,
+  deploy: false, carry: false, swap: false, jump: false, crouch: false, dash: false, melee: false, grenade: false, stun: false, ping: false,
+});
+const OUTRO_SECONDS = 7;
 // Toggle-aim state: the latched aim and whether the aim control was down last frame.
 let aimLatched = false;
 const timeWarp = { until: 0, scale: 1 };
@@ -810,6 +817,7 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
   } catch (error) {
     await loadingScreen.finish();
     console.error('Could not start Immune Protocol', error);
+    if (missionOutro) endMissionOutro();
     session.running = false;
     session.onlineRun = false;
     coopHud.hidden = true;
@@ -851,6 +859,12 @@ function difficultyTag() {
 }
 
 function pause() {
+  if (missionOutro && session.running) {
+    // Escape during the closing shot goes straight to the report.
+    endMissionOutro();
+    finish();
+    return;
+  }
   if (!session.running || session.paused || session.sim.extractionPending) return;
   suspendCombat();
   setText(byId('pause-mission'), missionName(session.sim.area) + difficultyTag());
@@ -932,6 +946,7 @@ function chooseExtraction(choice) {
 }
 
 function mainMenu(keepRoom = false) {
+  if (missionOutro) endMissionOutro();
   session.running = false;
   aiDebug.update(session.sim, performance.now(), false);
   session.paused = false;
@@ -1156,7 +1171,44 @@ function drawNodeBreakdown(container, nodes) {
   container.hidden = false;
 }
 
+// A lost mission does not cut straight to the report. The camera pulls out of the suit to what
+// failed: the tissue node bursting apart, or the suit itself falling. It holds there, circling
+// the scene for a few seconds, and then the report opens. Fire or Escape skips ahead.
+function startMissionOutro(now) {
+  const sim = session.sim;
+  const index = sim.failedNode ? sim.nodes.findIndex(node => node.id === sim.failedNode.id) : -1;
+  session.world.startOutro(index >= 0 ? { kind: 'node', index } : { kind: 'suit' }, sim);
+  missionOutro = { start: now, until: now + OUTRO_SECONDS * 1000 * (session.reduceMotion ? .6 : 1) };
+  clearAbilityHints();
+  clearControls();
+  game.classList.add('outro');
+  session.haptics.event({ type: 'lost' });
+}
+
+function playOutro(now, dt) {
+  if (!session.paused) {
+    if (session.onlineRun) session.sim = coopClient.frame(dt, OUTRO_INPUT, now) ?? session.sim;
+    session.world.render(session.sim, dt, OUTRO_INPUT, session.reduceMotion);
+    for (const cue of session.world.takeCues()) session.audio.play(cue);
+    const skip = now - missionOutro.start > 1200 && (controls.fireTap || controls.leftButton || !!controls.xboxState?.fire);
+    controls.fireTap = false;
+    if (now >= missionOutro.until || skip) {
+      endMissionOutro();
+      finish();
+      return;
+    }
+  }
+  animation = requestAnimationFrame(frame);
+}
+
+function endMissionOutro() {
+  missionOutro = null;
+  session.world.endOutro();
+  game.classList.remove('outro');
+}
+
 function finish() {
+  if (missionOutro) endMissionOutro();
   session.running = false;
   session.haptics.stop();
   clearAbilityHints();
@@ -1304,6 +1356,10 @@ function playFrame(now) {
   // Solo play slows time for a beat on a perfect dodge and holds it for a few frames when a bash
   // connects. Input still reads at real speed so aiming never feels sluggish.
   const simDt = dt * (!session.onlineRun && timeWarp.until > now ? timeWarp.scale : 1);
+  if (missionOutro) {
+    playOutro(now, dt);
+    return;
+  }
   if (!session.paused) {
     const controller = controls.xboxState;
     input.moveX = clamp(Number(isDown(keys, 'right')) - Number(isDown(keys, 'left')) + touch.x + (controller?.moveX ?? 0), -1, 1);
@@ -1431,7 +1487,12 @@ function playFrame(now) {
       offerExtraction();
       return;
     }
-    if (session.sim.phase === 'won' || session.sim.phase === 'lost') {
+    if (session.sim.phase === 'lost') {
+      startMissionOutro(now);
+      animation = requestAnimationFrame(frame);
+      return;
+    }
+    if (session.sim.phase === 'won') {
       finish();
       return;
     }

@@ -1037,3 +1037,9 @@ kbd{font:500 11px var(--mono);border:1px solid #9c8b7773;color:#e4decf;backgroun
   .guide-viewer{height:min(62vw,340px);margin:12px 0}
   .guide-detail{overflow:visible;padding:0}
 }
+/* A lost mission's closing shot: the HUD fades away and letterbox bars close in. */
+.game.outro>:not(#world){opacity:0;transition:opacity .5s;pointer-events:none}
+.game::before,.game::after{content:"";position:absolute;left:0;right:0;height:0;background:#050203;z-index:5;transition:height .9s cubic-bezier(.2,.7,.2,1);pointer-events:none}
+.game::before{top:0}.game::after{bottom:0}
+.game.outro::before,.game.outro::after{height:10vh}
+@media (prefers-reduced-motion:reduce){.game::before,.game::after{transition:none}}

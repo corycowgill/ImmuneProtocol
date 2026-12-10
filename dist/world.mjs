@@ -419,7 +419,7 @@ export class World {
     this.cracks.update(dt, sim.player.health);
     // The visor's goo and cracks are on the glass in front of the player's eyes: a third-person
     // camera is outside the suit, so it sees none of it (the visor keeps its state for first person).
-    this.visorOverlay.visible = (this.visor.active || this.cracks.active) && !this.thirdPerson;
+    this.visorOverlay.visible = (this.visor.active || this.cracks.active) && !this.thirdPerson && !this.outro;
     const u = this.visor.uniforms;
     u.gooAspect.value = this.camera.aspect;
     u.gooTime.value = reduceMotion ? 0 : this.clock;
@@ -437,7 +437,9 @@ export class World {
 
   // Sound cues the view raised this frame (the visor's splat and wipe), for the audio engine.
   takeCues() {
-    return [...this.visor.takeCues(), ...this.cracks.takeCues()];
+    const outro = this.outroCues ?? [];
+    this.outroCues = [];
+    return [...this.visor.takeCues(), ...this.cracks.takeCues(), ...outro];
   }
 
   setArea(area) {
@@ -657,6 +659,88 @@ export class World {
 
   // Over the shoulder: the camera eases in behind cover quickly and back out gently, and the aim
   // blend follows the aim button.
+  // A lost mission plays out before the report. The camera leaves the suit and finds what
+  // failed (the tissue node bursting apart, or the suit falling), then circles the scene.
+  // target: { kind: 'node', index } or { kind: 'suit' }.
+  startOutro(target, sim) {
+    const focus = new THREE.Vector3();
+    let radius, height;
+    if (target.kind === 'node' && this.tissueViews[target.index]) {
+      this.tissueViews[target.index].root.getWorldPosition(focus);
+      focus.y += 1.3;
+      radius = 10.5;
+      height = 4.2;
+    } else {
+      const { x, z } = sim.player;
+      focus.set(x, Math.max(floorHeight(x, z), sim.player.feet ?? 0) + .55, z);
+      radius = 4.4;
+      height = 1.9;
+    }
+    // Start the circle on the side the camera already looks from, so the move reads as one shot.
+    const angle = Math.atan2(this.camera.position.x - focus.x, this.camera.position.z - focus.z);
+    this.outro = {
+      ...target, focus, radius, height, angle, t: 0, bursts: 0,
+      fromPosition: this.camera.position.clone(), fromQuaternion: this.camera.quaternion.clone(),
+    };
+    this.outroCues = [];
+  }
+
+  endOutro() {
+    this.outro = null;
+  }
+
+  updateOutroCamera(sim, dt, reduceMotion) {
+    const o = this.outro;
+    o.t += dt;
+    const { smoothstep } = THREE.MathUtils;
+    // About a second and a half to swing over, then a slow circle that widens as it goes.
+    const arrive = smoothstep(o.t, 0, 1.6);
+    const orbit = reduceMotion ? 0 : Math.max(0, o.t - .6) * .3 * smoothstep(o.t, .6, 2.4);
+    const angle = o.angle + orbit;
+    const radius = o.radius * (1 + (reduceMotion ? 0 : .12 * smoothstep(o.t, 1.5, 7)));
+    const x = o.focus.x + Math.sin(angle) * radius, z = o.focus.z + Math.cos(angle) * radius;
+    const y = Math.max(o.focus.y + o.height, floorHeight(x, z) + 1.2);
+    this.outroPoint ??= new THREE.Vector3();
+    this.camera.position.lerpVectors(o.fromPosition, this.outroPoint.set(x, y, z), arrive);
+    // Look at the target from wherever the swing has reached, blending from the suit's own view.
+    this.outroLook ??= new THREE.Object3D();
+    this.outroLook.position.copy(this.camera.position);
+    this.outroLook.lookAt(o.focus);
+    this.camera.quaternion.slerpQuaternions(o.fromQuaternion, this.outroLook.quaternion, smoothstep(o.t, 0, 1.1));
+  }
+
+  // The failed node's last moments: it flares, bursts in a chain of blasts and slumps, dark.
+  updateDyingNode(dt, reduceMotion) {
+    const o = this.outro;
+    const view = o?.kind === 'node' ? this.tissueViews[o.index] : null;
+    if (!view) return;
+    const { smoothstep } = THREE.MathUtils;
+    const flare = smoothstep(o.t, 0, .5) * (1 - smoothstep(o.t, .7, 2.6));
+    view.light.intensity = 5 + flare * 38;
+    view.light.color.setRGB(1, .45 + .3 * flare, .3);
+    view.core.material.emissiveIntensity = .05 + flare * .9;
+    view.fiber.emissiveIntensity = .05 + flare * 1.2;
+    // It swells against the blasts, then caves in and sags.
+    const swell = smoothstep(o.t, .2, .6) * (1 - smoothstep(o.t, .6, 1));
+    const sag = smoothstep(o.t, .7, 2.4);
+    const shudder = reduceMotion ? 0 : Math.sin(o.t * 47) * .03 * (1 - sag);
+    view.organ.scale.set(1 + swell * .18 - sag * .42 + shudder, 1 + swell * .12 - sag * .62, 1 + swell * .18 - sag * .42 - shudder);
+    view.ring.uniforms.ringFill.value = 0;
+    const center = new THREE.Vector3();
+    view.root.getWorldPosition(center);
+    const times = [.55, .95, 1.4, 1.9];
+    while (o.bursts < times.length && o.t >= times[o.bursts]) {
+      const k = o.bursts++;
+      const a = k * 2.4, r = k ? 1.4 : 0;
+      const x = center.x + Math.cos(a) * r, y = center.y + 1 + k * .25, z = center.z + Math.sin(a) * r;
+      const size = k ? 2.6 : 4.2;
+      this.explosions.explode(x, y, z, size, reduceMotion);
+      this.impacts.blast(new THREE.Vector3(x, y, z), size);
+      this.props?.react(x, y, z, size + 2);
+      this.outroCues.push({ type: 'explosion', x, y, z, distance: this.camera.position.distanceTo(center) });
+    }
+  }
+
   updateThirdPersonCamera(sim, input, dt, feel, reduceMotion) {
     const { player } = sim;
     const { damp } = THREE.MathUtils;
@@ -691,12 +775,14 @@ export class World {
   // The player's own suit body: shown only in third person, posed like a teammate's.
   updateSelfView(sim, input, dt, reduceMotion) {
     const player = sim.player;
-    if (!this.thirdPerson || !player) { this.selfView.update(null, 0, dt, reduceMotion); this.thirdFollowing = false; return; }
+    if ((!this.thirdPerson && !this.outro) || !player) { this.selfView.update(null, 0, dt, reduceMotion); this.thirdFollowing = false; return; }
     const self = {
       ...player, id: 'self', name: '', linked: true,
+      // Its fall when the suit itself failed (the same fall a downed co-op teammate takes).
+      ...(this.outro?.kind === 'suit' ? { downed: true, aiming: false } : {}),
       suit: player.suit ?? savedSuit(),
-      aiming: !!(input.aim && !sim.reloading && !sim.repairing),
-      repairing: !!sim.repairing,
+      aiming: !this.outro && !!(input.aim && !sim.reloading && !sim.repairing),
+      repairing: !!sim.repairing && !this.outro,
       reloadProgress: sim.reloading ? sim.reloadProgress ?? 0 : 0,
       weaponLoadout: sim.weaponLoadout ?? player.weaponLoadout,
     };
@@ -1243,10 +1329,13 @@ export class World {
     // models' visibility every frame, so the layer's scene is what is hidden.
     const watched = this.spectate ? sim.players?.find(mate => mate.id === this.spectate) : null;
     // Third person (Settings > Camera view): the suit is drawn and the camera rides its shoulder.
-    this.thirdPerson = this.cameraView === 'third' && !watched;
+    this.thirdPerson = this.cameraView === 'third' && !watched && !this.outro;
     // weaponHidden: a review page (tools/performance) asks for the effects without the weapon.
-    this.weaponScene.visible = !watched && !this.thirdPerson && !this.weaponHidden;
-    if (watched) {
+    this.weaponScene.visible = !watched && !this.thirdPerson && !this.weaponHidden && !this.outro;
+    if (this.outro) {
+      this.spectateView = null;
+      this.updateOutroCamera(sim, dt, reduceMotion);
+    } else if (watched) {
       const pose = spectatePose(watched, floorHeight(watched.x, watched.z));
       const view = this.spectateView;
       if (!view || view.id !== watched.id && Math.hypot(view.x - pose.x, view.z - pose.z) > 30) this.spectateView = { id: watched.id, ...pose };
@@ -1310,6 +1399,7 @@ export class World {
     this.updateVisor(sim, dt, reduceMotion);
     if (sim.valve) this.heart.update(sim.valve, dt, reduceMotion, this.quality === 'low');
     this.updateTissue(sim, dt, reduceMotion);
+    this.updateDyingNode(dt, reduceMotion);
     if (this.area === 'junction') this.updateJunctionField(sim, dt, reduceMotion);
     this.deaths.note(sim.events, player);
     this.updateEnemies(sim.enemies, dt, reduceMotion);
