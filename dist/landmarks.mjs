@@ -582,7 +582,7 @@ function lymph(root, random, time, place) {
   const spots = wallSpots(random, 'lymph', 5, { min: .96, max: 1.01 });
   const orb = glassy(time, { core: 0x8ab0ff, rim: 0xe8f0ff, opacity: .12, rimPower: 1.8 });
   for (const spot of spots) {
-    const radius = 3 + random() * 1.6;
+    const radius = 4.8 + random() * 2;
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 20), orb);
     mesh.position.set(spot.x, floorAt(place, spot.x, spot.z) + radius * .75, spot.z);
     mesh.renderOrder = 4;
@@ -676,8 +676,8 @@ function brain(root, random, time, place) {
     parts.push(limb(points, .32, .32, 0, 90, 60, 7));
   }
   const material = pulsing(new THREE.MeshPhysicalMaterial({
-    color: 0xb48ae8, emissive: 0x401a7a, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
-  }), time, { color: 0x9ae8ff, speed: 10, spacing: 16, tail: 6, strength: 5.5 }, 'neuron');
+    color: 0x9a74cc, emissive: 0x2a1052, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
+  }), time, { color: 0x7ad0ff, speed: 10, spacing: 18, tail: 2.5, strength: 3 }, 'neuron');
   root.add(new THREE.Mesh(merge([...parts, ...somas]), material));
   // Nuclei glowing inside the somas.
   const nuclei = [];
@@ -687,7 +687,7 @@ function brain(root, random, time, place) {
     sphere.translate(soma.boundingSphere.center.x, soma.boundingSphere.center.y, soma.boundingSphere.center.z);
     nuclei.push(sphere);
   }
-  const glowCore = glassy(time, { core: 0x4ab0ff, rim: 0xc8f0ff, opacity: .35, rimPower: 1.3, additive: true });
+  const glowCore = glassy(time, { core: 0x3a80d0, rim: 0x9ad8ff, opacity: .18, rimPower: 1.6, additive: true });
   const cores = new THREE.Mesh(merge(nuclei), glowCore);
   cores.renderOrder = 4;
   root.add(cores);
