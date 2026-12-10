@@ -703,7 +703,8 @@ export class World {
     this.outroPoint ??= new THREE.Vector3();
     this.camera.position.lerpVectors(o.fromPosition, this.outroPoint.set(x, y, z), arrive);
     // Look at the target from wherever the swing has reached, blending from the suit's own view.
-    this.outroLook ??= new THREE.Object3D();
+    // A camera, not a plain Object3D: lookAt turns cameras' -Z (their view) toward the target.
+    this.outroLook ??= new THREE.PerspectiveCamera();
     this.outroLook.position.copy(this.camera.position);
     this.outroLook.lookAt(o.focus);
     this.camera.quaternion.slerpQuaternions(o.fromQuaternion, this.outroLook.quaternion, smoothstep(o.t, 0, 1.1));
