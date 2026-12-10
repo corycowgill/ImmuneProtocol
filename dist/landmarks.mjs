@@ -475,6 +475,9 @@ function stentArch(root, time, z, place) {
 
 // ------------------------------------------------------------------ per area
 
+// The heart's pacemaker hangs from the roof off to one side of the blood river that crosses it.
+const PACEMAKER = [16, 20];
+
 function bloodstream(root, random, time, place, area) {
   const updates = [];
   // Capillary networks across the roof, carrying the heartbeat out from their hubs.
@@ -482,8 +485,9 @@ function bloodstream(root, random, time, place, area) {
   const heart = area === 'heart';
   for (let i = 0; i < (heart ? 7 : 6); i++) {
     // The heart's networks all fan out from its pacemaker at the top of the roof, firing together.
-    const angle = random() * TAU, r = heart ? (i ? .2 + random() * .55 : 0) : .15 + random() * .65;
-    roofNetwork(random, Math.cos(angle) * ROOF_X * r, Math.sin(angle) * ROOF_Z * r, {
+    const angle = random() * TAU, r = heart ? .2 + random() * .55 : .15 + random() * .65;
+    const [hx, hz] = heart && !i ? PACEMAKER : [Math.cos(angle) * ROOF_X * r, Math.sin(angle) * ROOF_Z * r];
+    roofNetwork(random, hx, hz, {
       depth: 3, length: 7.5, radius: heart ? .22 : .3, taper: .68, shrink: .8, spread: .8, wander: .5, roots: heart && !i ? 6 : 3, extra: .35,
       along: heart ? 0 : random() * 30,
     }, parts);
@@ -507,7 +511,7 @@ function bloodstream(root, random, time, place, area) {
     // The pacemaker: a knot of tissue at the top of the roof that flashes with every beat.
     const node = lumpySphere(1, .2, 7);
     node.scale(2.6, 1.5, 2.6);
-    node.translate(0, roofHeight(0, 0) - 1.4, 0);
+    node.translate(PACEMAKER[0], roofHeight(...PACEMAKER) - 1.4, PACEMAKER[1]);
     const material = new THREE.MeshStandardMaterial({ color: 0xffd8b0, emissive: 0xffa040, emissiveIntensity: 1, roughness: .4 });
     material.onBeforeCompile = shader => {
       shader.uniforms.beatTime = time;
@@ -517,7 +521,7 @@ function bloodstream(root, random, time, place, area) {
     };
     material.customProgramCacheKey = () => 'landmark-pacemaker';
     root.add(new THREE.Mesh(node, material));
-    focus.push([0, roofHeight(0, 0) - 2, 0]);
+    focus.push([PACEMAKER[0], roofHeight(...PACEMAKER) - 2, PACEMAKER[1]]);
   }
   const swarm = antibodies(root, random, heart ? 22 : 28, { color: 0xc89a70, glow: 0x803a10, strength: .35, high: [4, 14] });
   updates.push((t, high) => swarm.update(t, high ? Infinity : 14));
