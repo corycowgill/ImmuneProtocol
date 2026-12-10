@@ -1450,10 +1450,12 @@ export class World {
     this.throwArm?.update(this.feel, reduceMotion);
     this.processEvents(sim.events, dt, reduceMotion, sim.weapon.muzzleFlash, player.id);
     this.updateParticles(dt);
-    this.scene.updateMatrixWorld();
+    // The light stand-ins move first (they read world positions themselves), so this one pass
+    // leaves every matrix current and the draw below need not walk the scene again.
     this.syncLights();
+    this.scene.updateMatrixWorld();
     cullDecor(this.camera, this.scene.fog);
-    if (draw) this.drawFrame(reduceMotion);
+    if (draw) this.drawFrame(reduceMotion, true);
     return this.weaponPose.aim > .94;
   }
 
@@ -1482,8 +1484,19 @@ export class World {
     this.scene.environmentIntensity = ENVIRONMENT_LIGHT;
   }
 
-  drawFrame(reduceMotion = false) {
+  // `fresh`: the scene's matrices were brought up to date this frame, so the renderer can skip
+  // its own pass over them (thousands of objects).
+  drawFrame(reduceMotion = false, fresh = false) {
     if (!LOW_MEMORY && this.textureSettled) this.captureEnvironment();
+    this.scene.matrixWorldAutoUpdate = !fresh;
+    try {
+      this.renderScene(reduceMotion);
+    } finally {
+      this.scene.matrixWorldAutoUpdate = true;
+    }
+  }
+
+  renderScene(reduceMotion) {
     if (this.post && this.quality !== 'low') {
       this.post.render(this.scene, this.camera, this.weaponScene, this.weaponCamera, this.clock, reduceMotion);
     } else {

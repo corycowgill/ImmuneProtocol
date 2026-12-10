@@ -271,7 +271,11 @@ const GROUND_GLSL = /* glsl */ `
     vec2 dx = dFdx(uv) * spread, dy = dFdy(uv) * spread;
     float l = k * 8.;
     float ia = floor(l);
-    return mix(textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy), textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy), smoothstep(.3, .7, fract(l)));
+    // Most pixels lie wholly on one offset; those skip the second fetch (same result).
+    float w = smoothstep(.3, .7, fract(l));
+    if (w <= 0.) return textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy);
+    if (w >= 1.) return textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy);
+    return mix(textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy), textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy), w);
   }
   // Toksvig: unit normals averaged over a few pixels come out shorter where they disagree (the
   // grooves between cells). That spread is how much rougher the highlight there must be.
@@ -408,7 +412,11 @@ const SHELL_GLSL = /* glsl */ `
     vec2 dx = dFdx(uv) * spread, dy = dFdy(uv) * spread;
     float l = k * 8.;
     float ia = floor(l);
-    return mix(textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy), textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy), smoothstep(.3, .7, fract(l)));
+    // Most pixels lie wholly on one offset; those skip the second fetch (same result).
+    float w = smoothstep(.3, .7, fract(l));
+    if (w <= 0.) return textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy);
+    if (w >= 1.) return textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy);
+    return mix(textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy), textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy), w);
   }
   // Toksvig: unit normals averaged over a few pixels come out shorter where they disagree (the
   // grooves between cells). That spread is how much rougher the highlight there must be.

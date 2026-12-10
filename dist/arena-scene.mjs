@@ -475,6 +475,8 @@ export function makeRoom(scene, tile, normal, glow, random) {
   // that come down to the floor solid).
   for (const { points, radius } of ARTERY_VESSELS) addVessel(arteryDetails, vesselMaterial, points, radius, VESSEL_TIP);
 
+  // Seventy small vessels on the walls share one material, so they are drawn as one mesh.
+  const tinyVessels = [];
   for (let i = 0; i < 70; i++) {
     const angle = random() * TAU;
     const low = random() * 12;
@@ -486,8 +488,9 @@ export function makeRoom(scene, tile, normal, glow, random) {
       position.z *= .88 + random() * .055;
       points.push(position);
     }
-    addMesh(scene, tubeGeometry(points, .054 + random() * .1, .15, 15, 5), tinyVesselMaterial);
+    tinyVessels.push(tubeGeometry(points, .054 + random() * .1, .15, 15, 5));
   }
+  addMesh(scene, joinTubes(tinyVessels), tinyVesselMaterial);
 
   const growthMaterial = skin({ color: 0xc88d8f, roughness: .37, clearcoat: .6 });
   const growths = instanceMesh(scene, texturedLobe(1, 12, 8, .32), growthMaterial, 1700);
