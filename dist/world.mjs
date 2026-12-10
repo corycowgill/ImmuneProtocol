@@ -667,9 +667,9 @@ export class World {
     let radius, height;
     if (target.kind === 'node' && this.tissueViews[target.index]) {
       this.tissueViews[target.index].root.getWorldPosition(focus);
-      focus.y += 1.3;
-      radius = 10.5;
-      height = 4.2;
+      focus.y += .9;
+      radius = 7;
+      height = 2.4;
     } else {
       const { x, z } = sim.player;
       focus.set(x, Math.max(floorHeight(x, z), sim.player.feet ?? 0) + .55, z);
@@ -716,10 +716,14 @@ export class World {
     if (!view) return;
     const { smoothstep } = THREE.MathUtils;
     const flare = smoothstep(o.t, 0, .5) * (1 - smoothstep(o.t, .7, 2.6));
-    view.light.intensity = 5 + flare * 38;
-    view.light.color.setRGB(1, .45 + .3 * flare, .3);
-    view.core.material.emissiveIntensity = .05 + flare * .9;
-    view.fiber.emissiveIntensity = .05 + flare * 1.2;
+    // After the flare it smoulders: a dull red glow that pulses weaker and slower as it dies.
+    const embers = smoothstep(o.t, 1.2, 2.6) * (.6 + .4 * Math.sin(o.t * (reduceMotion ? 0 : 2.2)) * Math.exp(-o.t * .15));
+    view.light.intensity = 5 + flare * 38 + embers * 4;
+    view.light.color.setRGB(1, .3 + .45 * flare, .22 + .1 * flare);
+    view.core.material.emissive.setRGB(1, .25 + .4 * flare, .15);
+    view.core.material.emissiveIntensity = .05 + flare * .9 + embers * .22;
+    view.fiber.emissive.setRGB(1, .3 + .4 * flare, .18);
+    view.fiber.emissiveIntensity = .05 + flare * 1.2 + embers * .3;
     // It swells against the blasts, then caves in and sags.
     const swell = smoothstep(o.t, .2, .6) * (1 - smoothstep(o.t, .6, 1));
     const sag = smoothstep(o.t, .7, 2.4);
@@ -775,7 +779,9 @@ export class World {
   // The player's own suit body: shown only in third person, posed like a teammate's.
   updateSelfView(sim, input, dt, reduceMotion) {
     const player = sim.player;
-    if ((!this.thirdPerson && !this.outro) || !player) { this.selfView.update(null, 0, dt, reduceMotion); this.thirdFollowing = false; return; }
+    // In the closing shot the body is drawn once the camera has pulled clear of the helmet.
+    const inHelmet = this.outro && Math.hypot(this.camera.position.x - player.x, this.camera.position.y - player.y, this.camera.position.z - player.z) < 1.4;
+    if ((!this.thirdPerson && !this.outro) || inHelmet || !player) { this.selfView.update(null, 0, dt, reduceMotion); this.thirdFollowing = false; return; }
     const self = {
       ...player, id: 'self', name: '', linked: true,
       // Its fall when the suit itself failed (the same fall a downed co-op teammate takes).
@@ -1366,7 +1372,8 @@ export class World {
     this.updateSelfView(sim, input, dt, reduceMotion);
     const aiming = input.aim && !sim.reloading && !sim.repairing;
     // Aiming brings the far side into focus: the lens blur eases out so scoped shots stay sharp.
-    if (this.post) this.post.sharpen = THREE.MathUtils.damp(this.post.sharpen ?? 0, aiming ? 1 : 0, 10, dt);
+    // The closing shot after a lost mission stays sharp too: it is framed on what failed.
+    if (this.post) this.post.sharpen = THREE.MathUtils.damp(this.post.sharpen ?? 0, aiming || this.outro ? 1 : 0, 10, dt);
     // Each weapon and optic zooms by its own amount; the Lancet scope zooms furthest.
     // Aim zoom keeps each optic's magnification relative to the chosen field of view.
     const baseFov = this.fieldOfView ?? 80;
