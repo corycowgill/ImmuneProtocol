@@ -7,7 +7,7 @@ import { ExplosionFX } from './explosions.mjs';
 import { DeathFX, DEATHS, BOSS_GORE } from './death-fx.mjs';
 import { PostFX } from './post-fx.mjs';
 import { ImpactFX } from './impact-fx.mjs';
-import { paintGround, patchGround, patchShell } from './ground-fx.mjs';
+import { paintGround, patchGround, patchShell, SHELL_TIME } from './ground-fx.mjs';
 import { createRepairTool } from './repair-tool.mjs';
 import { createDroneView, droneModelReady } from './drone.mjs';
 import { createHeartValve } from './heart-valve.mjs';
@@ -1293,6 +1293,7 @@ export class World {
       this.camera.updateProjectionMatrix();
     }
     this.surfaceTime.value = reduceMotion ? 0 : this.clock;
+    SHELL_TIME.value = this.surfaceTime.value;
     setVesselBeat(reduceMotion ? 0 : this.clock);
     this.explosions.update(dt, reduceMotion ? null : this.camera);
     this.camera.updateMatrixWorld();

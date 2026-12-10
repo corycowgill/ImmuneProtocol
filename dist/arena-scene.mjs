@@ -592,6 +592,18 @@ export function makeAtmosphere(scene, glow, random) {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   }));
+  // Specks drifting through the helmet lamp's beam catch it, like dust in a torch beam: brightest
+  // close in and along the middle of the cone (the lamp rides the camera, so view space will do).
+  motes.material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>', `#include <fog_vertex>
+      {
+        vec3 toMote = mvPosition.xyz;
+        float reach = length(toMote);
+        float inBeam = smoothstep(.82, .98, -toMote.z / max(reach, 1e-3));
+        vColor *= 1. + 5. * inBeam / (1. + reach * reach * .03);
+      }`);
+  };
+  motes.material.customProgramCacheKey = () => 'motes-lamp';
   scene.add(motes);
 
   const haze = cloudTexture();

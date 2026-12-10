@@ -358,7 +358,7 @@ const SHELL_GLSL = /* glsl */ `
   varying vec3 vShellWorld;
   uniform sampler2D shellSecondMap;
   uniform vec3 shellSecond, shellVein, shellGlow, sheenTint;
-  uniform float shellWall, shellDetail, sheenStrength;
+  uniform float shellWall, shellDetail, sheenStrength, shellTime;
   float groundHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
   float groundNoise(vec2 p) {
     vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
@@ -415,6 +415,21 @@ const SHELL_MAP = /* glsl */ `
       // Wet streaks running down the walls: long in height, narrow around the chamber.
       float streak = shellNoise(vec3(sw.x * .55, sw.y * .035, sw.z * .55)) * .7 + shellNoise(vec3(sw.x * 1.6, sw.y * .09, sw.z * 1.6)) * .3;
       shellWet = smoothstep(.56, .78, streak) * smoothstep(19., 4., sw.y);
+      // Fluid running down the wall: thin rivulets, each in its own lane around the chamber,
+      // a bead at the front sliding down and a glossy trail drying behind it.
+      float lane = atan(sw.z, sw.x) * 70.;
+      float laneId = floor(lane);
+      float laneRandom = shellHash(vec3(laneId, 3.1, 7.7));
+      if (laneRandom > .55) {
+        float across = abs(fract(lane) - .5 - (laneRandom - .75) * .6);
+        float speed = .55 + laneRandom * 1.1;
+        float travel = 13.;
+        float head = 15.5 - fract(shellTime * speed / travel + laneRandom * 7.) * travel;
+        float behind = sw.y - head;
+        float rivulet = (1. - smoothstep(.03, .09, across)) * step(0., behind) * exp(-behind * .32) * smoothstep(-.2, .1, behind + .05);
+        float bead = (1. - smoothstep(.05, .14, length(vec2(across, (sw.y - head) * 2.2))));
+        shellWet = max(shellWet, min(1., rivulet + bead) * smoothstep(-.5, 2.5, sw.y));
+      }
       // Where the wall meets the floor it sits in shadow.
       albedo *= mix(.45, 1., smoothstep(-.3, 3.2, sw.y));
     } else {
@@ -444,13 +459,16 @@ const SHELL_NORMAL = /* glsl */ `
 `;
 
 // Patches a wall ('wall') or canopy ('canopy') material in place. `detail` is a shared { value }.
+// Shared clock for the running fluid on every wall (world.mjs advances it).
+export const SHELL_TIME = { value: 0 };
+
 export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4, sheenStrength = .2 }) {
   const palette = GROUND[area] ?? GROUND.artery;
   const second = typeof document === 'undefined' ? null : bioTexture(palette.surface ?? 'neural', [1, 1]);
   if (second) second.wrapS = second.wrapT = THREE.RepeatWrapping;
   const uniforms = {
     shellSecondMap: { value: second }, shellDetail: detail,
-    shellWall: { value: kind === 'wall' ? 1 : 0 },
+    shellWall: { value: kind === 'wall' ? 1 : 0 }, shellTime: SHELL_TIME,
     shellSecond: { value: new THREE.Vector3(...palette.second) },
     shellVein: { value: new THREE.Vector3(...palette.vein) },
     shellGlow: { value: new THREE.Vector3(...(palette.glow ?? [0, 0, 0])) },
