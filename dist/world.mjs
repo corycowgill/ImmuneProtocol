@@ -668,13 +668,13 @@ export class World {
     if (target.kind === 'node' && this.tissueViews[target.index]) {
       this.tissueViews[target.index].root.getWorldPosition(focus);
       focus.y += .9;
-      radius = 7;
-      height = 2.4;
+      radius = 5.6;
+      height = 2.1;
     } else {
       const { x, z } = sim.player;
       focus.set(x, Math.max(floorHeight(x, z), sim.player.feet ?? 0) + .55, z);
-      radius = 4.4;
-      height = 1.9;
+      radius = 3.1;
+      height = 1.4;
     }
     // Start the circle on the side the camera already looks from, so the move reads as one shot.
     const angle = Math.atan2(this.camera.position.x - focus.x, this.camera.position.z - focus.z);
