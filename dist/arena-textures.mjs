@@ -195,10 +195,13 @@ export function membraneMaps(seed, tint) {
   return { map: texture(pigment, true), normalMap: texture(normals), roughnessMap: texture(roughness) };
 }
 
+// 512 wide, so its prefiltered copy has the same face size (128) as the captured arenas (world.mjs)
+// and swapping one for the other never recompiles a shader.
 export function reflectionTexture() {
-  const texture = canvasTexture(256, (context, size) => {
+  const texture = canvasTexture(512, (context, size) => {
     context.fillStyle = '#251a23';
     context.fillRect(0, 0, size, size);
+    context.scale(size / 256, size / 256);
     const softBox = (x, y, radius, width, color) => {
       context.save();
       context.translate(x, y);

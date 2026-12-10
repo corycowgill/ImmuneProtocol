@@ -33,7 +33,7 @@ const BASE = {
   bloom: .7, threshold: .95, knee: .6, saturation: 1.08, contrast: 1.06, tint: [1, 1, 1], lift: [0, 0, 0], gain: [1, 1, 1],
   // Split toning: added to the shadows (cool) and highlights (warm) after tone mapping.
   shadowTone: [0, .008, .022], highlightTone: [.012, .006, -.008],
-  ao: .65, dof: 7, focusFar: 30, vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
+  ao: .65, dof: 7, focusFar: 30, lampHaze: 1.6, vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
 };
 export const LOOKS = Object.freeze({
   artery: { ...BASE, saturation: .93, contrast: 1.08, tint: [.99, .99, 1], lift: [.006, .006, .012], gain: [1.04, .98, .96], mist: [.55, .25, .25], mistDensity: 0.019, shadowTone: [0, .008, .02] },
@@ -82,7 +82,8 @@ export class PostFX {
     this.combine = shader(/* glsl */ `
       uniform sampler2D tScene, tDepth, tWeapon;
       uniform mat4 projectionInverse, cameraWorld;
-      uniform vec3 cameraPos, mistColor;
+      uniform vec3 cameraPos, mistColor, lampTint;
+      uniform float lampHazeStrength;
       uniform float time, mistDensity, mistHeight, mistReach, cameraNear, cameraFar, projectionScale, aspect, aoStrength, focusFar;
       varying vec2 vUv;
       ${FLOOR}
@@ -126,15 +127,24 @@ export class PostFX {
         vec3 dir = ray / max(dist, 1e-4);
         float reach = min(dist, mistReach);
         // The same interleaved-gradient jitter hides the mist march's steps.
-        float amount = 0.;
+        float amount = 0., lampHaze = 0.;
+        // The helmet lamp lights the haze it passes through, most strongly close to the visor
+        // and along the middle of its cone, so the beam shows in the murk and dies at a wall.
+        float lampReach = min(dist, 24.);
+        float cone = smoothstep(.78, .97, dot(dir, -normalize(cameraWorld[2].xyz)));
         for (int i = 0; i < 6; i++) {
           vec3 p = cameraPos + dir * ((float(i) + jitter) / 6. * reach);
           float height = max(0., p.y - floorH(p.xz));
           float drift = vnoise(p.xz * .085 + vec2(time * .05, time * .03)) * .75 + vnoise(p.xz * .26 - vec2(time * .09, -time * .04)) * .45;
           amount += exp(-height / mistHeight) * (.25 + drift);
+          float t = (float(i) + jitter) / 6. * lampReach;
+          vec3 q = cameraPos + dir * t;
+          float lampDensity = .35 + vnoise(q.xz * .3 + q.y * .2 + vec2(time * .07, -time * .05));
+          lampHaze += lampDensity / (1. + t * t * .045);
         }
         float mist = 1. - exp(-amount * reach / 6. * mistDensity);
         color = mix(color, mistColor * (.45 + .55 * min(1., length(color) * 1.5)), mist * .7);
+        color += lampTint * cone * lampHaze * lampReach / 6. * mistDensity * lampHazeStrength;
         vec4 weapon = texture2D(tWeapon, vUv);
         color = color * (1. - weapon.a) + weapon.rgb;
         // Depth of field: the far side of the chamber softens like a lens focused on the fight.
@@ -147,7 +157,7 @@ export class PostFX {
       projectionInverse: { value: new THREE.Matrix4() }, cameraWorld: { value: new THREE.Matrix4() },
       cameraPos: { value: new THREE.Vector3() }, mistColor: { value: new THREE.Color() },
       time: { value: 0 }, mistDensity: { value: 0 }, mistHeight: { value: 1 }, mistReach: { value: 50 },
-      cameraNear: { value: .1 }, cameraFar: { value: 100 }, projectionScale: { value: 1 }, aspect: { value: 1 }, aoStrength: { value: .6 }, focusFar: { value: 30 },
+      cameraNear: { value: .1 }, cameraFar: { value: 100 }, projectionScale: { value: 1 }, aspect: { value: 1 }, aoStrength: { value: .6 }, focusFar: { value: 30 }, lampTint: { value: new THREE.Vector3(1, .93, .85) }, lampHazeStrength: { value: 0 },
     });
     this.prefilter = shader(/* glsl */ `
       uniform sampler2D tInput; uniform vec2 texel; uniform float threshold, knee;
@@ -330,6 +340,7 @@ export class PostFX {
     const options = this.options ?? {};
     combine.aoStrength.value = options.ao === false ? 0 : look.ao;
     combine.focusFar.value = look.focusFar ?? 30;
+    combine.lampHazeStrength.value = look.lampHaze ?? 0;
     this.pass(this.combine, this.hdr);
 
     const pre = this.prefilter.uniforms;

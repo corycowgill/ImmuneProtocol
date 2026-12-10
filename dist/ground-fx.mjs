@@ -429,6 +429,12 @@ const SHELL_MAP = /* glsl */ `
 const SHELL_NORMAL = /* glsl */ `
   #ifdef USE_NORMALMAP_TANGENTSPACE
     vec3 mapN = textureNoTile(normalMap, vNormalMapUv).xyz * 2. - 1.;
+    // Up close the wall breaks into finer pores and creases, fading out before it can shimmer.
+    float shellNear = shellDetail * (1. - smoothstep(3., 12., length(vViewPosition)));
+    if (shellNear > .01) {
+      vec3 detailN = texture2D(normalMap, vNormalMapUv * 5.3 + .47).xyz * 2. - 1.;
+      mapN.xy += detailN.xy * .6 * shellNear;
+    }
     float relief = mix(.35, 1.3, shellNoise(vShellWorld * .05 + 7.)) * mix(1., .5, shellBlend) * mix(1., .45, shellWet);
     mapN.xy *= normalScale * relief;
     normal = normalize(tbn * mapN);

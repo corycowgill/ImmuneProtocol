@@ -14,6 +14,8 @@ import { createHeartValve } from './heart-valve.mjs';
 import { HEART_VALVES } from './heart-chamber.mjs';
 import { createTerrainView } from './terrain-view.mjs';
 import { tissueLight } from './tissue-light.mjs';
+// How strongly the captured arena lights and reflects in its own surfaces.
+const ENVIRONMENT_LIGHT = .9;
 // Helmet lamp strength per arena (candela): brighter where the walls are dark or far.
 const HEADLAMP = { artery: 30, junction: 30, heart: 26, lungs: 24, stomach: 30, intestines: 30, colon: 34, lymph: 30, ear: 32, brain: 34 };
 import { terrainFor, terrainFootprints } from './terrain.mjs';
@@ -106,7 +108,10 @@ export class World {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x230f11);
     this.scene.fog = new THREE.FogExp2(0x462524, .036);
-    this.scene.environment = reflectionTexture();
+    // Prefiltered up front, the same kind of map as the arena captures that replace it.
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.studioEnvironment = this.pmrem.fromEquirectangular(reflectionTexture()).texture;
+    this.scene.environment = this.studioEnvironment;
     this.scene.environmentIntensity = .51;
 
     this.camera = new THREE.PerspectiveCamera(61, 1, .063, 240);
@@ -300,6 +305,7 @@ export class World {
       const maps = membraneMaps(26701, [238, 181, 170]);
       return createHeartValve(this.scene, maps, redCellGeometry(), randomSource(9468));
     };
+    this.capturedEnvironments = new Map();
     this.textureReady = loadTexture(new URL('./assets/tissue.webp', import.meta.url).href).then(asset => {
       configureTile(asset, anisotropy, true);
       const normalMap = normalFromImage(asset.image, anisotropy);
@@ -311,6 +317,7 @@ export class World {
     }).catch(() => {
       // The generated tissue stays in use if the photo texture cannot be loaded.
     });
+    this.textureReady.finally(() => { this.textureSettled = true; });
 
     this.shadowGeometry = new THREE.PlaneGeometry(2, 2);
     // Contact shadows under pathogens. Each view clones this and fades its copy with hover height.
@@ -1351,7 +1358,33 @@ export class World {
     return this.weaponPose.aim > .94;
   }
 
+  // Real reflections: once an arena is dressed, a cube camera in the middle of the chamber
+  // photographs it, and that capture (prefiltered for rough surfaces) replaces the generic studio
+  // softboxes as the arena's environment. Wet tissue then mirrors its own glowing vessels, pools
+  // and walls, and the ambient bounce takes on the chamber's own colour. Captured once per arena.
+  captureEnvironment() {
+    if (this.environmentArea === this.area) return;
+    this.environmentArea = this.area;
+    let environment = this.capturedEnvironments.get(this.area);
+    if (!environment) {
+      this.environmentCube ??= new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+      this.environmentCamera ??= new THREE.CubeCamera(.3, 220, this.environmentCube);
+      this.environmentCamera.position.set(0, 4.5, 0);
+      const hidden = [this.selfView.root, this.headlamp].filter(object => object.visible);
+      for (const object of hidden) object.visible = false;
+      const target = this.renderer.getRenderTarget();
+      this.environmentCamera.update(this.renderer, this.scene);
+      this.renderer.setRenderTarget(target);
+      for (const object of hidden) object.visible = true;
+      environment = this.pmrem.fromCubemap(this.environmentCube.texture).texture;
+      this.capturedEnvironments.set(this.area, environment);
+    }
+    this.scene.environment = environment;
+    this.scene.environmentIntensity = ENVIRONMENT_LIGHT;
+  }
+
   drawFrame(reduceMotion = false) {
+    if (!LOW_MEMORY && this.textureSettled) this.captureEnvironment();
     if (this.post && this.quality !== 'low') {
       this.post.render(this.scene, this.camera, this.weaponScene, this.weaponCamera, this.clock, reduceMotion);
     } else {
