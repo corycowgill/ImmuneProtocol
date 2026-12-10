@@ -35,3 +35,8 @@ test('every physical material filters its highlight by how much the normal varie
   const physical = THREE.ShaderLib.physical.fragmentShader;
   assert.ok(physical.indexOf('#include <lights_physical_fragment>') < physical.indexOf('#include <lights_fragment_begin>'));
 });
+
+test('lit surfaces never write an infinite or NaN colour, and smoothness keeps three.js floor', () => {
+  assert.match(THREE.ShaderChunk.opaque_fragment, /isnan\( outgoingLight \)[\s\S]*isinf\( outgoingLight \)[\s\S]*gl_FragColor/);
+  assert.match(THREE.ShaderChunk.lights_fragment_begin, /clamp\( material\.roughness \* material\.roughness \+ aaKernel, \.0525 \* \.0525/);
+});

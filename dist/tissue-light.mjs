@@ -39,14 +39,22 @@ export const SPECULAR_AA = /* glsl */ `
   {
     vec3 aaDx = dFdx( normal ), aaDy = dFdy( normal );
     float aaKernel = min( .5 * ( dot( aaDx, aaDx ) + dot( aaDy, aaDy ) ), .18 );
-    material.roughness = sqrt( clamp( material.roughness * material.roughness + aaKernel, 0.0, 1.0 ) );
+    // Material patches (the wet floor and walls) set their roughness after three.js's own floor
+    // of .0525, and a mirror-smooth GGX lobe can overflow the half-float target to infinity.
+    material.roughness = sqrt( clamp( material.roughness * material.roughness + aaKernel, .0525 * .0525, 1.0 ) );
     #ifdef USE_CLEARCOAT
       vec3 ccDx = dFdx( clearcoatNormal ), ccDy = dFdy( clearcoatNormal );
       float ccKernel = min( .5 * ( dot( ccDx, ccDx ) + dot( ccDy, ccDy ) ), .18 );
-      material.clearcoatRoughness = sqrt( clamp( material.clearcoatRoughness * material.clearcoatRoughness + ccKernel, 0.0, 1.0 ) );
+      material.clearcoatRoughness = sqrt( clamp( material.clearcoatRoughness * material.clearcoatRoughness + ccKernel, .0525 * .0525, 1.0 ) );
     #endif
   }
   #endif
+`;
+
+// Every lit surface writes a finite colour: the scene's half-float target overflows to infinity
+// past ~65000, and an infinite or NaN pixel turns into a black dot ringed by bloom.
+export const FINITE_OUTPUT = /* glsl */ `
+  outgoingLight = any( isnan( outgoingLight ) ) || any( isinf( outgoingLight ) ) ? vec3( 0.0 ) : min( outgoingLight, vec3( 2048.0 ) );
 `;
 
 let patched = false;
@@ -56,6 +64,7 @@ export function patchTissueLighting() {
   if (!chunk.includes(DIFFUSE)) return;
   THREE.ShaderChunk.lights_physical_pars_fragment = chunk.replace(DIFFUSE, SCATTER);
   THREE.ShaderChunk.lights_fragment_begin = SPECULAR_AA + THREE.ShaderChunk.lights_fragment_begin;
+  THREE.ShaderChunk.opaque_fragment = FINITE_OUTPUT + THREE.ShaderChunk.opaque_fragment;
   patched = true;
 }
 patchTissueLighting();

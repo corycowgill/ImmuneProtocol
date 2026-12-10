@@ -91,12 +91,20 @@ export class PostFX {
       varying vec2 vUv;
       ${FLOOR}
       float viewDepth(float d) { return cameraNear * cameraFar / (cameraFar - d * (cameraFar - cameraNear)); }
+      // The scene is drawn to a half-float target, which overflows to infinity past ~65000. A
+      // pixel that did (a mirror-smooth highlight), or a NaN, would come out of tone mapping
+      // black with a bloom halo around it, so every read of the scene is made finite here.
+      vec3 sceneColor(vec2 uv) {
+        vec3 c = texture2D(tScene, uv).rgb;
+        if (any(isnan(c)) || any(isinf(c))) return vec3(0.);
+        return min(c, vec3(256.));
+      }
       vec3 worldAt(vec2 uv) {
         vec4 v = projectionInverse * vec4(uv * 2. - 1., texture2D(tDepth, uv).x * 2. - 1., 1.);
         return (cameraWorld * vec4(v.xyz / v.w, 1.)).xyz;
       }
       void main() {
-        vec3 color = texture2D(tScene, vUv).rgb;
+        vec3 color = sceneColor(vUv);
         float depth = texture2D(tDepth, vUv).x;
         // Ambient occlusion from the depth buffer: nearby surfaces in front of this one darken
         // creases, contacts and folds; the range cutoff keeps far objects from haloing.
@@ -177,7 +185,7 @@ export class PostFX {
                 vec4 c = projection * worldToView * vec4(world + reflected * far, 1.);
                 uv = c.xy / c.w * .5 + .5;
                 vec2 edge = smoothstep(vec2(0.), vec2(.12), uv) * smoothstep(vec2(1.), vec2(.88), uv);
-                hit = texture2D(tScene, uv).rgb;
+                hit = sceneColor(uv);
                 found = edge.x * edge.y * (1. - smoothstep(30., 55., t));
                 break;
               }
@@ -229,7 +237,10 @@ export class PostFX {
     this.prefilter = shader(/* glsl */ `
       uniform sampler2D tInput; uniform vec2 texel; uniform float threshold, knee;
       varying vec2 vUv;
-      vec3 tap(vec2 o) { return texture2D(tInput, vUv + o * texel).rgb; }
+      vec3 tap(vec2 o) {
+        vec3 c = texture2D(tInput, vUv + o * texel).rgb;
+        return any(isnan(c)) || any(isinf(c)) ? vec3(0.) : min(c, vec3(256.));
+      }
       void main() {
         vec3 c = (tap(vec2(-1., -1.)) + tap(vec2(1., -1.)) + tap(vec2(-1., 1.)) + tap(vec2(1., 1.))) * .25;
         float bright = max(c.r, max(c.g, c.b));
