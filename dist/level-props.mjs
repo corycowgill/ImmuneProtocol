@@ -48,11 +48,16 @@ export function tissueSheen(options) {
   return { ...options, sheen: Math.min(options.sheen, .35), sheenColor: own.multiplyScalar(.55), sheenRoughness: Math.max(options.sheenRoughness ?? .6, .6) };
 }
 
-// Bends geometry with height (local y >= 0) so instanced fingers, rods and fronds sway in the current.
+// The suit swaying growth parts around: its position (x, z), the reach and the strength of the push.
+export const SWAY_PUSH = { value: new THREE.Vector4(0, 0, 2.8, 0) };
+
+// Bends geometry with height (local y >= 0) so instanced fingers, rods and fronds sway in the current,
+// and part around the suit as it wades through them.
 export function addSway(material, time, amount, speed, key) {
   material.onBeforeCompile = shader => {
     shader.uniforms.swayTime = time;
-    shader.vertexShader = 'uniform float swayTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    shader.uniforms.swayPush = SWAY_PUSH;
+    shader.vertexShader = 'uniform float swayTime;\nuniform vec4 swayPush;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
         vec3 swayRoot = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
       #else
@@ -62,7 +67,19 @@ export function addSway(material, time, amount, speed, key) {
       float swayHeight = max(position.y, 0.0);
       float swayBend = swayHeight * swayHeight * ${amount.toFixed(4)};
       transformed.x += sin(swayTime * ${speed.toFixed(3)} + swayPhase) * swayBend;
-      transformed.z += cos(swayTime * ${(speed * .77).toFixed(3)} + swayPhase * 1.3) * swayBend * 0.7;`);
+      transformed.z += cos(swayTime * ${(speed * .77).toFixed(3)} + swayPhase * 1.3) * swayBend * 0.7;
+      #ifdef USE_INSTANCING
+        // Pushed away from the suit, tips most, as a world-space bend carried back into the instance.
+        vec2 swayAway = swayRoot.xz - swayPush.xy;
+        float swayDistance = length(swayAway);
+        float swayShove = swayPush.w * (1.0 - smoothstep(swayPush.z * 0.35, swayPush.z, swayDistance));
+        if (swayShove > 0.001) {
+          float swayTip = clamp(position.y, 0.0, 1.2);
+          vec3 swayWorld = vec3(swayAway / max(swayDistance, 0.001), 0.0).xzy;
+          swayWorld = vec3(swayWorld.x, -0.35, swayWorld.z) * swayShove * swayTip * swayTip;
+          transformed += inverse(mat3(instanceMatrix)) * swayWorld;
+        }
+      #endif`);
   };
   material.customProgramCacheKey = () => 'sway-' + key;
   return material;
@@ -1217,6 +1234,8 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
     immersion(point) { return cellImmersion(root, point); },
     update(sim, clock, dt, reduced) {
       const step = reduced ? 0 : dt;
+      const suit = sim?.player;
+      if (suit && Number.isFinite(suit.x)) SWAY_PUSH.value.set(suit.x, suit.z, 2.8, reduced || suit.dead ? 0 : 1.1);
       time.value = reduced ? 0 : clock;
       shaftTime.value = time.value;
       for (const update of updates) update(step, sim, reduced);

@@ -313,24 +313,185 @@ function floorAt(place, x, z) {
   return place?.floorHeight?.(x, z) ?? 0;
 }
 
+// Pools of light thrown on the floor by the glowing pieces (collected while an area is built).
+const pools = [];
+function pool(x, z, radius, color, strength = 1) {
+  pools.push({ x, z, radius, color: new THREE.Color(color).multiplyScalar(strength) });
+}
+
+// Soft additive glows laid over the floor (following its relief), flickering gently.
+function glowPools(root, time, place, items) {
+  if (!items.length) return null;
+  const parts = [];
+  items.forEach((item, index) => {
+    const geometry = new THREE.PlaneGeometry(item.radius * 2, item.radius * 2, 10, 10);
+    geometry.rotateX(-Math.PI / 2);
+    const position = geometry.attributes.position;
+    const tint = new Float32Array(position.count * 4);
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i) + item.x, z = position.getZ(i) + item.z;
+      position.setXYZ(i, x, floorAt(place, x, z) + .07, z);
+      tint.set([item.color.r, item.color.g, item.color.b, index * .618], i * 4);
+    }
+    geometry.setAttribute('poolTint', new THREE.BufferAttribute(tint, 4));
+    parts.push(geometry);
+  });
+  const material = new THREE.ShaderMaterial({
+    uniforms: { time },
+    vertexShader: /* glsl */ `
+      attribute vec4 poolTint;
+      varying vec2 vUv; varying vec4 vTint; varying float vDistance;
+      void main() {
+        vUv = uv; vTint = poolTint;
+        vec4 view = modelViewMatrix * vec4(position, 1.0);
+        vDistance = -view.z;
+        gl_Position = projectionMatrix * view;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float time;
+      varying vec2 vUv; varying vec4 vTint; varying float vDistance;
+      void main() {
+        float d = length(vUv - .5) * 2.0;
+        float glow = pow(max(0.0, 1.0 - d), 2.4) * (.82 + .18 * sin(time * 1.7 + vTint.a * 6.28));
+        glow *= 1.0 - smoothstep(45.0, 80.0, vDistance);
+        gl_FragColor = vec4(vTint.rgb * glow * .55, 1.0);
+      }
+    `,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const mesh = new THREE.Mesh(merge(parts), material);
+  mesh.name = 'glow-pools';
+  mesh.renderOrder = 2;
+  root.add(mesh);
+  return mesh;
+}
+
+// A rod bacterium with a whipping flagellum, pointing down +z.
+function bacteriumGeometry(spiral = false) {
+  const parts = [];
+  if (spiral) {
+    const points = [];
+    for (let i = 0; i <= 24; i++) {
+      const t = i / 24;
+      points.push(new THREE.Vector3(Math.cos(t * TAU * 2) * .09, Math.sin(t * TAU * 2) * .09, (t - .5) * .8));
+    }
+    parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 40, .07, 6));
+  } else {
+    const body = new THREE.CapsuleGeometry(.12, .42, 3, 8);
+    body.rotateX(Math.PI / 2);
+    parts.push(body);
+  }
+  const tail = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    tail.push(new THREE.Vector3(Math.sin(t * TAU * 1.5) * .07 * t, 0, -.32 - t * .7));
+  }
+  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tail), 14, .018, 4));
+  for (const part of parts) part.deleteAttribute('uv');
+  return merge(parts);
+}
+
+// Schools of microbes swimming loops through the air, each fish-like member weaving in place.
+function schools(root, random, { geometry, color, glow, strength = .6, schoolCount = 4, members = 18, height = [4, 12], size = [.8, 1.3] }) {
+  const material = new THREE.MeshStandardMaterial({ color, emissive: glow, emissiveIntensity: strength, roughness: .4 });
+  const groups = [];
+  for (let k = 0; k < schoolCount; k++) {
+    const angle = random() * TAU, r = Math.sqrt(random()) * .6;
+    groups.push({
+      x: Math.cos(angle) * FLOOR_X * r, z: Math.sin(angle) * FLOOR_Z * r, y: height[0] + random() * (height[1] - height[0]),
+      radius: 7 + random() * 9, squash: .6 + random() * .6, speed: (2.2 + random() * 1.6) * (random() < .5 ? -1 : 1), phase: random() * TAU,
+      members: Array.from({ length: members }, () => ({
+        forward: (random() - .5) * 4, side: (random() - .5) * 2.6, up: (random() - .5) * 1.4,
+        phase: random() * TAU, s: size[0] + random() * (size[1] - size[0]),
+      })),
+    });
+  }
+  const mesh = new THREE.InstancedMesh(geometry, material, schoolCount * members);
+  mesh.frustumCulled = false;
+  root.add(mesh);
+  const center = new THREE.Vector3(), ahead = new THREE.Vector3(), forward = new THREE.Vector3(), side = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0), target = new THREE.Vector3();
+  const pathAt = (group, a, out) => out.set(group.x + Math.cos(a) * group.radius, group.y + Math.sin(a * 2) * 1.2,
+    group.z + Math.sin(a) * group.radius * group.squash);
+  return {
+    mesh,
+    update(t, visible = 1) {
+      let index = 0;
+      for (const group of groups) {
+        const a = group.phase + t * group.speed / group.radius;
+        pathAt(group, a, center);
+        pathAt(group, a + .05 * Math.sign(group.speed), ahead);
+        forward.subVectors(ahead, center).normalize();
+        side.crossVectors(up, forward).normalize();
+        for (const member of group.members) {
+          if (index >= mesh.instanceMatrix.count * visible) break;
+          const weave = Math.sin(t * 3 + member.phase);
+          point.copy(center).addScaledVector(forward, member.forward).addScaledVector(side, member.side + weave * .25)
+            .addScaledVector(up, member.up + Math.cos(t * 2.3 + member.phase) * .2);
+          target.copy(point).add(forward).addScaledVector(side, weave * .35);
+          matrix.lookAt(target, point, up);
+          matrix.setPosition(point);
+          matrix.scale(scale.setScalar(member.s));
+          mesh.setMatrixAt(index++, matrix);
+        }
+      }
+      mesh.count = index;
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
+
+// An arch of a giant medical stent spanning the arena from wall to wall at `z`: two rails braced
+// by a zigzag lattice, with a chase of running lights.
+function stentArch(root, time, z, place) {
+  const half = FLOOR_X * Math.sqrt(Math.max(0, 1 - (z / FLOOR_Z) ** 2)) * 1.01;
+  const height = Math.min(roofHeight(0, z) - 2, 21);
+  const at = (theta, offset) => new THREE.Vector3(Math.cos(theta) * half, Math.sin(theta) * height - .6, z + offset);
+  const rails = [], struts = [], lights = [];
+  const width = 1.7, steps = 44;
+  for (const offset of [-width, width]) {
+    const points = Array.from({ length: 61 }, (_, i) => at(i / 60 * Math.PI, offset));
+    rails.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 120, .2, 7));
+  }
+  let length = 0;
+  for (let i = 0; i < steps; i++) {
+    const a = at(i / steps * Math.PI, i % 2 ? width : -width), b = at((i + 1) / steps * Math.PI, i % 2 ? -width : width);
+    struts.push(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, .1, 5));
+    const light = new THREE.SphereGeometry(.17, 8, 6);
+    light.translate(b.x, b.y, b.z);
+    length += a.distanceTo(b);
+    stamp(light, length);
+    lights.push(light);
+  }
+  const metal = new THREE.MeshStandardMaterial({ color: 0xb8c6d0, metalness: .9, roughness: .26, emissive: 0x0a1418 });
+  root.add(new THREE.Mesh(merge([...rails, ...struts].map(part => { part.deleteAttribute('uv'); return part; })), metal));
+  root.add(new THREE.Mesh(merge(lights), pulsing(new THREE.MeshStandardMaterial({ color: 0x1a3a44, emissive: 0x0a3040, roughness: .3 }),
+    time, { color: 0x7af0ff, speed: 22, spacing: 40, tail: 2.5, strength: 4 }, 'stent')));
+  // Its feet throw light on the floor.
+  for (const side of [-1, 1]) pool(side * half * .97, z, 5, 0x5ae0ff, .8);
+}
+
 // ------------------------------------------------------------------ per area
 
 function bloodstream(root, random, time, place, area) {
   const updates = [];
   // Capillary networks across the roof, carrying the heartbeat out from their hubs.
   const parts = [];
-  for (let i = 0; i < (area === 'heart' ? 7 : 6); i++) {
-    const angle = random() * TAU, r = .15 + random() * .65;
+  const heart = area === 'heart';
+  for (let i = 0; i < (heart ? 7 : 6); i++) {
+    // The heart's networks all fan out from its pacemaker at the top of the roof, firing together.
+    const angle = random() * TAU, r = heart ? (i ? .2 + random() * .55 : 0) : .15 + random() * .65;
     roofNetwork(random, Math.cos(angle) * ROOF_X * r, Math.sin(angle) * ROOF_Z * r, {
-      depth: 3, length: 7.5, radius: area === 'heart' ? .22 : .3, taper: .68, shrink: .8, spread: .8, wander: .5, roots: 3, extra: .35,
-      along: random() * 30,
+      depth: 3, length: 7.5, radius: heart ? .22 : .3, taper: .68, shrink: .8, spread: .8, wander: .5, roots: heart && !i ? 6 : 3, extra: .35,
+      along: heart ? 0 : random() * 30,
     }, parts);
   }
-  const heart = area === 'heart';
   const network = new THREE.Mesh(merge(parts), pulsing(new THREE.MeshStandardMaterial({
     color: heart ? 0xe8c8b8 : 0xc83038, emissive: heart ? 0x603018 : 0x701018, emissiveIntensity: 1, roughness: .4,
   }), time, heart
-    ? { color: 0xfff0b0, speed: 26, spacing: 30, tail: 5, strength: 4.5 }
+    ? { color: 0xfff0b0, speed: 26, spacing: 26 * 1.15, tail: 5, strength: 4.5 }
     : { color: 0xff6a3a, speed: 11, spacing: 13.5, tail: 5, strength: 4 }, heart ? 'purkinje' : 'capillary'));
   root.add(network);
   // Cholesterol crystals grown out of the walls (the heart's walls hold its valves).
@@ -339,6 +500,24 @@ function bloodstream(root, random, time, place, area) {
     const spots = wallSpots(random, area, 7, { min: .97, max: 1.02, avoid });
     for (const spot of spots) spot.y = floorAt(place, spot.x, spot.z);
     crystals(root, random, spots, { color: 0xffd9a0, glow: 0xff9a2a, size: [2.2, 6.5], strength: .7 });
+    for (const spot of spots) pool(spot.x + spot.inward.x * 2, spot.z + spot.inward.z * 2, 6, 0xff9a3a, .9);
+  }
+  if (area === 'junction') for (const z of [-grow(27), grow(27)]) stentArch(root, time, z, place);
+  if (heart) {
+    // The pacemaker: a knot of tissue at the top of the roof that flashes with every beat.
+    const node = lumpySphere(1, .2, 7);
+    node.scale(2.6, 1.5, 2.6);
+    node.translate(0, roofHeight(0, 0) - 1.4, 0);
+    const material = new THREE.MeshStandardMaterial({ color: 0xffd8b0, emissive: 0xffa040, emissiveIntensity: 1, roughness: .4 });
+    material.onBeforeCompile = shader => {
+      shader.uniforms.beatTime = time;
+      shader.fragmentShader = 'uniform float beatTime;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  float beatPhase = fract(beatTime / 1.15);
+  totalEmissiveRadiance *= .25 + 3.5 * (beatPhase < .38 ? sin(beatPhase / .38 * 3.14159) : 0.0);`);
+    };
+    material.customProgramCacheKey = () => 'landmark-pacemaker';
+    root.add(new THREE.Mesh(node, material));
+    focus.push([0, roofHeight(0, 0) - 2, 0]);
   }
   const swarm = antibodies(root, random, heart ? 22 : 28, { color: 0xc89a70, glow: 0x803a10, strength: .35, high: [4, 14] });
   updates.push((t, high) => swarm.update(t, high ? Infinity : 14));
@@ -432,6 +611,11 @@ function stomach(root, random, time, place) {
   const geodes = wallSpots(random, 'stomach', 7, { min: .97, max: 1.02, avoid: spots.map(spot => [spot.x, spot.z, 8]) });
   for (const spot of geodes) spot.y = floorAt(place, spot.x, spot.z);
   crystals(root, random, geodes, { color: 0xc8ff8a, glow: 0x7ad62a, size: [1.6, 4.8], strength: .75 });
+  for (const spot of spots) pool(spot.x + spot.inward.x * 3, spot.z + spot.inward.z * 3, 8, 0xb8ff4a, 1);
+  for (const spot of geodes) pool(spot.x + spot.inward.x * 2, spot.z + spot.inward.z * 2, 5, 0x8aff3a, .8);
+  // Spiral bacteria corkscrewing through the acid haze.
+  const swim = schools(root, random, { geometry: bacteriumGeometry(true), color: 0xd8c890, glow: 0x5a4a10, strength: .5, schoolCount: 4, members: 16 });
+  updates.push((t, high) => swim.update(t, high ? 1 : .5));
   return updates;
 }
 
@@ -487,6 +671,8 @@ function intestines(root, random, time) {
       jelly.group.rotation.set(Math.sin(t * .3 + jelly.phase) * .12, t * .05, Math.cos(t * .25 + jelly.phase) * .12);
     }
   });
+  const swim = schools(root, random, { geometry: bacteriumGeometry(), color: 0xffd890, glow: 0x804010, strength: .6, schoolCount: 5, members: 18 });
+  updates.push((t, high) => swim.update(t, high ? 1 : .5));
   return updates;
 }
 
@@ -571,6 +757,10 @@ function colon(root, random, time, place) {
     const spot = colonies[i % colonies.length];
     return [spot.x + (random() - .5) * 4, floorAt(place, spot.x, spot.z) + 1 + random() * 2, spot.z + (random() - .5) * 4];
   }, { rise: 1, height: 7, size: .16, speed: .06, color: 0x7affc8, opacity: .8 });
+  for (const spot of spots) pool(spot.x, spot.z, 7, 0x6aff9a, .8);
+  for (const spot of colonies) pool(spot.x + spot.inward.x, spot.z + spot.inward.z, 5, 0x3affc0, .9);
+  const swim = schools(root, random, { geometry: bacteriumGeometry(), color: 0xb8e870, glow: 0x2a6010, strength: .7, schoolCount: 5, members: 20, height: [3, 10] });
+  updates.push((t, high) => swim.update(t, high ? 1 : .5));
   return updates;
 }
 
@@ -596,6 +786,7 @@ function lymph(root, random, time, place) {
     const a = random() * TAU, b = Math.acos(random() * 2 - 1), r = spot.radius * Math.cbrt(random()) * .75;
     return [spot.center.x + Math.sin(b) * Math.cos(a) * r, spot.center.y + Math.cos(b) * r, spot.center.z + Math.sin(b) * Math.sin(a) * r];
   }, { height: .6, size: .3, color: 0xa8c8ff, opacity: .9 });
+  for (const spot of spots) pool(spot.center.x + spot.inward.x * 2, spot.center.z + spot.inward.z * 2, spot.radius * 2, 0x6a9aff, .9);
   return updates;
 }
 
@@ -619,6 +810,7 @@ function ear(root, random, time, place) {
   // Resonance strings at the walls: taut glowing fibres from floor to roof, waves running up them.
   const strings = [];
   for (const spot of wallSpots(random, 'ear', 14, { min: .96, max: 1.02 })) {
+    pool(spot.x + spot.inward.x * 1.5, spot.z + spot.inward.z * 1.5, 4, 0x7ad8ff, .7);
     for (let k = 0; k < 3; k++) {
       const x = spot.x + (random() - .5) * 2.5, z = spot.z + (random() - .5) * 2.5;
       const bottom = floorAt(place, x, z), top = roofHeight(x, z) - .2;
@@ -645,6 +837,7 @@ function brain(root, random, time, place) {
     const y = floorAt(place, spot.x, spot.z) + 2.5 + random() * 2.5;
     const center = new THREE.Vector3(spot.x, y, spot.z);
     focus.push([spot.x, y + 3, spot.z]);
+    pool(spot.x + spot.inward.x * 2, spot.z + spot.inward.z * 2, 8, 0x8a7aff, .9);
     const soma = lumpySphere(1, .16, Math.floor(random() * 1e5));
     soma.scale(radius, radius * .85, radius);
     soma.translate(center.x, center.y, center.z);
@@ -705,8 +898,10 @@ export function addLandmarks(area, root, { random, time, place }) {
   group.name = 'landmarks-' + area;
   root.add(group);
   focus.length = 0;
+  pools.length = 0;
   const updates = AREAS[area]?.(group, random, time, place, area) ?? [];
   group.userData.focus = focus.splice(0);
+  glowPools(group, time, place, pools.splice(0));
   let high = true;
   return {
     group,
