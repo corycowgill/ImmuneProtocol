@@ -44,6 +44,7 @@ import { randomSource, configureTile, glowTexture, contactShadowTexture, cloudTe
 import { TAU, UP, floorHeight, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, setInstance, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
 import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareArea as prepareAreaOf, prepareMission as prepareMissionOf } from './world-preparation.mjs';
 import { BossFX } from './boss-fx.mjs';
+import { roofScale } from './landmarks.mjs';
 import { noteBossEvent, noteNanobotEvent } from './boss-motion.mjs';
 import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf } from './pathogen-views.mjs';
 import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
@@ -509,7 +510,7 @@ export class World {
       createTerrainView(terrainFor(this.area), baseFloorHeight, this.area, floor.material);
     this.terrainViews.set(this.area, this.terrainView);
     this.scene.add(this.terrainView);
-    canopy.scale.y = heart ? .62 : junction ? .63 : profile ? .85 : 1;
+    canopy.scale.y = roofScale(this.area);
     this.scene.background.setHex(profile?.background ?? (heart ? 0x26181f : junction ? 0x1d1115 : 0x230f11));
     this.scene.fog.color.setHex(profile?.fog ?? (heart ? 0x3c2228 : junction ? 0x332528 : 0x3a2228));
     // Larger arenas need thinner haze so the far side of the chamber still reads.

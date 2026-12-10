@@ -33,10 +33,16 @@ const euler = new THREE.Euler();
 const scale = new THREE.Vector3();
 const point = new THREE.Vector3();
 
-// The underside of the arena roof (arena-scene.mjs).
+// How far each arena squashes the shared roof down (world.mjs sets canopy.scale.y to match).
+export function roofScale(area) {
+  return area === 'heart' ? .62 : area === 'junction' ? .63 : area === 'artery' ? 1 : .85;
+}
+let squash = 1;
+
+// The underside of the arena roof (arena-scene.mjs), in the arena being built.
 export function roofHeight(x, z) {
   const edge = Math.min(1, Math.hypot(x / ROOF_X, z / ROOF_Z));
-  return 18.5 + (1 - edge ** 2) * 6.5 + Math.cos(x * .41 + z * .25) * .9;
+  return (18.5 + (1 - edge ** 2) * 6.5 + Math.cos(x * .41 + z * .25) * .9) * squash;
 }
 
 // ------------------------------------------------------------------ shared pieces
@@ -904,6 +910,7 @@ export function addLandmarks(area, root, { random, time, place }) {
   root.add(group);
   focus.length = 0;
   pools.length = 0;
+  squash = roofScale(area);
   const updates = AREAS[area]?.(group, random, time, place, area) ?? [];
   group.userData.focus = focus.splice(0);
   glowPools(group, time, place, pools.splice(0));
