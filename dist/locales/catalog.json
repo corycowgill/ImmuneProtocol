@@ -339,6 +339,7 @@
   "Choose your suit": "coop-lobby.mjs",
   "Chromatic aberration": "game-settings.mjs",
   "Depth of field": "game-settings.mjs",
+  "Screen-space reflections": "game-settings.mjs",
   "Circuit traces": "weapon-mods.mjs",
   "Classic licks of fire.": "weapon-mods.mjs",
   "Claw marks": "weapon-mods.mjs",

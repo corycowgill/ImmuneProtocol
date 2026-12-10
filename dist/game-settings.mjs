@@ -46,6 +46,7 @@ export const OPTIONS = Object.freeze([
   { id: 'vignette', group: 'Video', type: 'toggle', label: 'Vignette', value: true, highOnly: true },
   { id: 'film-grain', group: 'Video', type: 'toggle', label: 'Film grain', value: true, highOnly: true },
   { id: 'depth-of-field', group: 'Video', type: 'toggle', label: 'Depth of field', value: true, highOnly: true },
+  { id: 'reflections', group: 'Video', type: 'toggle', label: 'Screen-space reflections', value: true, highOnly: true },
   { id: 'chromatic-aberration', group: 'Video', type: 'toggle', label: 'Chromatic aberration', value: true, highOnly: true },
   { id: 'show-fps', group: 'Video', type: 'toggle', label: 'Show frame rate', value: false },
   // Audio (master leads the group; ambience follows the existing effects slider)

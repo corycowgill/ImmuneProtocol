@@ -758,7 +758,7 @@ export class World {
     this.explosions.shakeScale = options['camera-shake'];
     if (this.post) this.post.options = {
       bloom: options.bloom, ao: options['ambient-occlusion'], vignette: options.vignette,
-      grain: options['film-grain'], aberration: options['chromatic-aberration'], dof: options['depth-of-field'],
+      grain: options['film-grain'], aberration: options['chromatic-aberration'], dof: options['depth-of-field'], reflections: options.reflections,
     };
   }
 

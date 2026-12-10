@@ -33,7 +33,7 @@ const BASE = {
   bloom: .7, threshold: .95, knee: .6, saturation: 1.08, contrast: 1.06, tint: [1, 1, 1], lift: [0, 0, 0], gain: [1, 1, 1],
   // Split toning: added to the shadows (cool) and highlights (warm) after tone mapping.
   shadowTone: [0, .008, .022], highlightTone: [.012, .006, -.008],
-  ao: .65, dof: 7, focusFar: 30, lampHaze: .35, vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
+  ao: .65, dof: 7, focusFar: 30, lampHaze: .35, reflect: .6, reflectTint: [.9, .82, .82], vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
 };
 export const LOOKS = Object.freeze({
   artery: { ...BASE, saturation: .93, contrast: 1.08, tint: [.99, .99, 1], lift: [.006, .006, .012], gain: [1.04, .98, .96], mist: [.55, .25, .25], mistDensity: 0.019, shadowTone: [0, .008, .02] },
@@ -81,7 +81,9 @@ export class PostFX {
     });
     this.combine = shader(/* glsl */ `
       uniform sampler2D tScene, tDepth, tWeapon;
-      uniform mat4 projectionInverse, cameraWorld;
+      uniform mat4 projectionInverse, cameraWorld, projection, worldToView;
+      uniform float reflectStrength;
+      uniform vec3 reflectTint;
       uniform vec3 cameraPos, mistColor, lampTint;
       uniform float lampHazeStrength;
       uniform float time, mistDensity, mistHeight, mistReach, cameraNear, cameraFar, projectionScale, aspect, aoStrength, focusFar;
@@ -122,6 +124,44 @@ export class PostFX {
         vec4 view = projectionInverse * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
         view /= view.w;
         vec3 world = (cameraWorld * vec4(view.xyz, 1.)).xyz;
+        // Wet ground mirrors what stands above it. The surface normal comes from the depth
+        // buffer, so any floor, puddle or flat shelf reflects (with its own bumps), and the
+        // reflected ray is marched through the depth buffer until it passes behind the scene.
+        // Fresnel keeps it to grazing angles: strong looking ahead, nearly gone looking down.
+        if (reflectStrength > 0. && depth < 1.) {
+          vec3 surfaceN = normalize(cross(dFdx(world), dFdy(world)));
+          if (surfaceN.y < 0.) surfaceN = -surfaceN;
+          vec3 toSurface = normalize(world - cameraPos);
+          float level = smoothstep(.82, .96, surfaceN.y);
+          float facing = max(0., dot(-toSurface, surfaceN));
+          float fresnel = .03 + .97 * pow(1. - facing, 5.);
+          float wetness = .55 + .45 * vnoise(world.xz * .21 + 3.7);
+          float weight = level * fresnel * wetness * reflectStrength;
+          if (weight > .01) {
+            vec3 bent = normalize(mix(vec3(0., 1., 0.), surfaceN, .6));
+            vec3 reflected = reflect(toSurface, bent);
+            float t = .25 + jitter * .3;
+            vec3 hit = vec3(0.);
+            float found = 0.;
+            for (int i = 0; i < 14; i++) {
+              vec3 q = world + reflected * t;
+              vec4 clip = projection * worldToView * vec4(q, 1.);
+              if (clip.w <= 0.) break;
+              vec2 uv = clip.xy / clip.w * .5 + .5;
+              if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
+              float sceneZ = viewDepth(texture2D(tDepth, uv).x);
+              float behind = clip.w - sceneZ;
+              if (behind > 0. && behind < .6 + t * .25) {
+                vec2 edge = smoothstep(vec2(0.), vec2(.12), uv) * smoothstep(vec2(1.), vec2(.88), uv);
+                hit = texture2D(tScene, uv).rgb;
+                found = edge.x * edge.y * (1. - smoothstep(18., 34., t));
+                break;
+              }
+              t *= 1.32;
+            }
+            color = mix(color, hit * reflectTint, weight * found);
+          }
+        }
         vec3 ray = world - cameraPos;
         float dist = length(ray);
         vec3 dir = ray / max(dist, 1e-4);
@@ -156,6 +196,8 @@ export class PostFX {
     `, {
       tScene: { value: null }, tDepth: { value: null }, tWeapon: { value: null },
       projectionInverse: { value: new THREE.Matrix4() }, cameraWorld: { value: new THREE.Matrix4() },
+      projection: { value: new THREE.Matrix4() }, worldToView: { value: new THREE.Matrix4() },
+      reflectStrength: { value: 0 }, reflectTint: { value: new THREE.Vector3(1, 1, 1) },
       cameraPos: { value: new THREE.Vector3() }, mistColor: { value: new THREE.Color() },
       time: { value: 0 }, mistDensity: { value: 0 }, mistHeight: { value: 1 }, mistReach: { value: 50 },
       cameraNear: { value: .1 }, cameraFar: { value: 100 }, projectionScale: { value: 1 }, aspect: { value: 1 }, aoStrength: { value: .6 }, focusFar: { value: 30 }, lampTint: { value: new THREE.Vector3(1, .93, .85) }, lampHazeStrength: { value: 0 },
@@ -328,6 +370,8 @@ export class PostFX {
     combine.tWeapon.value = this.weaponTarget.texture;
     combine.projectionInverse.value.copy(camera.projectionMatrixInverse);
     combine.cameraWorld.value.copy(camera.matrixWorld);
+    combine.projection.value.copy(camera.projectionMatrix);
+    combine.worldToView.value.copy(camera.matrixWorldInverse);
     camera.getWorldPosition(combine.cameraPos.value);
     combine.time.value = reduceMotion ? 0 : time;
     combine.mistColor.value.setRGB(...look.mist);
@@ -342,6 +386,8 @@ export class PostFX {
     combine.aoStrength.value = options.ao === false ? 0 : look.ao;
     combine.focusFar.value = look.focusFar ?? 30;
     combine.lampHazeStrength.value = look.lampHaze ?? 0;
+    combine.reflectStrength.value = options.reflections === false ? 0 : look.reflect ?? 0;
+    combine.reflectTint.value.set(...(look.reflectTint ?? [1, 1, 1]));
     this.pass(this.combine, this.hdr);
 
     const pre = this.prefilter.uniforms;
