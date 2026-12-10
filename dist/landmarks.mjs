@@ -467,7 +467,7 @@ function stentArch(root, time, z, place) {
   }
   const metal = new THREE.MeshStandardMaterial({ color: 0xc8d4dc, metalness: .55, roughness: .3, emissive: 0x2a5a6a, emissiveIntensity: .6 });
   root.add(new THREE.Mesh(merge([...rails, ...struts].map(part => { part.deleteAttribute('uv'); return part; })), metal));
-  root.add(new THREE.Mesh(merge(lights), pulsing(new THREE.MeshStandardMaterial({ color: 0x1a3a44, emissive: 0x2ab8d8, emissiveIntensity: .8, roughness: .3 }),
+  root.add(new THREE.Mesh(merge(lights), pulsing(new THREE.MeshStandardMaterial({ color: 0x1a3a44, emissive: 0x2ab8d8, emissiveIntensity: .8, roughness: .3, fog: false }),
     time, { color: 0x9af4ff, speed: 22, spacing: 14, tail: 4, strength: 5 }, 'stent')));
   // Its feet throw light on the floor.
   for (const side of [-1, 1]) pool(side * half * .97, z, 5, 0x5ae0ff, .8);
@@ -512,7 +512,8 @@ function bloodstream(root, random, time, place, area) {
     const node = lumpySphere(1, .2, 7);
     node.scale(3.6, 2, 3.6);
     node.translate(PACEMAKER[0], roofHeight(...PACEMAKER) - 1.4, PACEMAKER[1]);
-    const material = new THREE.MeshStandardMaterial({ color: 0xffd8b0, emissive: 0xffa040, emissiveIntensity: 1, roughness: .4 });
+    // It shines through the haze like the light it is.
+    const material = new THREE.MeshStandardMaterial({ color: 0xffd8b0, emissive: 0xffa040, emissiveIntensity: 1, roughness: .4, fog: false });
     material.onBeforeCompile = shader => {
       shader.uniforms.beatTime = time;
       shader.fragmentShader = 'uniform float beatTime;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
