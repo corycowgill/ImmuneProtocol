@@ -17,6 +17,16 @@ const quotes = [
 let quote = Math.floor(Math.random() * quotes.length);
 let rotation;
 let percent = 0;
+// How long each status stayed on screen, for profiling load times. A finished load logs its
+// breakdown to the console and keeps the latest one in window.__loadTimings.
+let timing = null;
+function markStage(status) {
+  if (!timing || !status || status === timing.status) return;
+  const now = performance.now();
+  if (timing.status) timing.stages.push({ stage: timing.status, ms: Math.round(now - timing.since) });
+  timing.status = status;
+  timing.since = now;
+}
 export const loadingScreen = {
   begin(title = 'Small soldier. Big problems.', detail = 'Preparing your microscopic arsenal and the world inside the host.', mode = 'SYSTEM INITIALIZATION') {
     clearInterval(rotation);
@@ -31,6 +41,7 @@ export const loadingScreen = {
     byId('startup-retry').hidden = true;
     byId('startup-progress').hidden = byId('startup-percent').hidden = false;
     percent = 0;
+    timing = { mode, start: performance.now(), since: performance.now(), status: null, stages: [] };
     this.progress(0, 'Checking the injection manifest');
     const changeQuote = () => { byId('loading-quote').textContent = quotes[quote++ % quotes.length]; };
     changeQuote();
@@ -41,12 +52,22 @@ export const loadingScreen = {
     byId('startup-progress').value = percent;
     byId('startup-percent').textContent = percent + '%';
     if (status) byId('startup-status').textContent = status;
+    markStage(status);
     const thresholds = [15, 75, 95, 100];
     document.querySelectorAll('.loading-stages li').forEach((stage, i) => stage.toggleAttribute('data-complete', percent >= thresholds[i]));
   },
   async finish() {
     this.progress(100, 'All systems ready. Stay microscopic.');
     await paintLoading();
+    if (timing) {
+      markStage('done');
+      const total = Math.round(performance.now() - timing.start);
+      const sincePageLoad = Math.round(performance.now());
+      globalThis.__loadTimings = { mode: timing.mode, total, sincePageLoad, stages: timing.stages };
+      console.info('[load] ' + timing.mode + ': ' + total + ' ms (' + sincePageLoad + ' ms since the page opened)');
+      console.table(timing.stages);
+      timing = null;
+    }
     clearInterval(rotation);
     byId('startup-load').hidden = true;
     byId('startup-load').setAttribute('aria-busy', 'false');

@@ -438,7 +438,9 @@ async function prepareGame() {
     const titleArt = new Image();
     titleArt.src = './assets/hero.webp';
     await Promise.all([
-      session.world.prepareAll(campaignAreas, (done, total, label) => {
+      // Only the insertion site: each other arena is prepared by its own deployment loading
+      // screen, which rehearses it anyway. Preparing all ten here took minutes on desktop.
+      session.world.prepareAll([session.world.area], (done, total, label) => {
         loadingScreen.progress(4 + 76 * done / total, label || 'Preparing arenas and effects');
       }),
       session.audio.prepare(),
