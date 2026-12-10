@@ -250,13 +250,14 @@ function antibodyGeometry() {
 }
 
 function antibodies(root, random, count, { color = 0xffd890, glow = 0xffb040, high = [3.5, 15], strength = .9 } = {}) {
-  const material = new THREE.MeshStandardMaterial({ color, emissive: glow, emissiveIntensity: strength, roughness: .35, metalness: .1 });
+  const material = new THREE.MeshPhysicalMaterial({ color, emissive: glow, emissiveIntensity: strength, roughness: .45, clearcoat: .8,
+    clearcoatRoughness: .3, sheen: .4, sheenColor: glow });
   const items = [];
   for (let i = 0; i < count; i++) {
     const angle = random() * TAU, r = Math.sqrt(random()) * .9;
     items.push({
       x: Math.cos(angle) * FLOOR_X * r, z: Math.sin(angle) * FLOOR_Z * r, y: high[0] + random() * (high[1] - high[0]),
-      s: .9 + random() * .8, phase: random() * TAU, speed: .25 + random() * .35, rx: random() * TAU, ry: random() * TAU,
+      s: .45 + random() * .4, phase: random() * TAU, speed: .25 + random() * .35, rx: random() * TAU, ry: random() * TAU,
     });
   }
   return drifters(root, antibodyGeometry(), material, items, { bob: .8, roam: 2.4, tumble: .35 });
@@ -327,10 +328,10 @@ function bloodstream(root, random, time, place, area) {
   }
   const heart = area === 'heart';
   const network = new THREE.Mesh(merge(parts), pulsing(new THREE.MeshStandardMaterial({
-    color: heart ? 0xe8c8b8 : 0xa8202a, emissive: heart ? 0x402010 : 0x400608, emissiveIntensity: 1, roughness: .4,
+    color: heart ? 0xe8c8b8 : 0xc83038, emissive: heart ? 0x603018 : 0x701018, emissiveIntensity: 1, roughness: .4,
   }), time, heart
-    ? { color: 0xfff0b0, speed: 26, spacing: 30, tail: 5, strength: 3.2 }
-    : { color: 0xff5030, speed: 11, spacing: 13.5, tail: 5, strength: 2.4 }, heart ? 'purkinje' : 'capillary'));
+    ? { color: 0xfff0b0, speed: 26, spacing: 30, tail: 5, strength: 4.5 }
+    : { color: 0xff6a3a, speed: 11, spacing: 13.5, tail: 5, strength: 4 }, heart ? 'purkinje' : 'capillary'));
   root.add(network);
   // Cholesterol crystals grown out of the walls (the heart's walls hold its valves).
   if (!heart) {
@@ -339,7 +340,7 @@ function bloodstream(root, random, time, place, area) {
     for (const spot of spots) spot.y = floorAt(place, spot.x, spot.z);
     crystals(root, random, spots, { color: 0xffd9a0, glow: 0xff9a2a, size: [2.2, 6.5], strength: .7 });
   }
-  const swarm = antibodies(root, random, heart ? 26 : 34, { color: 0xfff0d0, glow: 0xffc060, strength: .8, high: [4, 14] });
+  const swarm = antibodies(root, random, heart ? 22 : 28, { color: 0xc89a70, glow: 0x803a10, strength: .35, high: [4, 14] });
   updates.push((t, high) => swarm.update(t, high ? Infinity : 14));
   return updates;
 }
@@ -388,11 +389,12 @@ function lungs(root, random, time) {
 
 function stomach(root, random, time, place) {
   const updates = [];
-  const spots = wallSpots(random, 'stomach', 6, { min: .95, max: 1 });
+  const spots = wallSpots(random, 'stomach', 6, { min: .88, max: .93 });
+  focus.push(...spots.map(spot => [spot.x, 5, spot.z]));
   // Gastric vents: rough chimneys venting glowing acid plumes.
   const vents = [], mouths = [];
   for (const spot of spots) {
-    const height = 4 + random() * 4, base = 1.5 + random() * .8;
+    const height = 6 + random() * 5, base = 2.2 + random() * 1;
     const profile = [];
     for (let i = 0; i <= 12; i++) {
       const t = i / 12;
@@ -520,11 +522,12 @@ function phageGeometry(random) {
 function colon(root, random, time, place) {
   const updates = [];
   // Bacteriophages landed against the walls, heads glowing with their payload.
-  const spots = wallSpots(random, 'colon', 5, { min: .93, max: .97 });
+  const spots = wallSpots(random, 'colon', 5, { min: .87, max: .92 });
+  focus.push(...spots.map(spot => [spot.x, 5, spot.z]));
   const parts = [];
   for (const spot of spots) {
     const geometry = phageGeometry(random);
-    const size = 1 + random() * .45;
+    const size = 1.5 + random() * .5;
     geometry.scale(size, size, size);
     geometry.rotateZ((random() - .5) * .2);
     geometry.rotateY(random() * TAU);
@@ -573,7 +576,7 @@ function colon(root, random, time, place) {
 
 function lymph(root, random, time, place) {
   const updates = [];
-  const swarm = antibodies(root, random, 80, { color: 0xe8f0ff, glow: 0x7ab8ff, strength: 1.1, high: [3, 16] });
+  const swarm = antibodies(root, random, 70, { color: 0x9aa8d8, glow: 0x2a4aa0, strength: .45, high: [3, 16] });
   updates.push((t, high) => swarm.update(t, high ? Infinity : 30));
   // Germinal centres: big glowing orbs at the walls, churning with lymphocytes.
   const spots = wallSpots(random, 'lymph', 5, { min: .96, max: 1.01 });
@@ -585,6 +588,7 @@ function lymph(root, random, time, place) {
     mesh.renderOrder = 4;
     root.add(mesh);
     spot.center = mesh.position.clone();
+    focus.push([spot.x, mesh.position.y, spot.z]);
     spot.radius = radius;
   }
   particles(root, time, 360, i => {
@@ -607,10 +611,10 @@ function ear(root, random, time, place) {
     points.push(new THREE.Vector3(x, Math.min(roofHeight(x, z) - 2.2, 16 + t * 6), z));
   }
   const spiralLength = new THREE.CatmullRomCurve3(points).getLength();
-  const coil = limb(points, 1.9, .55, 0, spiralLength, 260, 14);
+  const coil = limb(points, 1.25, .4, 0, spiralLength, 260, 12);
   const material = pulsing(new THREE.MeshPhysicalMaterial({
-    color: 0xc8d8f0, emissive: 0x10243a, emissiveIntensity: 1, roughness: .25, clearcoat: 1, clearcoatRoughness: .1,
-  }), time, { color: 0x8ad8ff, speed: 16, spacing: 11, tail: 3.5, strength: 3 }, 'cochlea');
+    color: 0x5a7aa8, emissive: 0x0a1a30, emissiveIntensity: 1, roughness: .45, clearcoat: .6, clearcoatRoughness: .35,
+  }), time, { color: 0x8ad8ff, speed: 16, spacing: 11, tail: 3.5, strength: 3.5 }, 'cochlea');
   root.add(new THREE.Mesh(coil, material));
   // Resonance strings at the walls: taut glowing fibres from floor to roof, waves running up them.
   const strings = [];
@@ -640,6 +644,7 @@ function brain(root, random, time, place) {
     const radius = 1.8 + random() * .8;
     const y = floorAt(place, spot.x, spot.z) + 2.5 + random() * 2.5;
     const center = new THREE.Vector3(spot.x, y, spot.z);
+    focus.push([spot.x, y + 3, spot.z]);
     const soma = lumpySphere(1, .16, Math.floor(random() * 1e5));
     soma.scale(radius, radius * .85, radius);
     soma.translate(center.x, center.y, center.z);
@@ -671,8 +676,8 @@ function brain(root, random, time, place) {
     parts.push(limb(points, .32, .32, 0, 90, 60, 7));
   }
   const material = pulsing(new THREE.MeshPhysicalMaterial({
-    color: 0x8a6ab8, emissive: 0x24104a, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
-  }), time, { color: 0x9ae8ff, speed: 10, spacing: 24, tail: 6, strength: 3.4 }, 'neuron');
+    color: 0xb48ae8, emissive: 0x401a7a, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
+  }), time, { color: 0x9ae8ff, speed: 10, spacing: 16, tail: 6, strength: 5.5 }, 'neuron');
   root.add(new THREE.Mesh(merge([...parts, ...somas]), material));
   // Nuclei glowing inside the somas.
   const nuclei = [];
@@ -689,6 +694,9 @@ function brain(root, random, time, place) {
   return updates;
 }
 
+// Where an area's headline pieces stand (for review shots).
+const focus = [];
+
 const AREAS = { artery: bloodstream, junction: bloodstream, heart: bloodstream, lungs, stomach, intestines, colon, lymph, ear, brain };
 
 // Adds an arena's landmarks to `root`. Returns { update(time), setQuality(high) }.
@@ -696,7 +704,9 @@ export function addLandmarks(area, root, { random, time, place }) {
   const group = new THREE.Group();
   group.name = 'landmarks-' + area;
   root.add(group);
+  focus.length = 0;
   const updates = AREAS[area]?.(group, random, time, place, area) ?? [];
+  group.userData.focus = focus.splice(0);
   let high = true;
   return {
     group,
