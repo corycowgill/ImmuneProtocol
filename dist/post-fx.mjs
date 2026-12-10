@@ -33,7 +33,7 @@ const BASE = {
   bloom: .7, threshold: .95, knee: .6, saturation: 1.08, contrast: 1.06, tint: [1, 1, 1], lift: [0, 0, 0], gain: [1, 1, 1],
   // Split toning: added to the shadows (cool) and highlights (warm) after tone mapping.
   shadowTone: [0, .008, .022], highlightTone: [.012, .006, -.008],
-  ao: .65, dof: 7, focusFar: 30, lampHaze: 1.6, vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
+  ao: .65, dof: 7, focusFar: 30, lampHaze: .35, vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
 };
 export const LOOKS = Object.freeze({
   artery: { ...BASE, saturation: .93, contrast: 1.08, tint: [.99, .99, 1], lift: [.006, .006, .012], gain: [1.04, .98, .96], mist: [.55, .25, .25], mistDensity: 0.019, shadowTone: [0, .008, .02] },
@@ -131,7 +131,8 @@ export class PostFX {
         // The helmet lamp lights the haze it passes through, most strongly close to the visor
         // and along the middle of its cone, so the beam shows in the murk and dies at a wall.
         float lampReach = min(dist, 24.);
-        float cone = smoothstep(.78, .97, dot(dir, -normalize(cameraWorld[2].xyz)));
+        float cone = smoothstep(.6, 1., dot(dir, -normalize(cameraWorld[2].xyz)));
+        cone *= cone * cone;
         for (int i = 0; i < 6; i++) {
           vec3 p = cameraPos + dir * ((float(i) + jitter) / 6. * reach);
           float height = max(0., p.y - floorH(p.xz));
