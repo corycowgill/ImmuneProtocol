@@ -33,7 +33,7 @@ const BASE = {
   bloom: .7, threshold: .95, knee: .6, saturation: 1.08, contrast: 1.06, tint: [1, 1, 1], lift: [0, 0, 0], gain: [1, 1, 1],
   // Split toning: added to the shadows (cool) and highlights (warm) after tone mapping.
   shadowTone: [0, .008, .022], highlightTone: [.012, .006, -.008],
-  ao: .65, dof: 7, focusFar: 30, lampHaze: .35, reflect: .6, reflectTint: [.9, .82, .82], vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
+  ao: .65, dof: 7, focusFar: 30, lampHaze: .35, reflect: .7, reflectTint: [.9, .82, .82], vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
 };
 export const LOOKS = Object.freeze({
   artery: { ...BASE, saturation: .93, contrast: 1.08, tint: [.99, .99, 1], lift: [.006, .006, .012], gain: [1.04, .98, .96], mist: [.55, .25, .25], mistDensity: 0.019, shadowTone: [0, .008, .02] },
@@ -134,16 +134,18 @@ export class PostFX {
           vec3 toSurface = normalize(world - cameraPos);
           float level = smoothstep(.82, .96, surfaceN.y);
           float facing = max(0., dot(-toSurface, surfaceN));
-          float fresnel = .03 + .97 * pow(1. - facing, 5.);
+          // A film of fluid over the tissue: a gentler curve than bare water, so the floor a few
+          // metres ahead already mirrors, as it does in a wet street at night.
+          float fresnel = .12 + .88 * pow(1. - facing, 3.);
           float wetness = .55 + .45 * vnoise(world.xz * .21 + 3.7);
           float weight = level * fresnel * wetness * reflectStrength;
           if (weight > .01) {
             vec3 bent = normalize(mix(vec3(0., 1., 0.), surfaceN, .6));
             vec3 reflected = reflect(toSurface, bent);
-            float t = .25 + jitter * .3;
+            float t = .4 + jitter * .3;
             vec3 hit = vec3(0.);
             float found = 0.;
-            for (int i = 0; i < 14; i++) {
+            for (int i = 0; i < 16; i++) {
               vec3 q = world + reflected * t;
               vec4 clip = projection * worldToView * vec4(q, 1.);
               if (clip.w <= 0.) break;
@@ -151,13 +153,14 @@ export class PostFX {
               if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
               float sceneZ = viewDepth(texture2D(tDepth, uv).x);
               float behind = clip.w - sceneZ;
-              if (behind > 0. && behind < .6 + t * .25) {
+              // Only once the ray has climbed clear of the bumpy ground it left from.
+              if (q.y - world.y > .35 && behind > 0. && behind < .6 + t * .3) {
                 vec2 edge = smoothstep(vec2(0.), vec2(.12), uv) * smoothstep(vec2(1.), vec2(.88), uv);
                 hit = texture2D(tScene, uv).rgb;
-                found = edge.x * edge.y * (1. - smoothstep(18., 34., t));
+                found = edge.x * edge.y * (1. - smoothstep(30., 55., t));
                 break;
               }
-              t *= 1.32;
+              t *= 1.38;
             }
             color = mix(color, hit * reflectTint, weight * found);
           }
