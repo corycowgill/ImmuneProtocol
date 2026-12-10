@@ -155,6 +155,17 @@ export class PostFX {
               float behind = clip.w - sceneZ;
               // Only once the ray has climbed clear of the bumpy ground it left from.
               if (q.y - world.y > .35 && behind > 0. && behind < .6 + t * .3) {
+                // Narrow down between the last step in front and this one behind, so the
+                // reflection lands on the surface instead of in coarse stair-stepped bands.
+                float near = t / 1.38, far = t;
+                for (int k = 0; k < 5; k++) {
+                  float mid = (near + far) * .5;
+                  vec4 c = projection * worldToView * vec4(world + reflected * mid, 1.);
+                  vec2 u = c.xy / c.w * .5 + .5;
+                  if (c.w - viewDepth(texture2D(tDepth, u).x) > 0.) far = mid; else near = mid;
+                }
+                vec4 c = projection * worldToView * vec4(world + reflected * far, 1.);
+                uv = c.xy / c.w * .5 + .5;
                 vec2 edge = smoothstep(vec2(0.), vec2(.12), uv) * smoothstep(vec2(1.), vec2(.88), uv);
                 hit = texture2D(tScene, uv).rgb;
                 found = edge.x * edge.y * (1. - smoothstep(30., 55., t));
