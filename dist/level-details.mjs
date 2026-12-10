@@ -25,7 +25,7 @@ const size = new THREE.Vector3();
 const shade = new THREE.Color();
 
 // keepOff: [x, z, radius] areas decor must stay off without being dressed like obstacles (raised ground).
-function placement(random, nodes, obstacles, floorHeight, keepOff = []) {
+export function placement(random, nodes, obstacles, floorHeight, keepOff = []) {
   const clear = (x, z, gap) => !nodes.some(node => Math.hypot(node.x - x, node.z - z) < 4.5 + gap) &&
     !obstacles.some(([ox, oz, radius]) => Math.hypot(ox - x, oz - z) < radius + .6 + gap) &&
     !keepOff.some(([ox, oz, radius]) => Math.hypot(ox - x, oz - z) < radius + .4 + Math.max(0, gap));
@@ -76,7 +76,7 @@ function tint(random, base = 1, spread = .2) {
 
 // Ambient particles animated in the vertex shader: bubbles that rise and pop, or motes and films
 // that drift in place. `spawn(i)` returns each particle's base position.
-function particles(root, time, count, spawn, { rise = 0, height = 4, size = .25, speed = .2, color = 0xffffff, style = 'soft', opacity = .8 } = {}) {
+export function particles(root, time, count, spawn, { rise = 0, height = 4, size = .25, speed = .2, color = 0xffffff, style = 'soft', opacity = .8 } = {}) {
   const base = new Float32Array(count * 3);
   const seeds = new Float32Array(count * 4);
   for (let i = 0; i < count; i++) {

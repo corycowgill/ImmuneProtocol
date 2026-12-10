@@ -7,7 +7,8 @@ import { ARENA_GROWTH } from './arena-scale.mjs';
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
 import { bioTexture } from './bio-textures.mjs';
-import { addLevelDetails } from './level-details.mjs';
+import { addLevelDetails, placement } from './level-details.mjs';
+import { addLandmarks } from './landmarks.mjs';
 
 // Large-scale set dressing and ambient VFX for every arena: blood-cell rivers and a pumping valve
 // gate in the bloodstream, patrolling white blood cells, the villus forest of the small intestine,
@@ -1198,10 +1199,18 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
     updates.push((dt, sim) => drift(dt, time.value, area === 'lungs' && sim?.organ?.phase === 'active' ? -3 : 0));
   }
 
+  // The landmarks draw from their own seed so the rest of the layout stays as it was.
+  const landmarks = addLandmarks(area, root, {
+    random: seeded([...area].reduce((sum, char) => sum * 37 + char.charCodeAt(0), 11) >>> 0), time,
+    place: placement(seeded(91), nodes, obstacles, floorHeight, keepOff),
+  });
+  updates.push(() => landmarks.update(time.value));
+
   return {
     root,
     setQuality(high) {
       quality = high;
+      landmarks.setQuality(high);
       updates.quality?.(high);
       detailQuality(high);
     },
