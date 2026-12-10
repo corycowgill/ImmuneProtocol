@@ -47,6 +47,66 @@ export function roofHeight(x, z) {
 
 // ------------------------------------------------------------------ shared pieces
 
+// The last few blasts (x, z, time, reach): glowing pieces flare and swarms scatter around them.
+const IMPACTS = { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, -1e4, 0)) };
+const blasts = Array.from({ length: 4 }, () => ({ x: 0, y: 0, z: 0, t: -1e4, reach: 0 }));
+let nextBlast = 0;
+const IMPACT_GLSL = /* glsl */ `
+uniform vec4 impacts[4];
+float impactFlare(vec3 p, float now) {
+  float flare = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec4 blast = impacts[i];
+    float age = now - blast.z;
+    if (age < 0.0 || blast.w <= 0.0) continue;
+    vec2 off = p.xz - blast.xy;
+    flare += exp(-dot(off, off) / (blast.w * blast.w)) * exp(-age * 2.6);
+  }
+  return flare;
+}
+`;
+
+// Lets a material's glow flare when a blast goes off near it.
+function reactive(material, time, key, color = null) {
+  const previous = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    previous?.call(material, shader, renderer);
+    shader.uniforms.impacts = IMPACTS;
+    shader.uniforms.reactTime = time;
+    if (!shader.vertexShader.includes('vSweepWorld')) {
+      shader.vertexShader = 'varying vec3 vReactWorld;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+        `#include <begin_vertex>
+  #ifdef USE_INSTANCING
+    vReactWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+  #else
+    vReactWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  #endif`);
+      shader.fragmentShader = 'varying vec3 vReactWorld;\n' + shader.fragmentShader;
+    } else shader.fragmentShader = '#define vReactWorld vSweepWorld\n' + shader.fragmentShader;
+    shader.fragmentShader = 'uniform float reactTime;\n' + IMPACT_GLSL + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  totalEmissiveRadiance += ${color ? glslColor(color) : 'emissive'} * impactFlare(vReactWorld, reactTime) * 3.0;`);
+  };
+  const base = material.customProgramCacheKey?.call(material) ?? '';
+  material.customProgramCacheKey = () => base + '-react-' + key;
+  return material;
+}
+
+// Pushes a point (in place) away from recent blasts: swarms scatter, then drift back.
+function scatter(at, now) {
+  for (const blast of blasts) {
+    const age = now - blast.t;
+    if (age < 0 || age > 4 || !blast.reach) continue;
+    const dx = at.x - blast.x, dy = at.y - blast.y, dz = at.z - blast.z;
+    const distance = Math.hypot(dx, dy, dz) || 1;
+    const reach = blast.reach * 2.2;
+    if (distance > reach) continue;
+    // Thrown out fast, easing back over a few seconds.
+    const push = (1 - distance / reach) * blast.reach * .9 * Math.sin(Math.min(1, age * 2.5) * Math.PI / 2) * Math.exp(-age * .8);
+    at.x += dx / distance * push; at.y += dy / distance * push * .6; at.z += dz / distance * push;
+  }
+  return at;
+}
+
 // Emissive pulses running along a mesh's `along` attribute (metres from its root): bright heads
 // with fading tails, `spacing` metres apart, moving at `speed` m/s.
 // With `sweep`, a wave also rolls across the world from sweep.origin every sweep.period seconds,
@@ -61,10 +121,12 @@ function pulsing(material, time, { color, speed = 6, spacing = 14, tail = 8, str
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'attribute float along;\nvarying float vAlong;\nvarying vec3 vSweepWorld;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAlong = along;\n  vSweepWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = 'uniform float pulseTime;\nuniform vec3 pulseColor;\nuniform vec4 pulseShape;\nvarying float vAlong;\nvarying vec3 vSweepWorld;\n' +
+    shader.uniforms.impacts = IMPACTS;
+    shader.fragmentShader = 'uniform float pulseTime;\nuniform vec3 pulseColor;\nuniform vec4 pulseShape;\nvarying float vAlong;\nvarying vec3 vSweepWorld;\n' + IMPACT_GLSL +
       shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   float pulseX = fract((pulseTime * pulseShape.x - vAlong) / pulseShape.y);
   totalEmissiveRadiance += pulseColor * (exp(-pulseX * pulseShape.y / max(pulseShape.z, .01) * 4.0) * pulseShape.w);
+  totalEmissiveRadiance += pulseColor * impactFlare(vSweepWorld, pulseTime) * pulseShape.w * 1.2;
   ${sweep ? `totalEmissiveRadiance += ${glslColor(sweep.color)} * ${waveGlsl(sweep, 'vSweepWorld.xz', 'pulseTime')} * ${sweep.strength.toFixed(2)};` : ''}`);
   };
   material.customProgramCacheKey = () => 'landmark-pulse-' + key;
@@ -234,6 +296,7 @@ function drifters(root, geometry, material, items, { bob = .6, roam = 1.5, tumbl
           goal.set(gather.x + Math.cos(around) * radius * Math.cos(rise), gather.y + Math.sin(rise) * radius, gather.z + Math.sin(around) * radius * Math.cos(rise));
           point.lerp(goal, gather.pull * gather.pull * (3 - 2 * gather.pull));
         }
+        scatter(point, time);
         euler.set(item.rx + t * tumble, item.ry + t * tumble * .7, Math.sin(t) * .4);
         matrix.compose(point, quaternion.setFromEuler(euler), scale.setScalar(item.s));
         mesh.setMatrixAt(i, matrix);
@@ -283,6 +346,7 @@ function antibodies(root, random, count, { color = 0xffd890, glow = 0xffb040, hi
 
 // Crystal clusters: hexagonal prisms with pointed tips, glowing from within.
 function crystals(root, random, spots, { color, glow, size = [2, 6], strength = .9, perCluster = [5, 9], opacity = .82 }) {
+  const crystalTime = sharedTime;
   const parts = [];
   for (const spot of spots) {
     const count = perCluster[0] + Math.floor(random() * (perCluster[1] - perCluster[0]));
@@ -308,6 +372,7 @@ function crystals(root, random, spots, { color, glow, size = [2, 6], strength = 
     color, emissive: glow, emissiveIntensity: strength, roughness: .12, metalness: 0, clearcoat: 1, clearcoatRoughness: .05,
     transparent: true, opacity, flatShading: true,
   });
+  reactive(material, crystalTime, 'crystal');
   const mesh = new THREE.Mesh(merge(parts), material);
   root.add(mesh);
   return mesh;
@@ -466,12 +531,12 @@ function glowPools(root, time, place, items) {
     parts.push(geometry);
   });
   const material = new THREE.ShaderMaterial({
-    uniforms: { time },
+    uniforms: { time, impacts: IMPACTS },
     vertexShader: /* glsl */ `
       attribute vec4 poolTint;
-      varying vec2 vUv; varying vec4 vTint; varying float vDistance;
+      varying vec2 vUv; varying vec4 vTint; varying float vDistance; varying vec3 vWorld;
       void main() {
-        vUv = uv; vTint = poolTint;
+        vUv = uv; vTint = poolTint; vWorld = position;
         vec4 view = modelViewMatrix * vec4(position, 1.0);
         vDistance = -view.z;
         gl_Position = projectionMatrix * view;
@@ -479,10 +544,11 @@ function glowPools(root, time, place, items) {
     `,
     fragmentShader: /* glsl */ `
       uniform float time;
-      varying vec2 vUv; varying vec4 vTint; varying float vDistance;
+      varying vec2 vUv; varying vec4 vTint; varying float vDistance; varying vec3 vWorld;
+      ${IMPACT_GLSL}
       void main() {
         float d = length(vUv - .5) * 2.0;
-        float glow = pow(max(0.0, 1.0 - d), 2.4) * (.82 + .18 * sin(time * 1.7 + vTint.a * 6.28));
+        float glow = pow(max(0.0, 1.0 - d), 2.4) * (.82 + .18 * sin(time * 1.7 + vTint.a * 6.28) + 2.5 * impactFlare(vWorld, time));
         glow *= 1.0 - smoothstep(45.0, 80.0, vDistance);
         gl_FragColor = vec4(vTint.rgb * glow * .55, 1.0);
       }
@@ -559,6 +625,7 @@ function schools(root, random, { geometry, color, glow, strength = .6, schoolCou
           const weave = Math.sin(t * 3 + member.phase);
           point.copy(center).addScaledVector(forward, member.forward).addScaledVector(side, member.side + weave * .25)
             .addScaledVector(up, member.up + Math.cos(t * 2.3 + member.phase) * .2);
+          scatter(point, t);
           target.copy(point).add(forward).addScaledVector(side, weave * .35);
           matrix.lookAt(target, point, up);
           matrix.setPosition(point);
@@ -881,6 +948,7 @@ function colon(root, random, time, place) {
   totalEmissiveRadiance += vec3(.35, 1.0, .55) * vAlong * (.55 + .35 * sin(pulseTime * 2.2 + vViewPosition.x * .3));`);
   };
   material.customProgramCacheKey = () => 'landmark-phage';
+  reactive(material, time, 'phage', 0x6aff9a);
   root.add(new THREE.Mesh(merge(parts), material));
   // Glowing fungal colonies: stalks with caps whose undersides glow.
   const colonies = wallSpots(random, 'colon', 9, { min: .96, max: 1.02, avoid: spots.map(spot => [spot.x, spot.z, 9]) });
@@ -901,9 +969,9 @@ function colon(root, random, time, place) {
     }
   }
   root.add(new THREE.Mesh(merge(stalks), new THREE.MeshStandardMaterial({ color: 0xc8d8a0, emissive: 0x2a4a10, emissiveIntensity: .7, roughness: .6 })));
-  root.add(new THREE.Mesh(merge(caps), new THREE.MeshStandardMaterial({
+  root.add(new THREE.Mesh(merge(caps), reactive(new THREE.MeshStandardMaterial({
     color: 0x4ab89a, emissive: 0x30ffb0, emissiveIntensity: .9, roughness: .4, side: THREE.DoubleSide,
-  })));
+  }), time, 'caps')));
   // Spores rising from them.
   particles(root, time, 220, i => {
     const spot = colonies[i % colonies.length];
@@ -1065,7 +1133,10 @@ const MIST = {
 const AREAS = { artery: bloodstream, junction: bloodstream, heart: bloodstream, lungs, stomach, intestines, colon, lymph, ear, brain };
 
 // Adds an arena's landmarks to `root`. Returns { update(time), setQuality(high) }.
+let sharedTime = { value: 0 };
+
 export function addLandmarks(area, root, { random, time, place }) {
+  sharedTime = time;
   const group = new THREE.Group();
   group.name = 'landmarks-' + area;
   root.add(group);
@@ -1080,6 +1151,13 @@ export function addLandmarks(area, root, { random, time, place }) {
   return {
     group,
     update(t) { for (const update of updates) update(t, high); },
+    // A blast at (x, y, z) reaching `radius`: nearby glows flare, swarms scatter.
+    react(x, y, z, radius, now) {
+      const blast = blasts[nextBlast];
+      Object.assign(blast, { x, y, z, t: now, reach: Math.max(4, radius * 2.2) });
+      IMPACTS.value[nextBlast].set(x, z, now, blast.reach);
+      nextBlast = (nextBlast + 1) % blasts.length;
+    },
     setQuality(value) { high = value; },
   };
 }

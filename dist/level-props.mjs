@@ -1232,6 +1232,8 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
       detailQuality(high);
     },
     immersion(point) { return cellImmersion(root, point); },
+    // A blast in the arena: the landmarks flare and scatter round it.
+    react(x, y, z, radius) { if (time.value && Number.isFinite(x) && Number.isFinite(z)) landmarks.react(x, y ?? 0, z, radius, time.value); },
     update(sim, clock, dt, reduced) {
       const step = reduced ? 0 : dt;
       const suit = sim?.player;

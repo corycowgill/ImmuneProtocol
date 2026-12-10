@@ -473,7 +473,7 @@ export class World {
         burst: (...args) => this.burst(...args),
         shockwave: (...args) => this.bossFx.shockwave(...args),
         jolt: (...args) => this.bossFx.jolt(...args),
-        explode: (x, y, z, radius) => this.explosions.explode(x, y, z, radius, false),
+        explode: (x, y, z, radius) => { this.explosions.explode(x, y, z, radius, false); this.props?.react(x, y, z, radius); },
       });
       this.scene.add(this.megaVirus.root);
     }
@@ -1121,6 +1121,7 @@ export class World {
         if (event.type === 'explosion') {
           this.explosions.explode(event.x, event.y, event.z, event.radius, reduceMotion);
           this.impacts.blast(new THREE.Vector3(event.x, event.y, event.z), event.radius);
+          this.props?.react(event.x, event.y, event.z, event.radius ?? 5);
         }
         if (['stun', 'explosion', 'melee', 'throw'].includes(event.type)) this.abilityFx.note(event, reduceMotion);
         if (event.type === 'turret' && event.stage === 'fire') this.addTurretShot(event, reduceMotion);

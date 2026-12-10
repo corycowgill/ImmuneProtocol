@@ -267,6 +267,7 @@ export class BossFX {
 
   // The blow a warning promised, landing (or a cancelled one fading out).
   impact(tell, boss, reduceMotion) {
+    this.world.props?.react?.(tell.x, 0, tell.z, tell.radius ?? 6);
     const tint = BOSS_TINT[boss.boss] ?? 0xffb070;
     const x = tell.x ?? boss.x, z = tell.z ?? boss.z, r = tell.radius ?? 4;
     const heavy = tell.kind === 'slam' || tell.kind === 'eruption';
