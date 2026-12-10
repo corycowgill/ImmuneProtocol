@@ -71,7 +71,7 @@ function pulsing(material, time, { color, speed = 6, spacing = 14, tail = 8, str
 
 // Glowing glass: a soft core and a bright rim (a jelly, a bubble, a germinal centre). `film`
 // shifts the rim's hue round the rainbow like a soap film.
-function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0, additive = false }) {
+function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0, additive = false, rimAlpha = 1 }) {
   return new THREE.ShaderMaterial({
     uniforms: { time, core: { value: new THREE.Color(core) }, rim: { value: new THREE.Color(rim) }, opacity: { value: opacity } },
     vertexShader: /* glsl */ `
@@ -98,7 +98,7 @@ function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0, addit
         vec3 edgeColor = rim;
         ${film ? `edgeColor = mix(rim, .55 + .45 * cos(edge * 7.0 + time * .5 + vLocal.y * 2.0 + vec3(0., 2.1, 4.2)), ${film.toFixed(2)});` : ''}
         vec3 color = mix(core, edgeColor, edge);
-        gl_FragColor = vec4(color, opacity + edge * (1.0 - opacity));
+        gl_FragColor = vec4(color, opacity + edge * (${rimAlpha.toFixed(2)} - opacity));
       }
     `,
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -564,7 +564,7 @@ function lungs(root, random, time) {
   }), time, { color: 0x8fd8ff, speed: 4.5, spacing: 9, tail: 4, strength: 2.6 }, 'bronchiole');
   root.add(new THREE.Mesh(merge([...parts, ...sacs]), material));
   // Great surfactant bubbles drifting overhead, their films shifting through the rainbow.
-  const bubble = glassy(time, { core: 0xffffff, rim: 0xd8f0ff, opacity: .02, rimPower: 2.6, film: .85 });
+  const bubble = glassy(time, { core: 0xffffff, rim: 0xd8f0ff, opacity: .01, rimPower: 3.2, film: 1, rimAlpha: .5 });
   const items = [];
   for (let i = 0; i < 12; i++) {
     const angle = random() * TAU, r = Math.sqrt(random()) * .8;
