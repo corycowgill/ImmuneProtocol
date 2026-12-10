@@ -33,7 +33,7 @@ const BASE = {
   bloom: .7, threshold: .95, knee: .6, saturation: 1.08, contrast: 1.06, tint: [1, 1, 1], lift: [0, 0, 0], gain: [1, 1, 1],
   // Split toning: added to the shadows (cool) and highlights (warm) after tone mapping.
   shadowTone: [0, .008, .022], highlightTone: [.012, .006, -.008],
-  ao: .65, vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
+  ao: .65, dof: 7, focusFar: 30, vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
 };
 export const LOOKS = Object.freeze({
   artery: { ...BASE, saturation: .93, contrast: 1.08, tint: [.99, .99, 1], lift: [.006, .006, .012], gain: [1.04, .98, .96], mist: [.55, .25, .25], mistDensity: 0.019, shadowTone: [0, .008, .02] },
@@ -83,7 +83,7 @@ export class PostFX {
       uniform sampler2D tScene, tDepth, tWeapon;
       uniform mat4 projectionInverse, cameraWorld;
       uniform vec3 cameraPos, mistColor;
-      uniform float time, mistDensity, mistHeight, mistReach, cameraNear, cameraFar, projectionScale, aspect, aoStrength;
+      uniform float time, mistDensity, mistHeight, mistReach, cameraNear, cameraFar, projectionScale, aspect, aoStrength, focusFar;
       varying vec2 vUv;
       ${FLOOR}
       float viewDepth(float d) { return cameraNear * cameraFar / (cameraFar - d * (cameraFar - cameraNear)); }
@@ -105,7 +105,18 @@ export class PostFX {
             float closer = z - d;
             occlusion += smoothstep(.04, .3, closer) * (1. - smoothstep(.9, 1.8, closer));
           }
-          color *= 1. - aoStrength * occlusion / 8.;
+          // A wider, softer ring: the broad darkness down in big folds, under overhangs and
+          // between lobes that the tight ring is too small to see.
+          float broad = 0.;
+          float wide = 2.4 * projectionScale / z;
+          for (int i = 0; i < 6; i++) {
+            float a = (float(i) + jitter) * 2.39996 + 1.1;
+            float r = wide * (float(i) + 1.5) / 6.;
+            float d = viewDepth(texture2D(tDepth, vUv + vec2(cos(a) / aspect, sin(a)) * r).x);
+            float closer = z - d;
+            broad += smoothstep(.15, 1.2, closer) * (1. - smoothstep(3.5, 7., closer));
+          }
+          color *= (1. - aoStrength * occlusion / 8.) * (1. - aoStrength * .55 * broad / 6.);
         }
         vec4 view = projectionInverse * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
         view /= view.w;
@@ -126,14 +137,17 @@ export class PostFX {
         color = mix(color, mistColor * (.45 + .55 * min(1., length(color) * 1.5)), mist * .7);
         vec4 weapon = texture2D(tWeapon, vUv);
         color = color * (1. - weapon.a) + weapon.rgb;
-        gl_FragColor = vec4(color, 1.);
+        // Depth of field: the far side of the chamber softens like a lens focused on the fight.
+        // Alpha carries the blur size to the finish pass; the weapon in hand stays sharp.
+        float coc = depth < 1. ? smoothstep(focusFar, focusFar * 2.6, dist) : 1.;
+        gl_FragColor = vec4(color, coc * (1. - weapon.a));
       }
     `, {
       tScene: { value: null }, tDepth: { value: null }, tWeapon: { value: null },
       projectionInverse: { value: new THREE.Matrix4() }, cameraWorld: { value: new THREE.Matrix4() },
       cameraPos: { value: new THREE.Vector3() }, mistColor: { value: new THREE.Color() },
       time: { value: 0 }, mistDensity: { value: 0 }, mistHeight: { value: 1 }, mistReach: { value: 50 },
-      cameraNear: { value: .1 }, cameraFar: { value: 100 }, projectionScale: { value: 1 }, aspect: { value: 1 }, aoStrength: { value: .6 },
+      cameraNear: { value: .1 }, cameraFar: { value: 100 }, projectionScale: { value: 1 }, aspect: { value: 1 }, aoStrength: { value: .6 }, focusFar: { value: 30 },
     });
     this.prefilter = shader(/* glsl */ `
       uniform sampler2D tInput; uniform vec2 texel; uniform float threshold, knee;
@@ -176,7 +190,7 @@ export class PostFX {
     this.finish = shader(/* glsl */ `
       uniform sampler2D tInput, tBloom;
       uniform vec2 resolution;
-      uniform float time, exposure, bloom, saturation, contrast, vignette, aberration, grain, rush, focus;
+      uniform float time, exposure, bloom, saturation, contrast, vignette, aberration, grain, rush, focus, dofSize;
       uniform vec3 tint, lift, gain, shadowTone, highlightTone;
       varying vec2 vUv;
       vec3 RRTAndODTFit(vec3 v) {
@@ -199,7 +213,24 @@ export class PostFX {
         float edge = dot(centered, centered);
         // A faint lens fringe that grows toward the corners.
         vec2 shift = centered * edge * aberration * 40.;
-        vec3 color = vec3(texture2D(tInput, vUv - shift).r, texture2D(tInput, vUv).g, texture2D(tInput, vUv + shift).b);
+        vec4 centre = texture2D(tInput, vUv);
+        vec3 color = vec3(texture2D(tInput, vUv - shift).r, centre.g, texture2D(tInput, vUv + shift).b);
+        // Lens blur, a golden-angle disc gathered from neighbours at least as far out of focus
+        // (so sharp foreground never smears into the blurred background behind it).
+        float coc = centre.a * dofSize;
+        if (coc > .25) {
+          vec3 sum = color;
+          float total = 1.;
+          for (int i = 0; i < 16; i++) {
+            float r = sqrt((float(i) + .5) / 16.) * coc;
+            float a = float(i) * 2.39996;
+            vec4 tap = texture2D(tInput, vUv + vec2(cos(a), sin(a)) * r / resolution);
+            float w = smoothstep(0., 1., tap.a * dofSize - r + 1.);
+            sum += tap.rgb * w;
+            total += w;
+          }
+          color = sum / total;
+        }
         // A dash smears the frame outward from the centre: a short radial blur that spares the middle.
         if (rush > .001) {
           vec3 streak = color;
@@ -227,7 +258,7 @@ export class PostFX {
     `, {
       tInput: { value: null }, tBloom: { value: null }, resolution: { value: new THREE.Vector2() },
       time: { value: 0 }, exposure: { value: 1 }, bloom: { value: .5 }, saturation: { value: 1 }, contrast: { value: 1 },
-      vignette: { value: .3 }, aberration: { value: 0 }, grain: { value: 0 }, rush: { value: 0 }, focus: { value: 0 },
+      vignette: { value: .3 }, aberration: { value: 0 }, grain: { value: 0 }, rush: { value: 0 }, focus: { value: 0 }, dofSize: { value: 0 },
       tint: { value: new THREE.Vector3(1, 1, 1) }, lift: { value: new THREE.Vector3() }, gain: { value: new THREE.Vector3(1, 1, 1) },
       shadowTone: { value: new THREE.Vector3() }, highlightTone: { value: new THREE.Vector3() },
     });
@@ -298,6 +329,7 @@ export class PostFX {
     combine.aspect.value = camera.aspect;
     const options = this.options ?? {};
     combine.aoStrength.value = options.ao === false ? 0 : look.ao;
+    combine.focusFar.value = look.focusFar ?? 30;
     this.pass(this.combine, this.hdr);
 
     const pre = this.prefilter.uniforms;
@@ -336,6 +368,8 @@ export class PostFX {
     finish.grain.value = reduceMotion || options.grain === false ? 0 : look.grain;
     finish.rush.value = reduceMotion ? 0 : this.rush ?? 0;
     finish.focus.value = this.focus ?? 0;
+    // Blur radius in pixels, scaled with the frame so it looks the same at any resolution.
+    finish.dofSize.value = options.dof === false ? 0 : (look.dof ?? 0) * this.height / 1080 * (1 - (this.sharpen ?? 0));
     finish.tint.value.set(...look.tint);
     finish.lift.value.set(...look.lift);
     finish.gain.value.set(...look.gain);

@@ -13,6 +13,9 @@ import { createDroneView, droneModelReady } from './drone.mjs';
 import { createHeartValve } from './heart-valve.mjs';
 import { HEART_VALVES } from './heart-chamber.mjs';
 import { createTerrainView } from './terrain-view.mjs';
+import { tissueLight } from './tissue-light.mjs';
+// Helmet lamp strength per arena (candela): brighter where the walls are dark or far.
+const HEADLAMP = { artery: 30, junction: 30, heart: 26, lungs: 24, stomach: 30, intestines: 30, colon: 34, lymph: 30, ear: 32, brain: 34 };
 import { terrainFor, terrainFootprints } from './terrain.mjs';
 import { AbilityFX } from './ability-fx.mjs';
 import { createTurret } from './turret.mjs';
@@ -150,6 +153,13 @@ export class World {
     // Reaches the floor and walls around the suit, not pathogens across the room (they strobed).
     this.shotLight = new THREE.PointLight(0xffc48a, 0, 7, 2);
     this.scene.add(this.shotLight);
+    // The suit's helmet lamp: the light a camera inside the body actually carries. Near tissue
+    // catches it in hard wet glints and falls off into the dark beyond, the endoscope look. It
+    // sits a hand above and right of the eye so folds throw short shadows toward the view.
+    this.headlamp = new THREE.SpotLight(0xfff1e2, 0, 42, .66, .9, 2);
+    this.headlampOffset = new THREE.Vector3(.18, .2, .05);
+    this.headlampAim = new THREE.Vector3();
+    this.scene.add(this.headlamp, this.headlamp.target);
     this.explosions = new ExplosionFX(this.scene, { floorHeight, burst: (...args) => this.burst(...args) });
     this.deaths = new DeathFX(this);
     this.impacts = new ImpactFX(this);
@@ -511,6 +521,8 @@ export class World {
     this.terrainViews.set(this.area, this.terrainView);
     this.scene.add(this.terrainView);
     canopy.scale.y = roofScale(this.area);
+    // Flesh scatters light: every soft surface of this arena gets the subsurface terms.
+    for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, growths, cilia, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
     this.scene.background.setHex(profile?.background ?? (heart ? 0x26181f : junction ? 0x1d1115 : 0x230f11));
     this.scene.fog.color.setHex(profile?.fog ?? (heart ? 0x3c2228 : junction ? 0x332528 : 0x3a2228));
     // Larger arenas need thinner haze so the far side of the chamber still reads.
@@ -739,7 +751,7 @@ export class World {
     this.explosions.shakeScale = options['camera-shake'];
     if (this.post) this.post.options = {
       bloom: options.bloom, ao: options['ambient-occlusion'], vignette: options.vignette,
-      grain: options['film-grain'], aberration: options['chromatic-aberration'],
+      grain: options['film-grain'], aberration: options['chromatic-aberration'], dof: options['depth-of-field'],
     };
   }
 
@@ -1257,6 +1269,8 @@ export class World {
     }
     this.updateSelfView(sim, input, dt, reduceMotion);
     const aiming = input.aim && !sim.reloading && !sim.repairing;
+    // Aiming brings the far side into focus: the lens blur eases out so scoped shots stay sharp.
+    if (this.post) this.post.sharpen = THREE.MathUtils.damp(this.post.sharpen ?? 0, aiming ? 1 : 0, 10, dt);
     // Each weapon and optic zooms by its own amount; the Lancet scope zooms furthest.
     // Aim zoom keeps each optic's magnification relative to the chosen field of view.
     const baseFov = this.fieldOfView ?? 80;
@@ -1275,6 +1289,10 @@ export class World {
     setVesselBeat(reduceMotion ? 0 : this.clock);
     this.explosions.update(dt, reduceMotion ? null : this.camera);
     this.camera.updateMatrixWorld();
+    this.headlamp.position.copy(this.headlampOffset).applyMatrix4(this.camera.matrixWorld);
+    this.headlamp.target.position.copy(this.headlampAim.set(0, -.08, -10)).applyMatrix4(this.camera.matrixWorld);
+    this.headlamp.target.updateMatrixWorld();
+    this.headlamp.intensity = HEADLAMP[this.area] ?? 30;
     this.updateAtmosphere(dt);
     this.organEnvironment?.update(sim.organ, this.clock, reduceMotion, sim.gastric, this.camera);
     this.organEnvironment?.updateAirways?.(sim, this.clock, dt, reduceMotion);
