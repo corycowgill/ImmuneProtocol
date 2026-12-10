@@ -714,6 +714,67 @@ function edgeDebris(root, random, place, area) {
   return instanced(root, lumpySphere(0, .4, 71), material, items, { name: 'edge-debris', cell: 21 });
 }
 
+// ---------------------------------------------------------------- wet minutiae
+
+// Each arena's fluid (beaded droplets) and its fine filaments (fibrin, mucus, reticular fibres).
+const MINUTIAE = {
+  artery: { fluid: 0x5a0d12, strand: 0xe8c0b4 }, junction: { fluid: 0x5a0d12, strand: 0xe8c0b4 },
+  heart: { fluid: 0x600e18, strand: 0xf0c8bc }, lungs: { fluid: 0xd8a8b4, strand: 0xfff4f6 },
+  stomach: { fluid: 0x9a7a30, strand: 0xf4ecc0 }, intestines: { fluid: 0xa05a50, strand: 0xffe8dc },
+  colon: { fluid: 0x5a5020, strand: 0xe8eab8 }, lymph: { fluid: 0x8a88b8, strand: 0xf4f4ff },
+  ear: { fluid: 0x7890b8, strand: 0xeef6ff }, brain: { fluid: 0x5a3a88, strand: 0xf0e4ff },
+};
+
+// The small things that read up close under the helmet lamp: beads of fluid clustered on the
+// ground (each throws back a hard glint), and hair-fine filaments lying across it in loose loops.
+function minutiae(root, random, place, area) {
+  const look = MINUTIAE[area] ?? MINUTIAE.artery;
+  const drops = [];
+  for (let cluster = 0; cluster < 240; cluster++) {
+    const spot = place.inside(.5);
+    if (!spot) continue;
+    const spread = .4 + random() * 1.6, count = 4 + Math.floor(random() * 14);
+    for (let i = 0; i < count; i++) {
+      const a = random() * TAU, r = Math.pow(random(), 1.6) * spread;
+      const x = spot[0] + Math.cos(a) * r, z = spot[1] + Math.sin(a) * r;
+      const radius = .018 + Math.pow(random(), 3) * .085;
+      drops.push({ x, y: place.floorHeight(x, z) - radius * .12, z, ry: random() * TAU, sx: radius * (1 + random() * .5), sy: radius * .5, sz: radius, color: tint(random, 1, .3) });
+    }
+  }
+  // Water over tissue: a dark, glass-smooth bead whose look is all reflection and glint.
+  const bead = new THREE.MeshPhysicalMaterial({ color: look.fluid, roughness: .04, metalness: 0, clearcoat: 1, clearcoatRoughness: .02, ior: 1.36, specularIntensity: 1 });
+  bead.userData.noScatter = true;
+  const dropMesh = instanced(root, new THREE.SphereGeometry(1, 12, 7, 0, TAU, 0, Math.PI / 2), bead, drops, { name: 'droplets', cell: 18 });
+
+  const parts = [];
+  for (let i = 0; i < 170; i++) {
+    const spot = place.inside(.3);
+    if (!spot) continue;
+    let [x, z] = spot, heading = random() * TAU;
+    const length = .6 + random() * 2.4, steps = 7, points = [];
+    for (let k = 0; k <= steps; k++) {
+      points.push([x, place.floorHeight(x, z) + .012, z]);
+      heading += (random() - .5) * 1.1;
+      x += Math.cos(heading) * length / steps;
+      z += Math.sin(heading) * length / steps;
+    }
+    if (!points.every(([px, , pz]) => keepClear(px, pz))) continue;
+    parts.push(tube(points, .006 + random() * .01, 18, 4));
+  }
+  let strands = null;
+  if (parts.length) {
+    strands = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshPhysicalMaterial({
+      color: look.strand, roughness: .35, clearcoat: .9, clearcoatRoughness: .15, transparent: true, opacity: .45, depthWrite: false,
+    }));
+    strands.name = 'filaments';
+    root.add(strands);
+  }
+  return high => {
+    dropMesh?.setFraction(high ? 1 : .35);
+    if (strands) strands.visible = high;
+  };
+}
+
 const DETAILS = { artery: bloodstream, junction: bloodstream, lungs, stomach, ear, lymph, brain, intestines, colon };
 
 // Adds an arena's dressing to `root`. Returns a setQuality(high) function.
@@ -727,9 +788,11 @@ export function addLevelDetails(area, root, { random, time, nodes = [], obstacle
   const quality = DETAILS[area]?.(group, random, place, time);
   groundDecals(group, random, place, area);
   const debris = edgeDebris(group, random, place, area);
+  const small = minutiae(group, random, place, area);
   keepClear = () => true;
   return high => {
     if (typeof quality === 'function') quality(high);
+    small(high);
     debris?.setFraction(high ? 1 : .5);
   };
 }

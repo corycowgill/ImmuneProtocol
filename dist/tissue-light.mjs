@@ -41,6 +41,7 @@ patchTissueLighting();
 export function isTissue(material) {
   if (!material?.isMeshStandardMaterial) return false;
   if (material.metalness > .3 || material.transmission > 0 || material.wireframe) return false;
+  if (material.userData.noScatter) return false;
   if (material.transparent && material.opacity < .9) return false;
   return true;
 }
