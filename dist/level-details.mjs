@@ -960,8 +960,88 @@ function rodColonies(root, random, place) {
   return instanced(root, rod, material, items, { name: 'rod-colonies', cell: 20 });
 }
 
+// Floor clusters: `clusters` spots, each scattering up to `per` pieces of size `size` [min, max].
+function clustered(random, place, { clusters, per, spread, size, lift = .3, tilt = false }) {
+  const items = [];
+  for (let c = 0; c < clusters; c++) {
+    const spot = place.inside(.3);
+    if (!spot) continue;
+    const reach = spread * (.4 + random() * .6);
+    for (let i = 0, n = 2 + Math.floor(random() * per); i < n; i++) {
+      const a = random() * TAU, r = Math.sqrt(random()) * reach;
+      const x = spot[0] + Math.cos(a) * r, z = spot[1] + Math.sin(a) * r;
+      const sx = size[0] + Math.pow(random(), 2) * (size[1] - size[0]);
+      items.push({ x, y: place.floorHeight(x, z) + sx * lift, z, ry: random() * TAU, rx: tilt ? random() * TAU : 0, rz: tilt ? random() * TAU : 0,
+        sx, color: tint(random, 1, .3) });
+    }
+  }
+  return items;
+}
+
+// Stomach: half-digested starch granules (ringed ovoids) and shreds of plant fibre.
+function digesta(root, random, place) {
+  const granule = new THREE.SphereGeometry(1, 14, 10);
+  granule.scale(1, .7, .8);
+  const ringed = new THREE.MeshPhysicalMaterial({ color: 0xf2e6c4, roughness: .5, clearcoat: .6, sheen: .5, sheenColor: 0xfff8e0 });
+  ringed.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec3 vGranule;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGranule = position;');
+    // Growth rings around the hilum, as starch shows under a microscope.
+    shader.fragmentShader = 'varying vec3 vGranule;\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      diffuseColor.rgb *= .82 + .18 * sin(length(vGranule - vec3(.35, .2, 0.)) * 26.);`);
+  };
+  ringed.customProgramCacheKey = () => 'starch';
+  const granules = instanced(root, granule, ringed, clustered(random, place, { clusters: 70, per: 10, spread: 1.4, size: [.04, .14], lift: .5 }), { name: 'starch', cell: 20 });
+  const shred = new THREE.CylinderGeometry(.18, .12, 4, 5, 1);
+  shred.rotateZ(Math.PI / 2);
+  const fibre = new THREE.MeshPhysicalMaterial({ color: 0x9a8a3a, roughness: .6, clearcoat: .5 });
+  const shreds = instanced(root, shred, fibre, clustered(random, place, { clusters: 40, per: 6, spread: 1.6, size: [.05, .12], lift: .15 }), { name: 'fibre-shreds', cell: 20 });
+  return { setFraction: f => { granules?.setFraction(f); shreds?.setFraction(f); } };
+}
+
+// Small intestine: emulsified fat, golden droplets in clusters, glossy as oil.
+function fatDroplets(root, random, place) {
+  const material = new THREE.MeshPhysicalMaterial({ color: 0xf0c048, roughness: .05, clearcoat: 1, clearcoatRoughness: .03, ior: 1.47,
+    emissive: 0x3a2000, emissiveIntensity: .3 });
+  material.userData.noScatter = true;
+  return instanced(root, new THREE.SphereGeometry(1, 14, 10), material,
+    clustered(random, place, { clusters: 80, per: 16, spread: 1.2, size: [.03, .16], lift: .75 }), { name: 'fat-droplets', cell: 20 });
+}
+
+// Lymph node: what is left of cells that died on schedule, blebbed into knots of small spheres.
+function apoptoticBodies(root, random, place) {
+  const parts = [];
+  for (let k = 0; k < 7; k++) {
+    const bleb = new THREE.SphereGeometry(.45 + Math.sin(k * 3.7) * .15, 10, 8);
+    bleb.translate(Math.cos(k * 2.4) * .55, .2 + Math.sin(k * 1.9) * .25, Math.sin(k * 2.4) * .55);
+    parts.push(bleb);
+  }
+  parts.push(new THREE.SphereGeometry(.6, 12, 9));
+  const material = bioMaterial('leukocyte', [1, 1], { color: 0xd4d0f0, roughness: .3, clearcoat: .8, emissive: 0x141838, emissiveIntensity: .4 });
+  return instanced(root, mergeGeometries(parts), material,
+    clustered(random, place, { clusters: 45, per: 5, spread: 1.6, size: [.08, .2], lift: .3 }), { name: 'apoptotic-bodies', cell: 20 });
+}
+
+// Inner ear: grit of calcite crystal, glinting rhombs scattered under the tectorial arches.
+function crystalGrit(root, random, place) {
+  const rhomb = new THREE.OctahedronGeometry(1, 0);
+  rhomb.scale(.6, 1.2, .6);
+  const material = new THREE.MeshPhysicalMaterial({ color: 0xeaf4ff, roughness: .08, clearcoat: 1, clearcoatRoughness: .04, ior: 1.66,
+    emissive: 0x10223a, emissiveIntensity: .4 });
+  material.userData.noScatter = true;
+  return instanced(root, rhomb, material,
+    clustered(random, place, { clusters: 90, per: 14, spread: 1.3, size: [.02, .07], lift: .4, tilt: true }), { name: 'crystal-grit', cell: 20 });
+}
+
+// Brain: spilled synaptic vesicles, tiny beads that hold a faint glow of their own.
+function vesicles(root, random, place) {
+  const material = new THREE.MeshStandardMaterial({ color: 0xc8b0ff, roughness: .3, emissive: 0x8a5aff, emissiveIntensity: 1.1 });
+  return instanced(root, new THREE.SphereGeometry(1, 10, 8), material,
+    clustered(random, place, { clusters: 70, per: 22, spread: .9, size: [.015, .045], lift: .6 }), { name: 'vesicles', cell: 20 });
+}
+
 const FLAVOUR = {
   artery: platelets, junction: platelets, heart: platelets, lungs: pollen, colon: rodColonies,
+  stomach: digesta, intestines: fatDroplets, lymph: apoptoticBodies, ear: crystalGrit, brain: vesicles,
 };
 
 const DETAILS = { artery: bloodstream, junction: bloodstream, lungs, stomach, ear, lymph, brain, intestines, colon };
