@@ -53,11 +53,45 @@ export function placement(random, nodes, obstacles, floorHeight, keepOff = []) {
 // The arena being dressed, so every floor-level piece can be kept off nodes and obstacles.
 let keepClear = () => true;
 
+// Specular anti-aliasing for small scattered pieces. A glossy grain only a few pixels across
+// catches the lamp in one frame and misses it in the next, so as the camera moves the floor
+// twinkles with single-pixel sparkles. Each instance works out its size on screen: below a few
+// pixels its surface is roughened (the highlight spreads into a soft sheen that stays put), and
+// below about a pixel it shrinks away instead of popping in and out between pixels.
+const SPARKLE_PATCHED = new WeakSet();
+export function steadySpecular(material) {
+  if (!material.isMeshStandardMaterial || SPARKLE_PATCHED.has(material)) return material;
+  SPARKLE_PATCHED.add(material);
+  const previous = material.onBeforeCompile;
+  const previousKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    previous?.call(material, shader, renderer);
+    shader.vertexShader = 'varying float vSparkle;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vSparkle = 0.;
+      #ifdef USE_INSTANCING
+        vec3 sparkleOrigin = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz;
+        float sparkleSize = max(length(instanceMatrix[0].xyz), max(length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)));
+        // Pixels across at a 1080-line screen: size over distance, through the projection's focal scale.
+        float sparklePx = sparkleSize * projectionMatrix[1][1] / max(distance(sparkleOrigin, cameraPosition), .01) * 540.;
+        vSparkle = 1. - smoothstep(2.5, 9., sparklePx);
+        transformed *= smoothstep(.45, 1.4, sparklePx);
+      #endif`);
+    shader.fragmentShader = 'varying float vSparkle;\n' + shader.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+      material.roughness = max(material.roughness, vSparkle * .7);
+      #ifdef USE_CLEARCOAT
+        material.clearcoatRoughness = max(material.clearcoatRoughness, vSparkle * .7);
+      #endif`);
+  };
+  material.customProgramCacheKey = function () { return previousKey.call(this) + '|steady-specular'; };
+  return material;
+}
+
 // items: { x, y, z, rx, ry, rz, sx, sy, sz, color: [r, g, b] }
 function instanced(root, geometry, material, items, { chunk = true, cell = 24, pad = 1, name = '' } = {}) {
   // Clusters spread around their centre, so each floor piece is checked again on its own.
   items = items.filter(item => item.y > 1.5 || keepClear(item.x, item.z));
   if (!items.length) return null;
+  steadySpecular(material);
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   mesh.name = name;
   items.forEach((item, index) => {

@@ -27,12 +27,35 @@ const SCATTER = /* glsl */ `
     ${DIFFUSE}
   #endif`;
 
+// Specular anti-aliasing (Tokuyoshi & Kaplanyan's normal-variance filter). Wet tissue is very
+// smooth, but its normal maps carry sharp grooves: where the normal turns faster than a pixel
+// (cell borders at a grazing angle, the far floor) a tight highlight lands on one pixel this
+// frame and its neighbour the next, and the ground glitters as the camera moves. The spread
+// of the normal across the pixel is added to the squared roughness, so the highlight is only
+// ever as sharp as the screen can hold. It runs at the start of the light loop, after any
+// material's own roughness changes (the wet floor and walls set theirs after the usual ones).
+export const SPECULAR_AA = /* glsl */ `
+  #ifdef STANDARD
+  {
+    vec3 aaDx = dFdx( normal ), aaDy = dFdy( normal );
+    float aaKernel = min( .5 * ( dot( aaDx, aaDx ) + dot( aaDy, aaDy ) ), .18 );
+    material.roughness = sqrt( clamp( material.roughness * material.roughness + aaKernel, 0.0, 1.0 ) );
+    #ifdef USE_CLEARCOAT
+      vec3 ccDx = dFdx( clearcoatNormal ), ccDy = dFdy( clearcoatNormal );
+      float ccKernel = min( .5 * ( dot( ccDx, ccDx ) + dot( ccDy, ccDy ) ), .18 );
+      material.clearcoatRoughness = sqrt( clamp( material.clearcoatRoughness * material.clearcoatRoughness + ccKernel, 0.0, 1.0 ) );
+    #endif
+  }
+  #endif
+`;
+
 let patched = false;
 export function patchTissueLighting() {
   if (patched) return;
   const chunk = THREE.ShaderChunk.lights_physical_pars_fragment;
   if (!chunk.includes(DIFFUSE)) return;
   THREE.ShaderChunk.lights_physical_pars_fragment = chunk.replace(DIFFUSE, SCATTER);
+  THREE.ShaderChunk.lights_fragment_begin = SPECULAR_AA + THREE.ShaderChunk.lights_fragment_begin;
   patched = true;
 }
 patchTissueLighting();

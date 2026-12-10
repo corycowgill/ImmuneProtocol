@@ -26,3 +26,12 @@ test('only soft, opaque, non-metallic surfaces scatter light', () => {
   assert.ok('TISSUE_SSS' in flesh.defines);
   for (const material of [metal, glass, veil, unlit]) assert.ok(!material.defines || !('TISSUE_SSS' in material.defines));
 });
+
+test('every physical material filters its highlight by how much the normal varies in a pixel', () => {
+  const chunk = THREE.ShaderChunk.lights_fragment_begin;
+  assert.match(chunk, /#ifdef STANDARD[\s\S]*dFdx\( normal \)[\s\S]*material\.roughness = sqrt/);
+  assert.match(chunk, /#ifdef USE_CLEARCOAT[\s\S]*material\.clearcoatRoughness = sqrt/);
+  // It must come after the material set-up it adjusts.
+  const physical = THREE.ShaderLib.physical.fragmentShader;
+  assert.ok(physical.indexOf('#include <lights_physical_fragment>') < physical.indexOf('#include <lights_fragment_begin>'));
+});

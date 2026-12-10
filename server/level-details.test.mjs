@@ -36,3 +36,19 @@ test('every arena gets close-up dressing that leaves the tissue nodes clear', ()
     props.update({}, 1, 1 / 60, false);
   }
 });
+
+test('small scattered pieces roughen and fade out as they shrink on screen instead of twinkling', async () => {
+  const { steadySpecular } = await import('../dist/level-details.mjs');
+  const material = new THREE.MeshPhysicalMaterial({ roughness: .05, clearcoat: 1 });
+  material.onBeforeCompile = shader => { shader.fragmentShader += '\n// own patch'; };
+  material.customProgramCacheKey = () => 'own';
+  steadySpecular(material);
+  steadySpecular(material);
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+  material.onBeforeCompile(shader);
+  assert.match(shader.fragmentShader, /\/\/ own patch/, 'the material keeps its own patch');
+  assert.equal((shader.vertexShader.match(/sparklePx =/g) ?? []).length, 1, 'patched once');
+  assert.match(shader.vertexShader, /transformed \*= smoothstep\(\.45, 1\.4, sparklePx\)/);
+  assert.match(shader.fragmentShader, /material\.clearcoatRoughness = max\(material\.clearcoatRoughness, vSparkle/);
+  assert.equal(material.customProgramCacheKey(), 'own|steady-specular');
+});

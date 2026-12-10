@@ -26,7 +26,8 @@ test('the ground patch rewrites map sampling, roughness, normals, emissive and c
   for (const [what, pattern] of [
     ['anti-tiled albedo', /vec4 baseTex = textureNoTile\(map, vMapUv\)/],
     ['wet roughness', /roughnessFactor = mix\(roughnessFactor, \.1, groundWet\)/],
-    ['anti-tiled normals with close detail', /textureNoTile\(normalMap, vNormalMapUv\)[\s\S]*detailFade/],
+    ['anti-tiled, band-limited normals with close detail', /textureNoTileWide\(normalMap, vNormalMapUv, 2\.\)[\s\S]*detailFade/],
+    ['crevice specular occlusion', /groundCrevice = normalSpread\(normalMap, vNormalMapUv\)[\s\S]*material\.specularColor \*= 1\. - groundCrevice/],
     ['caustics', /causticTint \* web/],
     ['wet clear coat', /material\.clearcoat = mix\(material\.clearcoat, 1\., groundWet\)/],
   ]) assert.match(fragment, pattern, what);

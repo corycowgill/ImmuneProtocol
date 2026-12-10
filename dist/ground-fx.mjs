@@ -264,6 +264,21 @@ const GROUND_GLSL = /* glsl */ `
     vec4 b = textureGrad(samp, uv + sin(vec2(3., 7.) * ib), dx, dy);
     return mix(a, b, smoothstep(.2, .8, f - .1 * dot(a - b, vec4(1.))));
   }
+  // The same lookup as textureNoTile, filtered over \`spread\` pixels: the average a pixel's
+  // neighbourhood sees, for judging how much the surface varies inside it.
+  vec4 textureNoTileWide(sampler2D samp, vec2 uv, float spread) {
+    float k = groundNoise(uv * .35);
+    vec2 dx = dFdx(uv) * spread, dy = dFdy(uv) * spread;
+    float l = k * 8.;
+    float ia = floor(l);
+    return mix(textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy), textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy), smoothstep(.3, .7, fract(l)));
+  }
+  // Toksvig: unit normals averaged over a few pixels come out shorter where they disagree (the
+  // grooves between cells). That spread is how much rougher the highlight there must be.
+  float normalSpread(sampler2D samp, vec2 uv) {
+    float len = length(textureNoTileWide(samp, uv, 4.).xyz * 2. - 1.);
+    return clamp((1. - len) / max(len, .05) * 5., 0., 1.);
+  }
 `;
 
 const MAP_FRAGMENT = /* glsl */ `
@@ -291,22 +306,35 @@ const MAP_FRAGMENT = /* glsl */ `
 `;
 
 const NORMAL_FRAGMENT = /* glsl */ `
+  float groundCrevice = 0.;
   #ifdef USE_NORMALMAP_TANGENTSPACE
-    vec3 mapN = textureNoTile(normalMap, vNormalMapUv).xyz * 2. - 1.;
+    // Sampled pre-blurred over about two pixels (band-limited to what the screen can show), so no
+    // groove is ever thinner than a pixel and no highlight can flicker between neighbours.
+    vec3 mapN = textureNoTileWide(normalMap, vNormalMapUv, 2.).xyz * 2. - 1.;
     float detailFade = groundDetail * (1. - smoothstep(3., 14., length(vViewPosition)));
     if (detailFade > .01) {
-      vec3 detailN = texture2D(normalMap, vNormalMapUv * 4.7 + .31).xyz * 2. - 1.;
+      vec2 detailUv = vNormalMapUv * 4.7 + .31;
+      vec3 detailN = textureGrad(normalMap, detailUv, dFdx(detailUv) * 2., dFdy(detailUv) * 2.).xyz * 2. - 1.;
       mapN.xy += detailN.xy * .7 * detailFade;
     }
     // Relief varies across the floor (smooth glossy sheets beside rough ridged tissue), and the
     // second tissue and puddles are smoother than the first, so no stretch reads as one pattern.
     float relief = mix(.35, 1.25, groundNoise(vGroundWorld.xz * .045 + 17.)) * mix(1., .45, groundBlend) * mix(1., .4, groundWet);
     mapN.xy *= normalScale * relief;
+    // Where the normal varies inside the pixel: the grooves between cells.
+    groundCrevice = normalSpread(normalMap, vNormalMapUv) * min(1., relief * 1.5);
     normal = normalize(tbn * mapN);
   #else
     #include <normal_fragment_maps>
   #endif
 `;
+
+// The grooves between cells are crevices: rougher inside, and with most of the surroundings
+// hidden from them, so their reflection is spread and dimmed (specular occlusion).
+const CREVICE = name => /* glsl */ `
+  material.roughness = max(material.roughness, ${name} * .3);
+  material.specularColor *= 1. - ${name} * .5;
+  material.specularF90 *= 1. - ${name} * .5;`;
 
 // Patches a floor material in place with the ground treatment and the floor caustics.
 // `time` and `detail` are shared { value } uniforms; `maps` comes from paintGround (or null).
@@ -336,6 +364,7 @@ export function patchGround(material, { time, area, maps, detail }) {
         ${causticTerm('vGroundWorld')}
         totalEmissiveRadiance += groundGlow * groundMaskValue.a * (.55 + .45 * sin(causticTime * 1.3 + vGroundWorld.x * .2 + vGroundWorld.z * .13));`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        ${CREVICE('groundCrevice')}
         #ifdef USE_CLEARCOAT
           material.clearcoat = mix(material.clearcoat, 1., groundWet);
           material.clearcoatRoughness = mix(material.clearcoatRoughness, .04, groundWet);
@@ -373,6 +402,19 @@ const SHELL_GLSL = /* glsl */ `
     vec4 a = textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy);
     vec4 b = textureGrad(samp, uv + sin(vec2(3., 7.) * ib), dx, dy);
     return mix(a, b, smoothstep(.2, .8, f - .1 * dot(a - b, vec4(1.))));
+  }
+  vec4 textureNoTileWide(sampler2D samp, vec2 uv, float spread) {
+    float k = groundNoise(uv * .35);
+    vec2 dx = dFdx(uv) * spread, dy = dFdy(uv) * spread;
+    float l = k * 8.;
+    float ia = floor(l);
+    return mix(textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy), textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy), smoothstep(.3, .7, fract(l)));
+  }
+  // Toksvig: unit normals averaged over a few pixels come out shorter where they disagree (the
+  // grooves between cells). That spread is how much rougher the highlight there must be.
+  float normalSpread(sampler2D samp, vec2 uv) {
+    float len = length(textureNoTileWide(samp, uv, 4.).xyz * 2. - 1.);
+    return clamp((1. - len) / max(len, .05) * 5., 0., 1.);
   }
   float shellHash(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
   float shellNoise(vec3 x) {
@@ -445,16 +487,21 @@ const SHELL_MAP = /* glsl */ `
 `;
 
 const SHELL_NORMAL = /* glsl */ `
+  float shellCrevice = 0.;
   #ifdef USE_NORMALMAP_TANGENTSPACE
-    vec3 mapN = textureNoTile(normalMap, vNormalMapUv).xyz * 2. - 1.;
+    // Sampled pre-blurred over about two pixels (band-limited to what the screen can show), so no
+    // groove is ever thinner than a pixel and no highlight can flicker between neighbours.
+    vec3 mapN = textureNoTileWide(normalMap, vNormalMapUv, 2.).xyz * 2. - 1.;
     // Up close the wall breaks into finer pores and creases, fading out before it can shimmer.
     float shellNear = shellDetail * (1. - smoothstep(3., 12., length(vViewPosition)));
     if (shellNear > .01) {
-      vec3 detailN = texture2D(normalMap, vNormalMapUv * 5.3 + .47).xyz * 2. - 1.;
+      vec2 detailUv = vNormalMapUv * 5.3 + .47;
+      vec3 detailN = textureGrad(normalMap, detailUv, dFdx(detailUv) * 2., dFdy(detailUv) * 2.).xyz * 2. - 1.;
       mapN.xy += detailN.xy * .6 * shellNear;
     }
     float relief = mix(.35, 1.3, shellNoise(vShellWorld * .05 + 7.)) * mix(1., .5, shellBlend) * mix(1., .45, shellWet);
     mapN.xy *= normalScale * relief;
+    shellCrevice = normalSpread(normalMap, vNormalMapUv) * min(1., relief * 1.5);
     normal = normalize(tbn * mapN);
   #else
     #include <normal_fragment_maps>
@@ -494,6 +541,7 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += shellGlow * min(1., shellVesselMask);`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        ${CREVICE('shellCrevice')}
         #ifdef USE_CLEARCOAT
           material.clearcoat = mix(material.clearcoat, 1., shellWet);
           material.clearcoatRoughness = mix(material.clearcoatRoughness, .05, shellWet);
