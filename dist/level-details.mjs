@@ -12,6 +12,7 @@
 import * as THREE from './vendor/three.module.js';
 import { chunkInstances } from './decor-chunks.mjs';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
+import { roofScale } from './landmarks.mjs';
 import { bioMaterial, tissueSheen, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube } from './level-props.mjs';
 
 const FLOOR_X = 42 * ARENA_GROWTH;
@@ -505,6 +506,9 @@ function intestines(root, random, place, time) {
     mounds.push({ x, y: place.floorHeight(x, z) - s * .55, z, ry: random() * TAU, sx: s, sy: s * .7, color: tint(random, 1, .15) });
   }
   instanced(root, lumpySphere(2, .14, 51), mound, mounds, { name: 'peyers-patches' });
+  // Clear mucus threads sagging from the canopy, each gathering a drop at its tip.
+  hangingStrands(root, random, 26, new THREE.MeshPhysicalMaterial({ color: 0xf6d8cc, roughness: .1, clearcoat: 1, clearcoatRoughness: .06,
+    transparent: true, opacity: .6, depthWrite: false }), { top: [13, 16], drop: [3, 7], radius: [.025, .06] });
   particles(root, time, 220, () => {
     const angle = random() * TAU, r = Math.sqrt(random());
     return [Math.cos(angle) * FLOOR_X * r, place.floorHeight(0, 0), Math.sin(angle) * FLOOR_Z * r];
@@ -525,6 +529,8 @@ function colon(root, random, place, time) {
       color: tint(random, 1, .3) });
   }
   instanced(root, lumpySphere(1, .25, 61), mat, mats, { name: 'biofilm-mats' });
+  hangingStrands(root, random, 22, new THREE.MeshPhysicalMaterial({ color: 0xd8dca0, roughness: .12, clearcoat: 1, clearcoatRoughness: .08,
+    transparent: true, opacity: .6, depthWrite: false }), { top: [13, 16], drop: [3, 7], radius: [.03, .07] });
   // Gas bubbling up from the mats.
   particles(root, time, 300, i => {
     const m = mats[i % mats.length] ?? { x: 0, y: 0, z: 0 };
@@ -727,7 +733,7 @@ const MINUTIAE = {
 
 // The small things that read up close under the helmet lamp: beads of fluid clustered on the
 // ground (each throws back a hard glint), and hair-fine filaments lying across it in loose loops.
-function minutiae(root, random, place, area) {
+function minutiae(root, random, place, area, time) {
   const look = MINUTIAE[area] ?? MINUTIAE.artery;
   const drops = [];
   for (let cluster = 0; cluster < 240; cluster++) {
@@ -769,7 +775,16 @@ function minutiae(root, random, place, area) {
     strands.name = 'filaments';
     root.add(strands);
   }
+  // Now and then a drop lets go of the canopy and falls the height of the chamber.
+  const scale = roofScale(area);
+  const drips = particles(root, time, 80, () => {
+    const angle = random() * TAU, r = Math.sqrt(random()) * .85;
+    const x = Math.cos(angle) * FLOOR_X * r, z = Math.sin(angle) * FLOOR_Z * r;
+    const edge = Math.min(1, Math.hypot(x / 66, z / 92));
+    return [x, (18.5 + (1 - edge * edge) * 6.5) * scale - .8, z];
+  }, { rise: 1, height: -26, size: .07, speed: .45, style: 'bubble', color: new THREE.Color(look.fluid).lerp(new THREE.Color(0xffffff), .6).getHex(), opacity: .8 });
   return high => {
+    drips.visible = high;
     dropMesh?.setFraction(high ? 1 : .35);
     if (strands) strands.visible = high;
   };
@@ -788,7 +803,7 @@ export function addLevelDetails(area, root, { random, time, nodes = [], obstacle
   const quality = DETAILS[area]?.(group, random, place, time);
   groundDecals(group, random, place, area);
   const debris = edgeDebris(group, random, place, area);
-  const small = minutiae(group, random, place, area);
+  const small = minutiae(group, random, place, area, time);
   keepClear = () => true;
   return high => {
     if (typeof quality === 'function') quality(high);
