@@ -735,10 +735,11 @@ const MINUTIAE = {
 // ground (each throws back a hard glint), and hair-fine filaments lying across it in loose loops.
 function minutiae(root, random, place, area, time) {
   const look = MINUTIAE[area] ?? MINUTIAE.artery;
-  const drops = [];
+  const drops = [], wetSpots = [];
   for (let cluster = 0; cluster < 240; cluster++) {
     const spot = place.inside(.5);
     if (!spot) continue;
+    if (cluster % 3 === 0) wetSpots.push(spot);
     const spread = .4 + random() * 1.6, count = 4 + Math.floor(random() * 14);
     for (let i = 0; i < count; i++) {
       const a = random() * TAU, r = Math.pow(random(), 1.6) * spread;
@@ -775,6 +776,61 @@ function minutiae(root, random, place, area, time) {
     strands.name = 'filaments';
     root.add(strands);
   }
+  // Tiny bubbles clinging in the fluid along the foot of the walls and around obstacles.
+  const bubbles = [];
+  const bubbleAt = (x, z) => {
+    const radius = .008 + Math.pow(random(), 2.5) * .045;
+    bubbles.push({ x, y: place.floorHeight(x, z) + radius * .4, z, sx: radius });
+  };
+  for (let cluster = 0; cluster < 160; cluster++) {
+    const [cx, cz] = place.rim(.9, .985);
+    for (let i = 0, n = 8 + Math.floor(random() * 22); i < n; i++) bubbleAt(cx + (random() - .5) * 1.4, cz + (random() - .5) * 1.4);
+  }
+  for (const [ox, oz, radius] of place.obstacles) {
+    for (let i = 0, n = Math.round(radius * 30); i < n; i++) {
+      const a = random() * TAU, r = radius + .1 + Math.pow(random(), 2) * .6;
+      bubbleAt(ox + Math.cos(a) * r, oz + Math.sin(a) * r);
+    }
+  }
+  const bubble = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .03, clearcoat: 1, clearcoatRoughness: .02,
+    transparent: true, opacity: .32, depthWrite: false });
+  bubble.userData.noScatter = true;
+  const bubbleMesh = instanced(root, new THREE.SphereGeometry(1, 10, 6), bubble, bubbles, { name: 'clinging-bubbles', cell: 18 });
+
+  // Rings spreading across the wet patches, as drops from above land in them.
+  let ripples = null;
+  if (wetSpots.length) {
+    const ring = new THREE.RingGeometry(.86, 1, 32);
+    ring.rotateX(-Math.PI / 2);
+    ripples = new THREE.InstancedMesh(ring, new THREE.ShaderMaterial({
+      uniforms: { time, tint: { value: new THREE.Color(look.strand) } },
+      vertexShader: /* glsl */ `
+        uniform float time;
+        varying float vFade;
+        void main() {
+          vec3 origin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+          float seed = fract(sin(dot(origin.xz, vec2(12.9898, 78.233))) * 43758.5453);
+          float phase = fract(time * (.22 + seed * .2) + seed * 9.);
+          vec3 p = position * mix(.05, 1., sqrt(phase));
+          vFade = (1. - phase) * smoothstep(0., .06, phase);
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 tint;
+        varying float vFade;
+        void main() { gl_FragColor = vec4(tint, vFade * .34); }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    }), wetSpots.length);
+    ripples.name = 'ripples';
+    wetSpots.forEach(([x, z], index) => {
+      const r = .35 + random() * .4;
+      matrix.compose(position.set(x, place.floorHeight(x, z) + .02, z), rotation.identity(), size.set(r, 1, r));
+      ripples.setMatrixAt(index, matrix);
+    });
+    ripples.frustumCulled = false;
+    root.add(ripples);
+  }
+
   // Now and then a drop lets go of the canopy and falls the height of the chamber.
   const scale = roofScale(area);
   const drips = particles(root, time, 80, () => {
@@ -785,6 +841,8 @@ function minutiae(root, random, place, area, time) {
   }, { rise: 1, height: -26, size: .07, speed: .45, style: 'bubble', color: new THREE.Color(look.fluid).lerp(new THREE.Color(0xffffff), .6).getHex(), opacity: .8 });
   return high => {
     drips.visible = high;
+    bubbleMesh?.setFraction(high ? 1 : .3);
+    if (ripples) ripples.visible = high;
     dropMesh?.setFraction(high ? 1 : .35);
     if (strands) strands.visible = high;
   };

@@ -415,6 +415,9 @@ const SHELL_MAP = /* glsl */ `
       // Wet streaks running down the walls: long in height, narrow around the chamber.
       float streak = shellNoise(vec3(sw.x * .55, sw.y * .035, sw.z * .55)) * .7 + shellNoise(vec3(sw.x * 1.6, sw.y * .09, sw.z * 1.6)) * .3;
       shellWet = smoothstep(.56, .78, streak) * smoothstep(19., 4., sw.y);
+      // Fluid gathered along the foot of the wall, its edge wavering as it laps.
+      float tide = .5 + .25 * shellNoise(vec3(sw.x * .7, shellTime * .25, sw.z * .7));
+      shellWet = max(shellWet, 1. - smoothstep(tide - .12, tide + .08, sw.y));
       // Fluid running down the wall: thin rivulets, each in its own lane around the chamber,
       // a bead at the front sliding down and a glossy trail drying behind it.
       float lane = atan(sw.z, sw.x) * 70.;
