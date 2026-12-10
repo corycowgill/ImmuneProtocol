@@ -19,7 +19,7 @@
 import * as THREE from './vendor/three.module.js';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
-import { bioMaterial, lumpySphere, taperedTube } from './level-props.mjs';
+import { bioMaterial, lumpySphere, taperedTube, seeded } from './level-props.mjs';
 import { particles } from './level-details.mjs';
 
 const TAU = Math.PI * 2;
@@ -49,7 +49,9 @@ export function roofHeight(x, z) {
 
 // Emissive pulses running along a mesh's `along` attribute (metres from its root): bright heads
 // with fading tails, `spacing` metres apart, moving at `speed` m/s.
-function pulsing(material, time, { color, speed = 6, spacing = 14, tail = 8, strength = 2.5 }, key) {
+// With `sweep`, a wave also rolls across the world from sweep.origin every sweep.period seconds,
+// lighting whatever it passes (a neural storm).
+function pulsing(material, time, { color, speed = 6, spacing = 14, tail = 8, strength = 2.5, sweep = null }, key) {
   const uniforms = {
     pulseColor: { value: new THREE.Color(color) },
     pulseShape: { value: new THREE.Vector4(speed, spacing, tail, strength) },
@@ -57,12 +59,13 @@ function pulsing(material, time, { color, speed = 6, spacing = 14, tail = 8, str
   material.onBeforeCompile = shader => {
     shader.uniforms.pulseTime = time;
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = 'attribute float along;\nvarying float vAlong;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAlong = along;');
-    shader.fragmentShader = 'uniform float pulseTime;\nuniform vec3 pulseColor;\nuniform vec4 pulseShape;\nvarying float vAlong;\n' +
+    shader.vertexShader = 'attribute float along;\nvarying float vAlong;\nvarying vec3 vSweepWorld;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAlong = along;\n  vSweepWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = 'uniform float pulseTime;\nuniform vec3 pulseColor;\nuniform vec4 pulseShape;\nvarying float vAlong;\nvarying vec3 vSweepWorld;\n' +
       shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   float pulseX = fract((pulseTime * pulseShape.x - vAlong) / pulseShape.y);
-  totalEmissiveRadiance += pulseColor * (exp(-pulseX * pulseShape.y / max(pulseShape.z, .01) * 4.0) * pulseShape.w);`);
+  totalEmissiveRadiance += pulseColor * (exp(-pulseX * pulseShape.y / max(pulseShape.z, .01) * 4.0) * pulseShape.w);
+  ${sweep ? `totalEmissiveRadiance += ${glslColor(sweep.color)} * ${waveGlsl(sweep, 'vSweepWorld.xz', 'pulseTime')} * ${sweep.strength.toFixed(2)};` : ''}`);
   };
   material.customProgramCacheKey = () => 'landmark-pulse-' + key;
   material.userData.pulse = uniforms;
@@ -211,7 +214,9 @@ function wallSpots(random, area, count, { min = 1, max = 1.06, avoid = [], gap =
 }
 
 // A drifting flock of instanced things: each item {x, y, z, s, phase, spin, rx, ry} bobs and tumbles.
-function drifters(root, geometry, material, items, { bob = .6, roam = 1.5, tumble = .25 } = {}) {
+// attract(time) may return { x, y, z, pull } to draw the flock together round a point.
+function drifters(root, geometry, material, items, { bob = .6, roam = 1.5, tumble = .25, attract = null } = {}) {
+  const goal = new THREE.Vector3();
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   mesh.frustumCulled = false;
   root.add(mesh);
@@ -222,6 +227,13 @@ function drifters(root, geometry, material, items, { bob = .6, roam = 1.5, tumbl
       for (let i = 0; i < mesh.count; i++) {
         const item = items[i], t = time * item.speed + item.phase;
         point.set(item.x + Math.sin(t * .7) * roam, item.y + Math.sin(t * 1.3) * bob, item.z + Math.cos(t * .5) * roam);
+        const gather = attract?.(time);
+        if (gather?.pull > 0) {
+          // A shell of the flock round the point, each in its own place on it, circling.
+          const around = item.rx + time * .4, rise = Math.sin(item.ry) * .9, radius = 2.5 + (i % 6) * .7;
+          goal.set(gather.x + Math.cos(around) * radius * Math.cos(rise), gather.y + Math.sin(rise) * radius, gather.z + Math.sin(around) * radius * Math.cos(rise));
+          point.lerp(goal, gather.pull * gather.pull * (3 - 2 * gather.pull));
+        }
         euler.set(item.rx + t * tumble, item.ry + t * tumble * .7, Math.sin(t) * .4);
         matrix.compose(point, quaternion.setFromEuler(euler), scale.setScalar(item.s));
         mesh.setMatrixAt(i, matrix);
@@ -255,7 +267,7 @@ function antibodyGeometry() {
   return merge(parts);
 }
 
-function antibodies(root, random, count, { color = 0xffd890, glow = 0xffb040, high = [3.5, 15], strength = .9 } = {}) {
+function antibodies(root, random, count, { color = 0xffd890, glow = 0xffb040, high = [3.5, 15], strength = .9, attract = null } = {}) {
   const material = new THREE.MeshPhysicalMaterial({ color, emissive: glow, emissiveIntensity: strength, roughness: .45, clearcoat: .8,
     clearcoatRoughness: .3, sheen: .4, sheenColor: glow });
   const items = [];
@@ -266,7 +278,7 @@ function antibodies(root, random, count, { color = 0xffd890, glow = 0xffb040, hi
       s: .45 + random() * .4, phase: random() * TAU, speed: .25 + random() * .35, rx: random() * TAU, ry: random() * TAU,
     });
   }
-  return drifters(root, antibodyGeometry(), material, items, { bob: .8, roam: 2.4, tumble: .35 });
+  return drifters(root, antibodyGeometry(), material, items, { bob: .8, roam: 2.4, tumble: .35, attract });
 }
 
 // Crystal clusters: hexagonal prisms with pointed tips, glowing from within.
@@ -317,6 +329,117 @@ function roofNetwork(random, x, z, options, parts, tips = []) {
 // Floor height is not needed for the roof and the walls, but the wall pieces sit on the floor.
 function floorAt(place, x, z) {
   return place?.floorHeight?.(x, z) ?? 0;
+}
+
+function glslColor(hex) {
+  const color = new THREE.Color(hex);
+  return `vec3(${color.r.toFixed(3)}, ${color.g.toFixed(3)}, ${color.b.toFixed(3)})`;
+}
+
+// GLSL for a ring wave rolling out from wave.origin: radius grows at wave.speed through each
+// wave.period, the ring wave.width wide, fading as it spreads to wave.reach.
+function waveGlsl(wave, at, time) {
+  const [ox, oz] = wave.origin;
+  const reach = (wave.reach ?? wave.period * wave.speed).toFixed(2);
+  return `(exp(-pow((length(${at} - vec2(${ox.toFixed(2)}, ${oz.toFixed(2)})) - mod(${time} + ${(wave.offset ?? 0).toFixed(3)}, ${wave.period.toFixed(3)}) * ${wave.speed.toFixed(2)}) / ${wave.width.toFixed(2)}, 2.0))
+    * (1.0 - smoothstep(0.0, ${reach}, mod(${time} + ${(wave.offset ?? 0).toFixed(3)}, ${wave.period.toFixed(3)}) * ${wave.speed.toFixed(2)})))`;
+}
+
+// Rings of light rolling out across the whole floor (a sound wave, a heartbeat, a neural storm).
+function ripples(root, time, place, wave) {
+  const geometry = new THREE.PlaneGeometry(FLOOR_X * 2.1, FLOOR_Z * 2.1, 56, 76);
+  geometry.rotateX(-Math.PI / 2);
+  const position = geometry.attributes.position;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i);
+    position.setY(i, floorAt(place, x, z) + .09);
+  }
+  const material = new THREE.ShaderMaterial({
+    uniforms: { time },
+    vertexShader: /* glsl */ `
+      varying vec2 vXZ; varying float vDistance;
+      void main() {
+        vXZ = position.xz;
+        vec4 view = modelViewMatrix * vec4(position, 1.0);
+        vDistance = -view.z;
+        gl_Position = projectionMatrix * view;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float time;
+      varying vec2 vXZ; varying float vDistance;
+      void main() {
+        float inside = 1.0 - smoothstep(.92, 1.02, length(vXZ / vec2(${FLOOR_X.toFixed(1)}, ${FLOOR_Z.toFixed(1)})));
+        float ring = ${waveGlsl(wave, 'vXZ', 'time')};
+        ${wave.echo ? `ring += .5 * ${waveGlsl({ ...wave, offset: (wave.offset ?? 0) - wave.echo }, 'vXZ', 'time')};` : ''}
+        gl_FragColor = vec4(${glslColor(wave.color)} * ring * inside * ${wave.strength.toFixed(2)} * (1.0 - smoothstep(50.0, 90.0, vDistance)), 1.0);
+      }
+    `,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'floor-ripples';
+  mesh.renderOrder = 2;
+  root.add(mesh);
+  return mesh;
+}
+
+// Low mist: soft sheets drifting just over the floor, fading where they are seen edge-on or are
+// too close to the eye, so walking through them never shows a hard edge.
+function mist(root, random, time, place, { color, opacity = .18, count = 46, height = [.5, 2.6], size = [14, 26] }) {
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    const angle = random() * TAU, r = Math.sqrt(random()) * .92;
+    const x = Math.cos(angle) * FLOOR_X * r, z = Math.sin(angle) * FLOOR_Z * r;
+    items.push({ x, y: floorAt(place, x, z) + height[0] + random() * (height[1] - height[0]), z, s: size[0] + random() * (size[1] - size[0]), spin: random() * TAU });
+  }
+  const geometry = new THREE.PlaneGeometry(1, 1);
+  geometry.rotateX(-Math.PI / 2);
+  const material = new THREE.ShaderMaterial({
+    uniforms: { time, tint: { value: new THREE.Color(color) }, opacity: { value: opacity } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv; varying vec3 vWorld; varying float vSeed;
+      void main() {
+        vUv = uv;
+        vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vWorld = world.xyz;
+        vSeed = instanceMatrix[3][0] * .13 + instanceMatrix[3][2] * .07;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float time, opacity; uniform vec3 tint;
+      varying vec2 vUv; varying vec3 vWorld; varying float vSeed;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+      }
+      void main() {
+        vec2 drift = vWorld.xz * .09 + vec2(time * .05, time * .03) + vSeed;
+        float cloud = noise(drift) * .6 + noise(drift * 2.3 - time * .04) * .3 + noise(drift * 5.1) * .1;
+        float edge = 1.0 - smoothstep(.25, .5, length(vUv - .5));
+        vec3 toEye = cameraPosition - vWorld;
+        float eye = length(toEye);
+        float facing = smoothstep(.04, .3, abs(toEye.y) / eye);
+        float near = smoothstep(2.5, 7.0, eye), far = 1.0 - smoothstep(55.0, 85.0, eye);
+        float alpha = smoothstep(.35, .85, cloud) * edge * facing * near * far * opacity;
+        gl_FragColor = vec4(tint, alpha);
+      }
+    `,
+    transparent: true, depthWrite: false,
+  });
+  const mesh = new THREE.InstancedMesh(geometry, material, items.length);
+  items.forEach((item, index) => {
+    matrix.compose(point.set(item.x, item.y, item.z), quaternion.setFromEuler(euler.set(0, item.spin, 0)), scale.set(item.s, 1, item.s * .7));
+    mesh.setMatrixAt(index, matrix);
+  });
+  mesh.name = 'ground-mist';
+  mesh.renderOrder = 5;
+  mesh.frustumCulled = false;
+  root.add(mesh);
+  return mesh;
 }
 
 // Pools of light thrown on the floor by the glowing pieces (collected while an area is built).
@@ -481,6 +604,9 @@ function stentArch(root, time, z, place) {
 
 // ------------------------------------------------------------------ per area
 
+// The brain's neural storm: every 12 s a wave rolls out from the Mega Virus's wall.
+const STORM = { origin: [0, -20], period: 12, speed: 13, width: 3.2, reach: 110, color: 0xb08aff, strength: 2.6 };
+
 // The heart's pacemaker hangs from the roof off to one side of the blood river that crosses it.
 const PACEMAKER = [16, 20];
 
@@ -528,6 +654,7 @@ function bloodstream(root, random, time, place, area) {
     };
     material.customProgramCacheKey = () => 'landmark-pacemaker';
     root.add(new THREE.Mesh(node, material));
+    ripples(root, time, place, { origin: PACEMAKER, period: 1.15, speed: 30, width: 2, reach: 34, color: 0xff6a3a, strength: .2 });
     focus.push([PACEMAKER[0], roofHeight(...PACEMAKER) - 2, PACEMAKER[1]]);
   }
   const swarm = antibodies(root, random, heart ? 22 : 28, { color: 0xc89a70, glow: 0x803a10, strength: .35, high: [4, 14] });
@@ -563,6 +690,12 @@ function lungs(root, random, time) {
     color: 0xf2b8c4, emissive: 0x4a1424, emissiveIntensity: 1, roughness: .32, clearcoat: .9, clearcoatRoughness: .15,
   }), time, { color: 0x8fd8ff, speed: 4.5, spacing: 9, tail: 4, strength: 2.6 }, 'bronchiole');
   root.add(new THREE.Mesh(merge([...parts, ...sacs]), material));
+  // The trees glow and dim with a slow breath.
+  updates.push(t => {
+    const breath = .5 + .5 * Math.sin(t * TAU / 6.5);
+    material.userData.pulse.pulseShape.value.w = 1.4 + 2.4 * breath;
+    material.emissiveIntensity = .55 + .7 * breath;
+  });
   // Great surfactant bubbles drifting overhead, their films shifting through the rainbow.
   const bubble = glassy(time, { core: 0xffffff, rim: 0xd8f0ff, opacity: .01, rimPower: 3.2, film: 1, rimAlpha: .5 });
   const items = [];
@@ -651,7 +784,8 @@ function intestines(root, random, time) {
     const group = new THREE.Group();
     const bell = new THREE.Mesh(bellGeometry, bellMaterial);
     bell.renderOrder = 4;
-    group.add(bell, new THREE.Mesh(innerGeometry, coreMaterial));
+    const core = new THREE.Mesh(innerGeometry, coreMaterial.clone());
+    group.add(bell, core);
     const parts = [];
     const arms = 7 + Math.floor(random() * 4);
     for (let k = 0; k < arms; k++) {
@@ -668,10 +802,17 @@ function intestines(root, random, time) {
     const size = 1.3 + random() * 1.2;
     group.scale.setScalar(size);
     root.add(group);
-    jellies.push({ group, bell, x: Math.cos(angle) * FLOOR_X * r, z: Math.sin(angle) * FLOOR_Z * r, y: 12 + random() * 5,
+    jellies.push({ group, bell, core, x: Math.cos(angle) * FLOOR_X * r, z: Math.sin(angle) * FLOOR_Z * r, y: 12 + random() * 5,
       phase: random() * TAU, rate: .55 + random() * .3, size });
   }
+  // Every 9 s a flash runs from jelly to jelly across the bend.
+  jellies.sort((a, b) => a.x - b.x);
   updates.push(t => {
+    const cascade = t % 9;
+    jellies.forEach((jelly, order) => {
+      const flash = Math.exp(-((cascade - order * .3) ** 2) * 18);
+      jelly.core.material.color.setHex(0xffc070).multiplyScalar(1 + flash * 3);
+    });
     for (const jelly of jellies) {
       const beat = t * jelly.rate + jelly.phase;
       // Each contraction pushes it up a little; it sinks back between.
@@ -777,7 +918,17 @@ function colon(root, random, time, place) {
 
 function lymph(root, random, time, place) {
   const updates = [];
-  const swarm = antibodies(root, random, 70, { color: 0x9aa8d8, glow: 0x2a4aa0, strength: .45, high: [3, 16] });
+  // Every 20 s the swarm closes on a point, as if on an invader, then scatters again.
+  const gathering = { x: 0, y: 0, z: 0, pull: 0 };
+  const attract = t => {
+    const round = Math.floor(t / 20), phase = t / 20 - round;
+    gathering.pull = THREE.MathUtils.smoothstep(phase, .45, .6) * (1 - THREE.MathUtils.smoothstep(phase, .78, .9));
+    gathering.x = Math.sin(round * 12.9898) * 24;
+    gathering.z = Math.cos(round * 7.233) * 34;
+    gathering.y = 8 + Math.sin(round * 3.1) * 2;
+    return gathering;
+  };
+  const swarm = antibodies(root, random, 70, { color: 0x9aa8d8, glow: 0x2a4aa0, strength: .45, high: [3, 16], attract });
   updates.push((t, high) => swarm.update(t, high ? Infinity : 30));
   // Germinal centres: big glowing orbs at the walls, churning with lymphocytes.
   const spots = wallSpots(random, 'lymph', 5, { min: .96, max: 1.01 });
@@ -818,6 +969,7 @@ function ear(root, random, time, place) {
     color: 0x5a7aa8, emissive: 0x0a1a30, emissiveIntensity: 1, roughness: .45, clearcoat: .6, clearcoatRoughness: .35,
   }), time, { color: 0x8ad8ff, speed: 16, spacing: 11, tail: 3.5, strength: 3.5 }, 'cochlea');
   root.add(new THREE.Mesh(coil, material));
+  ripples(root, time, place, { origin: [cx, cz], period: 2.4, speed: 11, width: 1, reach: 40, echo: .35, color: 0x7ad8ff, strength: .32 });
   // Resonance strings at the walls: taut glowing fibres from floor to roof, waves running up them.
   const strings = [];
   for (const spot of wallSpots(random, 'ear', 14, { min: .96, max: 1.02 })) {
@@ -881,7 +1033,7 @@ function brain(root, random, time, place) {
   }
   const material = pulsing(new THREE.MeshPhysicalMaterial({
     color: 0x9a74cc, emissive: 0x2a1052, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
-  }), time, { color: 0x7ad0ff, speed: 10, spacing: 18, tail: 2.5, strength: 3 }, 'neuron');
+  }), time, { color: 0x7ad0ff, speed: 10, spacing: 18, tail: 2.5, strength: 3, sweep: STORM }, 'neuron');
   root.add(new THREE.Mesh(merge([...parts, ...somas]), material));
   // Nuclei glowing inside the somas.
   const nuclei = [];
@@ -895,11 +1047,20 @@ function brain(root, random, time, place) {
   const cores = new THREE.Mesh(merge(nuclei), glowCore);
   cores.renderOrder = 4;
   root.add(cores);
+  // The storm's wave across the floor, ahead of it lighting the neurons.
+  ripples(root, time, place, { ...STORM, strength: .5 });
   return updates;
 }
 
 // Where an area's headline pieces stand (for review shots).
 const focus = [];
+
+const MIST = {
+  artery: { color: 0xa83a3a, opacity: .16 }, junction: { color: 0xa03a40, opacity: .16 }, heart: { color: 0xb04030, opacity: .14 },
+  lungs: { color: 0xffd0dc, opacity: .2 }, stomach: { color: 0xd8c060, opacity: .2 }, intestines: { color: 0xffb08a, opacity: .14 },
+  colon: { color: 0x9aa858, opacity: .2 }, lymph: { color: 0xb8c4ff, opacity: .18 }, ear: { color: 0x8ac8ff, opacity: .15 },
+  brain: { color: 0x8a64e8, opacity: .16 },
+};
 
 const AREAS = { artery: bloodstream, junction: bloodstream, heart: bloodstream, lungs, stomach, intestines, colon, lymph, ear, brain };
 
@@ -914,6 +1075,7 @@ export function addLandmarks(area, root, { random, time, place }) {
   const updates = AREAS[area]?.(group, random, time, place, area) ?? [];
   group.userData.focus = focus.splice(0);
   glowPools(group, time, place, pools.splice(0));
+  if (MIST[area]) mist(group, seeded(1234), time, place, MIST[area]);
   let high = true;
   return {
     group,
