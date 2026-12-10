@@ -848,6 +848,122 @@ function minutiae(root, random, place, area, time) {
   };
 }
 
+// Creeping cells, crawling slow loops over the ground with their membranes rippling.
+const CRAWLERS = {
+  artery: 0xf0e4e0, junction: 0xf0e4e0, heart: 0xf0e0dc, lungs: 0xf6e8ee, stomach: 0xe8dcb0, intestines: 0xf4e0d8,
+  colon: 0xd8d8a8, lymph: 0xe8ecff, ear: 0xe4f0ff, brain: 0xe8dcff,
+};
+
+function crawlers(root, random, place, area, time) {
+  const items = [];
+  for (let i = 0; i < 70; i++) {
+    const spot = place.inside(1);
+    if (!spot) continue;
+    const s = .07 + random() * .13;
+    items.push({ x: spot[0], y: place.floorHeight(...spot) + s * .45, z: spot[1], ry: random() * TAU, sx: s, sy: s * .55, color: tint(random, 1, .2) });
+  }
+  const material = bioMaterial('leukocyte', [1, 1], { color: CRAWLERS[area] ?? 0xf0e4e0, roughness: .25, clearcoat: .9, clearcoatRoughness: .1 });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.crawlTime = time;
+    shader.vertexShader = 'uniform float crawlTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec3 crawlOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        float crawlSeed = fract(sin(dot(crawlOrigin.xz, vec2(12.9898, 78.233))) * 43758.5453);
+        float crawlPhase = crawlTime * (.05 + crawlSeed * .06) + crawlSeed * 6.283;
+        // A slow wandering loop (in metres, carried back into the instance's own space).
+        vec3 crawlWorld = vec3(cos(crawlPhase) * .7 + sin(crawlPhase * 2.3) * .2, 0.0, sin(crawlPhase * 1.3) * .7);
+        // The membrane ripples, pushing out a pseudopod toward where it is heading.
+        float ripple = sin(dot(position, vec3(5.1, 3.7, 4.3)) + crawlTime * 2.2 + crawlSeed * 20.) * .1;
+        vec3 heading = normalize(vec3(-sin(crawlPhase), 0.0, cos(crawlPhase * 1.3)) + 1e-4);
+        vec3 localHeading = normalize(inverse(mat3(instanceMatrix)) * heading);
+        transformed *= 1.0 + ripple + .28 * max(0.0, dot(normalize(position), localHeading)) * (.6 + .4 * sin(crawlTime * .9 + crawlSeed * 9.));
+        transformed += inverse(mat3(instanceMatrix)) * crawlWorld;
+      #endif`);
+  };
+  material.customProgramCacheKey = () => 'crawler';
+  return instanced(root, lumpySphere(1, .2, 83), material, items, { name: 'crawlers', chunk: false });
+}
+
+// Activated platelets: small discs that have thrown out spikes, gathered at clots and walls.
+function platelets(root, random, place) {
+  const parts = [new THREE.SphereGeometry(1, 10, 6).scale(1, .35, 1)];
+  for (let k = 0; k < 9; k++) {
+    const a = k / 9 * TAU + Math.sin(k * 7.1) * .3;
+    const spike = new THREE.ConeGeometry(.18, 1.1, 5);
+    spike.rotateZ(-Math.PI / 2);
+    spike.translate(1.2, 0, 0);
+    spike.rotateY(a);
+    parts.push(spike);
+  }
+  const geometry = mergeGeometries(parts.map(part => part.toNonIndexed()));
+  const items = [];
+  const add = (x, z) => {
+    const s = .05 + random() * .07;
+    items.push({ x, y: place.floorHeight(x, z) + s * .25, z, ry: random() * TAU, rx: (random() - .5) * .5, sx: s, color: tint(random, 1, .25) });
+  };
+  for (const [ox, oz, radius] of place.obstacles) {
+    for (let i = 0, n = Math.round(radius * 14); i < n; i++) {
+      const a = random() * TAU, r = radius + .2 + random() * 1.4;
+      add(ox + Math.cos(a) * r, oz + Math.sin(a) * r);
+    }
+  }
+  for (let i = 0; i < 260; i++) add(...place.rim(.86, .97));
+  const material = new THREE.MeshPhysicalMaterial({ color: 0xeed8c8, roughness: .4, clearcoat: .7, emissive: 0x2a1010, emissiveIntensity: .3 });
+  return instanced(root, geometry, material, items, { name: 'activated-platelets', cell: 20 });
+}
+
+// Pollen breathed in: spiked grains resting where the air let them fall.
+function pollen(root, random, place) {
+  const base = new THREE.IcosahedronGeometry(1, 2);
+  const parts = [base.toNonIndexed()];
+  const p = base.attributes.position, seen = new Set();
+  for (let i = 0; i < p.count; i++) {
+    const key = [p.getX(i), p.getY(i), p.getZ(i)].map(v => v.toFixed(2)).join();
+    if (seen.has(key) || seen.size > 40) continue;
+    seen.add(key);
+    const dir = new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i)).normalize();
+    const spike = new THREE.ConeGeometry(.12, .45, 4);
+    spike.translate(0, 1.15, 0);
+    spike.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
+    parts.push(spike.toNonIndexed());
+  }
+  const geometry = mergeGeometries(parts);
+  const items = [];
+  for (let cluster = 0; cluster < 50; cluster++) {
+    const spot = place.inside(.3);
+    if (!spot) continue;
+    for (let i = 0, n = 2 + Math.floor(random() * 7); i < n; i++) {
+      const x = spot[0] + (random() - .5) * 1.6, z = spot[1] + (random() - .5) * 1.6, s = .04 + random() * .06;
+      items.push({ x, y: place.floorHeight(x, z) + s * .8, z, rx: random() * TAU, ry: random() * TAU, sx: s, color: tint(random, 1, .3) });
+    }
+  }
+  const material = new THREE.MeshPhysicalMaterial({ color: 0xf0c860, roughness: .55, sheen: .6, sheenColor: 0xfff0b0, emissive: 0x3a2400, emissiveIntensity: .35 });
+  return instanced(root, geometry, material, items, { name: 'pollen', cell: 20 });
+}
+
+// Rod bacteria growing in colonies on the floor, lying every which way.
+function rodColonies(root, random, place) {
+  const rod = new THREE.CapsuleGeometry(.3, 1.2, 4, 8);
+  rod.rotateZ(Math.PI / 2);
+  const items = [];
+  for (let colony = 0; colony < 90; colony++) {
+    const spot = place.inside(.2);
+    if (!spot) continue;
+    const spread = .3 + random() * .9;
+    for (let i = 0, n = 8 + Math.floor(random() * 26); i < n; i++) {
+      const a = random() * TAU, r = Math.sqrt(random()) * spread;
+      const x = spot[0] + Math.cos(a) * r, z = spot[1] + Math.sin(a) * r, s = .03 + random() * .03;
+      items.push({ x, y: place.floorHeight(x, z) + s * .3, z, ry: random() * TAU, rz: (random() - .5) * .3, sx: s, color: tint(random, 1, .35) });
+    }
+  }
+  const material = new THREE.MeshPhysicalMaterial({ color: 0xb8c070, roughness: .3, clearcoat: .9, clearcoatRoughness: .15, emissive: 0x161a04, emissiveIntensity: .4 });
+  return instanced(root, rod, material, items, { name: 'rod-colonies', cell: 20 });
+}
+
+const FLAVOUR = {
+  artery: platelets, junction: platelets, heart: platelets, lungs: pollen, colon: rodColonies,
+};
+
 const DETAILS = { artery: bloodstream, junction: bloodstream, lungs, stomach, ear, lymph, brain, intestines, colon };
 
 // Adds an arena's dressing to `root`. Returns a setQuality(high) function.
@@ -862,10 +978,14 @@ export function addLevelDetails(area, root, { random, time, nodes = [], obstacle
   groundDecals(group, random, place, area);
   const debris = edgeDebris(group, random, place, area);
   const small = minutiae(group, random, place, area, time);
+  const creeping = crawlers(group, random, place, area, time);
+  const flavour = FLAVOUR[area]?.(group, random, place);
   keepClear = () => true;
   return high => {
     if (typeof quality === 'function') quality(high);
     small(high);
+    if (creeping) creeping.visible = high;
+    flavour?.setFraction(high ? 1 : .4);
     debris?.setFraction(high ? 1 : .5);
   };
 }
