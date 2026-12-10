@@ -5,9 +5,16 @@ services:
     plan: free
     region: ohio
     branch: main
+    # Redeploys on every push to main, alongside the GitHub Pages workflow.
+    autoDeployTrigger: commit
     buildCommand: npm ci
     startCommand: npm run serve:coop
     healthCheckPath: /healthz
     envVars:
       - key: NODE_ENV
         value: production
+      # The game on GitHub Pages and any *.onrender.com site already plays through this server;
+      # COOP_ALLOWED_ORIGINS adds more sites (comma-separated, wildcards like https://*.example.com).
+      # Set COOP_SERVE_GAME to "false" to serve co-op only and send browsers to the Pages copy.
+      - key: COOP_SERVE_GAME
+        value: "true"

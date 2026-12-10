@@ -7,17 +7,42 @@ import { CoopRooms } from './rooms.mjs';
 import { serveStatic } from './static.mjs';
 
 const staticRoot = fileURLToPath(new URL('../dist/', import.meta.url));
+// Where browsers are sent when this server does not serve the game itself (COOP_SERVE_GAME=false).
+export const GAME_CLIENT_URL = 'https://corycowgill.github.io/ImmuneProtocol/';
 const maxConnections = 128;
 
 // Sites that host the game's files and play co-op through this server: the GitHub Pages copy,
-// plus any listed in COOP_ALLOWED_ORIGINS (comma-separated). The server's own pages always may.
-export const GAME_ORIGINS = Object.freeze(['https://corycowgill.github.io']);
+// any Render site, plus any listed in COOP_ALLOWED_ORIGINS (comma-separated; an entry may be a
+// bare host, a wildcard such as https://*.example.com, or * for every site). The server's own
+// pages always may. No cookies or accounts ride on these connections, so a site that is let in
+// gains nothing a player could not do from the server's own page.
+export const GAME_ORIGINS = Object.freeze(['https://corycowgill.github.io', 'https://*.onrender.com']);
 
 export function allowedOrigins(extra = process.env.COOP_ALLOWED_ORIGINS) {
   const listed = (extra ?? '').split(',').map(origin => origin.trim()).filter(Boolean);
-  return new Set([...GAME_ORIGINS, ...listed, process.env.RENDER_EXTERNAL_URL].filter(Boolean).map(origin => {
-    try { return new URL(origin).origin; } catch { return null; }
-  }).filter(Boolean));
+  const exact = new Set(), patterns = [];
+  let everyone = false;
+  for (const entry of [...GAME_ORIGINS, ...listed, process.env.RENDER_EXTERNAL_URL].filter(Boolean)) {
+    if (entry === '*') {
+      everyone = true;
+      continue;
+    }
+    const wildcard = /^(https?):\/\/\*\.([a-z0-9-]+(?:\.[a-z0-9-]+)+)\/?$/i.exec(entry);
+    if (wildcard) {
+      patterns.push([wildcard[1].toLowerCase() + ':', '.' + wildcard[2].toLowerCase()]);
+      continue;
+    }
+    try { exact.add(new URL(entry.includes('://') ? entry : 'https://' + entry).origin); } catch { /* Not an origin. */ }
+  }
+  return {
+    has(origin) {
+      try {
+        const url = new URL(origin);
+        if (url.origin !== origin || (url.protocol !== 'https:' && url.protocol !== 'http:')) return false;
+        return everyone || exact.has(origin) || patterns.some(([protocol, suffix]) => url.protocol === protocol && url.hostname.endsWith(suffix));
+      } catch { return false; }
+    },
+  };
 }
 
 function matchesOrigin(request, origins) {
@@ -34,6 +59,11 @@ function matchesOrigin(request, origins) {
 export function createCoopServer(options = {}) {
   const rooms = new CoopRooms(options);
   const origins = options.origins ? new Set(options.origins) : allowedOrigins();
+  // COOP_SERVE_GAME=false keeps this server to co-op alone: a browser that opens it is sent to the
+  // game on COOP_CLIENT_URL (GitHub Pages by default), invite code included, so the game's
+  // downloads never cost this host bandwidth.
+  const serveGame = options.serveGame ?? process.env.COOP_SERVE_GAME !== 'false';
+  const clientUrl = options.clientUrl ?? process.env.COOP_CLIENT_URL ?? GAME_CLIENT_URL;
   const websocket = new WebSocketServer({
     noServer: true,
     maxPayload: 4096,
@@ -68,6 +98,13 @@ export function createCoopServer(options = {}) {
       }
       response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ ok: true, service: COOP_SERVICE, protocol: COOP_PROTOCOL_VERSION }));
+      return;
+    }
+    if (!serveGame) {
+      const target = new URL(clientUrl);
+      const room = url.searchParams.get('room');
+      if (room) target.searchParams.set('room', room);
+      response.writeHead(302, { Location: target.href, 'Cache-Control': 'no-store' }).end();
       return;
     }
     serveStatic(request, response, staticRoot, url).catch(() => {

@@ -14,7 +14,7 @@ import { JUNCTION_GASH_SITES, Simulation } from '../dist/simulation.mjs';
 import { allowedOrigins, createCoopServer } from './index.mjs';
 
 globalThis.document ??= { getElementById: () => null };
-const { PUBLIC_COOP_ORIGIN, findCoopServer } = await import('../dist/coop-client.mjs');
+const { CoopClient, PUBLIC_COOP_ORIGIN, findCoopServer, publicCoopOrigin } = await import('../dist/coop-client.mjs');
 
 async function localServer(t, options) {
   const server = createCoopServer(options);
@@ -94,6 +94,42 @@ test('the game on GitHub Pages plays co-op through this server without leaving i
   await once(socket, 'open');
   // More sites can be let in through COOP_ALLOWED_ORIGINS.
   assert.ok(allowedOrigins('https://mirror.example, http://bad url').has('https://mirror.example'));
+});
+
+test('a co-op client made before the server is found connects to the server, not to its own page', () => {
+  // The lab is prepared while the game loads, before findCoopServer has answered.
+  const client = new CoopClient('https://corycowgill.github.io/ImmuneProtocol/');
+  assert.equal(client.url.href, 'wss://corycowgill.github.io/coop');
+  client.useServer(PUBLIC_COOP_ORIGIN);
+  assert.equal(client.url.href, PUBLIC_COOP_ORIGIN.replace('https:', 'wss:') + '/coop');
+  assert.equal(new CoopClient('http://127.0.0.1:8017').url.href, 'ws://127.0.0.1:8017/coop');
+});
+
+test('any site can host the game files: Render sites, wildcards, and a page that names its server', () => {
+  const origins = allowedOrigins('mirror.example, https://*.itch.zone');
+  for (const origin of ['https://corycowgill.github.io', 'https://immune-protocol.onrender.com', 'https://mirror.example', 'https://html.itch.zone']) {
+    assert.ok(origins.has(origin), origin);
+  }
+  for (const origin of ['https://elsewhere.example', 'http://immune-protocol.onrender.com', 'https://onrender.com.evil.example', 'null']) {
+    assert.ok(!origins.has(origin), origin);
+  }
+  assert.ok(allowedOrigins('*').has('https://anywhere.example'));
+  const page = server => ({ querySelector: () => (server ? { content: server } : null) });
+  assert.equal(publicCoopOrigin(page('https://coop.example.com/path')), 'https://coop.example.com');
+  assert.equal(publicCoopOrigin(page('javascript:alert(1)')), PUBLIC_COOP_ORIGIN);
+  assert.equal(publicCoopOrigin(page(null)), PUBLIC_COOP_ORIGIN);
+});
+
+test('a co-op-only server sends browsers to the game on GitHub Pages, invite included', async t => {
+  const origin = await localServer(t, { serveGame: false, clientUrl: 'https://corycowgill.github.io/ImmuneProtocol/' });
+  const page = await fetch(origin + '/?room=ABCD2345', { redirect: 'manual' });
+  assert.equal(page.status, 302);
+  assert.equal(page.headers.get('location'), 'https://corycowgill.github.io/ImmuneProtocol/?room=ABCD2345');
+  const health = await fetch(origin + '/healthz');
+  assert.equal(health.status, 200);
+  const socket = new WebSocket(new URL('/coop', origin.replace(/^http/, 'ws')), { origin: 'https://corycowgill.github.io' });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
 });
 
 test('a page off the co-op server finds the public server, waiting while it wakes', async t => {

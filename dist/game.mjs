@@ -583,8 +583,13 @@ function handleCoopEnd(message) {
 }
 
 function getCoopClient() {
-  if (coopClient) return coopClient;
-  coopClient = new CoopClient(coopHost);
+  // Made while the game loads, before the server is known; it is pointed at the server found
+  // later, so a copy on GitHub Pages connects to the co-op server rather than to Pages itself.
+  if (coopClient) {
+    if (coopHost) coopClient.useServer(coopHost);
+    return coopClient;
+  }
+  coopClient = new CoopClient(coopHost || location.href);
   coopClient.addEventListener('connection', event => {
     coopBusy = true;
     if (session.onlineRun) clearControls();

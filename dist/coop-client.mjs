@@ -11,6 +11,19 @@ const TAPS = ['jump', 'dash', 'melee', 'grenade', 'stun', 'crouch', 'ping'];
 
 export const PUBLIC_COOP_ORIGIN = 'https://immune-protocol-coop.onrender.com';
 
+// The co-op server a copy of the game plays through when its own site has none. Any site hosting
+// the game's files can name another with <meta name="immune-coop-server" content="https://…">.
+export function publicCoopOrigin(doc = globalThis.document) {
+  const named = doc?.querySelector?.('meta[name="immune-coop-server"]')?.content?.trim();
+  if (named) {
+    try {
+      const url = new URL(named);
+      if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin;
+    } catch { /* Fall back to the public server. */ }
+  }
+  return PUBLIC_COOP_ORIGIN;
+}
+
 const INPUT_TICK = 1 / COOP_TICK_RATE;
 const TICK_MS = 1000 / COOP_TICK_RATE;
 // Other actors are drawn this far behind the newest server state, blended between the two
@@ -61,16 +74,17 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const WAKE_LIMIT_MS = 90_000;
 
 // Where co-op connects. A page served by the co-op server plays there; a copy of the game on
-// another site (GitHub Pages) stays on that site and plays through the public server, waking it
-// if it is asleep. onWaiting is told once the first check fails, so the lab can say why it waits.
+// any other site (GitHub Pages, a static host) stays on that site and only opens its co-op
+// connection to the public server (publicCoopOrigin), waking it if it is asleep. onWaiting is told once the first check fails, so the lab can say why it waits.
 // Resolves to the server's origin, or null.
 export async function findCoopServer(page = location, { onWaiting, wakeLimit = WAKE_LIMIT_MS } = {}) {
   if (await serverAnswers(page.origin, 6000)) return page.origin;
-  if (!PUBLIC_COOP_ORIGIN || LOCAL_HOSTS.has(page.hostname) || page.origin === PUBLIC_COOP_ORIGIN) return null;
+  const server = publicCoopOrigin();
+  if (!server || LOCAL_HOSTS.has(page.hostname) || page.origin === server) return null;
   const until = Date.now() + wakeLimit;
   let told = false;
   while (true) {
-    if (await serverAnswers(PUBLIC_COOP_ORIGIN, 20_000)) return PUBLIC_COOP_ORIGIN;
+    if (await serverAnswers(server, 20_000)) return server;
     if (Date.now() >= until) return null;
     if (!told) onWaiting?.();
     told = true;
@@ -130,11 +144,11 @@ function blendActors(newer, older, ratio) {
 
 export class CoopClient extends EventTarget {
   // server: the co-op server's origin, from findCoopServer.
+  // The client can be made before the server is known (the lab is prepared while the game
+  // loads); useServer points it at the server once findCoopServer has found one.
   constructor(server = location.href) {
-    const url = new URL(COOP_PATH, server);
     super();
-    this.url = url;
-    this.url.protocol = this.url.protocol === 'https:' || this.url.protocol === 'wss:' ? 'wss:' : 'ws:';
+    this.useServer(server);
     this.socket = null;
     this.sessionConfirmed = false;
     this.session = null;
@@ -183,6 +197,13 @@ export class CoopClient extends EventTarget {
     if (this.socket?.readyState !== WebSocket.OPEN || this.socket.bufferedAmount > MAX_BUFFER) return false;
     this.socket.send(JSON.stringify(message));
     return true;
+  }
+
+  // Points the next connection at `server`, an origin or page URL; a socket already open stays put.
+  useServer(server) {
+    const url = new URL(COOP_PATH, server);
+    url.protocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:';
+    this.url = url;
   }
 
   connect(intent) {
