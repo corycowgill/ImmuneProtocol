@@ -214,7 +214,11 @@ function limb(points, r0, r1, a0, a1, segments, radial) {
   const geometry = taperedTube(points, r0, r1, segments, radial);
   const uv = geometry.attributes.uv;
   const along = new Float32Array(uv.count);
-  for (let i = 0; i < uv.count; i++) along[i] = a0 + (a1 - a0) * uv.getX(i);
+  for (let i = 0; i < uv.count; i++) {
+    along[i] = a0 + (a1 - a0) * uv.getX(i);
+    // Texture tiles every 2.5 m along the limb, however long it is.
+    uv.setX(i, along[i] / 2.5);
+  }
   geometry.setAttribute('along', new THREE.BufferAttribute(along, 1));
   return geometry;
 }
@@ -347,6 +351,7 @@ function antibodies(root, random, count, { color = 0xffd890, glow = 0xffb040, hi
 // Crystal clusters: hexagonal prisms with pointed tips, glowing from within.
 function crystals(root, random, spots, { color, glow, size = [2, 6], strength = .9, perCluster = [5, 9], opacity = .82 }) {
   const crystalTime = sharedTime;
+  for (const spot of spots) contact(spot.x + spot.inward.x * 1.5, spot.z + spot.inward.z * 1.5, 4.2, .5);
   const parts = [];
   for (const spot of spots) {
     const count = perCluster[0] + Math.floor(random() * (perCluster[1] - perCluster[0]));
@@ -503,6 +508,46 @@ function mist(root, random, time, place, { color, opacity = .18, count = 46, hei
   mesh.name = 'ground-mist';
   mesh.renderOrder = 5;
   mesh.frustumCulled = false;
+  root.add(mesh);
+  return mesh;
+}
+
+// Contact shadows under the pieces standing on the floor (collected while an area is built).
+const shadows = [];
+function contact(x, z, radius, strength = .55) { shadows.push({ x, z, radius, strength }); }
+
+// Soft dark blobs laid over the floor, grounding what stands on it.
+function contactShadows(root, place, items) {
+  if (!items.length) return null;
+  const parts = items.map(item => {
+    const geometry = new THREE.PlaneGeometry(item.radius * 2, item.radius * 2, 8, 8);
+    geometry.rotateX(-Math.PI / 2);
+    const position = geometry.attributes.position;
+    const strength = new Float32Array(position.count).fill(item.strength);
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i) + item.x, z = position.getZ(i) + item.z;
+      position.setXYZ(i, x, floorAt(place, x, z) + .05, z);
+    }
+    geometry.setAttribute('shade', new THREE.BufferAttribute(strength, 1));
+    return geometry;
+  });
+  const material = new THREE.ShaderMaterial({
+    vertexShader: /* glsl */ `
+      attribute float shade; varying vec2 vUv; varying float vShade;
+      void main() { vUv = uv; vShade = shade; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv; varying float vShade;
+      void main() {
+        float d = length(vUv - .5) * 2.0;
+        gl_FragColor = vec4(0.0, 0.0, 0.0, pow(max(0.0, 1.0 - d), 1.6) * vShade);
+      }
+    `,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+  const mesh = new THREE.Mesh(merge(parts), material);
+  mesh.name = 'contact-shadows';
+  mesh.renderOrder = 1;
   root.add(mesh);
   return mesh;
 }
@@ -666,7 +711,7 @@ function stentArch(root, time, z, place) {
   root.add(new THREE.Mesh(merge(lights), pulsing(new THREE.MeshStandardMaterial({ color: 0x1a3a44, emissive: 0x2ab8d8, emissiveIntensity: .8, roughness: .3, fog: false }),
     time, { color: 0x9af4ff, speed: 22, spacing: 14, tail: 4, strength: 5 }, 'stent')));
   // Its feet throw light on the floor.
-  for (const side of [-1, 1]) pool(side * half * .97, z, 5, 0x5ae0ff, .8);
+  for (const side of [-1, 1]) { pool(side * half * .97, z, 5, 0x5ae0ff, .8); contact(side * half * .99, z, 3.2, .5); }
 }
 
 // ------------------------------------------------------------------ per area
@@ -691,8 +736,8 @@ function bloodstream(root, random, time, place, area) {
       along: heart ? 0 : random() * 30,
     }, parts);
   }
-  const network = new THREE.Mesh(merge(parts), pulsing(new THREE.MeshStandardMaterial({
-    color: heart ? 0xe8c8b8 : 0xc83038, emissive: heart ? 0x603018 : 0x701018, emissiveIntensity: 1, roughness: .4,
+  const network = new THREE.Mesh(merge(parts), pulsing(bioMaterial('neural', [1, 1], {
+    color: heart ? 0xe8c8b8 : 0xd84048, emissive: heart ? 0x603018 : 0x701018, emissiveIntensity: 1, roughness: .38, clearcoat: .7,
   }), time, heart
     ? { color: 0xfff0b0, speed: 26, spacing: 26 * 1.15, tail: 5, strength: 4.5 }
     : { color: 0xff6a3a, speed: 11, spacing: 13.5, tail: 5, strength: 4 }, heart ? 'purkinje' : 'capillary'));
@@ -753,8 +798,8 @@ function lungs(root, random, time) {
       sacs.push(sac);
     }
   }
-  const material = pulsing(new THREE.MeshPhysicalMaterial({
-    color: 0xf2b8c4, emissive: 0x4a1424, emissiveIntensity: 1, roughness: .32, clearcoat: .9, clearcoatRoughness: .15,
+  const material = pulsing(bioMaterial('mucosa', [1, 1], {
+    color: 0xf8c8d2, emissive: 0x4a1424, emissiveIntensity: 1, roughness: .32, clearcoat: .9, clearcoatRoughness: .15,
   }), time, { color: 0x8fd8ff, speed: 4.5, spacing: 9, tail: 4, strength: 2.6 }, 'bronchiole');
   root.add(new THREE.Mesh(merge([...parts, ...sacs]), material));
   // The trees glow and dim with a slow breath.
@@ -805,6 +850,7 @@ function stomach(root, random, time, place) {
     mouth.translate(spot.x - Math.sin(lean) * (height - .7), y + height - .5, spot.z);
     mouths.push(mouth);
     spot.top = [spot.x - Math.sin(lean) * height, y + height, spot.z];
+    contact(spot.x, spot.z, base * 2.2, .6);
   }
   root.add(new THREE.Mesh(merge(vents), bioMaterial('mucosa', [2, 3], { color: 0x9a6a48, roughness: .55, clearcoat: .5,
     emissive: 0x1a1404, emissiveIntensity: .4 })));
@@ -938,6 +984,7 @@ function colon(root, random, time, place) {
     geometry.rotateY(random() * TAU);
     geometry.translate(spot.x, floorAt(place, spot.x, spot.z) - .1, spot.z);
     parts.push(geometry);
+    contact(spot.x, spot.z, 4.6 * size, .55);
   }
   // along is 1 on the heads: they glow, the rest stays dark metal.
   const material = new THREE.MeshStandardMaterial({ color: 0x8aa0a8, metalness: .75, roughness: .28, emissive: 0x000000, flatShading: true });
@@ -954,6 +1001,7 @@ function colon(root, random, time, place) {
   const colonies = wallSpots(random, 'colon', 9, { min: .96, max: 1.02, avoid: spots.map(spot => [spot.x, spot.z, 9]) });
   const stalks = [], caps = [];
   for (const spot of colonies) {
+    contact(spot.x + spot.inward.x, spot.z + spot.inward.z, 3.4, .45);
     const count = 4 + Math.floor(random() * 5);
     for (let i = 0; i < count; i++) {
       const height = 1 + random() * 3.2, width = .25 + height * .08;
@@ -1008,6 +1056,7 @@ function lymph(root, random, time, place) {
     mesh.renderOrder = 4;
     root.add(mesh);
     spot.center = mesh.position.clone();
+    contact(spot.x, spot.z, radius * 1.1, .4);
     focus.push([spot.x, mesh.position.y, spot.z]);
     spot.radius = radius;
   }
@@ -1033,8 +1082,8 @@ function ear(root, random, time, place) {
   }
   const spiralLength = new THREE.CatmullRomCurve3(points).getLength();
   const coil = limb(points, 1.25, .4, 0, spiralLength, 260, 12);
-  const material = pulsing(new THREE.MeshPhysicalMaterial({
-    color: 0x5a7aa8, emissive: 0x0a1a30, emissiveIntensity: 1, roughness: .45, clearcoat: .6, clearcoatRoughness: .35,
+  const material = pulsing(bioMaterial('leukocyte', [1, 1], {
+    color: 0x6a8ab8, emissive: 0x0a1a30, emissiveIntensity: 1, roughness: .45, clearcoat: .6, clearcoatRoughness: .35,
   }), time, { color: 0x8ad8ff, speed: 16, spacing: 11, tail: 3.5, strength: 3.5 }, 'cochlea');
   root.add(new THREE.Mesh(coil, material));
   ripples(root, time, place, { origin: [cx, cz], period: 2.4, speed: 11, width: 1, reach: 40, echo: .35, color: 0x7ad8ff, strength: .32 });
@@ -1099,8 +1148,8 @@ function brain(root, random, time, place) {
     }
     parts.push(limb(points, .32, .32, 0, 90, 60, 7));
   }
-  const material = pulsing(new THREE.MeshPhysicalMaterial({
-    color: 0x9a74cc, emissive: 0x2a1052, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
+  const material = pulsing(bioMaterial('neural', [1, 1], {
+    color: 0xb08ae0, emissive: 0x2a1052, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
   }), time, { color: 0x7ad0ff, speed: 10, spacing: 18, tail: 2.5, strength: 3, sweep: STORM }, 'neuron');
   root.add(new THREE.Mesh(merge([...parts, ...somas]), material));
   // Nuclei glowing inside the somas.
@@ -1142,9 +1191,11 @@ export function addLandmarks(area, root, { random, time, place }) {
   root.add(group);
   focus.length = 0;
   pools.length = 0;
+  shadows.length = 0;
   squash = roofScale(area);
   const updates = AREAS[area]?.(group, random, time, place, area) ?? [];
   group.userData.focus = focus.splice(0);
+  contactShadows(group, place, shadows.splice(0));
   glowPools(group, time, place, pools.splice(0));
   if (MIST[area]) mist(group, seeded(1234), time, place, MIST[area]);
   let high = true;
