@@ -459,16 +459,16 @@ function stentArch(root, time, z, place) {
   for (let i = 0; i < steps; i++) {
     const a = at(i / steps * Math.PI, i % 2 ? width : -width), b = at((i + 1) / steps * Math.PI, i % 2 ? -width : width);
     struts.push(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, .1, 5));
-    const light = new THREE.SphereGeometry(.17, 8, 6);
+    const light = new THREE.SphereGeometry(.26, 8, 6);
     light.translate(b.x, b.y, b.z);
     length += a.distanceTo(b);
     stamp(light, length);
     lights.push(light);
   }
-  const metal = new THREE.MeshStandardMaterial({ color: 0xb8c6d0, metalness: .9, roughness: .26, emissive: 0x0a1418 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0xc8d4dc, metalness: .55, roughness: .3, emissive: 0x2a5a6a, emissiveIntensity: .6 });
   root.add(new THREE.Mesh(merge([...rails, ...struts].map(part => { part.deleteAttribute('uv'); return part; })), metal));
-  root.add(new THREE.Mesh(merge(lights), pulsing(new THREE.MeshStandardMaterial({ color: 0x1a3a44, emissive: 0x0a3040, roughness: .3 }),
-    time, { color: 0x7af0ff, speed: 22, spacing: 40, tail: 2.5, strength: 4 }, 'stent')));
+  root.add(new THREE.Mesh(merge(lights), pulsing(new THREE.MeshStandardMaterial({ color: 0x1a3a44, emissive: 0x2ab8d8, emissiveIntensity: .8, roughness: .3 }),
+    time, { color: 0x9af4ff, speed: 22, spacing: 14, tail: 4, strength: 5 }, 'stent')));
   // Its feet throw light on the floor.
   for (const side of [-1, 1]) pool(side * half * .97, z, 5, 0x5ae0ff, .8);
 }
@@ -506,18 +506,18 @@ function bloodstream(root, random, time, place, area) {
     crystals(root, random, spots, { color: 0xffd9a0, glow: 0xff9a2a, size: [2.2, 6.5], strength: .7 });
     for (const spot of spots) pool(spot.x + spot.inward.x * 2, spot.z + spot.inward.z * 2, 6, 0xff9a3a, .9);
   }
-  if (area === 'junction') for (const z of [-grow(27), grow(27)]) stentArch(root, time, z, place);
+  if (area === 'junction') for (const z of [-grow(17), grow(17)]) stentArch(root, time, z, place);
   if (heart) {
     // The pacemaker: a knot of tissue at the top of the roof that flashes with every beat.
     const node = lumpySphere(1, .2, 7);
-    node.scale(2.6, 1.5, 2.6);
+    node.scale(3.6, 2, 3.6);
     node.translate(PACEMAKER[0], roofHeight(...PACEMAKER) - 1.4, PACEMAKER[1]);
     const material = new THREE.MeshStandardMaterial({ color: 0xffd8b0, emissive: 0xffa040, emissiveIntensity: 1, roughness: .4 });
     material.onBeforeCompile = shader => {
       shader.uniforms.beatTime = time;
       shader.fragmentShader = 'uniform float beatTime;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   float beatPhase = fract(beatTime / 1.15);
-  totalEmissiveRadiance *= .25 + 3.5 * (beatPhase < .38 ? sin(beatPhase / .38 * 3.14159) : 0.0);`);
+  totalEmissiveRadiance *= .7 + 4.0 * (beatPhase < .38 ? sin(beatPhase / .38 * 3.14159) : 0.0);`);
     };
     material.customProgramCacheKey = () => 'landmark-pacemaker';
     root.add(new THREE.Mesh(node, material));
