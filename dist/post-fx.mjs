@@ -83,6 +83,7 @@ export class PostFX {
       uniform sampler2D tScene, tDepth, tWeapon;
       uniform mat4 projectionInverse, cameraWorld, projection, worldToView;
       uniform float reflectStrength;
+      uniform vec2 resolution;
       uniform vec3 reflectTint;
       uniform vec3 cameraPos, mistColor, lampTint;
       uniform float lampHazeStrength;
@@ -90,6 +91,10 @@ export class PostFX {
       varying vec2 vUv;
       ${FLOOR}
       float viewDepth(float d) { return cameraNear * cameraFar / (cameraFar - d * (cameraFar - cameraNear)); }
+      vec3 worldAt(vec2 uv) {
+        vec4 v = projectionInverse * vec4(uv * 2. - 1., texture2D(tDepth, uv).x * 2. - 1., 1.);
+        return (cameraWorld * vec4(v.xyz / v.w, 1.)).xyz;
+      }
       void main() {
         vec3 color = texture2D(tScene, vUv).rgb;
         float depth = texture2D(tDepth, vUv).x;
@@ -129,7 +134,11 @@ export class PostFX {
         // reflected ray is marched through the depth buffer until it passes behind the scene.
         // Fresnel keeps it to grazing angles: strong looking ahead, nearly gone looking down.
         if (reflectStrength > 0. && depth < 1.) {
-          vec3 surfaceN = normalize(cross(dFdx(world), dFdy(world)));
+          // The normal from depth a few pixels either side: smooth across the frame, where
+          // screen derivatives change in 2x2 blocks and broke the reflection into tiles.
+          vec2 px = 3. / resolution;
+          vec3 surfaceN = normalize(cross(worldAt(vUv + vec2(px.x, 0.)) - worldAt(vUv - vec2(px.x, 0.)),
+                                          worldAt(vUv + vec2(0., px.y)) - worldAt(vUv - vec2(0., px.y))));
           if (surfaceN.y < 0.) surfaceN = -surfaceN;
           vec3 toSurface = normalize(world - cameraPos);
           float level = smoothstep(.82, .96, surfaceN.y);
@@ -140,7 +149,8 @@ export class PostFX {
           float wetness = .55 + .45 * vnoise(world.xz * .21 + 3.7);
           float weight = level * fresnel * wetness * reflectStrength;
           if (weight > .01) {
-            vec3 bent = normalize(mix(vec3(0., 1., 0.), surfaceN, .6));
+            // A film of fluid levels itself: reflect about the vertical, with a hint of the bumps.
+            vec3 bent = normalize(vec3(surfaceN.x * .2, 1., surfaceN.z * .2));
             vec3 reflected = reflect(toSurface, bent);
             float t = .4 + jitter * .3;
             vec3 hit = vec3(0.);
@@ -211,7 +221,7 @@ export class PostFX {
       tScene: { value: null }, tDepth: { value: null }, tWeapon: { value: null },
       projectionInverse: { value: new THREE.Matrix4() }, cameraWorld: { value: new THREE.Matrix4() },
       projection: { value: new THREE.Matrix4() }, worldToView: { value: new THREE.Matrix4() },
-      reflectStrength: { value: 0 }, reflectTint: { value: new THREE.Vector3(1, 1, 1) },
+      reflectStrength: { value: 0 }, resolution: { value: new THREE.Vector2(1, 1) }, reflectTint: { value: new THREE.Vector3(1, 1, 1) },
       cameraPos: { value: new THREE.Vector3() }, mistColor: { value: new THREE.Color() },
       time: { value: 0 }, mistDensity: { value: 0 }, mistHeight: { value: 1 }, mistReach: { value: 50 },
       cameraNear: { value: .1 }, cameraFar: { value: 100 }, projectionScale: { value: 1 }, aspect: { value: 1 }, aoStrength: { value: .6 }, focusFar: { value: 30 }, lampTint: { value: new THREE.Vector3(1, .93, .85) }, lampHazeStrength: { value: 0 },
@@ -385,6 +395,7 @@ export class PostFX {
     combine.projectionInverse.value.copy(camera.projectionMatrixInverse);
     combine.cameraWorld.value.copy(camera.matrixWorld);
     combine.projection.value.copy(camera.projectionMatrix);
+    combine.resolution.value.set(this.width, this.height);
     combine.worldToView.value.copy(camera.matrixWorldInverse);
     camera.getWorldPosition(combine.cameraPos.value);
     combine.time.value = reduceMotion ? 0 : time;
