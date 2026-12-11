@@ -51,10 +51,13 @@ function clearanceGrid(obstacles, keepOff, gap) {
   for (const [x, z, radius] of keepOff) discs.push([x, z, radius + .4 + spare]);
   const live = discs.filter(([, , reach]) => reach > 0);
   if (!live.length) return null;
+  // Boxes are padded a little past the reach, so rounding in `x - reach` can never leave out a
+  // point that within() would still test.
+  const pad = 1e-6;
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const [x, z, reach] of live) {
-    minX = Math.min(minX, x - reach); maxX = Math.max(maxX, x + reach);
-    minZ = Math.min(minZ, z - reach); maxZ = Math.max(maxZ, z + reach);
+    minX = Math.min(minX, x - reach - pad); maxX = Math.max(maxX, x + reach + pad);
+    minZ = Math.min(minZ, z - reach - pad); maxZ = Math.max(maxZ, z + reach + pad);
   }
   const columns = Math.floor((maxX - minX) / CLEAR_CELL) + 1, rows = Math.floor((maxZ - minZ) / CLEAR_CELL) + 1;
   const cells = Array.from({ length: columns * rows }, () => []);
@@ -62,8 +65,8 @@ function clearanceGrid(obstacles, keepOff, gap) {
   const row = z => Math.min(rows - 1, Math.max(0, Math.floor((z - minZ) / CLEAR_CELL)));
   for (const disc of live) {
     const [x, z, reach] = disc;
-    for (let j = row(z - reach), j1 = row(z + reach); j <= j1; j++) {
-      for (let i = column(x - reach), i1 = column(x + reach); i <= i1; i++) cells[j * columns + i].push(disc);
+    for (let j = row(z - reach - pad), j1 = row(z + reach + pad); j <= j1; j++) {
+      for (let i = column(x - reach - pad), i1 = column(x + reach + pad); i <= i1; i++) cells[j * columns + i].push(disc);
     }
   }
   return (x, z) => {
