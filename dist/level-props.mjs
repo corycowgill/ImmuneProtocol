@@ -159,14 +159,71 @@ export function mergeGeometries(parts) {
   return merged;
 }
 
+// A centripetal Catmull-Rom curve (THREE.CatmullRomCurve3) that works out each span's cubic once
+// instead of on every getPoint. A tube samples its curve hundreds of times (arc lengths, frames,
+// rings), each sample redoing three Math.pow knot spacings and three cubics, which made building
+// the scattered filaments and tubes most of an arena's load. The arithmetic below is three.js's
+// own (CatmullRomCurve3.getPoint, CubicPoly) in the same order, so every point is bit-for-bit the
+// same; closed curves and other curve types use the stock code. Its points must not move once it
+// has been sampled.
+const knotScratch = new THREE.Vector3();
+function spanCubic(points, index) {
+  const count = points.length;
+  let p0, p3;
+  // Both phantom end points go through one scratch vector, exactly as in three.js (with two
+  // points the start's phantom is overwritten by the end's).
+  if (index > 0) p0 = points[index - 1];
+  else p0 = knotScratch.subVectors(points[0], points[1]).add(points[0]);
+  const p1 = points[index], p2 = points[index + 1];
+  if (index + 2 < count) p3 = points[index + 2];
+  else p3 = knotScratch.subVectors(points[count - 1], points[count - 2]).add(points[count - 1]);
+  let dt0 = Math.pow(p0.distanceToSquared(p1), .25);
+  let dt1 = Math.pow(p1.distanceToSquared(p2), .25);
+  let dt2 = Math.pow(p2.distanceToSquared(p3), .25);
+  if (dt1 < 1e-4) dt1 = 1;
+  if (dt0 < 1e-4) dt0 = dt1;
+  if (dt2 < 1e-4) dt2 = dt1;
+  const cubic = new Float64Array(12);
+  ['x', 'y', 'z'].forEach((axis, k) => {
+    const x0 = p0[axis], x1 = p1[axis], x2 = p2[axis], x3 = p3[axis];
+    let t1 = (x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1;
+    let t2 = (x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2;
+    t1 *= dt1;
+    t2 *= dt1;
+    cubic[k * 4] = x1;
+    cubic[k * 4 + 1] = t1;
+    cubic[k * 4 + 2] = -3 * x1 + 3 * x2 - 2 * t1 - t2;
+    cubic[k * 4 + 3] = 2 * x1 - 2 * x2 + t1 + t2;
+  });
+  return cubic;
+}
+
+export class SplineCurve extends THREE.CatmullRomCurve3 {
+  getPoint(t, optionalTarget = new THREE.Vector3()) {
+    const points = this.points, count = points.length;
+    const p = (count - 1) * t;
+    let index = Math.floor(p), weight = p - index;
+    if (weight === 0 && index === count - 1) {
+      index = count - 2;
+      weight = 1;
+    }
+    if (this.closed || this.curveType !== 'centripetal' || !(index >= 0 && index <= count - 2)) return super.getPoint(t, optionalTarget);
+    const spans = this.spans ??= [];
+    const c = spans[index] ??= spanCubic(points, index);
+    const w2 = weight * weight, w3 = w2 * weight;
+    return optionalTarget.set(c[0] + c[1] * weight + c[2] * w2 + c[3] * w3, c[4] + c[5] * weight + c[6] * w2 + c[7] * w3,
+      c[8] + c[9] * weight + c[10] * w2 + c[11] * w3);
+  }
+}
+
 export function tube(points, radius, segments = 24, radial = 7) {
-  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point))),
+  return new THREE.TubeGeometry(new SplineCurve(points.map(point => new THREE.Vector3(...point))),
     segments, radius, radial, false);
 }
 
 // Tube whose radius tapers from r0 at the start to r1 at the end, like a dendrite or a villus.
 export function taperedTube(points, r0, r1, segments = 30, radial = 9) {
-  const curve = new THREE.CatmullRomCurve3(points.map(point => Array.isArray(point) ? new THREE.Vector3(...point) : point));
+  const curve = new SplineCurve(points.map(point => Array.isArray(point) ? new THREE.Vector3(...point) : point));
   const geometry = new THREE.TubeGeometry(curve, segments, 1, radial, false);
   const position = geometry.attributes.position;
   const center = new THREE.Vector3();
