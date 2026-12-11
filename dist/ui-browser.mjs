@@ -57,7 +57,7 @@ export class GameUi {
     });
     this.installInput();
     new MutationObserver(records => {
-      if (records.some(r => !r.target.closest?.('#game-ui-access,#game-ui-editor,#game-ui,#game-ui-safe-area'))) this.dirty = true;
+      if (records.some(r => !r.target.closest?.('#game-ui-access,#game-ui-editor,#game-ui,#game-ui-safe-area,#perf-overlay,#fps-counter'))) this.dirty = true;
     }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
     document.fonts.ready.then(() => this.invalidate());
     // A new language changes every label and its layout.

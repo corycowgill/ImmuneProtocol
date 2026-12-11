@@ -1242,6 +1242,7 @@
   "pathogens remain": "encounter-ui.mjs",
   "PATIENT VITALS": "coop-lobby-bay.mjs",
   "Patient Zero": "achievements.mjs",
+  "Performance overlay": "game-settings.mjs",
   "Pause": "index.html,keybinds.mjs",
   "Pause game": "index.html",
   "Pause or resume": "index.html",

@@ -1531,13 +1531,16 @@ export class World {
 
   // `fresh`: the scene's matrices were brought up to date this frame, so the renderer can skip
   // its own pass over them (thousands of objects).
+  // drawTime: milliseconds this took on the main thread, for the performance overlay.
   drawFrame(reduceMotion = false, fresh = false) {
+    const start = performance.now();
     if (!LOW_MEMORY && this.textureSettled) this.captureEnvironment();
     this.scene.matrixWorldAutoUpdate = !fresh;
     try {
       this.renderScene(reduceMotion);
     } finally {
       this.scene.matrixWorldAutoUpdate = true;
+      this.drawTime = performance.now() - start;
     }
   }
 

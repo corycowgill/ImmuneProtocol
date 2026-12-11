@@ -49,6 +49,8 @@ export const OPTIONS = Object.freeze([
   { id: 'reflections', group: 'Video', type: 'toggle', label: 'Screen-space reflections', value: true, highOnly: true },
   { id: 'chromatic-aberration', group: 'Video', type: 'toggle', label: 'Chromatic aberration', value: true, highOnly: true },
   { id: 'show-fps', group: 'Video', type: 'toggle', label: 'Show frame rate', value: false },
+  // Frame time split into CPU and GPU, resolution, draw calls and shaders (perf-overlay.mjs).
+  { id: 'perf-overlay', group: 'Video', type: 'toggle', label: 'Performance overlay', value: false },
   // Audio (master leads the group; ambience follows the existing effects slider)
   { id: 'master-volume', group: 'Audio', type: 'range', label: 'Master volume', min: 0, max: 1, step: .05, value: 1, format: percent, first: true },
   { id: 'ambience-volume', group: 'Audio', type: 'range', label: 'Ambience volume', min: 0, max: 1, step: .05, value: 1, format: percent },

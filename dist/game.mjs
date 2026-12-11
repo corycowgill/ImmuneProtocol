@@ -12,6 +12,7 @@ import { FIELD_UPGRADE_ART, prepareArmoryArt } from './armory-art.mjs';
 import { World } from './world.mjs';
 import { loadingScreen, paintLoading } from './loading-screen.mjs';
 import { gameUi } from './ui-browser.mjs';
+import { PerfOverlay, perfRequested } from './perf-overlay.mjs';
 import { LOW_MEMORY } from './asset-loading.mjs';
 import { loadLab } from './coop-lobby-bay.mjs';
 import { ENEMY_MODELS } from './enemy-models.mjs';
@@ -177,6 +178,9 @@ const aimAssist = new AimAssist();
 // Seconds the right stick has been held near full sideways tilt, for the turn boost.
 let turnHeld = 0;
 const fpsCounter = byId('fps-counter');
+// Settings > Video > Performance overlay, or ?perf in the address (perf-overlay.mjs).
+const perf = new PerfOverlay(byId('perf-overlay'));
+const perfForced = perfRequested();
 let fpsFrames = 0;
 let fpsSince = 0;
 function countFrame(now) {
@@ -205,6 +209,7 @@ function applyOptions(values, changed) {
   session.reduceMotion = values['reduce-motion'] === 'system' ? reducedMotion : values['reduce-motion'] === 'on';
   if (values['aim-mode'] !== 'toggle') aimLatched = false;
   fpsCounter.hidden = !values['show-fps'];
+  perf.setEnabled(values['perf-overlay'] || perfForced);
   fpsFrames = fpsSince = 0;
   session.audio.setLevels(values['master-volume'], values['ambience-volume']);
   session.world?.applyOptions(values);
@@ -1353,6 +1358,7 @@ function playFrame(now) {
     return;
   }
   countFrame(now);
+  perf.begin(now);
   const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
   lastFrame = now;
   // Solo play slows time for a beat on a perfect dodge and holds it for a few frames when a bash
@@ -1474,7 +1480,9 @@ function playFrame(now) {
       controls.jumpTap = controls.dashTap = controls.meleeTap = controls.grenadeTap = controls.stunTap = controls.crouchTap = controls.pingTap = false;
       touch.reload = false;
     }
+    perf.beforeRender(session.world);
     const aiming = session.world.render(session.sim, simDt, input, session.reduceMotion);
+    perf.afterRender(session.world);
     for (const cue of session.world.takeCues()) session.audio.play(cue);
     aiDebug.update(session.sim, now, session.running);
     input.lookX = 0;
@@ -1484,7 +1492,9 @@ function playFrame(now) {
     drawAttackers();
     drawBranches();
     drawCombatFeedback(aiming);
+    perf.beforeUi();
     gameUi.presentCombat(now);
+    perf.end(now);
     if (session.sim.extractionPending) {
       offerExtraction();
       return;
