@@ -141,21 +141,56 @@ export function redCellGeometry() {
   return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 14);
 }
 
+// Concatenates the parts' positions, normals and uvs as one unindexed geometry. Indexed parts are
+// unrolled straight into the result, vertex by vertex in index order (what toNonIndexed would
+// produce, without building a throwaway copy of every part first).
+function unroll(data, offset, indices, source, itemSize) {
+  if (itemSize === 3) {
+    for (let i = 0; i < indices.length; i++, offset += 3) {
+      const from = indices[i] * 3;
+      data[offset] = source[from];
+      data[offset + 1] = source[from + 1];
+      data[offset + 2] = source[from + 2];
+    }
+  } else if (itemSize === 2) {
+    for (let i = 0; i < indices.length; i++, offset += 2) {
+      const from = indices[i] * 2;
+      data[offset] = source[from];
+      data[offset + 1] = source[from + 1];
+    }
+  } else {
+    for (let i = 0; i < indices.length; i++) {
+      const from = indices[i] * itemSize;
+      for (let k = 0; k < itemSize; k++) data[offset++] = source[from + k];
+    }
+  }
+  return offset;
+}
+
 export function mergeGeometries(parts) {
-  const arrays = parts.map(geometry => geometry.index ? geometry.toNonIndexed() : geometry);
   const merged = new THREE.BufferGeometry();
   for (const name of ['position', 'normal', 'uv']) {
-    const size = arrays[0].attributes[name].itemSize;
-    const total = arrays.reduce((sum, geometry) => sum + geometry.attributes[name].array.length, 0);
+    const size = parts[0].attributes[name].itemSize;
+    const total = parts.reduce((sum, geometry) => sum + (geometry.index ? geometry.index.array.length * geometry.attributes[name].itemSize
+      : geometry.attributes[name].array.length), 0);
     const data = new Float32Array(total);
     let offset = 0;
-    for (const geometry of arrays) {
-      data.set(geometry.attributes[name].array, offset);
-      offset += geometry.attributes[name].array.length;
+    for (const geometry of parts) {
+      const attribute = geometry.attributes[name];
+      if (!geometry.index) {
+        data.set(attribute.array, offset);
+        offset += attribute.array.length;
+      } else if (attribute.isInterleavedBufferAttribute) {
+        const flat = geometry.toNonIndexed().attributes[name].array;
+        data.set(flat, offset);
+        offset += flat.length;
+      } else {
+        offset = unroll(data, offset, geometry.index.array, attribute.array, attribute.itemSize);
+      }
     }
     merged.setAttribute(name, new THREE.BufferAttribute(data, size));
   }
-  for (const geometry of new Set([...parts, ...arrays])) geometry.dispose();
+  for (const geometry of parts) geometry.dispose();
   return merged;
 }
 
