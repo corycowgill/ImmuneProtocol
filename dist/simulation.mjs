@@ -319,15 +319,21 @@ function confineToChamber(player, obstacles) {
 // keepOffNodes) over the snapshot's nodes and pathogens (a Grip Phage holding the suit slows it)
 // and the arena's scenery, so the prediction meets what the server does.
 const STAND_IN_SCENERY = new Map();
-export function movementStandIn(state, player = { ...state.player }) {
-  if (!STAND_IN_SCENERY.has(state.area)) {
-    const obstacles = arenaObstacles(state.area);
-    const solids = suitSolids(state.area, obstacles);
-    STAND_IN_SCENERY.set(state.area, {
-      obstacles, suitScenery: suitScenery(state.area), solids,
+function standInScenery(area) {
+  if (!STAND_IN_SCENERY.has(area)) {
+    const obstacles = arenaObstacles(area);
+    const solids = suitSolids(area, obstacles);
+    STAND_IN_SCENERY.set(area, {
+      obstacles, suitScenery: suitScenery(area), solids,
       suitWalls: solids.filter(solid => !climbable(solid)).map(solid => [solid.x, solid.z, solid.r]),
     });
   }
+  return STAND_IN_SCENERY.get(area);
+}
+// The scenery a stand-in's shots stop on, worked out once per arena (aim assist asks every frame).
+const SHOT_SCENERY = new Map();
+export function movementStandIn(state, player = { ...state.player }) {
+  standInScenery(state.area);
   const { weapon, valve, organ, organMission } = state;
   return {
     confineToArena: Simulation.prototype.confineToArena, keepOffNodes: Simulation.prototype.keepOffNodes,
@@ -341,10 +347,13 @@ export function movementStandIn(state, player = { ...state.player }) {
 // What a predicted shot is traced with (coop-client.mjs): the pathogens the player sees and the
 // snapshot's nodes, valves and boss, behind the same scenery the server's shots stop on.
 export function shotStandIn(state, enemies = state.enemies) {
-  const { solids } = movementStandIn(state);
+  if (!SHOT_SCENERY.has(state.area)) {
+    const { solids } = standInScenery(state.area);
+    SHOT_SCENERY.set(state.area, Object.freeze(state.area === 'heart' ? solids.filter(climbable) : solids));
+  }
   return {
     enemies: enemies ?? [], nodes: state.nodes ?? [], valve: state.valve ?? null, boss: state.boss ?? null, tutorial: null,
-    shotSolids: state.area === 'heart' ? solids.filter(climbable) : solids,
+    shotSolids: SHOT_SCENERY.get(state.area),
   };
 }
 
@@ -372,6 +381,54 @@ function guardFaces(enemy, source) {
   const dx = source.x - enemy.x;
   const dz = source.z - enemy.z;
   return dx * Math.sin(enemy.heading) + dz * Math.cos(enemy.heading) > GUARD_FRONT_THRESHOLD * Math.hypot(dx, dz);
+}
+
+// Low scenery bucketed on a coarse floor grid, so overLowScenery tests only the solids near a
+// point instead of all of them (the artery has well over a hundred). A cell lists every solid
+// whose square footprint reaches within a cell of it, and solidTopAt still applies its own exact
+// footprint test, so the answer is the same as testing every solid. Solids are frozen data.
+const LOW_SCENERY_CELL = 4;
+// Tactical actions in which a pathogen holds off its attack (advanceEnemies), kept out of the
+// per-pathogen loop.
+const BACILLUS_DEFENSIVE = ['retreat', 'cover', 'regroup', 'protect'];
+const DRIFTER_DEFENSIVE = ['retreat', 'cover', 'evade', 'regroup', 'investigate', 'idle'];
+const CIRCLING = ['flank', 'strafe'];
+// How many viruses are coiling for or darting into a lunge.
+function lunging(enemies) {
+  let count = 0;
+  for (const other of enemies) if (other.action === 'virus-coil' || other.action === 'virus-dash') count++;
+  return count;
+}
+const NO_SOLIDS = Object.freeze([]);
+const lowSceneryGrids = new WeakMap();
+function lowSceneryGrid(solids) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  const spans = solids.map(solid => {
+    const span = [Math.floor((solid.x - solid.r) / LOW_SCENERY_CELL) - 1, Math.floor((solid.x + solid.r) / LOW_SCENERY_CELL) + 1,
+      Math.floor((solid.z - solid.r) / LOW_SCENERY_CELL) - 1, Math.floor((solid.z + solid.r) / LOW_SCENERY_CELL) + 1];
+    x0 = Math.min(x0, span[0]); x1 = Math.max(x1, span[1]); z0 = Math.min(z0, span[2]); z1 = Math.max(z1, span[3]);
+    return span;
+  });
+  const nx = x1 - x0 + 1, nz = z1 - z0 + 1;
+  // Anything odd (a non-finite or enormous footprint) keeps the plain list.
+  if (!(nx > 0 && nz > 0 && nx * nz <= 1 << 16)) return { count: solids.length, all: solids };
+  const cells = new Array(nx * nz).fill(NO_SOLIDS);
+  solids.forEach((solid, index) => {
+    const [ax, bx, az, bz] = spans[index];
+    for (let ix = ax; ix <= bx; ix++) for (let iz = az; iz <= bz; iz++) {
+      const cell = (ix - x0) * nz + (iz - z0);
+      if (cells[cell] === NO_SOLIDS) cells[cell] = [];
+      cells[cell].push(solid);
+    }
+  });
+  return { count: solids.length, x0, z0, nx, nz, cells };
+}
+function lowSceneryNear(solids, x, z) {
+  let grid = lowSceneryGrids.get(solids);
+  if (!grid || grid.count !== solids.length) lowSceneryGrids.set(solids, grid = lowSceneryGrid(solids));
+  if (grid.all) return grid.all;
+  const ix = Math.floor(x / LOW_SCENERY_CELL) - grid.x0, iz = Math.floor(z / LOW_SCENERY_CELL) - grid.z0;
+  return ix >= 0 && ix < grid.nx && iz >= 0 && iz < grid.nz ? grid.cells[ix * grid.nz + iz] : NO_SOLIDS;
 }
 
 export class Simulation {
@@ -2230,7 +2287,7 @@ export class Simulation {
       if (enemy.behavior === 'laser') { stepRogueBot(this, enemy, dt, spec, speedFactor, controller); continue; }
       if (enemy.behavior === 'rifle') { stepNanonaut(this, enemy, dt, spec, speedFactor, controller); continue; }
       if (enemy.behavior === 'bacillus') {
-        const defensive = ['retreat', 'cover', 'regroup', 'protect'].includes(controller.action) && !enemy.attackAnchor;
+        const defensive = BACILLUS_DEFENSIVE.includes(controller.action) && !enemy.attackAnchor;
         if (defensive) {
           enemy.latched = false; enemy.attackingTissue = false;
           this.setEnemyAction(enemy, 'idle');
@@ -2252,12 +2309,12 @@ export class Simulation {
       const distance = target ? Math.hypot(target.x - enemy.x, target.z - enemy.z) : Infinity;
       const range = enemy.behavior === 'virus' ? (attacksSuit ? VIRUS_RANGE : 2.7) : (attacksSuit ? SPORE_RANGE : 3.4);
       if (target && distance <= range + .04) enemy.heading = Math.atan2(target.x - enemy.x, target.z - enemy.z);
-      const defensive = ['retreat', 'cover', 'evade', 'regroup', 'investigate', 'idle'].includes(controller.action);
+      const defensive = DRIFTER_DEFENSIVE.includes(controller.action);
       const tooClose = attacksSuit && enemy.behavior === 'spore' && distance < controller.profile.preferredDistance * .65;
       enemy.lungeCooldown = Math.max(0, (enemy.lungeCooldown ?? LUNGE.cooldown * Math.random()) - dt);
       if (enemy.behavior === 'virus' && attacksSuit && !defensive && enemy.attackCooldown === 0 && enemy.lungeCooldown === 0 &&
           distance > VIRUS_RANGE + .8 && distance < LUNGE.range && clearSegment(this.obstacles, enemy, target) &&
-          this.enemies.filter(other => other.action === 'virus-coil' || other.action === 'virus-dash').length < LUNGE.max) {
+          lunging(this.enemies) < LUNGE.max) {
         enemy.lungeCooldown = LUNGE.cooldown;
         this.setEnemyAction(enemy, 'virus-coil');
         enemy.actionTarget = 'player';
@@ -2271,7 +2328,7 @@ export class Simulation {
           clearSegment(this.obstacles, enemy, target) && this.ai.director.acquire(enemy, attacksSuit ? 'player' : 'tissue', enemy.behavior === 'spore' ? 3 : 1.6)) {
         this.startEnemyAttack(enemy, target, attacksSuit ? 'player' : 'tissue');
       } else {
-        const stop = !defensive && !tooClose && target && !['flank', 'strafe'].includes(controller.action) ? Math.max(0, range - .2) : 0;
+        const stop = !defensive && !tooClose && target && !CIRCLING.includes(controller.action) ? Math.max(0, range - .2) : 0;
         controller.move(dt, (spec.speed + (this.wave - 1) * WAVE_PACE) * speedFactor, stop);
       }
     }
@@ -2441,13 +2498,15 @@ export class Simulation {
     // Over a clot or mound it floats clear of the top.
     const top = this.overLowScenery(enemy);
     const clear = top ? top + (enemy.radius ?? .6) * .7 + .15 - (SPECIES[enemy.type]?.y ?? 1.4) : 0;
-    return Math.max(perch, this.groundUnder(enemy), clear);
+    // groundUnder(enemy), reusing the scenery top found above.
+    const terrain = this.terrain?.length ? groundHeight(this.terrain, enemy.x, enemy.z, this.clock) : 0;
+    return Math.max(perch, Math.max(terrain, top), clear);
   }
 
   // The top of the low scenery (a clot, a mound) under a point, or 0.
   overLowScenery(point) {
     this.lowScenery ??= (this.solids ?? []).filter(climbable);
-    return this.lowScenery.length ? solidTopAt(this.lowScenery, point.x, point.z) : 0;
+    return this.lowScenery.length ? solidTopAt(lowSceneryNear(this.lowScenery, point.x, point.z), point.x, point.z) : 0;
   }
 
   launchSpore(enemy) {

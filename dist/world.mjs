@@ -46,7 +46,7 @@ import { NEST } from './field-objectives.mjs';
 import { BOSS_FLOATS, LEVEL_BOSSES } from './level-bosses.mjs';
 import { chunkInstances, cullDecor } from './decor-chunks.mjs';
 import { randomSource, configureTile, glowTexture, contactShadowTexture, cloudTexture, fallbackTissue, normalFromImage, membraneMaps, reflectionTexture } from './arena-textures.mjs';
-import { TAU, UP, floorHeight, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, setInstance, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
+import { TAU, UP, floorHeight, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
 import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareArea as prepareAreaOf, prepareMission as prepareMissionOf } from './world-preparation.mjs';
 import { BossFX } from './boss-fx.mjs';
 import { roofScale } from './landmarks.mjs';
@@ -68,7 +68,31 @@ if (!THREE.ShaderChunk.lights_fragment_begin.includes('directLight.visible ) RE_
     .replaceAll('RE_Direct( directLight,', 'if ( directLight.visible ) RE_Direct( directLight,');
 }
 
+// A point light can only enter a scene through add() or attach() (of itself or of a group that
+// holds it). Counting the calls that carry one lets World.syncLights skip its walk over the whole
+// scene, thousands of objects, on every frame where none did. The light stand-ins themselves are
+// not counted. A count that goes up without a new light only costs one extra walk.
+let pointLightAdds = 0;
+function carriesPointLight(object) {
+  if (!object?.isObject3D) return false;
+  if (object.isPointLight && !object.userData.standIn) return true;
+  const children = object.children;
+  for (let i = 0; i < children.length; i++) if (carriesPointLight(children[i])) return true;
+  return false;
+}
+for (const method of ['add', 'attach']) {
+  const original = THREE.Object3D.prototype[method];
+  THREE.Object3D.prototype[method] = function () {
+    for (let i = 0; i < arguments.length; i++) {
+      if (carriesPointLight(arguments[i])) { pointLightAdds++; break; }
+    }
+    return original.apply(this, arguments);
+  };
+}
+
 const MAX_PARTICLES = 288;
+// The view kick's three springs: [offset, velocity] keys of World.feel.
+const VIEW_KICKS = [['kickP', 'kickPV'], ['kickY', 'kickYV'], ['kickR', 'kickRV']];
 const SPECIES_COLORS = {
   virus: 0xff6d4a, bacillus: 0xffd078, spore: 0xf384ff, colony: 0xa8e07a, guard: 0x6fd8cf, splitter: 0xc96bdc,
   phage: 0xb98cff, flagellate: 0xa678ff, blister: 0xff7a5c, filovirus: 0xff5a46, amoeba: 0xb7b2ff, rogue: 0xff6650,
@@ -619,10 +643,15 @@ export class World {
   syncLights() {
     let members = this.lightMembers.get(this.area);
     if (!members) this.lightMembers.set(this.area, members = new Set());
+    // Every point light in the scene got its stand-in on the last walk; only a light added since
+    // (see pointLightAdds) can be missing one.
     const found = [];
-    this.scene.traverse(object => {
-      if (object.isPointLight && !object.userData.standIn && !this.lightProxies.has(object)) found.push(object);
-    });
+    if (this.lightScan !== pointLightAdds) {
+      this.lightScan = pointLightAdds;
+      this.scene.traverse(object => {
+        if (object.isPointLight && !object.userData.standIn && !this.lightProxies.has(object)) found.push(object);
+      });
+    }
     for (const light of found) {
       const proxy = new THREE.PointLight();
       proxy.userData.standIn = true;
@@ -895,7 +924,7 @@ export class World {
       }
     }
     // The view kick's springs (stiff, a touch under-damped).
-    for (const [p, v] of [['kickP', 'kickPV'], ['kickY', 'kickYV'], ['kickR', 'kickRV']]) {
+    for (const [p, v] of VIEW_KICKS) {
       const step = Math.min(dt, .033);
       feel[v] += (-feel[p] * 220 - feel[v] * 26) * step;
       feel[p] = THREE.MathUtils.clamp(feel[p] + feel[v] * step, -.06, .06);
@@ -972,7 +1001,11 @@ export class World {
       // A cell drifting into the lens shrinks away instead of filling the frame with a blurry blob.
       const near = THREE.MathUtils.smoothstep(this.tempPosition.distanceTo(this.camera.position), 1.2 + radius, 2.6 + radius * 2);
       const size = radius * near;
-      setInstance(cells, i, this.transform, this.tempPosition, [size, size, size * (1 + Math.sin(phase) * .14)]);
+      // setInstance, without a scale array per cell per frame.
+      this.transform.position.copy(this.tempPosition);
+      this.transform.scale.set(size, size, size * (1 + Math.sin(phase) * .14));
+      this.transform.updateMatrix();
+      cells.setMatrixAt(i, this.transform.matrix);
     }
     cells.instanceMatrix.needsUpdate = true;
     motes.position.x = Math.sin(this.clock * .15) * .43;
@@ -1113,34 +1146,38 @@ export class World {
 
   burst(x, y, z, color, count, spread) {
     this.palette.set(color);
+    // Spent particles are reused, so steady fire leaves no garbage behind.
+    const pool = this.particlePool ??= [];
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      if (this.particles.length >= MAX_PARTICLES) pool.push(this.particles.shift());
       const speed = (.25 + this.random() * .9) * spread;
       const angle = this.random() * TAU;
       const life = .14 + this.random() * .37;
-      this.particles.push({
-        x, y, z,
-        vx: Math.cos(angle) * speed,
-        vy: (.25 + this.random() * .66) * speed,
-        vz: Math.sin(angle) * speed,
-        r: this.palette.r, g: this.palette.g, b: this.palette.b, life, remaining: life,
-        // A few large soft droplets among many fine ones; all start bright enough to bloom.
-        size: this.random() < .18 ? 1.5 + this.random() * .9 : .45 + this.random() * .7,
-      });
+      const particle = pool.pop() ?? {};
+      particle.x = x; particle.y = y; particle.z = z;
+      particle.vx = Math.cos(angle) * speed;
+      particle.vy = (.25 + this.random() * .66) * speed;
+      particle.vz = Math.sin(angle) * speed;
+      particle.r = this.palette.r; particle.g = this.palette.g; particle.b = this.palette.b;
+      particle.life = life; particle.remaining = life;
+      // A few large soft droplets among many fine ones; all start bright enough to bloom.
+      particle.size = this.random() < .18 ? 1.5 + this.random() * .9 : .45 + this.random() * .7;
+      this.particles.push(particle);
     }
   }
 
   updateParticles(dt) {
     let count = 0;
+    // Fluid drag: the spray bursts out fast and hangs before it falls.
+    const drag = Math.exp(-dt * 3.2);
+    const pool = this.particlePool ??= [];
     for (const particle of this.particles) {
       particle.remaining -= dt;
-      if (particle.remaining <= 0) continue;
+      if (particle.remaining <= 0) { pool.push(particle); continue; }
       particle.x += particle.vx * dt;
       particle.y += particle.vy * dt;
       particle.z += particle.vz * dt;
       particle.vy -= 2.4 * dt;
-      // Fluid drag: the spray bursts out fast and hangs before it falls.
-      const drag = Math.exp(-dt * 3.2);
       particle.vx *= drag; particle.vz *= drag;
       const index = count * 3;
       const fade = particle.remaining / particle.life;

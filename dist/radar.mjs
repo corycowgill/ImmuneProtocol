@@ -33,14 +33,32 @@ export function radarSnapshot(sim, { range = RADAR_RANGE, reduceMotion = false }
     contacts.push({ kind, ...point, ...extra });
   };
 
+  // Pathogens are the bulk of the contacts, so they are placed without add()'s scratch objects
+  // (the same contacts, key for key), and those out of range cost nothing.
   for (const enemy of sim.enemies ?? []) {
     if (enemy.hidden || enemy.health <= 0 || enemy.segmentOf && !enemy.boss) continue;
     const height = (enemy.y ?? 0) - (player.y ?? 1.7);
     const level = height > ABOVE ? 'above' : height < -BELOW ? 'below' : null;
-    if (enemy.boss) add('boss', enemy, { size: Math.min(2.4, (enemy.radius ?? 2) / 1.2), level }, true);
-    else if (enemy.nest) add('nest', enemy);
-    else add('enemy', enemy, { size: Math.max(.8, Math.min(1.5, (enemy.radius ?? 1) / .95)), level, ...(enemy.elite ? { elite: enemy.elite } : {}),
-      ...(enemy.action === 'cling' ? { gripping: true } : {}) });
+    const dx = enemy.x - player.x, dz = enemy.z - player.z;
+    let x = (dx * cos - dz * sin) / range, y = (-dx * sin - dz * cos) / range;
+    const distance = Math.hypot(x, y);
+    if (enemy.boss) {
+      const size = Math.min(2.4, (enemy.radius ?? 2) / 1.2);
+      if (distance > 1) {
+        x /= distance; y /= distance;
+        contacts.push({ kind: 'boss', x, y, size, level, rim: true });
+      } else contacts.push({ kind: 'boss', x, y, size, level });
+      continue;
+    }
+    if (distance > 1) continue;
+    if (enemy.nest) {
+      contacts.push({ kind: 'nest', x, y });
+      continue;
+    }
+    const contact = { kind: 'enemy', x, y, size: Math.max(.8, Math.min(1.5, (enemy.radius ?? 1) / .95)), level };
+    if (enemy.elite) contact.elite = enemy.elite;
+    if (enemy.action === 'cling') contact.gripping = true;
+    contacts.push(contact);
   }
   (sim.nodes ?? []).forEach((node, index) => {
     if (sim.airway || (sim.tutorial && index > 0)) return;

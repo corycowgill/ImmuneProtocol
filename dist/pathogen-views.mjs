@@ -15,6 +15,8 @@ import { TAU, UP, floorHeight, groundLevel, baseFloorHeight, addMesh } from './a
 
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const HIT_FLASH = new THREE.Color(0xfff0e0);
+// Scratch vectors for a machine's laser beam, reused every frame.
+const LASER_FROM = new THREE.Vector3(), LASER_TO = new THREE.Vector3(), LASER_DIRECTION = new THREE.Vector3();
 
 // Grounds a pathogen with a contact shadow on the floor beneath it. The shadow spreads and fades
 // as the model rises, so height above the floor reads at a glance and hovering species no longer
@@ -104,14 +106,15 @@ function updateBotView(world, enemy, view, dt, reduceMotion) {
   const beam = enemy.laser;
   view.laser.visible = !!beam;
   if (beam) {
-    const from = new THREE.Vector3(beam.from.x, beam.from.y, beam.from.z);
-    const to = new THREE.Vector3(beam.to.x, beam.to.y, beam.to.z), direction = to.clone().sub(from);
+    const from = LASER_FROM.set(beam.from.x, beam.from.y, beam.from.z);
+    const to = LASER_TO.set(beam.to.x, beam.to.y, beam.to.z), direction = LASER_DIRECTION.copy(to).sub(from);
     const length = direction.length();
     view.laser.position.copy(from).add(to).multiplyScalar(.5);
     if (length > .001) view.laser.quaternion.setFromUnitVectors(UP, direction.normalize());
     const firing = beam.stage === 'fire';
-    view.laser.children.forEach((mesh, index) => mesh.scale.set(firing ? index ? .026 : .075 : index ? .005 : .016,
-      length, firing ? index ? .026 : .075 : index ? .005 : .016));
+    const meshes = view.laser.children;
+    for (let index = 0; index < meshes.length; index++) meshes[index].scale.set(firing ? index ? .026 : .075 : index ? .005 : .016,
+      length, firing ? index ? .026 : .075 : index ? .005 : .016);
   }
   placeShadow(world, enemy, view, 1.4);
 }
@@ -569,10 +572,20 @@ export function updateTethers(world, enemy, view, angle, reduceMotion) {
   });
 }
 
+// Spore globules in flight whose meshes are kept for reuse once they land.
+const PROJECTILE_POOL = 24;
+
 export function updateProjectiles(world, projectiles, reduceMotion) {
   for (const view of world.projectileViews.values()) view.present = false;
   for (const projectile of projectiles) {
     let view = world.projectileViews.get(projectile.id);
+    if (!view && world.projectilePool?.length) {
+      view = world.projectilePool.pop();
+      view.model.visible = view.halo.visible = true;
+      // As a new mesh would be: a globule with no velocity keeps no old heading.
+      view.model.quaternion.identity();
+      world.projectileViews.set(projectile.id, view);
+    }
     if (!view) {
       view = {
         model: addMesh(world.scene, world.sporeDroplet, world.sporeDropletMaterial),
@@ -598,9 +611,15 @@ export function updateProjectiles(world, projectiles, reduceMotion) {
       view.trail.scale.set(radius * .41, radius * .41, radius * 2.3);
     }
   }
+  // A spent globule's meshes wait, hidden, for the next one: steady spitting then adds and
+  // removes nothing in the scene and leaves no garbage.
+  const pool = world.projectilePool ??= [];
   for (const [id, view] of world.projectileViews) {
     if (view.present) continue;
-    world.scene.remove(view.model, view.trail, view.halo);
     world.projectileViews.delete(id);
+    if (pool.length < PROJECTILE_POOL) {
+      view.model.visible = view.trail.visible = view.halo.visible = false;
+      pool.push(view);
+    } else world.scene.remove(view.model, view.trail, view.halo);
   }
 }
