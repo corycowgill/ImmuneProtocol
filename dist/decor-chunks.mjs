@@ -118,12 +118,24 @@ export function flowPatches(parent, geometry, material, bounds, capacity) {
 // Hides patches that lie wholly beyond the distance at which exponential fog leaves less than
 // one percent of their colour. Patches in a hidden branch of the scene are simply not drawn.
 // Also gives each patch that has a coarse mesh the detail its nearest piece needs on screen.
+// Patches of arenas that are not in any scene (every arena prepared but the current one) are
+// skipped: they cannot be drawn, and are culled afresh on the frame their arena returns, before
+// it is drawn.
 export function cullDecor(camera, fog) {
   const reach = fog?.density > 0 ? Math.sqrt(-Math.log(.01)) / fog.density : Infinity;
   // Pixels per metre at one metre on a 1080-line screen.
   const focal = camera.projectionMatrix.elements[5] * 540;
+  // A batch's patches sit together in the set under one parent, so its answer is reused.
+  let parent = null, inScene = false;
   for (const patch of patches) {
     if (!patch.parent) continue;
+    if (patch.parent !== parent) {
+      parent = patch.parent;
+      let top = parent;
+      while (top.parent) top = top.parent;
+      inScene = !!top.isScene;
+    }
+    if (!inScene) continue;
     center.copy(patch.boundingSphere.center).applyMatrix4(patch.matrixWorld);
     const scale = patch.matrixWorld.getMaxScaleOnAxis();
     const near = center.distanceTo(camera.position) - patch.boundingSphere.radius * scale;

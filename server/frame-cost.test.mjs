@@ -336,3 +336,49 @@ test('a shot stand-in stops on the same scenery, worked out once per arena', () 
     assert.deepEqual(Object.keys(tracer), ['enemies', 'nodes', 'valve', 'boss', 'tutorial', 'shotSolids']);
   }
 });
+
+test('decor of arenas outside the scene is left alone and culled as before once back', async () => {
+  const { chunkInstances, cullDecor } = await import('../dist/decor-chunks.mjs');
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0, .036);
+  const geometry = new THREE.IcosahedronGeometry(.3, 1), coarse = new THREE.IcosahedronGeometry(.3, 0);
+  const random = seeded(4);
+  const arena = () => {
+    const root = new THREE.Group();
+    const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial(), 900);
+    const matrix = new THREE.Matrix4();
+    for (let i = 0; i < 900; i++) mesh.setMatrixAt(i, matrix.makeScale(.2 + random() * 3, 1, 1).setPosition(random() * 260 - 130, 0, random() * 260 - 130));
+    root.add(mesh);
+    return { root, group: chunkInstances(mesh, { lod: coarse }) };
+  };
+  const here = arena(), away = arena();
+  scene.add(here.root);
+  const camera = new THREE.PerspectiveCamera(70, 1.7, .1, 300);
+  // The culling rule, applied to every patch it is handed.
+  const expected = (patch, wasCoarse) => {
+    const center = patch.boundingSphere.center.clone().applyMatrix4(patch.matrixWorld);
+    const scale = patch.matrixWorld.getMaxScaleOnAxis();
+    const near = center.distanceTo(camera.position) - patch.boundingSphere.radius * scale;
+    const visible = near < Math.sqrt(-Math.log(.01)) / scene.fog.density;
+    if (!visible) return { visible, coarse: wasCoarse };
+    const px = patch.userData.lod.radius * scale * camera.projectionMatrix.elements[5] * 540 / Math.max(near, .01);
+    return { visible, coarse: px < 5 ? true : px > 6 ? false : wasCoarse };
+  };
+  for (const patch of away.group.children) { patch.visible = true; patch.geometry = geometry; }
+  for (let frame = 0; frame < 60; frame++) {
+    camera.position.set(random() * 200 - 100, 1.7, random() * 200 - 100);
+    camera.updateMatrixWorld();
+    if (frame === 30) { here.root.removeFromParent(); scene.add(away.root); }
+    scene.updateMatrixWorld();
+    const [shown, hidden] = frame < 30 ? [here, away] : [away, here];
+    const before = new Map(shown.group.children.map(patch => [patch, patch.geometry === coarse]));
+    const frozen = hidden.group.children.map(patch => [patch.visible, patch.geometry]);
+    cullDecor(camera, scene.fog);
+    for (const patch of shown.group.children) {
+      const want = expected(patch, before.get(patch));
+      assert.equal(patch.visible, want.visible);
+      assert.equal(patch.geometry === coarse, want.coarse);
+    }
+    assert.deepEqual(hidden.group.children.map(patch => [patch.visible, patch.geometry]), frozen, 'an arena out of the scene is not touched');
+  }
+});
