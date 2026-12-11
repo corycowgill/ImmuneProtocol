@@ -63,7 +63,10 @@ export function steadySpecular(material) {
   if (!material.isMeshStandardMaterial || SPARKLE_PATCHED.has(material)) return material;
   SPARKLE_PATCHED.add(material);
   const previous = material.onBeforeCompile;
-  const previousKey = material.customProgramCacheKey;
+  // The stock key is the onBeforeCompile source, which after wrapping is the same for every
+  // material; keep the key the material had before, so different shaders never share a program.
+  const previousKey = Object.hasOwn(material, 'customProgramCacheKey') ? material.customProgramCacheKey
+    : () => String(previous ?? '');
   material.onBeforeCompile = (shader, renderer) => {
     previous?.call(material, shader, renderer);
     shader.vertexShader = 'varying float vSparkle;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -87,7 +90,8 @@ export function steadySpecular(material) {
 }
 
 // items: { x, y, z, rx, ry, rz, sx, sy, sz, color: [r, g, b] }
-function instanced(root, geometry, material, items, { chunk = true, cell = 24, pad = 1, name = '' } = {}) {
+// `lod`: a coarser mesh for patches that are only a few pixels across (decor-chunks.mjs).
+function instanced(root, geometry, material, items, { chunk = true, cell = 24, pad = 1, name = '', lod = null } = {}) {
   // Clusters spread around their centre, so each floor piece is checked again on its own.
   items = items.filter(item => item.y > 1.5 || keepClear(item.x, item.z));
   if (!items.length) return null;
@@ -101,7 +105,7 @@ function instanced(root, geometry, material, items, { chunk = true, cell = 24, p
     if (item.color) mesh.setColorAt(index, shade.setRGB(...item.color));
   });
   root.add(mesh);
-  return chunk ? chunkInstances(mesh, { cell, pad }) : mesh;
+  return chunk ? chunkInstances(mesh, { cell, pad, lod }) : mesh;
 }
 
 function tint(random, base = 1, spread = .2) {
@@ -344,8 +348,8 @@ function stomach(root, random, place, time) {
         sx: s, sy: s * (i % 3 ? .7 : .4), sz: s * (.8 + random() * .4), color: tint(random, 1, .3) });
     }
   }
-  instanced(root, lumpySphere(1, .18, 7), glob, globs, { name: 'mucus-globs' });
-  instanced(root, lumpySphere(0, .45, 9), chyme, bits, { name: 'chyme' });
+  instanced(root, lumpySphere(1, .18, 7), glob, globs, { name: 'mucus-globs', lod: lumpySphere(0, .18, 7) });
+  instanced(root, lumpySphere(0, .45, 9), chyme, bits, { name: 'chyme', lod: lumpySphere(-.25, .45, 9) });
   // Rugae: thick folds running along the walls.
   const folds = [];
   for (let i = 0; i < 16; i++) {
@@ -751,7 +755,7 @@ function edgeDebris(root, random, place, area) {
     const [x, z] = place.rim(.88, .99);
     add(x, z, .1 + Math.pow(random(), 2) * .45);
   }
-  return instanced(root, lumpySphere(0, .4, 71), material, items, { name: 'edge-debris', cell: 21 });
+  return instanced(root, lumpySphere(0, .4, 71), material, items, { name: 'edge-debris', cell: 21, lod: lumpySphere(-.25, .4, 71) });
 }
 
 // ---------------------------------------------------------------- ground cover
@@ -817,7 +821,7 @@ function groundCover(root, random, place, area) {
   }
   const [texture] = (DECALS[area] ?? DECALS.artery).debris;
   const noduleMesh = instanced(root, pebble(3.1, 9, 6), bioMaterial(texture, [1, 1], { color: look.nodule, roughness: .32, clearcoat: .8, clearcoatRoughness: .18 }),
-    nodules, { name: 'ground-nodules', cell: 18 });
+    nodules, { name: 'ground-nodules', cell: 18, lod: pebble(3.1, 6, 4) });
   const tuftMesh = instanced(root, fingerGeometry(4, 5), new THREE.MeshPhysicalMaterial({ color: look.tuft, roughness: .35, clearcoat: .7, clearcoatRoughness: .2 }),
     tufts, { name: 'papilla-tufts', cell: 18 });
   const gritMaterial = new THREE.MeshPhysicalMaterial({ color: look.grit, roughness: .25, clearcoat: .8 });
@@ -856,7 +860,8 @@ function minutiae(root, random, place, area, time) {
   // Water over tissue: a dark, glass-smooth bead whose look is all reflection and glint.
   const bead = new THREE.MeshPhysicalMaterial({ color: look.fluid, roughness: .04, metalness: 0, clearcoat: 1, clearcoatRoughness: .02, ior: 1.36, specularIntensity: 1 });
   bead.userData.noScatter = true;
-  const dropMesh = instanced(root, new THREE.SphereGeometry(1, 12, 7, 0, TAU, 0, Math.PI / 2), bead, drops, { name: 'droplets', cell: 18 });
+  const dropMesh = instanced(root, new THREE.SphereGeometry(1, 12, 7, 0, TAU, 0, Math.PI / 2), bead, drops,
+    { name: 'droplets', cell: 18, lod: new THREE.SphereGeometry(1, 7, 4, 0, TAU, 0, Math.PI / 2) });
 
   const parts = [];
   for (let i = 0; i < 400; i++) {
@@ -900,7 +905,8 @@ function minutiae(root, random, place, area, time) {
   const bubble = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .03, clearcoat: 1, clearcoatRoughness: .02,
     transparent: true, opacity: .32, depthWrite: false });
   bubble.userData.noScatter = true;
-  const bubbleMesh = instanced(root, new THREE.SphereGeometry(1, 10, 6), bubble, bubbles, { name: 'clinging-bubbles', cell: 18 });
+  const bubbleMesh = instanced(root, new THREE.SphereGeometry(1, 10, 6), bubble, bubbles,
+    { name: 'clinging-bubbles', cell: 18, lod: new THREE.SphereGeometry(1, 7, 4) });
 
   // Rings spreading across the wet patches, as drops from above land in them.
   let ripples = null;
@@ -1089,8 +1095,8 @@ function clustered(random, place, { clusters, per, spread, size, lift = .3, tilt
 
 // Stomach: half-digested starch granules (ringed ovoids) and shreds of plant fibre.
 function digesta(root, random, place) {
-  const granule = new THREE.SphereGeometry(1, 10, 7);
-  granule.scale(1, .7, .8);
+  const granule = new THREE.SphereGeometry(1, 10, 7).scale(1, .7, .8);
+  const coarseGranule = new THREE.SphereGeometry(1, 7, 5).scale(1, .7, .8);
   const ringed = new THREE.MeshPhysicalMaterial({ color: 0xf2e6c4, roughness: .5, clearcoat: .6, sheen: .5, sheenColor: 0xfff8e0 });
   ringed.onBeforeCompile = shader => {
     shader.vertexShader = 'varying vec3 vGranule;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGranule = position;');
@@ -1099,7 +1105,7 @@ function digesta(root, random, place) {
       diffuseColor.rgb *= .82 + .18 * sin(length(vGranule - vec3(.35, .2, 0.)) * 26.);`);
   };
   ringed.customProgramCacheKey = () => 'starch';
-  const granules = instanced(root, granule, ringed, clustered(random, place, { clusters: 220, per: 10, spread: 1.4, size: [.04, .14], lift: .5 }), { name: 'starch', cell: 20 });
+  const granules = instanced(root, granule, ringed, clustered(random, place, { clusters: 220, per: 10, spread: 1.4, size: [.04, .14], lift: .5 }), { name: 'starch', cell: 20, lod: coarseGranule });
   const shred = new THREE.CylinderGeometry(.18, .12, 4, 5, 1);
   shred.rotateZ(Math.PI / 2);
   const fibre = new THREE.MeshPhysicalMaterial({ color: 0x9a8a3a, roughness: .6, clearcoat: .5 });
@@ -1113,7 +1119,8 @@ function fatDroplets(root, random, place) {
     emissive: 0x3a2000, emissiveIntensity: .3 });
   material.userData.noScatter = true;
   return instanced(root, new THREE.SphereGeometry(1, 10, 7), material,
-    clustered(random, place, { clusters: 240, per: 16, spread: 1.2, size: [.03, .16], lift: .75 }), { name: 'fat-droplets', cell: 20 });
+    clustered(random, place, { clusters: 240, per: 16, spread: 1.2, size: [.03, .16], lift: .75 }),
+    { name: 'fat-droplets', cell: 20, lod: new THREE.SphereGeometry(1, 7, 5) });
 }
 
 // Lymph node: what is left of cells that died on schedule, blebbed into knots of small spheres.

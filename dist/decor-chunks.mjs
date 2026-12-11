@@ -6,6 +6,9 @@ import * as THREE from './vendor/three.module.js';
 // patches outside the view, and cullDecor skips the ones the fog has already hidden.
 const center = new THREE.Vector3();
 const patches = new Set();
+// Pixels across (radius, at a 1080-line screen) below which a patch takes its coarse mesh, and
+// above which it takes the full one back: the gap keeps a patch from flipping at the boundary.
+const LOD_COARSE_PX = 5, LOD_FULL_PX = 6;
 
 function watch(mesh, pad) {
   mesh.computeBoundingSphere();
@@ -17,12 +20,27 @@ function watch(mesh, pad) {
 // Replaces a static InstancedMesh with a Group of per-patch InstancedMeshes. `cell` is the patch
 // size in the batch's own units and `pad` covers vertex-shader sway. The group stands in for the
 // batch: it keeps its transform and visibility, and setFraction(0..1) thins every patch evenly.
-export function chunkInstances(mesh, { cell = 28, pad = 1 } = {}) {
+// `lod` is an optional coarser version of the geometry (same attributes) for patches whose largest
+// piece is only a few pixels across; the biggest fifth of the pieces get patches of their own, so
+// a few large ones do not hold their small neighbours on the full mesh.
+export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
   const matrices = mesh.instanceMatrix.array;
   const colors = mesh.instanceColor?.array;
   const buckets = new Map();
+  if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+  const reach = mesh.geometry.boundingSphere.radius;
+  const radii = new Float32Array(mesh.count);
   for (let i = 0; i < mesh.count; i++) {
-    const key = Math.floor(matrices[i * 16 + 12] / cell) + ':' + Math.floor(matrices[i * 16 + 14] / cell);
+    const m = i * 16;
+    radii[i] = reach * Math.sqrt(Math.max(
+      matrices[m] ** 2 + matrices[m + 1] ** 2 + matrices[m + 2] ** 2,
+      matrices[m + 4] ** 2 + matrices[m + 5] ** 2 + matrices[m + 6] ** 2,
+      matrices[m + 8] ** 2 + matrices[m + 9] ** 2 + matrices[m + 10] ** 2));
+  }
+  const large = lod && mesh.count ? [...radii].sort((a, b) => a - b)[Math.floor(mesh.count * .8)] : Infinity;
+  for (let i = 0; i < mesh.count; i++) {
+    const key = Math.floor(matrices[i * 16 + 12] / cell) + ':' + Math.floor(matrices[i * 16 + 14] / cell)
+      + (radii[i] > large ? ':large' : '');
     let bucket = buckets.get(key);
     if (!bucket) buckets.set(key, bucket = []);
     bucket.push(i);
@@ -46,6 +64,7 @@ export function chunkInstances(mesh, { cell = 28, pad = 1 } = {}) {
     patch.receiveShadow = mesh.receiveShadow;
     patch.userData.instances = bucket.length;
     watch(patch, pad);
+    if (lod) patch.userData.lod = { full: mesh.geometry, coarse: lod, radius: bucket.reduce((most, i) => Math.max(most, radii[i]), 0) };
     group.add(patch);
   }
   group.total = mesh.count;
@@ -98,12 +117,21 @@ export function flowPatches(parent, geometry, material, bounds, capacity) {
 
 // Hides patches that lie wholly beyond the distance at which exponential fog leaves less than
 // one percent of their colour. Patches in a hidden branch of the scene are simply not drawn.
+// Also gives each patch that has a coarse mesh the detail its nearest piece needs on screen.
 export function cullDecor(camera, fog) {
   const reach = fog?.density > 0 ? Math.sqrt(-Math.log(.01)) / fog.density : Infinity;
+  // Pixels per metre at one metre on a 1080-line screen.
+  const focal = camera.projectionMatrix.elements[5] * 540;
   for (const patch of patches) {
     if (!patch.parent) continue;
     center.copy(patch.boundingSphere.center).applyMatrix4(patch.matrixWorld);
-    const radius = patch.boundingSphere.radius * patch.matrixWorld.getMaxScaleOnAxis();
-    patch.visible = center.distanceTo(camera.position) - radius < reach;
+    const scale = patch.matrixWorld.getMaxScaleOnAxis();
+    const near = center.distanceTo(camera.position) - patch.boundingSphere.radius * scale;
+    patch.visible = near < reach;
+    const lod = patch.userData.lod;
+    if (!lod || !patch.visible) continue;
+    const px = lod.radius * scale * focal / Math.max(near, .01);
+    if (px < LOD_COARSE_PX) patch.geometry = lod.coarse;
+    else if (px > LOD_FULL_PX) patch.geometry = lod.full;
   }
 }
