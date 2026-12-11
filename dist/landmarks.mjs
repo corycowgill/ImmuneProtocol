@@ -19,7 +19,7 @@
 import * as THREE from './vendor/three.module.js';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
-import { bioMaterial, lumpySphere, taperedTube, seeded } from './level-props.mjs';
+import { bioMaterial, lumpySphere, taperedTube, seeded, SplineCurve } from './level-props.mjs';
 import { particles } from './level-details.mjs';
 
 const TAU = Math.PI * 2;
@@ -617,7 +617,7 @@ function bacteriumGeometry(spiral = false) {
       const t = i / 24;
       points.push(new THREE.Vector3(Math.cos(t * TAU * 2) * .09, Math.sin(t * TAU * 2) * .09, (t - .5) * .8));
     }
-    parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 40, .07, 6));
+    parts.push(new THREE.TubeGeometry(new SplineCurve(points), 40, .07, 6));
   } else {
     const body = new THREE.CapsuleGeometry(.12, .42, 3, 8);
     body.rotateX(Math.PI / 2);
@@ -628,7 +628,7 @@ function bacteriumGeometry(spiral = false) {
     const t = i / 10;
     tail.push(new THREE.Vector3(Math.sin(t * TAU * 1.5) * .07 * t, 0, -.32 - t * .7));
   }
-  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tail), 14, .018, 4));
+  parts.push(new THREE.TubeGeometry(new SplineCurve(tail), 14, .018, 4));
   for (const part of parts) part.deleteAttribute('uv');
   return merge(parts);
 }
@@ -694,7 +694,7 @@ function stentArch(root, time, z, place) {
   const width = 1.7, steps = 44;
   for (const offset of [-width, width]) {
     const points = Array.from({ length: 61 }, (_, i) => at(i / 60 * Math.PI, offset));
-    rails.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 120, .2, 7));
+    rails.push(new THREE.TubeGeometry(new SplineCurve(points), 120, .2, 7));
   }
   let length = 0;
   for (let i = 0; i < steps; i++) {
@@ -1080,7 +1080,7 @@ function ear(root, random, time, place) {
     const x = cx + Math.cos(angle) * r, z = cz + Math.sin(angle) * r * 1.2;
     points.push(new THREE.Vector3(x, Math.min(roofHeight(x, z) - 2.2, 16 + t * 6), z));
   }
-  const spiralLength = new THREE.CatmullRomCurve3(points).getLength();
+  const spiralLength = new SplineCurve(points).getLength();
   const coil = limb(points, 1.25, .4, 0, spiralLength, 260, 12);
   const material = pulsing(bioMaterial('leukocyte', [1, 1], {
     color: 0x6a8ab8, emissive: 0x0a1a30, emissiveIntensity: 1, roughness: .45, clearcoat: .6, clearcoatRoughness: .35,

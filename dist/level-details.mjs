@@ -13,7 +13,7 @@ import * as THREE from './vendor/three.module.js';
 import { chunkInstances } from './decor-chunks.mjs';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
 import { roofScale } from './landmarks.mjs';
-import { bioMaterial, tissueSheen, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube } from './level-props.mjs';
+import { bioMaterial, tissueSheen, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube, SplineCurve } from './level-props.mjs';
 
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
@@ -26,10 +26,68 @@ const size = new THREE.Vector3();
 const shade = new THREE.Color();
 
 // keepOff: [x, z, radius] areas decor must stay off without being dressed like obstacles (raised ground).
+// Whether Math.hypot(dx, dz) < reach, without calling it for the many discs nowhere near the point
+// (this runs for every scattered piece against every node, obstacle and raised patch). hypot is
+// never below max(|dx|, |dz|), so the box test only rejects points it would reject; the squared
+// distance decides everything not within a hair of the edge, and those few still go to hypot, so
+// the answer is always exactly the one Math.hypot gives.
+function within(dx, dz, reach) {
+  if (dx >= reach || dx <= -reach || dz >= reach || dz <= -reach) return false;
+  const distance = dx * dx + dz * dz, limit = reach * reach;
+  if (distance < limit * (1 - 1e-9)) return true;
+  if (distance > limit * (1 + 1e-9)) return false;
+  return Math.hypot(dx, dz) < reach;
+}
+
+// The obstacles and raised patches a point must keep `gap` off, as [x, z, reach] discs bucketed on
+// a coarse grid by the box each disc's reach covers, so a point is only tested against the few
+// discs whose box it can be in. A point in no disc's box is in no disc (see within), so the
+// buckets never change an answer.
+const CLEAR_CELL = 4;
+function clearanceGrid(obstacles, keepOff, gap) {
+  const discs = [];
+  const spare = Math.max(0, gap);
+  for (const [x, z, radius] of obstacles) discs.push([x, z, radius + .6 + gap]);
+  for (const [x, z, radius] of keepOff) discs.push([x, z, radius + .4 + spare]);
+  const live = discs.filter(([, , reach]) => reach > 0);
+  if (!live.length) return null;
+  // Boxes are padded a little past the reach, so rounding in `x - reach` can never leave out a
+  // point that within() would still test.
+  const pad = 1e-6;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const [x, z, reach] of live) {
+    minX = Math.min(minX, x - reach - pad); maxX = Math.max(maxX, x + reach + pad);
+    minZ = Math.min(minZ, z - reach - pad); maxZ = Math.max(maxZ, z + reach + pad);
+  }
+  const columns = Math.floor((maxX - minX) / CLEAR_CELL) + 1, rows = Math.floor((maxZ - minZ) / CLEAR_CELL) + 1;
+  const cells = Array.from({ length: columns * rows }, () => []);
+  const column = x => Math.min(columns - 1, Math.max(0, Math.floor((x - minX) / CLEAR_CELL)));
+  const row = z => Math.min(rows - 1, Math.max(0, Math.floor((z - minZ) / CLEAR_CELL)));
+  for (const disc of live) {
+    const [x, z, reach] = disc;
+    for (let j = row(z - reach - pad), j1 = row(z + reach + pad); j <= j1; j++) {
+      for (let i = column(x - reach - pad), i1 = column(x + reach + pad); i <= i1; i++) cells[j * columns + i].push(disc);
+    }
+  }
+  return (x, z) => {
+    if (!(x >= minX && x <= maxX && z >= minZ && z <= maxZ)) return [];
+    return cells[row(z) * columns + column(x)];
+  };
+}
+
 export function placement(random, nodes, obstacles, floorHeight, keepOff = []) {
-  const clear = (x, z, gap) => !nodes.some(node => Math.hypot(node.x - x, node.z - z) < 4.5 + gap) &&
-    !obstacles.some(([ox, oz, radius]) => Math.hypot(ox - x, oz - z) < radius + .6 + gap) &&
-    !keepOff.some(([ox, oz, radius]) => Math.hypot(ox - x, oz - z) < radius + .4 + Math.max(0, gap));
+  // One grid per gap in use (a handful), built on first use.
+  const grids = new Map();
+  const clear = (x, z, gap) => {
+    for (let i = 0; i < nodes.length; i++) if (within(nodes[i].x - x, nodes[i].z - z, 4.5 + gap)) return false;
+    if (!grids.has(gap)) grids.set(gap, clearanceGrid(obstacles, keepOff, gap));
+    const discs = grids.get(gap)?.(x, z) ?? [];
+    for (let i = 0; i < discs.length; i++) {
+      const [ox, oz, reach] = discs[i];
+      if (within(ox - x, oz - z, reach)) return false;
+    }
+    return true;
+  };
   return {
     floorHeight, nodes, obstacles,
     // A floor point clear of nodes and obstacles, or null.
@@ -514,7 +572,7 @@ function brain(root, random, place, time) {
       const a = start + span * k / 16;
       path.push(new THREE.Vector3(Math.cos(a) * FLOOR_X * ring, height + Math.sin(k * .9 + i) * 1.2, Math.sin(a) * FLOOR_Z * ring));
     }
-    const curve = new THREE.CatmullRomCurve3(path);
+    const curve = new SplineCurve(path);
     cores.push(new THREE.TubeGeometry(curve, 80, .1, 5, false));
     for (let k = 0; k < 14; k++) {
       const pieces = [];
