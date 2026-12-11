@@ -144,7 +144,8 @@ export function membraneMaps(seed, tint) {
       for (let cy = cellY - 1; cy <= cellY + 1; cy++) {
         for (let cx = cellX - 1; cx <= cellX + 1; cx++) {
           const cell = grains[(cy & cellMask) * lattice + (cx & cellMask)];
-          const distance = Math.hypot(cx + .2 + cell[0] * .6 - gx, cy + .2 + cell[1] * .6 - gy);
+          const dx = cx + .2 + cell[0] * .6 - gx, dy = cy + .2 + cell[1] * .6 - gy;
+          const distance = Math.sqrt(dx * dx + dy * dy);
           if (distance < first) {
             second = first;
             first = distance;
@@ -164,7 +165,8 @@ export function membraneMaps(seed, tint) {
       pigment[index * 4 + 1] = tint[1] * detail * (.83 + tone * .17);
       pigment[index * 4 + 2] = tint[2] * detail;
       pigment[index * 4 + 3] = 255;
-      roughness.fill(123 + groove * 71 + grain * 34, index * 4, index * 4 + 3);
+      const rough = 123 + groove * 71 + grain * 34;
+      roughness[index * 4] = roughness[index * 4 + 1] = roughness[index * 4 + 2] = rough;
       roughness[index * 4 + 3] = 255;
     }
   }
