@@ -1508,17 +1508,20 @@ export class World {
       this.environmentCube ??= new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
       this.environmentCamera ??= new THREE.CubeCamera(.3, 220, this.environmentCube);
       this.environmentCamera.position.set(0, 4.5, 0);
+      // The headlamp goes dark rather than hidden: removing a light changes every material's
+      // light count, which would compile a second set of programs just for this capture.
       const hidden = [this.selfView.root].filter(object => object.visible);
       for (const object of hidden) object.visible = false;
-      // The lamp goes dark rather than leaving the scene: one light fewer would make every
-      // material compile a second set of shaders just for this capture.
-      const lamp = this.headlamp.intensity;
+      const headlamp = this.headlamp.intensity;
       this.headlamp.intensity = 0;
       const target = this.renderer.getRenderTarget();
-      this.environmentCamera.update(this.renderer, this.scene);
-      this.renderer.setRenderTarget(target);
-      this.headlamp.intensity = lamp;
-      for (const object of hidden) object.visible = true;
+      try {
+        this.environmentCamera.update(this.renderer, this.scene);
+      } finally {
+        this.renderer.setRenderTarget(target);
+        for (const object of hidden) object.visible = true;
+        this.headlamp.intensity = headlamp;
+      }
       environment = this.pmrem.fromCubemap(this.environmentCube.texture).texture;
       this.capturedEnvironments.set(this.area, environment);
     }

@@ -1,5 +1,5 @@
-// Getting the renderer ready before play: desktop startup prepares every arena; mobile
-// prepares one arena and defers the co-op lab. Both upload textures and compile shaders,
+// Getting the renderer ready before play: the game's startup prepares the insertion site's arena
+// (mobile also defers the co-op lab). Both upload textures and compile shaders,
 // and each deployment rehearses its own arena, hazards, effects and both carried
 // weapons on a throwaway fixture, then waits for the GPU (prepareMission), so nothing stalls
 // once the mission starts. Called through World's methods of the same names.
@@ -32,7 +32,9 @@ async function breathe(force = false) {
   sliceStart = performance.now();
 }
 
-// Texture uploads (texImage2D) are synchronous; upload one texture at a time with yields in between.
+// Texture uploads (texImage2D) are synchronous. Waiting for the GPU once before the batch keeps
+// them from stalling on earlier work; between uploads, yielding once per slice keeps the page
+// responsive. (A GPU wait per texture cost about 50 ms each, far more than the uploads.)
 async function uploadTextures(world, textures, scene) {
   const pending = [];
   scene.traverse(object => {
@@ -47,8 +49,10 @@ async function uploadTextures(world, textures, scene) {
     }
   });
   gpu = world.renderer;
+  if (!pending.length) return;
+  await breathe(true);
   for (const texture of pending) {
-    await breathe(true);
+    await breathe();
     world.renderer.initTexture(texture);
   }
 }
@@ -177,7 +181,7 @@ export async function prepareScenes(world, areas, onProgress) {
         fixture.start();
         return fixture;
       }];
-      if (area === 'brain') fixtures.push(brainFinale);
+      if (area === 'brain') fixtures.push(() => brainFinale());
       await world.prepareArea(fixtures, warmTextures);
       onProgress(index + 3, total, 'Arena ready: ' + area.replaceAll('-', ' '));
     }
@@ -191,8 +195,8 @@ export async function prepareScenes(world, areas, onProgress) {
 }
 
 // The brain's finale: the boss exposed, its lamps lit.
-function brainFinale() {
-  const finale = new Simulation('brain', { bossPractice: true });
+function brainFinale(options = {}) {
+  const finale = new Simulation('brain', { ...options, bossPractice: true });
   finale.start();
   finale.boss.state = 'exposed';
   finale.boss.openness = 1;
@@ -336,8 +340,10 @@ export async function prepareMission(world, sim, onProgress = () => {}) {
   try {
     onProgress(20, 'Preparing pathogens, props, hazards and explosions');
     await nextTask();
-    // Mobile prepared nothing up front: the brain's boss arrives mid-mission with its lamps.
-    const fixtures = LOW_MEMORY && sim.area === 'brain' && !sim.boss ? [makeFixture, brainFinale] : makeFixture;
+    // Startup prepares only the insertion site, so a brain deployment also rehearses the Mega
+    // Virus opened up for its finale: its lamps join the light set and its shaders are ready.
+    const fixtures = sim.area === 'brain' && !sim.boss
+      ? [makeFixture, () => brainFinale({ weaponLoadout: sim.weaponLoadout })] : makeFixture;
     await world.prepareArea(fixtures, world.warmTextures);
     onProgress(65, 'Checking primary and secondary weapons');
     for (const slot of ['primary', 'secondary']) {
