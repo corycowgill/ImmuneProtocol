@@ -64,16 +64,16 @@ test('the reflection march uses one world-to-clip matrix, and switched-off bloom
   const expected = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse);
   assert.deepEqual(fx.combine.uniforms.viewProjection.value.elements, expected.elements);
   assert.doesNotMatch(fx.combine.fragmentShader, /projection \* worldToView/);
-  // Scene, weapon, combine, bright pass, five downsamples, five upsamples, finish.
-  assert.equal(renderer.draws.length, 15);
+  // Scene, weapon, air, combine, bright pass, five downsamples, five upsamples, finish.
+  assert.equal(renderer.draws.length, 16);
   assert.ok(fx.finish.uniforms.bloom.value > 0);
 
   renderer.draws.length = 0;
   fx.options = { bloom: false };
   fx.render(scene, camera, scene, camera, 1, false);
-  assert.deepEqual(renderer.draws, [fx.sceneTarget, fx.weaponTarget, fx.hdr, null]);
+  assert.deepEqual(renderer.draws, [fx.sceneTarget, fx.weaponTarget, fx.airTarget, fx.hdr, null]);
   assert.equal(fx.finish.uniforms.bloom.value, 0);
   // The finish pass reads neither the bloom nor the fringe's extra taps when they are off.
-  assert.match(fx.finish.fragmentShader, /if \(bloom != 0\.\) color \+= texture2D\(tBloom, vUv\)/);
-  assert.match(fx.finish.fragmentShader, /if \(aberration != 0\.\) color = vec3\(texture2D\(tInput, vUv - shift\)/);
+  assert.match(fx.finish.fragmentShader, /if \(bloom != 0\.\) color \+= textureLod\(tBloom, vUv, 0\.\)/);
+  assert.match(fx.finish.fragmentShader, /if \(aberration != 0\.\) color = vec3\(textureLod\(tInput, vUv - shift, 0\.\)/);
 });

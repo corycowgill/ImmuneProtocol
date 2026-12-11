@@ -2,6 +2,7 @@ import * as THREE from './vendor/three.module.js';
 import { versionQuery } from './asset-versions.mjs';
 import { loadModel } from './asset-loading.mjs';
 import { cloneSkinned, createNanonautDisplay } from './nanonaut-view.mjs';
+import { buildLods, lodsReady } from './mesh-lod.mjs';
 
 // Photoreal pathogen models. Each one is a 3D scan that tools/enemies/process.py
 // refines, retopologises, texture-bakes and animates in Blender
@@ -235,7 +236,11 @@ export function loadEnemyModel(type) {
     // A rebuilt model's version makes it a new file to the offline cache (asset-versions.mjs).
     const url = new URL('./assets/enemies/' + (ENEMY_MODELS[type].file ?? type) + '.glb' + versionQuery(type), import.meta.url).href;
     loads.set(type, loadModel(url)
-      .then(gltf => prepare(type, gltf))
+      .then(async gltf => {
+        await lodsReady;
+        gltf.scene.traverse(part => { if (part.isMesh) buildLods(part.geometry); });
+        return prepare(type, gltf);
+      })
       .catch(error => {
         console.warn('Could not load the ' + type + ' model; showing a placeholder', error);
         return null;

@@ -1,0 +1,182 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Immune Protocol GPU bench</title></head><body style="margin:0;background:#171018;color:#daf5bd;font:14px monospace"><canvas id="world" style="width:1920px;height:1080px;display:block"></canvas><p id="status">Preparing…</p><script type="module">
+// Real GPU time, pass by pass, on this machine's graphics card (EXT_disjoint_timer_query_webgl2),
+// plus repeatable pictures for before-and-after comparison. Driven by gpu-bench.mjs, which opens
+// it in Chrome with vsync off; by hand, use the console:
+//   await __bench.ready; await __bench.stage('artery'); await __bench.measure(); await __bench.capture()
+// ?size=1280x720 and ?quality=low change the load.
+const query = new URLSearchParams(location.search);
+const seeded = seed => () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+// Every run dresses and fights the same arena: set before any game module loads.
+const reseed = seed => { Math.random = seeded(seed); };
+reseed(1);
+const [{ World }, { Simulation, SPECIES }, { DEFAULT_WEAPON_LOADOUT }, { spawnLevelBoss }] = await Promise.all([
+  import('./world.mjs'), import('./simulation.mjs'), import('./weapon-mods.mjs'), import('./level-bosses.mjs')]);
+const status = document.querySelector('#status'), canvas = document.querySelector('#world');
+const size = (query.get('size') ?? '1920x1080').split('x');
+Object.assign(canvas.style, { width: size[0] + 'px', height: size[1] + 'px' });
+const paint = () => new Promise(requestAnimationFrame);
+const bench = window.__bench = { errors: [] };
+addEventListener('error', event => bench.errors.push(event.message));
+let ready, failed;
+bench.ready = new Promise((resolve, reject) => { ready = resolve; failed = reject; });
+try {
+  const world = bench.world = new World(canvas);
+  await world.prepareAll(['artery'], (done, total, label) => { status.textContent = `${done}/${total}: ${label}`; });
+  world.renderScale.enabled = false; // Like with like: fixed resolution.
+  world.setQuality(query.get('quality') ?? 'high');
+  const { renderer } = world, gl = renderer.getContext();
+  const debug = gl.getExtension('WEBGL_debug_renderer_info');
+  bench.gpu = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : 'unknown';
+  const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  bench.timer = !!timer;
+  renderer.info.autoReset = false;
+
+  // One timer query per named pass: every renderer.render call is one.
+  let recording = null;
+  const pending = [];
+  const nameOf = scene => {
+    if (scene === world.scene) return 'scene';
+    if (scene === world.weaponScene) return 'weapon';
+    const material = scene.children?.[0]?.material;
+    for (const key of Object.keys(world.post ?? {})) if (world.post[key] === material && material) return key;
+    return 'other';
+  };
+  const draw = renderer.render.bind(renderer);
+  let drawTime = 0;
+  renderer.render = (scene, camera) => {
+    if (!recording || !timer) return draw(scene, camera);
+    const query = gl.createQuery();
+    gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+    const at = performance.now();
+    draw(scene, camera);
+    drawTime += performance.now() - at;
+    gl.endQuery(timer.TIME_ELAPSED_EXT);
+    pending.push([nameOf(scene), query, recording]);
+  };
+  const drain = async () => {
+    for (const [name, query, frame] of pending) {
+      while (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) await paint();
+      frame[name] = (frame[name] ?? 0) + gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
+      gl.deleteQuery(query);
+    }
+    pending.length = 0;
+  };
+  const median = list => { const sorted = [...list].sort((a, b) => a - b); return sorted[sorted.length >> 1] ?? 0; };
+
+  let sim, last;
+  const types = Object.keys(SPECIES).filter(type => type !== 'colony');
+  // Sets up an arena's fight. crowd: pathogens ahead of the suit. yaw in degrees, pitch in radians.
+  bench.stage = async (area, { crowd = 18, boss = false, yaw = 0, pitch = 0, x = null, z = null, third = false, horde = 0 } = {}) => {
+    reseed(7);
+    if (bench.area !== area) {
+      sim = new Simulation(area, { weaponLoadout: DEFAULT_WEAPON_LOADOUT, ai: { seed: 31 }, encounterSeed: 31 });
+      await world.prepareMission(sim, (value, label) => { status.textContent = area + ': ' + label; });
+    }
+    bench.area = area;
+    sim = bench.sim = new Simulation(area, { weaponLoadout: DEFAULT_WEAPON_LOADOUT, ai: { seed: 31 }, encounterSeed: 31 });
+    reseed(7);
+    sim.start();
+    sim.tutorial = null;
+    if (boss) spawnLevelBoss(sim);
+    const p = sim.player;
+    if (x != null) p.x = x;
+    if (z != null) p.z = z;
+    for (let i = 0; i < crowd; i++) {
+      const enemy = sim.createEnemy(types[i % types.length], p.x - 9 + (i % 8) * 2.6, p.z - 7 - Math.floor(i / 8) * 3.5);
+      sim.enemies.push(enemy);
+    }
+    // A late wave: pathogens spread over the field ahead, 8 to 50 m away.
+    for (let i = 0; i < horde; i++) {
+      const away = 8 + 42 * ((i + .5) / horde), side = (((i * .618) % 1) - .5) * 1.1, angle = p.yaw + side;
+      sim.enemies.push(sim.createEnemy(types[i % types.length], p.x - Math.sin(angle) * away, p.z - Math.cos(angle) * away));
+    }
+    p.yaw += yaw * Math.PI / 180;
+    p.pitch = pitch;
+    world.cameraView = third ? 'third' : 'first';
+    world.clock = 0;
+    last = { moveX: 0, moveZ: 0, lookX: 0, lookY: 0, aim: false };
+    // Let the camera, weapon and pathogen springs settle at a fixed step.
+    for (let i = 0; i < 40; i++) { world.render(sim, 1 / 60, last, false); if (i % 8 === 7) await paint(); }
+    status.textContent = area;
+    return { pixels: canvas.width + 'x' + canvas.height };
+  };
+  // Median milliseconds per pass over `frames` frames, with the CPU split and what was drawn.
+  bench.measure = async (frames = 60, { fight = false } = {}) => {
+    for (let i = 0; i < 20; i++) { await paint(); world.render(sim, 1 / 60, last, false); }
+    const rows = [], cpu = [], submit = [], gaps = [];
+    let calls = 0, triangles = 0, previous = 0;
+    for (let i = 0; i < frames; i++) {
+      const now = await paint();
+      if (previous) gaps.push(now - previous);
+      previous = now;
+      recording = {};
+      rows.push(recording);
+      renderer.info.reset();
+      drawTime = 0;
+      const at = performance.now();
+      if (fight) { sim.step(1 / 60, last); for (const e of sim.enemies) e.health = Math.max(e.health, 1e5); sim.player.health = 100; for (const n of sim.nodes) n.health = 100; if (i % 20 === 5) world.explosions.explode(sim.player.x, 1, sim.player.z - 6, 5); }
+      world.render(sim, 1 / 60, last, false);
+      cpu.push(performance.now() - at);
+      submit.push(drawTime);
+      recording = null;
+      calls += renderer.info.render.calls; triangles += renderer.info.render.triangles;
+    }
+    await drain();
+    const names = [...new Set(rows.flatMap(Object.keys))];
+    const passes = Object.fromEntries(names.map(name => [name, +median(rows.map(row => row[name] ?? 0)).toFixed(2)]));
+    const totals = rows.map(row => Object.values(row).reduce((sum, value) => sum + value, 0)).sort((a, b) => a - b);
+    return { area: bench.area, gpu: +median(totals).toFixed(2), gpu95: +(totals[Math.floor(totals.length * .95)] ?? 0).toFixed(2), cpu: +median(cpu).toFixed(2), submit: +median(submit).toFixed(2),
+      gap: +median(gaps).toFixed(2), calls: Math.round(calls / frames), triangles: Math.round(triangles / frames), programs: renderer.info.programs.length, passes };
+  };
+  // Wall-clock check on the timer queries: back-to-back frames, each waited for on the GPU.
+  bench.wall = async (frames = 150) => {
+    const pixel = new Uint8Array(4);
+    const sync = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); };
+    await paint(); world.render(sim, 1 / 60, last, false); sync();
+    let at = performance.now();
+    for (let i = 0; i < frames; i++) { world.render(sim, 1 / 60, last, false); sync(); }
+    const wall = (performance.now() - at) / frames;
+    renderer.setRenderTarget(null);
+    at = performance.now();
+    for (let i = 0; i < frames; i++) world.render(sim, 1 / 60, last, false);
+    sync();
+    return { synced: +wall.toFixed(2), queued: +((performance.now() - at) / frames).toFixed(2) };
+  };
+  // GPU and CPU time of every draw call in the scene pass, grouped by what was drawn: which
+  // objects the frame's time goes to. Slow (a query per draw); for finding targets, not totals.
+  bench.draws = async (frames = 12, top = 30) => {
+    const groups = new Map(), queries = [];
+    const direct = renderer.renderBufferDirect;
+    const label = (object, material) => {
+      const path = [];
+      for (let node = object; node && node !== world.scene && path.length < 3; node = node.parent) if (node.name) path.push(node.name);
+      return `${material.transparent ? 'T' : 'o'} ${material.type.replace('Mesh', '').replace('Material', '')} ${material.customProgramCacheKey().slice(0, 28).replace(/\s+/g, ' ')} ${material.name || ''} <${path.join('<')}>${object.isInstancedMesh ? ' inst' : ''}${object.isSkinnedMesh ? ' skin' : ''}${object.morphTargetInfluences ? ' morph' : ''}`;
+    };
+    renderer.renderBufferDirect = function (camera, fog, geometry, material, object, group) {
+      if (!bench.profiling || camera !== world.camera) return direct.call(this, camera, fog, geometry, material, object, group);
+      const before = renderer.info.render.triangles, query = gl.createQuery(), at = performance.now();
+      gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+      direct.call(this, camera, fog, geometry, material, object, group);
+      gl.endQuery(timer.TIME_ELAPSED_EXT);
+      queries.push([label(object, material), query, renderer.info.render.triangles - before, performance.now() - at]);
+    };
+    bench.profiling = true;
+    for (let i = 0; i < frames; i++) { await paint(); world.render(sim, 1 / 60, last, false); }
+    bench.profiling = false;
+    renderer.renderBufferDirect = direct;
+    for (const [name, query, triangles, cpu] of queries) {
+      while (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) await paint();
+      const row = groups.get(name) ?? { name, gpu: 0, calls: 0, triangles: 0, cpu: 0 };
+      row.gpu += gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6 / frames; row.calls += 1 / frames; row.triangles += triangles / frames; row.cpu += cpu / frames;
+      groups.set(name, row);
+      gl.deleteQuery(query);
+    }
+    return [...groups.values()].sort((a, b) => b.gpu - a.gpu).slice(0, top).map(row => `${row.gpu.toFixed(3)} ms ${row.calls.toFixed(0).padStart(4)} calls ${String(Math.round(row.triangles)).padStart(8)} tris  ${row.name}`);
+  };
+  // The finished picture, as a PNG data URL, taken in the same task it is drawn.
+  bench.capture = () => { world.render(sim, 0, last, false); return canvas.toDataURL('image/png'); };
+  bench.frame = (dt = 1 / 60) => world.render(sim, dt, last, false);
+  status.textContent = 'Ready';
+  ready(true);
+} catch (error) { status.textContent = 'FAIL: ' + error.message; console.error(error); failed(error); }
+</script></body></html>

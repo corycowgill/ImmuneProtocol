@@ -64,6 +64,7 @@ To run the co-op server instead, see [Online co-op server](#online-co-op-server)
 | `/__bosses` | Each boss fight for inspection. |
 | `/__deaths` | Each pathogen death animation on demand. |
 | `/__hazards?area=stomach&noweapon` | Any arena's hazard in its warning or active state. |
+| `/__gpu` | Real GPU time per pass and per draw, and repeatable pictures. Driven by `npm run benchmark:gpu`. |
 | `/__look?area=artery` | One arena at High quality on demand, for before-and-after captures. |
 | `/__hud` | The real HUD and renderer with selectable combat, boss, hazard, training and objective states. |
 | `/__mobile?memory=low` | The mobile loading path on a desktop (via `npm run verify:loading`). This override is ignored on public hosts. |
@@ -219,6 +220,10 @@ Saves stay in `localStorage`: the operator list is `immune-protocol.profiles`, a
 **Shader preparation.** Programs bake in their render target's tone mapping and colour space and the scene's light counts, so preparation compiles and draws into the target the game actually uses (the post-processing pipeline on High, the screen on Low), and the arena's reflection capture dims the headlamp instead of hiding it. Any other target or light count builds a second set of programs synchronously at draw time, which on Windows (ANGLE/Direct3D) costs seconds per arena. Each loading screen logs its stage timings to the console and keeps the latest in `window.__loadTimings`; `renderer.info.programs.length` (via `?debug`'s `window.__immune.world`) should not grow once a mission is running.
 
 **Pooling.** Combat reuses bounded pools of smoke, fireballs, shockwaves, rockets and tracers, and retains up to twelve idle rigs per pathogen species to reduce repeated allocation and shader setup. At effect-pool saturation only decorative visuals are omitted; combat damage stays in the simulation.
+
+**GPU time.** `npm run benchmark:gpu` measures real GPU milliseconds, pass by pass, in every arena (needs Chrome, a graphics card and `npm ci`). Two rules it taught, both about Windows, where Direct3D compiles the shaders: in a full-screen pass read textures with `textureLod` or `texelFetch`, and take `dFdx`/`dFdy` outside branches. A read that works out its own mip level, inside an `if` or a loop, makes the compiler run that branch on every pixel. See [the GPU review](../tools/performance/README.md#gpu-review--2026-12-11).
+
+**Pathogen detail.** [`dist/mesh-lod.mjs`](../dist/mesh-lod.mjs) simplifies each pathogen model as it loads and draws the coarsest version that is out by less than a pixel where it stands.
 
 **Dynamic resolution.** When the frame rate drops below about 50 fps the game renders at a lower resolution, down to 60% per axis, and sharpens again once it has headroom.
 

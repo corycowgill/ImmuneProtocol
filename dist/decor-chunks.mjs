@@ -8,7 +8,7 @@ const center = new THREE.Vector3();
 const patches = new Set();
 // Pixels across (radius, at a 1080-line screen) below which a patch takes its coarse mesh, and
 // above which it takes the full one back: the gap keeps a patch from flipping at the boundary.
-const LOD_COARSE_PX = 5, LOD_FULL_PX = 6;
+const LOD_COARSE_PX = 10, LOD_FULL_PX = 11;
 
 // cullDecor decides a patch's visibility from its world matrix after the frame's matrix pass, so
 // that pass keeps patches current even while they are hidden (shown-matrices.mjs).

@@ -7,7 +7,7 @@ import { ExplosionFX } from './explosions.mjs';
 import { DeathFX, DEATHS, BOSS_GORE } from './death-fx.mjs';
 import { PostFX } from './post-fx.mjs';
 import { ImpactFX } from './impact-fx.mjs';
-import { paintGround, patchGround, patchShell, SHELL_TIME } from './ground-fx.mjs';
+import { bakeShellNoise, paintGround, patchGround, patchShell, SHELL_TIME } from './ground-fx.mjs';
 import { createRepairTool } from './repair-tool.mjs';
 import { createDroneView, droneModelReady } from './drone.mjs';
 import { createHeartValve } from './heart-valve.mjs';
@@ -92,6 +92,18 @@ for (const method of ['add', 'attach']) {
   };
 }
 
+// Opaque draw order. three.js groups everything by material, so a wall can be fully shaded and
+// then painted over. Here things draw in three bands, nearest first (metres from the camera), so
+// what stands in front hides the rest before it is shaded; within a band they still group by
+// material, which keeps state changes down. The floor, walls and canopy, the costliest surfaces
+// and behind everything, go last (SHELL_ORDER). The depth buffer makes the picture the same.
+const SHELL_ORDER = .5;
+const depthBand = z => z < 9 ? 0 : z < 24 ? 1 : 2;
+function drawOrder(a, b) {
+  return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || depthBand(a.z) - depthBand(b.z) ||
+    a.material.id - b.material.id || a.z - b.z || a.id - b.id;
+}
+
 const MAX_PARTICLES = 288;
 // The view kick's three springs: [offset, velocity] keys of World.feel.
 const VIEW_KICKS = [['kickP', 'kickPV'], ['kickY', 'kickYV'], ['kickR', 'kickRV']];
@@ -134,8 +146,10 @@ export class World {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
+    this.renderer.setOpaqueSort(drawOrder);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    bakeShellNoise(this.renderer);
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x230f11);
     this.scene.fog = new THREE.FogExp2(0x462524, .036);
@@ -260,6 +274,7 @@ export class World {
     const tile = configureTile(fallbackTissue(), anisotropy, true);
     const normal = normalFromImage(tile.image, anisotropy);
     this.room = makeRoom(this.scene, tile, normal, this.glow, this.random);
+    for (const mesh of [this.room.floor, this.room.wall, this.room.canopy]) mesh.renderOrder = SHELL_ORDER;
     this.areaLights = { ambient, backlight, fill, warm, side };
     this.atmosphere = makeAtmosphere(this.scene, this.glow, this.random);
     this.organEnvironments = new Map();
