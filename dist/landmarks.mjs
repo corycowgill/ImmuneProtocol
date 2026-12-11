@@ -1,7 +1,8 @@
 // Landmark set pieces: the big, strange, glowing things that make each arena memorable, layered
 // over the props (level-props.mjs) and the close-up dressing (level-details.mjs):
-//   artery, junction  capillary networks creeping over the roof with heartbeat pulses, amber
-//                     cholesterol crystals at the walls, antibodies drifting in the plasma;
+//   artery, junction  capillary networks creeping over the roof with heartbeat pulses, clear
+//                     cholesterol crystals erupting from fatty plaques at the walls, antibodies
+//                     drifting in the plasma;
 //   heart             Purkinje fibres across the roof, flickering with each beat, and antibodies;
 //   lungs             bronchiole trees hanging from the roof, breathing in step with the exhale:
 //                     airways widen and alveolar sacs balloon, then all collapse; and great
@@ -384,6 +385,176 @@ function crystals(root, random, spots, { color, glow, size = [2, 6], strength = 
   return mesh;
 }
 
+// Cholesterol crystals erupting from fatty plaques at the artery wall, as they do in an atheroma.
+// Cholesterol monohydrate grows as thin, clear plates shaped like parallelograms (corners of about
+// 79° and 101°), often with a notch bitten out of one corner and stacked in stepped layers; the
+// anhydrous form as slender laths. Each cluster fans out of a waxy plaque of lipid-laden foam
+// cells. The crystals are clear: the wall shows through them undistorted (a thin plate shifts
+// light without bending it), they mirror the arena at grazing angles, their chamfered edges catch
+// the light, a thin-film sheen hints at their birefringence, faint veils cloud their insides and
+// the plaque's lipid coats their roots.
+const PLATE_ACUTE = 79.25 * Math.PI / 180;
+
+// One plate standing on its bottom edge at the origin, rising up +y, its broad faces facing ±z.
+function cholesterolPlate(width, height, thickness, notch) {
+  const lean = height / Math.tan(PLATE_ACUTE);
+  const a = [-width / 2 - lean / 2, 0], b = [width / 2 - lean / 2, 0], c = [width / 2 + lean / 2, height], d = [-width / 2 + lean / 2, height];
+  const shape = new THREE.Shape();
+  shape.moveTo(...a);
+  shape.lineTo(...b);
+  if (notch) {
+    // A re-entrant notch at the top corner, its sides parallel to the plate's.
+    const p1 = [c[0] + (b[0] - c[0]) * notch, c[1] + (b[1] - c[1]) * notch];
+    const p2 = [c[0] + (d[0] - c[0]) * notch * .8, c[1]];
+    shape.lineTo(...p1);
+    shape.lineTo(p1[0] + p2[0] - c[0], p1[1]);
+    shape.lineTo(...p2);
+  } else shape.lineTo(...c);
+  shape.lineTo(...d);
+  shape.closePath();
+  const bevel = thickness * .3, depth = thickness - bevel * 2;
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 1, curveSegments: 1,
+  });
+  geometry.translate(0, 0, -depth / 2);
+  geometry.deleteAttribute('uv');
+  return geometry;
+}
+
+const CHOLESTEROL_GLSL = `
+varying vec4 vPlate;
+varying vec3 vCrystal;
+float cholesterolHash(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1) * 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float cholesterolVeil(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(cholesterolHash(i), cholesterolHash(i + vec3(1, 0, 0)), f.x), mix(cholesterolHash(i + vec3(0, 1, 0)), cholesterolHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(cholesterolHash(i + vec3(0, 0, 1)), cholesterolHash(i + vec3(1, 0, 1)), f.x), mix(cholesterolHash(i + vec3(0, 1, 1)), cholesterolHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+`;
+
+// Per vertex `plate`: x how far up its plate (0 root, 1 the tallest tip), y 1 on the plate's rim
+// (sides and chamfers) and 0 on its broad faces, zw where it lies across and along the plate.
+function cholesterolGlass(time) {
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: 0x000000, roughness: .07, metalness: 0, ior: 1.53, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: .02,
+    iridescence: .35, iridescenceIOR: 1.4, iridescenceThicknessRange: [200, 480],
+    transparent: true, side: THREE.DoubleSide, depthWrite: false,
+    // Premultiplied: what it reflects adds to the picture behind it, which only its body dims.
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  });
+  glass.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute vec4 plate;\nvarying vec4 vPlate;\nvarying vec3 vCrystal;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPlate = plate;\n  vCrystal = position;');
+    shader.fragmentShader = CHOLESTEROL_GLSL + shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  float rise = vPlate.x, rim = vPlate.y;
+  // The plaque's lipid coats each crystal's root, with a ragged edge.
+  float coat = 1.0 - smoothstep(0.03, 0.15, rise + (cholesterolVeil(vCrystal * 2.3) - 0.5) * 0.09);
+  // Milky like selenite: veils of growth streaks run along each plate, frosted toward the root and
+  // clearing to glassy tips, and denser at the rim, where light crosses more crystal.
+  float streak = cholesterolVeil(vec3(vPlate.z * 6.0, vPlate.w * 0.3, vPlate.z * 0.7));
+  float fine = cholesterolVeil(vec3(vPlate.z * 23.0, vPlate.w * 1.2, 5.0));
+  float frost = 1.0 - smoothstep(0.0, 0.62, rise);
+  float milk = clamp(0.04 + 0.45 * smoothstep(0.45, 0.85, streak) * (0.6 + 0.4 * fine) + 0.5 * pow(frost, 1.5), 0.04, 0.88);
+  milk = mix(milk, 0.72, rim * 0.7);
+  diffuseColor.rgb = mix(vec3(0.95, 0.92, 0.86) * milk * 0.85, vec3(0.84, 0.64, 0.33), coat);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  roughnessFactor = mix(roughnessFactor, 0.38, coat);`)
+      .replace('#include <opaque_fragment>', `
+  float fresnel = pow(1.0 - saturate(dot(normal, geometryViewDir)), 5.0);
+  vec3 tint = vec3(1.0, 0.94, 0.86);
+  // Light carried through the crystal and scattered out of its milky streaks.
+  vec3 scatter = (irradiance + iblIrradiance) * RECIPROCAL_PI * tint;
+  // What is seen through its clear parts, displaced as the crystal bends it (from the arena's
+  // reflection capture).
+  vec3 through = vec3(0.0);
+  #ifdef ENVMAP_TYPE_CUBE_UV
+    vec3 bent = inverseTransformDirection(refract(-geometryViewDir, normal, 1.0 / 1.53), viewMatrix);
+    through = textureCubeUV(envMap, envMapRotation * bent, 0.08).rgb * envMapIntensity * tint;
+  #endif
+  float shift = (1.0 - milk) * 0.45 * (1.0 - fresnel);
+  float cover = clamp(milk + shift + 0.35 * fresnel, 0.0, 1.0);
+  vec3 crystal = outgoingLight + through * shift + scatter * milk * 0.3;
+  gl_FragColor = vec4(mix(crystal, outgoingLight, coat), mix(cover, 1.0, coat));`)
+      .replace('#include <fog_fragment>', `#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+  #else
+    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+  #endif
+  // What shows through already has its own fog: only the crystal's own cover takes more.
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor * gl_FragColor.a, fogFactor);
+#endif`);
+  };
+  glass.customProgramCacheKey = () => 'cholesterol-glass';
+  // A blast nearby glints in them.
+  return reactive(glass, time, 'cholesterol', 0xffe2b8);
+}
+
+function cholesterolPlaques(root, random, spots, time) {
+  const plates = [], mounds = [];
+  const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), spin = new THREE.Quaternion(), tilt = new THREE.Quaternion();
+  for (const [index, spot] of spots.entries()) {
+    const cx = spot.x + spot.inward.x * 1.5, cz = spot.z + spot.inward.z * 1.5, floor = spot.y ?? 0;
+    contact(cx, cz, 4.8, .6);
+    // The plaque: a few swollen, glistening lobes of fatty tissue heaped against the wall.
+    const radius = 2.4 + random() * 1;
+    for (let lobe = 0; lobe < 4; lobe++) {
+      const size = radius * (lobe ? .45 + random() * .3 : 1), angle = random() * TAU, off = lobe ? radius * (.45 + random() * .4) : 0;
+      const mound = lumpySphere(lobe ? 1 : 2, .28, 4100 + index * 7 + lobe);
+      mound.scale(size, size * (.3 + random() * .16), size * (.75 + random() * .3));
+      mound.rotateY(random() * TAU);
+      mound.translate(cx + Math.cos(angle) * off, floor - size * .12, cz + Math.sin(angle) * off);
+      mounds.push(mound);
+    }
+    const count = 10 + Math.floor(random() * 6);
+    for (let i = 0; i < count; i++) {
+      const lath = i > 0 && random() < .4;
+      const height = i ? 1.6 + random() * 2.8 : 5 + random() * 2;
+      const width = height * (lath ? .08 + random() * .06 : .22 + random() * .24);
+      const thickness = Math.min(.34, Math.max(.08, width * (lath ? .6 : .14)));
+      const layers = !lath && random() < .4 ? 2 + (random() < .3 ? 1 : 0) : 1;
+      // Fanned out of the plaque, leaning into the arena.
+      const azimuth = random() * TAU, spread = .2 + random() * .75;
+      dir.set(Math.cos(azimuth) * spread + spot.inward.x * .35, 1, Math.sin(azimuth) * spread + spot.inward.z * .35).normalize();
+      tilt.setFromUnitVectors(up, dir);
+      spin.setFromAxisAngle(up, random() * TAU);
+      const reach = random() * radius * .55;
+      const bx = cx + Math.cos(azimuth) * reach, bz = cz + Math.sin(azimuth) * reach, by = floor - .3 - random() * .5;
+      for (let layer = 0; layer < layers; layer++) {
+        const scale = layer ? .5 + random() * .3 : 1;
+        const plate = cholesterolPlate(width * scale, height * scale, thickness, !lath && random() < .45 ? .15 + random() * .2 : 0);
+        // Each layer steps off the plate below it.
+        if (layer) plate.translate((random() - .5) * width * .3, random() * height * .2, layer * thickness * 1.02);
+        const position = plate.attributes.position, normal = plate.attributes.normal;
+        const values = new Float32Array(position.count * 4), offset = plates.length * 7.31;
+        for (let k = 0; k < position.count; k++) {
+          values.set([Math.min(1, Math.max(0, position.getY(k) / height)), Math.abs(normal.getZ(k)) < .98 ? 1 : 0,
+            position.getX(k) + offset, position.getY(k)], k * 4);
+        }
+        plate.setAttribute('plate', new THREE.BufferAttribute(values, 4));
+        plate.applyQuaternion(spin).applyQuaternion(tilt).translate(bx, by, bz);
+        plates.push(plate);
+      }
+    }
+  }
+  const plaque = new THREE.Mesh(merge(mounds), bioMaterial('leukocyte', [3, 2], {
+    color: 0xf6dea2, roughness: .4, clearcoat: .9, clearcoatRoughness: .12, sheen: .4, sheenColor: 0xc8903e,
+  }));
+  plaque.material.normalScale.set(1.6, 1.6);
+  plaque.name = 'cholesterol-plaques';
+  const crystalMesh = new THREE.Mesh(merge(plates), cholesterolGlass(time));
+  crystalMesh.name = 'cholesterol-crystals';
+  crystalMesh.userData.cholesterol = true;
+  root.add(plaque, crystalMesh);
+  return crystalMesh;
+}
+
 // A fibre network creeping over the roof from a point, pulsing outward.
 function roofNetwork(random, x, z, options, parts, tips = []) {
   const start = new THREE.Vector3(x, roofHeight(x, z) - .5, z);
@@ -743,13 +914,12 @@ function bloodstream(root, random, time, place, area) {
     ? { color: 0xfff0b0, speed: 26, spacing: 26 * 1.15, tail: 5, strength: 4.5 }
     : { color: 0xff6a3a, speed: 11, spacing: 13.5, tail: 5, strength: 4 }, heart ? 'purkinje' : 'capillary'));
   root.add(network);
-  // Cholesterol crystals grown out of the walls (the heart's walls hold its valves).
+  // Cholesterol crystals erupting from fatty plaques at the walls (the heart's walls hold its valves).
   if (!heart) {
     const avoid = area === 'artery' ? [[0, grow(-57), 18]] : [];
     const spots = wallSpots(random, area, 7, { min: .97, max: 1.02, avoid });
     for (const spot of spots) spot.y = floorAt(place, spot.x, spot.z);
-    crystals(root, random, spots, { color: 0xffd9a0, glow: 0xff9a2a, size: [2.2, 6.5], strength: .7 });
-    for (const spot of spots) pool(spot.x + spot.inward.x * 2, spot.z + spot.inward.z * 2, 6, 0xff9a3a, .9);
+    cholesterolPlaques(root, random, spots, time);
   }
   if (area === 'junction') for (const z of [-grow(17), grow(17)]) stentArch(root, time, z, place);
   if (heart) {
