@@ -26,10 +26,33 @@ const size = new THREE.Vector3();
 const shade = new THREE.Color();
 
 // keepOff: [x, z, radius] areas decor must stay off without being dressed like obstacles (raised ground).
+// Whether Math.hypot(dx, dz) < reach, without calling it for the many discs nowhere near the point
+// (this runs for every scattered piece against every node, obstacle and raised patch). hypot is
+// never below max(|dx|, |dz|), so the box test only rejects points it would reject; the squared
+// distance decides everything not within a hair of the edge, and those few still go to hypot, so
+// the answer is always exactly the one Math.hypot gives.
+function within(dx, dz, reach) {
+  if (dx >= reach || dx <= -reach || dz >= reach || dz <= -reach) return false;
+  const distance = dx * dx + dz * dz, limit = reach * reach;
+  if (distance < limit * (1 - 1e-9)) return true;
+  if (distance > limit * (1 + 1e-9)) return false;
+  return Math.hypot(dx, dz) < reach;
+}
+
 export function placement(random, nodes, obstacles, floorHeight, keepOff = []) {
-  const clear = (x, z, gap) => !nodes.some(node => Math.hypot(node.x - x, node.z - z) < 4.5 + gap) &&
-    !obstacles.some(([ox, oz, radius]) => Math.hypot(ox - x, oz - z) < radius + .6 + gap) &&
-    !keepOff.some(([ox, oz, radius]) => Math.hypot(ox - x, oz - z) < radius + .4 + Math.max(0, gap));
+  const clear = (x, z, gap) => {
+    for (let i = 0; i < nodes.length; i++) if (within(nodes[i].x - x, nodes[i].z - z, 4.5 + gap)) return false;
+    for (let i = 0; i < obstacles.length; i++) {
+      const [ox, oz, radius] = obstacles[i];
+      if (within(ox - x, oz - z, radius + .6 + gap)) return false;
+    }
+    const spare = Math.max(0, gap);
+    for (let i = 0; i < keepOff.length; i++) {
+      const [ox, oz, radius] = keepOff[i];
+      if (within(ox - x, oz - z, radius + .4 + spare)) return false;
+    }
+    return true;
+  };
   return {
     floorHeight, nodes, obstacles,
     // A floor point clear of nodes and obstacles, or null.
