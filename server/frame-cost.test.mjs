@@ -5,9 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../dist/vendor/three.module.js';
 import { World } from '../dist/world.mjs';
-import { Simulation } from '../dist/simulation.mjs';
+import { Simulation, arenaObstacles, shotStandIn } from '../dist/simulation.mjs';
 import { CAMPAIGN_AREAS } from '../dist/coop-protocol.mjs';
-import { climbable, solidTopAt } from '../dist/solids.mjs';
+import { climbable, solidTopAt, suitSolids } from '../dist/solids.mjs';
 
 function seeded(seed) {
   return () => {
@@ -323,5 +323,16 @@ test('low scenery found on the grid is the same as testing every solid', () => {
       assert.equal(sim.overLowScenery(point), low.length ? solidTopAt(low, point.x, point.z) : 0);
     }
     sim.ai?.dispose?.();
+  }
+});
+
+test('a shot stand-in stops on the same scenery, worked out once per arena', () => {
+  for (const area of [...CAMPAIGN_AREAS, 'heart', 'junction']) {
+    const solids = suitSolids(area, arenaObstacles(area));
+    const state = { area, nodes: [], enemies: [], player: { x: 0, y: 1.7, z: 0 } };
+    const tracer = shotStandIn(state, []);
+    assert.deepEqual(tracer.shotSolids, area === 'heart' ? solids.filter(climbable) : solids);
+    assert.equal(shotStandIn(state, []).shotSolids, tracer.shotSolids);
+    assert.deepEqual(Object.keys(tracer), ['enemies', 'nodes', 'valve', 'boss', 'tutorial', 'shotSolids']);
   }
 });

@@ -319,15 +319,21 @@ function confineToChamber(player, obstacles) {
 // keepOffNodes) over the snapshot's nodes and pathogens (a Grip Phage holding the suit slows it)
 // and the arena's scenery, so the prediction meets what the server does.
 const STAND_IN_SCENERY = new Map();
-export function movementStandIn(state, player = { ...state.player }) {
-  if (!STAND_IN_SCENERY.has(state.area)) {
-    const obstacles = arenaObstacles(state.area);
-    const solids = suitSolids(state.area, obstacles);
-    STAND_IN_SCENERY.set(state.area, {
-      obstacles, suitScenery: suitScenery(state.area), solids,
+function standInScenery(area) {
+  if (!STAND_IN_SCENERY.has(area)) {
+    const obstacles = arenaObstacles(area);
+    const solids = suitSolids(area, obstacles);
+    STAND_IN_SCENERY.set(area, {
+      obstacles, suitScenery: suitScenery(area), solids,
       suitWalls: solids.filter(solid => !climbable(solid)).map(solid => [solid.x, solid.z, solid.r]),
     });
   }
+  return STAND_IN_SCENERY.get(area);
+}
+// The scenery a stand-in's shots stop on, worked out once per arena (aim assist asks every frame).
+const SHOT_SCENERY = new Map();
+export function movementStandIn(state, player = { ...state.player }) {
+  standInScenery(state.area);
   const { weapon, valve, organ, organMission } = state;
   return {
     confineToArena: Simulation.prototype.confineToArena, keepOffNodes: Simulation.prototype.keepOffNodes,
@@ -341,10 +347,13 @@ export function movementStandIn(state, player = { ...state.player }) {
 // What a predicted shot is traced with (coop-client.mjs): the pathogens the player sees and the
 // snapshot's nodes, valves and boss, behind the same scenery the server's shots stop on.
 export function shotStandIn(state, enemies = state.enemies) {
-  const { solids } = movementStandIn(state);
+  if (!SHOT_SCENERY.has(state.area)) {
+    const { solids } = standInScenery(state.area);
+    SHOT_SCENERY.set(state.area, Object.freeze(state.area === 'heart' ? solids.filter(climbable) : solids));
+  }
   return {
     enemies: enemies ?? [], nodes: state.nodes ?? [], valve: state.valve ?? null, boss: state.boss ?? null, tutorial: null,
-    shotSolids: state.area === 'heart' ? solids.filter(climbable) : solids,
+    shotSolids: SHOT_SCENERY.get(state.area),
   };
 }
 

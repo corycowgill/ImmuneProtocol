@@ -23,6 +23,22 @@ import { PATHOGENS } from './disease-guide.mjs';
 // A pinged pathogen is named as the disease guide names it.
 const PATHOGEN_NAMES = new Map(PATHOGENS.map(entry => [entry.type, entry.name]));
 
+// The page HUD is read back by the canvas interface every frame and watched by its
+// MutationObserver, and the stylesheet lays panels out with :has(:not([hidden])). Writing an
+// attribute the value it already has still queues a mutation record and can restyle the page,
+// so the per-frame readouts below write only what changed.
+function setHidden(element, hidden) {
+  hidden = !!hidden;
+  if (element.hidden !== hidden) element.hidden = hidden;
+}
+function setData(element, key, value) {
+  const text = String(value);
+  if (element.dataset[key] !== text) element.dataset[key] = text;
+}
+function setStyle(element, property, value) {
+  if (element.style[property] !== value) element.style[property] = value;
+}
+
 export const game = byId('game');
 let compact = false, layoutKey = '';
 function syncHudLayout() {
@@ -30,7 +46,7 @@ function syncHudLayout() {
   const key = `${width}:${height}:${isTouch}:${session.sim.nodes.length}:${!!session.sim.tutorial}`;
   if (key === layoutKey) return;
   layoutKey = key; compact = compactHud(width, height, isTouch);
-  game.dataset.hud = compact ? 'compact' : 'full';
+  setData(game, 'hud', compact ? 'compact' : 'full');
   game.style.setProperty('--hud-nodes', String(session.sim.tutorial ? 1 : session.sim.nodes.length));
 }
 const scoreboard = byId('scoreboard');
@@ -184,9 +200,9 @@ function fillMeter(meter, fill, value) {
 
 function drawTraining() {
   const stage = session.sim.tutorial;
-  trainingHint.hidden = !stage;
+  setHidden(trainingHint, !stage);
   if (!stage) return;
-  trainingHint.dataset.stage = stage;
+  setData(trainingHint, 'stage', stage);
   if (stage === 'observe') {
     setText(trainingTitle, 'Watch the tissue node');
     setText(trainingDetail, 'A pathogen is approaching the membrane.');
@@ -198,7 +214,7 @@ function drawTraining() {
     setText(trainingTitle, 'Seal the wound');
     setText(trainingDetail, session.sim.nearTissue ? '' : 'Move to the tissue node to repair it.');
   }
-  trainingDetail.hidden = !trainingDetail.textContent;
+  setHidden(trainingDetail, !trainingDetail.textContent);
 }
 
 // The valve whose wound is closest to the suit: the one the readout and prompts talk about.
@@ -233,11 +249,11 @@ function drawValve(valve) {
   setText(waveValue, valveLabel(state));
   setText(threats, (open ? 'CLOSES IN ' : 'OPENS IN ') + Math.ceil(state.remaining) + 's' +
     (valve.open ? ' · ' + valve.open + ' OF 4 OPEN' : ''));
-  valveFill.style.width = (100 * clamp(state.remaining / state.duration, 0, 1)).toFixed(1) + '%';
+  setStyle(valveFill, 'width', (100 * clamp(state.remaining / state.duration, 0, 1)).toFixed(1) + '%');
   const adds = session.sim.enemies.filter(enemy => enemy.type !== 'colony').length;
   setText(colonyStatus, valve.colonyDefeated ? 'COLONIES NEUTRALIZED'
     : valve.colonies + ' / ' + valve.colonyTotal + ' COLONIES · ' + state.colonies + ' BEHIND THIS VALVE');
-  flankStatus.hidden = adds === 0;
+  setHidden(flankStatus, adds === 0);
   setText(flankStatus, adds + ' FLANK ' + (adds === 1 ? 'THREAT' : 'THREATS'));
 }
 
@@ -247,19 +263,19 @@ export function drawJunctionStatus() {
   const forecast = session.sim.junctionForecast;
   const surge = session.sim.junctionSurge;
   const planning = junction && session.sim.phase === 'intermission' && !session.sim.settling && !!forecast;
-  junctionWaveName.hidden = !junction || !current;
-  junctionForecast.hidden = !planning;
-  junctionSupply.hidden = !planning;
-  junctionSupplyPlan.hidden = !planning;
-  junctionSurge.hidden = !surge;
+  setHidden(junctionWaveName, !junction || !current);
+  setHidden(junctionForecast, !planning);
+  setHidden(junctionSupply, !planning);
+  setHidden(junctionSupplyPlan, !planning);
+  setHidden(junctionSurge, !surge);
   if (surge) {
-    junctionSurge.dataset.branch = surge.branch;
-    junctionSurge.dataset.urgent = String(surge.remaining <= 3);
+    setData(junctionSurge, 'branch', surge.branch);
+    setData(junctionSurge, 'urgent', String(surge.remaining <= 3));
     setText(junctionSurgeTarget, surge.nodeName);
     setText(junctionSurgeThreat, surge.threat);
     setText(junctionSurgeTime, Math.max(1, Math.ceil(surge.remaining)) + 's');
   }
-  gashStatus.hidden = !session.sim.gash;
+  setHidden(gashStatus, !session.sim.gash);
   if (session.sim.gash) setText(gashStatus, branches[session.sim.gash.branch].name + ' GASH · LEAKING');
   if (current) setText(junctionWaveName, current.name);
   if (!planning) return;
@@ -295,18 +311,18 @@ function nodeStatus(node) {
 // Shown between the last kill of a wave and the wave-clear / armory or mission report.
 function drawWaveOutro() {
   const outro = session.sim.outro;
-  waveOutro.hidden = !outro || session.sim.phase !== 'combat' && !session.sim.valve && !session.sim.airway;
+  setHidden(waveOutro, !outro || session.sim.phase !== 'combat' && !session.sim.valve && !session.sim.airway);
   if (waveOutro.hidden) {
     outroSecond = 0;
     return;
   }
   const seconds = Math.max(1, Math.ceil(outro.remaining));
   const finalWave = outro.final || !!session.sim.valve || !!session.sim.airway;
-  waveOutro.dataset.final = String(finalWave);
+  setData(waveOutro, 'final', String(finalWave));
   setText(waveOutroTitle, finalWave ? 'AREA SECURED' : 'WAVE ' + pad(session.sim.wave) + ' CLEARED');
   setText(waveOutroCount, String(seconds));
   setText(waveOutroDetail, finalWave ? 'Mission report in' : session.sim.area === 'junction' || session.onlineRun ? 'Regroup in' : 'Armory opens in');
-  waveOutroFill.style.transform = 'scaleX(' + clamp(outro.remaining / outro.duration, 0, 1).toFixed(3) + ')';
+  setStyle(waveOutroFill, 'transform', 'scaleX(' + clamp(outro.remaining / outro.duration, 0, 1).toFixed(3) + ')');
   if (seconds !== outroSecond) {
     if (outroSecond) session.audio.play({ type: 'outroTick', final: finalWave });
     outroSecond = seconds;
@@ -314,11 +330,14 @@ function drawWaveOutro() {
 }
 
 function drawNodeHud() {
-  for (const row of nodeRows.slice(session.sim.nodes.length)) row.row.hidden = true;
-  for (const marker of nodeMarkers.slice(session.sim.nodes.length)) marker.marker.hidden = marker.edge.hidden = true;
+  for (let index = session.sim.nodes.length; index < nodeRows.length; index++) setHidden(nodeRows[index].row, true);
+  for (let index = session.sim.nodes.length; index < nodeMarkers.length; index++) {
+    setHidden(nodeMarkers[index].marker, true);
+    setHidden(nodeMarkers[index].edge, true);
+  }
   for (const [index, node] of session.sim.nodes.entries()) {
     const { row, name, value, meter, state } = nodeRows[index];
-    row.hidden = index > 0 && !!session.sim.tutorial;
+    setHidden(row, index > 0 && !!session.sim.tutorial);
     if (row.hidden) continue;
     const label = nodeStatus(node);
     const integrity = Math.ceil(node.health);
@@ -330,7 +349,7 @@ function drawNodeHud() {
     setText(value, integrity + '%');
     fillMeter(meter, meter.firstElementChild, integrity);
     setText(state, label);
-    state.hidden = !label;
+    setHidden(state, !label);
     row.classList.toggle('under-attack', label === 'UNDER ATTACK' || label === 'GASH');
   }
 }
@@ -339,7 +358,7 @@ const abilityHud = byId('ability-hud');
 // The suit's throwables and how soon its dash and bash are ready (read by the canvas HUD).
 export function drawAbilityHud() {
   const state = session.sim.ability;
-  abilityHud.hidden = !state || !!session.sim.tutorial;
+  setHidden(abilityHud, !state || !!session.sim.tutorial);
   if (abilityHud.hidden) return;
   const gamepad = session.usingGamepad;
   const set = (key, value) => { if (abilityHud.dataset[key] !== value) abilityHud.dataset[key] = value; };
@@ -351,16 +370,17 @@ export function drawAbilityHud() {
 }
 
 export function drawTurretHud() {
-  turretStatus.hidden = !!session.sim.tutorial;
+  setHidden(turretStatus, !!session.sim.tutorial);
   const drone = session.sim.drone;
   if (drone) {
     // The medic drone shares the turret's readout and control: what it is doing, and Station / Recall.
-    touchTurret.hidden = !!session.sim.tutorial;
+    setHidden(touchTurret, !!session.sim.tutorial);
     touchTurret.disabled = false;
     const mode = drone.jammed ? 'jammed' : drone.targetKind ? 'engaging' : 'online';
-    turretStatus.dataset.state = touchTurret.dataset.state = mode;
+    setData(turretStatus, 'state', mode);
+    setData(touchTurret, 'state', mode);
     setText(touchTurret, drone.mode === 'station' ? 'Recall' : 'Station');
-    touchTurret.dataset.icon = drone.mode === 'station' ? 'recall' : 'station';
+    setData(touchTurret, 'icon', drone.mode === 'station' ? 'recall' : 'station');
     const where = drone.mode === 'station' ? 'STATIONED' : 'FOLLOWING';
     setText(turretStatusValue, drone.jammed ? 'DRONE JAMMED' : drone.targetKind === 'suit' ? 'DRONE MENDING SUIT'
       : drone.targetKind === 'node' ? 'DRONE MENDING TISSUE' : 'DRONE ' + where);
@@ -368,15 +388,15 @@ export function drawTurretHud() {
   }
   const turret = session.sim.turret;
   const ready = !turret && session.sim.turretCharges > 0 && !session.sim.tutorial;
-  touchTurret.hidden = !!session.sim.tutorial;
+  setHidden(touchTurret, !!session.sim.tutorial);
   touchTurret.disabled = !ready && !turret;
   const state = ready ? (session.sim.turretPlacement ? 'ready' : 'blocked') : turret?.carried ? 'moving' :
     turret?.jammed ? 'jammed' : turret?.targetId == null ? 'online' : 'engaging';
-  turretStatus.dataset.state = state;
-  touchTurret.dataset.state = state;
+  setData(turretStatus, 'state', state);
+  setData(touchTurret, 'state', state);
   setText(touchTurret, compact && turret ? state === 'jammed' ? 'Jammed' : 'Move' : 'Turret');
   // The touch button draws an icon for what a tap does, not the word (ui-renderer.mjs touchIcon).
-  touchTurret.dataset.icon = compact && turret ? state === 'jammed' ? 'jammed' : 'move' : 'turret';
+  setData(touchTurret, 'icon', compact && turret ? state === 'jammed' ? 'jammed' : 'move' : 'turret');
   setText(turretStatusValue, {
     online: 'TURRET ONLINE', engaging: 'TURRET ENGAGING', jammed: 'TURRET JAMMED', moving: 'MOVING TURRET',
     ready: 'TURRET READY', blocked: 'FIND CLEAR GROUND',
@@ -385,12 +405,12 @@ export function drawTurretHud() {
 
 function drawOrganHazard() {
   const hazard = session.sim.organ;
-  organHazard.hidden = !hazard || session.sim.boss?.state === 'defeated' || (session.sim.phase !== 'combat' && session.sim.phase !== 'intermission');
+  setHidden(organHazard, !hazard || session.sim.boss?.state === 'defeated' || (session.sim.phase !== 'combat' && session.sim.phase !== 'intermission'));
   if (!hazard) return;
-  organHazard.dataset.phase = hazard.phase;
+  setData(organHazard, 'phase', hazard.phase);
   setText(organHazardLabel, hazard.label);
   setText(organHazardDetail, hazard.detail);
-  organHazardTime.hidden = !!session.sim.boss;
+  setHidden(organHazardTime, !!session.sim.boss);
   const leadTime = hazard.phase === 'recovery' && !session.sim.boss ? ORGAN_MISSIONS[session.sim.area].hazard.warning : 0;
   setText(organHazardTime, Math.max(1, Math.ceil(hazard.remaining + leadTime)) + 's');
 }
@@ -408,14 +428,14 @@ function drawBossHud() {
   // follows it takes over the bar.
   const levelBoss = levelBossStatus(session.sim);
   const boss = session.sim.boss && !(levelBoss && session.sim.boss.state === 'defeated') ? session.sim.boss : null;
-  bossHud.hidden = !boss && !levelBoss;
+  setHidden(bossHud, !boss && !levelBoss);
   const name = levelBoss?.name ?? 'Mega Virus';
   setText(byId('boss-name'), name);
   if (bossHealth.getAttribute('aria-label') !== name + ' health') bossHealth.setAttribute('aria-label', name + ' health');
   if (levelBoss && !boss) {
     // The same bar serves every level boss: its name and health. What it is doing shows only in
     // the boss itself, except for a boss with weak points, which says where to shoot.
-    bossHud.dataset.state = levelBoss.instruction ? levelBoss.state : 'warning';
+    setData(bossHud, 'state', levelBoss.instruction ? levelBoss.state : 'warning');
     setText(bossPhase, levelBoss.instruction ? 'Phase ' + levelBoss.phase + ' / ' + levelBoss.phaseCount : '');
     const percent = Math.ceil(levelBoss.health * 100 / levelBoss.maxHealth);
     if (bossHealth.getAttribute('aria-valuenow') !== String(percent)) {
@@ -424,13 +444,13 @@ function drawBossHud() {
     }
     setText(bossStatus, levelBoss.instruction ? levelBoss.instruction : percent + '%');
     setText(bossStatusDetail, '');
-    bossTime.hidden = !(levelBoss.remaining > 0);
+    setHidden(bossTime, !(levelBoss.remaining > 0));
     if (!bossTime.hidden) setText(bossTime, Math.max(1, Math.ceil(levelBoss.remaining)) + 's');
     return;
   }
   if (!boss) return;
   const { state, phase, health, maxHealth, weakPoint } = boss;
-  bossHud.dataset.state = state;
+  setData(bossHud, 'state', state);
   setText(bossPhase, 'Phase ' + phase + ' / 3');
   const percent = Math.ceil(health * 100 / maxHealth);
   if (bossHealth.getAttribute('aria-valuenow') !== String(percent)) {
@@ -445,19 +465,19 @@ function drawBossHud() {
   }[state];
   setText(bossStatus, status[0]);
   setText(bossStatusDetail, status[1]);
-  bossTime.hidden = state === 'defeated';
+  setHidden(bossTime, state === 'defeated');
   setText(bossTime, Math.max(1, Math.ceil(boss.remaining)) + 's');
 }
 
 function drawAirwayHud() {
   const airway = session.sim.airway;
-  airwayHud.hidden = !airway;
+  setHidden(airwayHud, !airway);
   if (!airway) return;
   const { state, remaining, duration, ports, minimumIntegrity, incoming } = airway;
-  airwayHud.dataset.state = state;
+  setData(airwayHud, 'state', state);
   for (const [index, { nodeId, open, progress }] of ports.entries()) {
     const { status, label } = airwayReadouts[index];
-    status.dataset.state = open ? 'open' : session.sim.repairTarget?.id === nodeId ? 'repairing' : 'blocked';
+    setData(status, 'state', open ? 'open' : session.sim.repairTarget?.id === nodeId ? 'repairing' : 'blocked');
     setText(label, open ? 'Open' : progress > 0 ? 'Blocked · ' + Math.floor(progress * 100) + '% cleared' : 'Blocked');
   }
   const holding = state === 'holding';
@@ -468,7 +488,7 @@ function drawAirwayHud() {
     'Keep both nodes at ' + minimumIntegrity + '% or higher' : 'Repair each blocked bronchus';
   setText(airwayDetail, incoming ? 'Attack on ' + target.toLowerCase() + ' in ' + Math.max(1, Math.ceil(incoming.remaining)) + 's' : detail);
   setText(airwayTime, holding ? Math.max(1, Math.ceil(remaining)) + 's' : '');
-  airwayHold.hidden = state === 'reopen';
+  setHidden(airwayHold, state === 'reopen');
   const progress = secured ? 100 : Math.floor(100 * (1 - remaining / duration));
   if (airwayHold.value !== progress) airwayHold.value = progress;
 }
@@ -485,17 +505,17 @@ function gastricProgress(valve) {
 
 function drawGastricHud() {
   const gastric = session.sim.gastric;
-  gastricHud.hidden = !gastric || gastric.stage === 'flooded';
+  setHidden(gastricHud, !gastric || gastric.stage === 'flooded');
   if (gastricHud.hidden) return;
   const { stage, remaining, flankRemaining, incoming } = gastric;
-  gastricHud.dataset.state = stage === 'draining' ? 'drain' : stage;
+  setData(gastricHud, 'state', stage === 'draining' ? 'drain' : stage);
   const target = currentGastricValve();
   for (const { row, state, progress, id } of gastricValves) {
     const valve = gastric[id];
     const done = valve.progress >= 1;
     const active = valve === target;
     const working = active && session.sim.repairTarget === valve;
-    row.dataset.state = done ? 'done' : working ? 'repairing' : active ? 'ready' : 'locked';
+    setData(row, 'state', done ? 'done' : working ? 'repairing' : active ? 'ready' : 'locked');
     setText(state, done ? (id === 'intake' ? 'Closed' : 'Open') : working ? 'Working' : active ? 'Ready' : 'Locked');
     const value = gastricProgress(valve);
     if (value !== progress.value) progress.value = value;
@@ -559,7 +579,7 @@ function drawScoreboard() {
 // Mission points and kills per player, with the campaign total so far beside them in co-op.
 export function drawPlayerScores(results, complete) {
   const section = byId('result-players');
-  section.hidden = !session.onlineRun;
+  setHidden(section, !session.onlineRun);
   if (!session.onlineRun) return;
   const totals = new Map();
   for (const result of results) {
@@ -621,7 +641,8 @@ export function drawHud() {
   setText(suitValue, suitPercent + '%');
   fillMeter(healthMeter, healthFill, suitPercent);
   setText(equipmentLabel, session.sim.repairing ? 'TISSUE SEALER' : session.sim.switching > 0 ? 'DRAWING ' + weaponName(session.sim) : weaponName(session.sim));
-  ammoValue.hidden = reserveValue.hidden = session.sim.repairing;
+  setHidden(ammoValue, session.sim.repairing);
+  setHidden(reserveValue, session.sim.repairing);
   setText(ammoValue, pad(player.ammo));
   // The canvas HUD draws one tick per round in the magazine.
   const magazineSize = String(session.sim.magazineSize ?? '');
@@ -643,7 +664,7 @@ export function drawHud() {
   }
   if (ammoPanel.dataset.state !== ammoStatus) ammoPanel.dataset.state = ammoStatus;
   setText(reloadState, ammoMessage);
-  reloadProgress.hidden = ammoStatus !== 'reloading';
+  setHidden(reloadProgress, ammoStatus !== 'reloading');
   if (!reloadProgress.hidden) reloadProgress.value = Math.floor(session.sim.reloadProgress * 100);
   const junction = session.sim.area === 'junction';
   const totalLabel = session.sim.endless ? '∞' : pad(waves);
@@ -721,10 +742,10 @@ export function drawHud() {
   } else if (phase === 'intermission' && tissue < 100) {
     prompt = 'MOVE TO A DAMAGED NODE TO REPAIR';
   }
-  actionPrompt.hidden = !prompt;
+  setHidden(actionPrompt, !prompt);
   actionPrompt.classList.toggle('restored', restoringHere);
   setText(promptText, prompt);
-  repairMeter.hidden = !repairing && !reviveProgress;
+  setHidden(repairMeter, !repairing && !reviveProgress);
   if (reviveProgress || (repairing && revive)) {
     const value = Math.floor(100 * (reviveProgress || session.sim.repairProgress));
     repairFill.style.width = value + '%';
@@ -773,10 +794,9 @@ export function drawMarkers() {
     const markerName = port?.name ?? (compact ? shortNodeName(node, session.sim.nodes) : node.name);
     const danger = status === 'UNDER ATTACK' || status === 'CRITICAL';
     const nearby = distance <= RULES.repairRadius && !danger;
-    marker.hidden = concealed || !visible || nearby;
-    edge.hidden = concealed || visible || nearby;
+    setHidden(marker, concealed || !visible || nearby);
     const important = importantNode(node, session.sim);
-    if (compact && !important) edge.hidden = true;
+    setHidden(edge, concealed || visible || nearby || (compact && !important));
     for (const element of [marker, edge]) {
       element.classList.toggle('quiet', compact && !important);
       element.classList.toggle('under-attack', status === 'UNDER ATTACK');
@@ -801,7 +821,7 @@ export function drawMarkers() {
   drawFieldMarkers(top, width, height, edgePositions);
   drawBossTargets(top, width, height);
   const weakPoint = session.sim.boss?.state === 'exposed' ? session.sim.boss.weakPoint : null;
-  bossMarker.hidden = true;
+  let bossMarked = false;
   if (weakPoint) {
     const point = session.world.project(weakPoint.x, weakPoint.y + weakPoint.radius + .24, weakPoint.z);
     const hazardBounds = organHazard.getBoundingClientRect();
@@ -811,9 +831,10 @@ export function drawMarkers() {
       bossMarker.style.left = point.x + 'px';
       bossMarker.style.top = point.y + 'px';
       setText(bossMarkerLabel, weakPoint.label);
-      bossMarker.hidden = false;
+      bossMarked = true;
     }
   }
+  setHidden(bossMarker, !bossMarked);
 }
 
 // The Mega Nano Bot's weak points go to the canvas HUD (hud-feed.mjs) as screen positions.
@@ -833,16 +854,19 @@ function drawBossTargets(top, width, height) {
 
 function drawGastricMarker(top, width, height, occupied) {
   const target = currentGastricValve();
-  gastricMarker.hidden = gastricEdge.hidden = !target || session.sim.nearGastricValve === target;
-  if (gastricMarker.hidden) return;
+  if (!target || session.sim.nearGastricValve === target) {
+    setHidden(gastricMarker, true);
+    setHidden(gastricEdge, true);
+    return;
+  }
   const dx = target.x - session.sim.player.x;
   const dz = target.z - session.sim.player.z;
   const point = session.world.project(target.x, target.y + 1.8, target.z);
   const distance = Math.round(Math.hypot(dx, dz)) + ' m';
   const label = target === session.sim.gastric.intake ? 'Close intake' : 'Open drain';
   const visible = point.visible && point.y >= top && point.y < worldMarkerBottom(height, .84) && point.x > 65 && point.x < width - 65;
-  gastricMarker.hidden = !visible;
-  gastricEdge.hidden = visible;
+  setHidden(gastricMarker, !visible);
+  setHidden(gastricEdge, visible);
   if (visible) {
     gastricMarker.style.left = point.x + 'px';
     gastricMarker.style.top = point.y + 'px';
@@ -884,7 +908,8 @@ function positionEdgeMarker(edge, point, dx, dz, top, width, height, occupied) {
 function drawGash(edgePositions) {
   const gash = session.sim.gash;
   if (!gash) {
-    gashMarker.hidden = gashEdge.hidden = true;
+    setHidden(gashMarker, true);
+    setHidden(gashEdge, true);
     return;
   }
   const { x, y, z, branch } = gash;
@@ -895,8 +920,8 @@ function drawGash(edgePositions) {
   const height = window.innerHeight;
   const top = worldMarkerTop(width <= 720 ? 112 : 128);
   const readable = point.visible && point.y >= top && point.y < worldMarkerBottom(height, .83) && point.x > 60 && point.x < width - 60;
-  gashMarker.hidden = session.sim.nearGash || !readable;
-  gashEdge.hidden = session.sim.nearGash || readable;
+  setHidden(gashMarker, session.sim.nearGash || !readable);
+  setHidden(gashEdge, session.sim.nearGash || readable);
   const label = branches[branch].name + ' GASH';
   if (!gashMarker.hidden) {
     gashMarker.style.left = point.x + 'px';
@@ -963,8 +988,8 @@ function drawFieldMarkers(top, width, height, occupied) {
     const range = Math.round(Math.hypot(dx, dz)) + ' m';
     const point = session.world.project(target.x, target.y, target.z);
     const visible = point.visible && point.y >= top && point.y < worldMarkerBottom(height, .84) && point.x > 60 && point.x < width - 60;
-    view.marker.hidden = !visible;
-    view.edge.hidden = visible;
+    setHidden(view.marker, !visible);
+    setHidden(view.edge, visible);
     if (visible) {
       const quiet = compact && target.kind === 'cache' && Math.hypot(dx, dz) > 14;
       view.marker.classList.toggle('quiet', quiet);
@@ -988,12 +1013,12 @@ function drawFieldMarkers(top, width, height, occupied) {
 function drawTurretMarker(top, width, height) {
   const turret = session.sim.turret;
   if (!turret) {
-    turretMarker.hidden = true;
+    setHidden(turretMarker, true);
     return;
   }
   const distance = Math.hypot(turret.x - session.sim.player.x, turret.z - session.sim.player.z);
   const point = session.world.project(turret.x, turret.y + 1.75, turret.z);
-  turretMarker.hidden = !point.visible || distance < 4 || point.y < top || point.y > worldMarkerBottom(height, .78) || point.x < 52 || point.x > width - 52;
+  setHidden(turretMarker, !point.visible || distance < 4 || point.y < top || point.y > worldMarkerBottom(height, .78) || point.x < 52 || point.x > width - 52);
   if (turretMarker.hidden) return;
   turretMarker.style.left = point.x + 'px';
   turretMarker.style.top = point.y + 'px';
@@ -1032,7 +1057,7 @@ export function drawBranches() {
     branch.badge.classList.toggle('reinforced', session.sim.reinforcement?.branch === side);
     const { x, y, z } = JUNCTION_INLETS[side];
     const point = session.world.project(x, y + 1.8, z);
-    branch.marker.hidden = !point.visible || point.y < worldMarkerTop(127) || point.x < 56 || point.x > window.innerWidth - 56;
+    setHidden(branch.marker, !point.visible || point.y < worldMarkerTop(127) || point.x < 56 || point.x > window.innerWidth - 56);
     if (!branch.marker.hidden) {
       branch.marker.style.left = point.x + 'px';
       branch.marker.style.top = point.y + 'px';
@@ -1043,14 +1068,17 @@ export function drawBranches() {
 export function drawCombatFeedback(aiming) {
   reticle.classList.toggle('aim', aiming);
   drawWeaponHud(session.sim, aiming, session.world.weaponPose.aim > .86);
-  hitMarker.style.opacity = String(clamp(Math.max(session.hitTimer * 7, session.killTimer * 4), 0, 1));
-  hitMarker.dataset.kill = session.killTimer > 0 ? String(clamp(session.killTimer / .34, 0, 1)) : '';
+  setStyle(hitMarker, 'opacity', String(clamp(Math.max(session.hitTimer * 7, session.killTimer * 4), 0, 1)));
+  setData(hitMarker, 'kill', session.killTimer > 0 ? String(clamp(session.killTimer / .34, 0, 1)) : '');
   // Bearing of the last hit on the suit relative to where it faces: 0 ahead, positive to the right.
   const from = session.damageFrom, player = session.sim.player;
   if (from) {
     const dx = from.x - player.x, dz = from.z - player.z, s = Math.sin(player.yaw), c = Math.cos(player.yaw);
-    damageFlash.dataset.bearing = String(Math.atan2(dx * c - dz * s, -dx * s - dz * c));
-    damageFlash.dataset.strength = String(clamp(from.remaining / 1.1, 0, 1));
-  } else damageFlash.dataset.bearing = damageFlash.dataset.strength = '';
-  damageFlash.style.opacity = String(session.damageTimer * (session.reduceMotion ? 0.42 : 1.6) * (session.options?.['damage-flash'] ?? 1));
+    setData(damageFlash, 'bearing', String(Math.atan2(dx * c - dz * s, -dx * s - dz * c)));
+    setData(damageFlash, 'strength', String(clamp(from.remaining / 1.1, 0, 1)));
+  } else {
+    setData(damageFlash, 'bearing', '');
+    setData(damageFlash, 'strength', '');
+  }
+  setStyle(damageFlash, 'opacity', String(session.damageTimer * (session.reduceMotion ? 0.42 : 1.6) * (session.options?.['damage-flash'] ?? 1)));
 }
