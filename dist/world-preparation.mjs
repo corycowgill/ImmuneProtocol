@@ -56,8 +56,9 @@ async function uploadTextures(world, textures, scene) {
 // Updates a frame without drawing it, compiles its programs with compileAsync (which links them
 // off the main thread where KHR_parallel_shader_compile is available), then draws it. Drawing
 // first would make the renderer compile and link every new program synchronously.
-async function rehearse(world, sim, dt) {
+async function rehearse(world, sim, dt, extras = []) {
   world.render(sim, dt, PRELOAD_INPUT, false, false, false);
+  for (const object of extras) object.visible = true;
   await world.warmTextures(world.scene);
   await world.warmTextures(world.weaponScene);
   await compileFor(world, world.scene, world.camera, 'scene');
@@ -65,6 +66,7 @@ async function rehearse(world, sim, dt) {
   await breathe(true);
   world.drawFrame(false);
   await breathe(true);
+  for (const object of extras) object.visible = false;
 }
 
 // Shaders bake in whether they draw to the screen (tone mapped there) or into an HDR target, so
@@ -77,6 +79,20 @@ async function compileFor(world, scene, camera, kind) {
   world.renderer.setRenderTarget(post ? (kind === 'weapon' ? post.weaponTarget : post.sceneTarget) : null);
   try {
     await world.renderer.compileAsync(scene, camera);
+  } finally {
+    world.renderer.setRenderTarget(previous);
+  }
+}
+
+// Draws into that same target. Drawing to the screen instead would build a second, unused set
+// of shaders (tone mapped, sRGB output) for every material on High quality.
+function drawFor(world, scene, camera, kind) {
+  const post = world.post && world.quality !== 'low' ? world.post : null;
+  if (post && post.width < 2) post.setSize(160, 90);
+  const previous = world.renderer.getRenderTarget();
+  world.renderer.setRenderTarget(post ? (kind === 'weapon' ? post.weaponTarget : post.sceneTarget) : null);
+  try {
+    world.renderer.render(scene, camera);
   } finally {
     world.renderer.setRenderTarget(previous);
   }
@@ -117,14 +133,8 @@ export async function prepareScenes(world, areas, onProgress) {
   world.renderer.setSize(160, 90, false);
   world.renderer.initTexture(world.scene.environment);
   try {
-    for (const mesh of [...world.tracers.meshes, ...world.sprays.meshes]) mesh.visible = true;
-    world.syncLights();
-    await warmTextures(world.scene);
-    await compileFor(world, world.scene, world.camera, 'scene');
-    await breathe(true);
-    world.renderer.render(world.scene, world.camera);
-    await breathe(true);
-    for (const mesh of [...world.tracers.meshes, ...world.sprays.meshes]) mesh.visible = false;
+    // The arena scene is compiled per arena below (shaders depend on its light count), tracers
+    // and spray included; compiling it here as well would build a set no arena uses.
     await warmTextures(world.weaponScene);
     const armory = new Simulation('artery');
     armory.start();
@@ -147,7 +157,7 @@ export async function prepareScenes(world, areas, onProgress) {
         await warmTextures(world.weaponScene);
         await compileFor(world, world.weaponScene, world.weaponCamera, 'weapon');
         await breathe(true);
-        world.renderer.render(world.weaponScene, world.weaponCamera);
+        drawFor(world, world.weaponScene, world.weaponCamera, 'weapon');
         await breathe(true);
       }
     }
@@ -158,15 +168,19 @@ export async function prepareScenes(world, areas, onProgress) {
       const area = areas[index];
       world.setArea(area);
       await nextTask();
-      const fixture = new Simulation(area);
-      fixture.start();
-      await world.prepareArea(fixture, warmTextures);
+      await world.prepareArea(() => {
+        const fixture = new Simulation(area);
+        fixture.start();
+        return fixture;
+      }, warmTextures);
       if (area === 'brain') {
-        const finale = new Simulation('brain', { bossPractice: true });
-        finale.start();
-        finale.boss.state = 'exposed';
-        finale.boss.openness = 1;
-        await world.prepareArea(finale, warmTextures);
+        await world.prepareArea(() => {
+          const finale = new Simulation('brain', { bossPractice: true });
+          finale.start();
+          finale.boss.state = 'exposed';
+          finale.boss.openness = 1;
+          return finale;
+        }, warmTextures);
       }
       onProgress(index + 3, total, 'Arena ready: ' + area.replaceAll('-', ' '));
     }
@@ -179,7 +193,51 @@ export async function prepareScenes(world, areas, onProgress) {
   }
 }
 
-export async function prepareArea(world, sim, warmTextures) {
+// `makeFixture` returns a fresh, started Simulation of the arena. The arena is staged twice: first
+// shown without compiling, so every light it can light (a hazard's glow, an explosion's flash)
+// has joined its light set; then rehearsed for real. Shaders are built for an exact light count,
+// so compiling before the set is complete would build every material's shaders twice.
+export async function prepareArea(world, makeFixture, warmTextures) {
+  await stageArea(world, makeFixture(), async (sim, dt) => {
+    world.render(sim, dt, PRELOAD_INPUT, false, false, false);
+  });
+  world.deaths?.warm(true, { x: 0, y: 0, z: 0 });
+  world.impacts?.warm(true, { x: 0, y: 0, z: 0 });
+  world.abilityFx?.warm(true, { x: 0, y: 1, z: 0 });
+  world.syncLights();
+  world.deaths?.warm(false);
+  world.impacts?.warm(false);
+  world.abilityFx?.warm(false);
+  world.explosions.clear();
+  let first = true;
+  const sim = makeFixture();
+  await stageArea(world, sim, async (fixture, dt) => {
+    // Tracers and spray are compiled along with the arena's first rehearsal.
+    await rehearse(world, fixture, dt, first ? [...world.tracers.meshes, ...world.sprays.meshes] : []);
+    first = false;
+  });
+  const start = sim.player;
+  world.deaths?.warm(true, { x: start.x, y: 0, z: start.z - 6 });
+  world.impacts?.warm(true, { x: start.x, y: 0, z: start.z - 5 });
+  world.abilityFx?.warm(true, { x: start.x, y: 1, z: start.z - 4 });
+  for (const suit of LOW_MEMORY ? [null] : COOP_SUITS) {
+    for (const teammate of sim.players.slice(1)) teammate.suit = suit;
+    world.teammateView.update(sim.players, start.id, floorHeight, 0, false);
+    await warmTextures(world.scene);
+    world.syncLights();
+    await compileFor(world, world.scene, world.camera, 'scene');
+    await breathe(true);
+    drawFor(world, world.scene, world.camera, 'scene');
+    await breathe(true);
+  }
+  world.deaths?.warm(false);
+  world.impacts?.warm(false);
+  world.abilityFx?.warm(false);
+  world.explosions.clear();
+}
+
+// Puts the fixture through every state the mission can show, calling `step(sim, dt)` at each.
+async function stageArea(world, sim, step) {
   const start = sim.player;
   let offset = -5;
   for (const type of Object.keys(SPECIES)) {
@@ -225,7 +283,7 @@ export async function prepareArea(world, sim, warmTextures) {
   sim.events = [shot, fire, ...sim.players.slice(1).map(player => ({ ...shot, playerId: player.id })),
     { ...shot, rocket: true, travel: .8 },
     { type: 'explosion', x: start.x, y: 1, z: start.z - 7, radius: 5 }];
-  await rehearse(world, sim, .02);
+  await step(sim, .02);
   // Keep both the healthy tissue's and recovery objective's lighting variants compiled.
   if (sim.area === 'lungs') {
     sim.startAirwayObjective();
@@ -233,34 +291,17 @@ export async function prepareArea(world, sim, warmTextures) {
       port.open = true;
       port.progress = 1;
     }
-    await rehearse(world, sim, .2);
+    await step(sim, .2);
   }
   if (sim.area === 'stomach') {
     sim.gastric.stage = 'draining';
     sim.gastric.level = .5;
-    await rehearse(world, sim, .05);
+    await step(sim, .05);
   }
   sim.repairing = true;
   sim.repairTarget = sim.nodes[0];
   for (const teammate of sim.players.slice(1)) teammate.repairing = true;
-  await rehearse(world, sim, .24);
-  world.deaths?.warm(true, { x: start.x, y: 0, z: start.z - 6 });
-  world.impacts?.warm(true, { x: start.x, y: 0, z: start.z - 5 });
-  world.abilityFx?.warm(true, { x: start.x, y: 1, z: start.z - 4 });
-  for (const suit of LOW_MEMORY ? [null] : COOP_SUITS) {
-    for (const teammate of sim.players.slice(1)) teammate.suit = suit;
-    world.teammateView.update(sim.players, start.id, floorHeight, 0, false);
-    await warmTextures(world.scene);
-    world.syncLights();
-    await compileFor(world, world.scene, world.camera, 'scene');
-    await breathe(true);
-    world.renderer.render(world.scene, world.camera);
-    await breathe(true);
-  }
-  world.deaths?.warm(false);
-  world.impacts?.warm(false);
-  world.abilityFx?.warm(false);
-  world.explosions.clear();
+  await step(sim, .24);
 }
 
 export async function prepareMission(world, sim, onProgress = () => {}) {
@@ -269,21 +310,24 @@ export async function prepareMission(world, sim, onProgress = () => {}) {
   await nextTask();
   world.setArea(sim.area);
   // Exercise mission-specific hazards and effects without advancing the live simulation.
-  const fixture = new Simulation(sim.area, { weaponLoadout: sim.weaponLoadout, bossPractice: !!sim.boss });
-  fixture.start();
+  const makeFixture = () => {
+    const fixture = new Simulation(sim.area, { weaponLoadout: sim.weaponLoadout, bossPractice: !!sim.boss });
+    fixture.start();
+    return fixture;
+  };
   world.renderer.setPixelRatio(1);
   world.renderer.setSize(160, 90, false);
   try {
     onProgress(20, 'Preparing pathogens, props, hazards and explosions');
     await nextTask();
-    await world.prepareArea(fixture, world.warmTextures);
+    await world.prepareArea(makeFixture, world.warmTextures);
     onProgress(65, 'Checking primary and secondary weapons');
     for (const slot of ['primary', 'secondary']) {
       world.setWeaponLoadout({ ...sim.weaponLoadout, slot });
       world.carbine.flash.visible = true;
       await world.warmTextures(world.weaponScene);
       await compileFor(world, world.weaponScene, world.weaponCamera, 'weapon');
-      world.renderer.render(world.weaponScene, world.weaponCamera);
+      drawFor(world, world.weaponScene, world.weaponCamera, 'weapon');
       await nextTask();
     }
     onProgress(90, 'Preparing the first frame at your display resolution');

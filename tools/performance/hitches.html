@@ -8,7 +8,7 @@ const log = s => report.textContent += s + '\n';
 const paint = () => new Promise(requestAnimationFrame);
 try {
   const area = q.get('area') ?? 'artery';
-  const world = new World(document.querySelector('#world'));
+  const world = new World(document.querySelector('#world')); window.__world = world;
   const gl = world.renderer.getContext();
   let links = 0, phase = 'load', frame = -1; const linkLog = [];
   const link = gl.linkProgram.bind(gl);
