@@ -44,7 +44,9 @@ import { LOW_MEMORY, loadTexture } from './asset-loading.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 import { NEST } from './field-objectives.mjs';
 import { BOSS_FLOATS, LEVEL_BOSSES } from './level-bosses.mjs';
-import { chunkInstances, cullDecor } from './decor-chunks.mjs';
+import { chunkInstances, cullDecor, isDecorPatch } from './decor-chunks.mjs';
+import { updateShownMatrices } from './shown-matrices.mjs';
+import { ScreenMultisample } from './screen-multisample.mjs';
 import { randomSource, configureTile, glowTexture, contactShadowTexture, cloudTexture, fallbackTissue, normalFromImage, membraneMaps, reflectionTexture } from './arena-textures.mjs';
 import { TAU, UP, floorHeight, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
 import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareArea as prepareAreaOf, prepareMission as prepareMissionOf } from './world-preparation.mjs';
@@ -123,7 +125,10 @@ const NODE_CRITICAL = 32;
 export class World {
   constructor(canvas, area = 'artery') {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !LOW_MEMORY, powerPreference: 'high-performance' });
+    // No multisampled canvas: High multisamples in its own targets (post-fx.mjs) and Low in a
+    // framebuffer of its own (screen-multisample.mjs), so the canvas's would be wasted work.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    this.screenSamples = LOW_MEMORY ? null : new ScreenMultisample(this.renderer);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
@@ -952,6 +957,7 @@ export class World {
     const next = low ? 'low' : 'high';
     if (next === this.quality) return;
     this.quality = next;
+    if (!low) this.screenSamples?.release();
     this.renderer.shadowMap.enabled = !low;
     if (this.groundDetail) this.groundDetail.value = low ? 0 : 1;
     this.weaponKey.castShadow = !low;
@@ -1488,9 +1494,10 @@ export class World {
     this.processEvents(sim.events, dt, reduceMotion, sim.weapon.muzzleFlash, player.id);
     this.updateParticles(dt);
     // The light stand-ins move first (they read world positions themselves), so this one pass
-    // leaves every matrix current and the draw below need not walk the scene again.
+    // leaves every shown object's matrix current and the draw below need not walk the scene
+    // again. Hidden branches are skipped until they are shown (shown-matrices.mjs).
     this.syncLights();
-    this.scene.updateMatrixWorld();
+    updateShownMatrices(this.scene, false, isDecorPatch);
     cullDecor(this.camera, this.scene.fog);
     if (draw) this.drawFrame(reduceMotion, true);
     return this.weaponPose.aim > .94;
@@ -1547,14 +1554,19 @@ export class World {
   renderScene(reduceMotion) {
     if (this.post && this.quality !== 'low') {
       this.post.render(this.scene, this.camera, this.weaponScene, this.weaponCamera, this.clock, reduceMotion);
-    } else {
-      this.renderer.setRenderTarget(null);
-      this.renderer.render(this.scene, this.camera);
-      // Give the close-up model its own depth buffer without clearing the artery.
-      this.renderer.autoClear = false;
-      this.renderer.clearDepth();
-      this.renderer.render(this.weaponScene, this.weaponCamera);
-      this.renderer.autoClear = true;
-    }
+    } else if (this.screenSamples) {
+      this.screenSamples.draw(() => this.renderDirect());
+    } else this.renderDirect();
+  }
+
+  // Low quality: straight to the screen, with no post-processing.
+  renderDirect() {
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.scene, this.camera);
+    // Give the close-up model its own depth buffer without clearing the artery.
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+    this.renderer.render(this.weaponScene, this.weaponCamera);
+    this.renderer.autoClear = true;
   }
 }

@@ -10,6 +10,10 @@ const patches = new Set();
 // above which it takes the full one back: the gap keeps a patch from flipping at the boundary.
 const LOD_COARSE_PX = 5, LOD_FULL_PX = 6;
 
+// cullDecor decides a patch's visibility from its world matrix after the frame's matrix pass, so
+// that pass keeps patches current even while they are hidden (shown-matrices.mjs).
+export const isDecorPatch = object => patches.has(object);
+
 function watch(mesh, pad) {
   mesh.computeBoundingSphere();
   mesh.boundingSphere.radius += pad;
