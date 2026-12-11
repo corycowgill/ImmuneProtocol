@@ -1009,21 +1009,28 @@ export function makeJunctionField(group, tissue, glow) {
   return { gashes, supports, meshWire };
 }
 
+// Merges tubes into one indexed geometry (position, normal, uv).
 function joinTubes(tubes) {
   const geometry = new THREE.BufferGeometry();
-  const meshes = tubes.map((tube) => tube.toNonIndexed());
   for (const name of ['position', 'normal', 'uv']) {
     const size = name === 'uv' ? 2 : 3;
-    const count = meshes.reduce((sum, mesh) => sum + mesh.attributes[name].count, 0);
-    const data = new Float32Array(count * size);
+    const data = new Float32Array(tubes.reduce((sum, tube) => sum + tube.attributes[name].array.length, 0));
     let offset = 0;
-    for (const mesh of meshes) {
-      const values = mesh.attributes[name].array;
-      data.set(values, offset);
-      offset += values.length;
+    for (const tube of tubes) {
+      data.set(tube.attributes[name].array, offset);
+      offset += tube.attributes[name].array.length;
     }
     geometry.setAttribute(name, new THREE.BufferAttribute(data, size));
   }
+  const vertices = tubes.reduce((sum, tube) => sum + tube.attributes.position.count, 0);
+  const index = [];
+  let base = 0;
+  for (const tube of tubes) {
+    if (tube.index) for (const i of tube.index.array) index.push(base + i);
+    else for (let i = 0; i < tube.attributes.position.count; i++) index.push(base + i);
+    base += tube.attributes.position.count;
+  }
+  geometry.setIndex(new THREE.BufferAttribute(vertices > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1));
   for (const tube of tubes) tube.dispose();
   return geometry;
 }

@@ -63,17 +63,19 @@ async function rehearse(world, sim, dt, extras = []) {
   await world.warmTextures(world.weaponScene);
   await compileFor(world, world.scene, world.camera, 'scene');
   await compileFor(world, world.weaponScene, world.weaponCamera, 'weapon');
+  // Compiled only: drawn, they would end up in the arena's reflection capture.
+  for (const object of extras) object.visible = false;
   await breathe(true);
   world.drawFrame(false);
   await breathe(true);
-  for (const object of extras) object.visible = false;
 }
 
 // Shaders bake in whether they draw to the screen (tone mapped there) or into an HDR target, so
 // they are compiled against the target the game will actually draw into: the post-processing
 // pipeline's on High quality, the screen on Low.
+// kind 'screen' compiles for the screen whatever the quality (Low draws there).
 async function compileFor(world, scene, camera, kind) {
-  const post = world.post && world.quality !== 'low' ? world.post : null;
+  const post = world.post && world.quality !== 'low' && kind !== 'screen' ? world.post : null;
   if (post && post.width < 2) post.setSize(160, 90);
   const previous = world.renderer.getRenderTarget();
   world.renderer.setRenderTarget(post ? (kind === 'weapon' ? post.weaponTarget : post.sceneTarget) : null);
@@ -87,7 +89,7 @@ async function compileFor(world, scene, camera, kind) {
 // Draws into that same target. Drawing to the screen instead would build a second, unused set
 // of shaders (tone mapped, sRGB output) for every material on High quality.
 function drawFor(world, scene, camera, kind) {
-  const post = world.post && world.quality !== 'low' ? world.post : null;
+  const post = world.post && world.quality !== 'low' && kind !== 'screen' ? world.post : null;
   if (post && post.width < 2) post.setSize(160, 90);
   const previous = world.renderer.getRenderTarget();
   world.renderer.setRenderTarget(post ? (kind === 'weapon' ? post.weaponTarget : post.sceneTarget) : null);
@@ -148,16 +150,18 @@ export async function prepareScenes(world, areas, onProgress) {
       ...Object.fromEntries(slotVariants.map(([slot, options]) => [slot, options[index] ?? 'standard'])),
     })));
     world.carbine.flash.visible = true;
-    // Prime both weapon shadow variants before preparing the arena scenes.
+    // Prime both weapon shadow variants before preparing the arena scenes: the current quality's,
+    // and the other quality's (Low has no shadows and draws to the screen) for a switch mid-game.
     for (const enabled of LOW_MEMORY ? [shadows] : [!shadows, shadows]) {
       world.renderer.shadowMap.enabled = enabled;
       world.weaponKey.castShadow = enabled;
+      const kind = enabled ? 'weapon' : 'screen';
       for (const loadout of LOW_MEMORY ? [DEFAULT_WEAPON_LOADOUT] : warmupBuilds) {
         world.setWeaponLoadout(loadout);
         await warmTextures(world.weaponScene);
-        await compileFor(world, world.weaponScene, world.weaponCamera, 'weapon');
+        await compileFor(world, world.weaponScene, world.weaponCamera, kind);
         await breathe(true);
-        drawFor(world, world.weaponScene, world.weaponCamera, 'weapon');
+        drawFor(world, world.weaponScene, world.weaponCamera, kind);
         await breathe(true);
       }
     }
@@ -168,20 +172,13 @@ export async function prepareScenes(world, areas, onProgress) {
       const area = areas[index];
       world.setArea(area);
       await nextTask();
-      await world.prepareArea(() => {
+      const fixtures = [() => {
         const fixture = new Simulation(area);
         fixture.start();
         return fixture;
-      }, warmTextures);
-      if (area === 'brain') {
-        await world.prepareArea(() => {
-          const finale = new Simulation('brain', { bossPractice: true });
-          finale.start();
-          finale.boss.state = 'exposed';
-          finale.boss.openness = 1;
-          return finale;
-        }, warmTextures);
-      }
+      }];
+      if (area === 'brain') fixtures.push(brainFinale);
+      await world.prepareArea(fixtures, warmTextures);
       onProgress(index + 3, total, 'Arena ready: ' + area.replaceAll('-', ' '));
     }
   } finally {
@@ -193,14 +190,27 @@ export async function prepareScenes(world, areas, onProgress) {
   }
 }
 
-// `makeFixture` returns a fresh, started Simulation of the arena. The arena is staged twice: first
-// shown without compiling, so every light it can light (a hazard's glow, an explosion's flash)
-// has joined its light set; then rehearsed for real. Shaders are built for an exact light count,
-// so compiling before the set is complete would build every material's shaders twice.
-export async function prepareArea(world, makeFixture, warmTextures) {
-  await stageArea(world, makeFixture(), async (sim, dt) => {
-    world.render(sim, dt, PRELOAD_INPUT, false, false, false);
-  });
+// The brain's finale: the boss exposed, its lamps lit.
+function brainFinale() {
+  const finale = new Simulation('brain', { bossPractice: true });
+  finale.start();
+  finale.boss.state = 'exposed';
+  finale.boss.openness = 1;
+  return finale;
+}
+
+// `fixtures`: one or more functions, each returning a fresh, started Simulation of the arena. The
+// arena is staged twice: first every fixture is shown without compiling, so every light the arena
+// can light (a hazard's glow, an explosion's flash, a boss's lamps) has joined its light set; then
+// each is rehearsed for real. Shaders are built for an exact light count, so compiling before the
+// set is complete would build every material's shaders twice.
+export async function prepareArea(world, fixtures, warmTextures) {
+  fixtures = [].concat(fixtures);
+  for (const makeFixture of fixtures) {
+    await stageArea(world, makeFixture(), async (sim, dt) => {
+      world.render(sim, dt, PRELOAD_INPUT, false, false, false);
+    });
+  }
   world.deaths?.warm(true, { x: 0, y: 0, z: 0 });
   world.impacts?.warm(true, { x: 0, y: 0, z: 0 });
   world.abilityFx?.warm(true, { x: 0, y: 1, z: 0 });
@@ -210,11 +220,17 @@ export async function prepareArea(world, makeFixture, warmTextures) {
   world.abilityFx?.warm(false);
   world.explosions.clear();
   let first = true;
-  const sim = makeFixture();
+  for (const makeFixture of fixtures) await rehearseArea(world, makeFixture(), warmTextures, () => {
+    const extras = first ? [...world.tracers.meshes, ...world.sprays.meshes] : [];
+    first = false;
+    return extras;
+  });
+}
+
+async function rehearseArea(world, sim, warmTextures, takeExtras) {
   await stageArea(world, sim, async (fixture, dt) => {
     // Tracers and spray are compiled along with the arena's first rehearsal.
-    await rehearse(world, fixture, dt, first ? [...world.tracers.meshes, ...world.sprays.meshes] : []);
-    first = false;
+    await rehearse(world, fixture, dt, takeExtras());
   });
   const start = sim.player;
   world.deaths?.warm(true, { x: start.x, y: 0, z: start.z - 6 });
@@ -320,7 +336,9 @@ export async function prepareMission(world, sim, onProgress = () => {}) {
   try {
     onProgress(20, 'Preparing pathogens, props, hazards and explosions');
     await nextTask();
-    await world.prepareArea(makeFixture, world.warmTextures);
+    // Mobile prepared nothing up front: the brain's boss arrives mid-mission with its lamps.
+    const fixtures = LOW_MEMORY && sim.area === 'brain' && !sim.boss ? [makeFixture, brainFinale] : makeFixture;
+    await world.prepareArea(fixtures, world.warmTextures);
     onProgress(65, 'Checking primary and secondary weapons');
     for (const slot of ['primary', 'secondary']) {
       world.setWeaponLoadout({ ...sim.weaponLoadout, slot });
