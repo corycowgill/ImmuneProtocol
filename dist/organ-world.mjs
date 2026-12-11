@@ -4,6 +4,7 @@ import { ARENA_GROWTH } from './arena-scale.mjs';
 import { GASTRIC_PASSAGE, GASTRIC_VALVES } from './gastric.mjs';
 import { createHazardFX } from './hazard-fx.mjs';
 import { patchShell } from './ground-fx.mjs';
+import { SplineCurve } from './level-props.mjs';
 
 const TAU = 2 * Math.PI;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -85,7 +86,7 @@ function centerGlow(group, map, x, y, z, color, strength, radius) {
 }
 
 function shapeCurve(coords) {
-  return new THREE.CatmullRomCurve3(coords.map(point => new THREE.Vector3(...point)));
+  return new SplineCurve(coords.map(point => new THREE.Vector3(...point)));
 }
 
 function tube(shape, radius, segments, radial = 9) {

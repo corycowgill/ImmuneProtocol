@@ -214,7 +214,35 @@ export class SplineCurve extends THREE.CatmullRomCurve3 {
     return optionalTarget.set(c[0] + c[1] * weight + c[2] * w2 + c[3] * w3, c[4] + c[5] * weight + c[6] * w2 + c[7] * w3,
       c[8] + c[9] * weight + c[10] * w2 + c[11] * w3);
   }
+
+  // Curve.getLengths and Curve.getTangent as in three.js, sampling into reused vectors instead of
+  // allocating one per sample (a tube takes a couple of hundred), with the same results.
+  getLengths(divisions = this.arcLengthDivisions) {
+    if (this.cacheArcLengths && this.cacheArcLengths.length === divisions + 1 && !this.needsUpdate) return this.cacheArcLengths;
+    this.needsUpdate = false;
+    const cache = [0];
+    let last = this.getPoint(0, new THREE.Vector3()), current = new THREE.Vector3(), sum = 0;
+    for (let p = 1; p <= divisions; p++) {
+      this.getPoint(p / divisions, current);
+      sum += current.distanceTo(last);
+      cache.push(sum);
+      [last, current] = [current, last];
+    }
+    this.cacheArcLengths = cache;
+    return cache;
+  }
+
+  getTangent(t, optionalTarget) {
+    const delta = .0001;
+    let t1 = t - delta, t2 = t + delta;
+    if (t1 < 0) t1 = 0;
+    if (t2 > 1) t2 = 1;
+    const pt1 = this.getPoint(t1, tangentStart), pt2 = this.getPoint(t2, tangentEnd);
+    const tangent = optionalTarget || new THREE.Vector3();
+    return tangent.copy(pt2).sub(pt1).normalize();
+  }
 }
+const tangentStart = new THREE.Vector3(), tangentEnd = new THREE.Vector3();
 
 export function tube(points, radius, segments = 24, radial = 7) {
   return new THREE.TubeGeometry(new SplineCurve(points.map(point => new THREE.Vector3(...point))),
@@ -251,7 +279,7 @@ function glowSprite(map, color, scale, opacity) {
 
 // Sampled spline so hundreds of cells can be placed each frame without arc-length searches.
 function sampledPath(points, closed = false, samples = 256) {
-  const curve = new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point)), closed);
+  const curve = new SplineCurve(points.map(point => new THREE.Vector3(...point)), closed);
   const frames = curve.computeFrenetFrames(samples, closed);
   const positions = curve.getSpacedPoints(samples);
   return { positions, tangents: frames.tangents, normals: frames.normals, binormals: frames.binormals, samples, closed };
@@ -389,7 +417,7 @@ function river(points, radius, speed, cell, share, closed = false) {
 
 // Translucent lumen wall so each river reads as a vessel, not floating cells.
 function vesselSheath(root, flow, color) {
-  const curve = new THREE.CatmullRomCurve3(flow.path.positions, flow.path.closed);
+  const curve = new SplineCurve(flow.path.positions, flow.path.closed);
   const material = bioMaterial('red-cell', [8, 1], {
     color, transparent: true, opacity: .26, roughness: .2, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false,
     emissive: 0x5a0a10, emissiveIntensity: .3,

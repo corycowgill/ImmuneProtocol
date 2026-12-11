@@ -13,7 +13,7 @@ import * as THREE from './vendor/three.module.js';
 import { chunkInstances } from './decor-chunks.mjs';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
 import { roofScale } from './landmarks.mjs';
-import { bioMaterial, tissueSheen, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube } from './level-props.mjs';
+import { bioMaterial, tissueSheen, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube, SplineCurve } from './level-props.mjs';
 
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
@@ -569,7 +569,7 @@ function brain(root, random, place, time) {
       const a = start + span * k / 16;
       path.push(new THREE.Vector3(Math.cos(a) * FLOOR_X * ring, height + Math.sin(k * .9 + i) * 1.2, Math.sin(a) * FLOOR_Z * ring));
     }
-    const curve = new THREE.CatmullRomCurve3(path);
+    const curve = new SplineCurve(path);
     cores.push(new THREE.TubeGeometry(curve, 80, .1, 5, false));
     for (let k = 0; k < 14; k++) {
       const pieces = [];
