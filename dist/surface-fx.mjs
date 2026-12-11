@@ -40,11 +40,18 @@ export function causticTerm(world) {
     // Filaments finer than a pixel shimmer into moire, so the web fades out as its on-screen
     // frequency rises (distance and grazing angles) instead of aliasing.
     float footprint = length(fwidth(p));
-    float web = causticWeb(p, t) * 0.75 + causticWeb(p * 1.6 + 4.0, t * 1.2) * 0.25 * (1.0 - smoothstep(0.02, 0.06, footprint));
-    // Only the focused filaments add light; the rest of the floor keeps its own colour.
-    web = smoothstep(0.25, 1.4, web) * (1.0 - smoothstep(0.035, 0.11, footprint));
+    float filaments = 1.0 - smoothstep(0.035, 0.11, footprint);
     float fade = 1.0 - smoothstep(25.0, 60.0, length(${world}.xz - cameraPosition.xz));
-    totalEmissiveRadiance += diffuseColor.rgb * causticTint * web * causticStrength * fade;
+    // Far away, or where every filament is finer than a pixel, the web adds exactly nothing, so
+    // it is not traced there at all (nor its finer second layer once that has faded out).
+    if (fade > 0.0 && filaments > 0.0) {
+      float fine = 1.0 - smoothstep(0.02, 0.06, footprint);
+      float web = causticWeb(p, t) * 0.75;
+      if (fine > 0.0) web += causticWeb(p * 1.6 + 4.0, t * 1.2) * 0.25 * fine;
+      // Only the focused filaments add light; the rest of the floor keeps its own colour.
+      web = smoothstep(0.25, 1.4, web) * filaments;
+      totalEmissiveRadiance += diffuseColor.rgb * causticTint * web * causticStrength * fade;
+    }
   }`;
 }
 

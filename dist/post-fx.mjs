@@ -81,7 +81,7 @@ export class PostFX {
     });
     this.combine = shader(/* glsl */ `
       uniform sampler2D tScene, tDepth, tWeapon;
-      uniform mat4 projectionInverse, cameraWorld, projection, worldToView;
+      uniform mat4 projectionInverse, cameraWorld, viewProjection;
       uniform float reflectStrength;
       uniform vec2 resolution;
       uniform vec3 reflectTint;
@@ -165,7 +165,7 @@ export class PostFX {
             float found = 0.;
             for (int i = 0; i < 16; i++) {
               vec3 q = world + reflected * t;
-              vec4 clip = projection * worldToView * vec4(q, 1.);
+              vec4 clip = viewProjection * vec4(q, 1.);
               if (clip.w <= 0.) break;
               vec2 uv = clip.xy / clip.w * .5 + .5;
               if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
@@ -178,11 +178,11 @@ export class PostFX {
                 float near = t / 1.38, far = t;
                 for (int k = 0; k < 5; k++) {
                   float mid = (near + far) * .5;
-                  vec4 c = projection * worldToView * vec4(world + reflected * mid, 1.);
+                  vec4 c = viewProjection * vec4(world + reflected * mid, 1.);
                   vec2 u = c.xy / c.w * .5 + .5;
                   if (c.w - viewDepth(texture2D(tDepth, u).x) > 0.) far = mid; else near = mid;
                 }
-                vec4 c = projection * worldToView * vec4(world + reflected * far, 1.);
+                vec4 c = viewProjection * vec4(world + reflected * far, 1.);
                 uv = c.xy / c.w * .5 + .5;
                 vec2 edge = smoothstep(vec2(0.), vec2(.12), uv) * smoothstep(vec2(1.), vec2(.88), uv);
                 hit = sceneColor(uv);
@@ -228,7 +228,8 @@ export class PostFX {
     `, {
       tScene: { value: null }, tDepth: { value: null }, tWeapon: { value: null },
       projectionInverse: { value: new THREE.Matrix4() }, cameraWorld: { value: new THREE.Matrix4() },
-      projection: { value: new THREE.Matrix4() }, worldToView: { value: new THREE.Matrix4() },
+      // The reflection march's world-to-clip transform, multiplied once here rather than per step.
+      viewProjection: { value: new THREE.Matrix4() },
       reflectStrength: { value: 0 }, resolution: { value: new THREE.Vector2(1, 1) }, reflectTint: { value: new THREE.Vector3(1, 1, 1) },
       cameraPos: { value: new THREE.Vector3() }, mistColor: { value: new THREE.Color() },
       time: { value: 0 }, mistDensity: { value: 0 }, mistHeight: { value: 1 }, mistReach: { value: 50 },
@@ -302,7 +303,9 @@ export class PostFX {
         // A faint lens fringe that grows toward the corners.
         vec2 shift = centered * edge * aberration * 40.;
         vec4 centre = texture2D(tInput, vUv);
-        vec3 color = vec3(texture2D(tInput, vUv - shift).r, centre.g, texture2D(tInput, vUv + shift).b);
+        vec3 color = centre.rgb;
+        // Without the fringe both shifted reads land on the centre: no need to make them.
+        if (aberration != 0.) color = vec3(texture2D(tInput, vUv - shift).r, centre.g, texture2D(tInput, vUv + shift).b);
         // Lens blur, a golden-angle disc gathered from neighbours at least as far out of focus
         // (so sharp foreground never smears into the blurred background behind it).
         float coc = centre.a * dofSize;
@@ -326,7 +329,7 @@ export class PostFX {
           for (int i = 1; i <= 6; i++) streak += texture2D(tInput, vUv - centered * reach * float(i) / 6.).rgb;
           color = streak / 7.;
         }
-        color += texture2D(tBloom, vUv).rgb * bloom;
+        if (bloom != 0.) color += texture2D(tBloom, vUv).rgb * bloom;
         color *= tint;
         color = aces(color);
         color = lift + color * (gain - lift);
@@ -405,9 +408,8 @@ export class PostFX {
     combine.tWeapon.value = this.weaponTarget.texture;
     combine.projectionInverse.value.copy(camera.projectionMatrixInverse);
     combine.cameraWorld.value.copy(camera.matrixWorld);
-    combine.projection.value.copy(camera.projectionMatrix);
+    combine.viewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     combine.resolution.value.set(this.width, this.height);
-    combine.worldToView.value.copy(camera.matrixWorldInverse);
     camera.getWorldPosition(combine.cameraPos.value);
     combine.time.value = reduceMotion ? 0 : time;
     combine.mistColor.value.setRGB(...look.mist);
@@ -426,6 +428,37 @@ export class PostFX {
     combine.reflectTint.value.set(...(look.reflectTint ?? [1, 1, 1]));
     this.pass(this.combine, this.hdr);
 
+    // With bloom switched off the finish pass adds none of it, so the chain is not run at all.
+    const bloom = options.bloom === false ? 0 : look.bloom / this.down.length;
+    if (bloom !== 0) this.renderBloom(look);
+
+    const finish = this.finish.uniforms;
+    finish.tInput.value = this.hdr.texture;
+    finish.tBloom.value = this.up[0].texture;
+    finish.resolution.value.set(this.width, this.height);
+    finish.time.value = reduceMotion ? 0 : time;
+    finish.exposure.value = renderer.toneMappingExposure;
+    finish.bloom.value = bloom;
+    finish.saturation.value = look.saturation;
+    finish.contrast.value = look.contrast;
+    finish.vignette.value = options.vignette === false ? 0 : look.vignette;
+    finish.aberration.value = reduceMotion || options.aberration === false ? 0 : look.aberration;
+    finish.grain.value = reduceMotion || options.grain === false ? 0 : look.grain;
+    finish.rush.value = reduceMotion ? 0 : this.rush ?? 0;
+    finish.focus.value = this.focus ?? 0;
+    // Blur radius in pixels, scaled with the frame so it looks the same at any resolution.
+    finish.dofSize.value = options.dof === false ? 0 : (look.dof ?? 0) * this.height / 1080 * (1 - (this.sharpen ?? 0));
+    finish.tint.value.set(...look.tint);
+    finish.lift.value.set(...look.lift);
+    finish.gain.value.set(...look.gain);
+    finish.shadowTone.value.set(...look.shadowTone);
+    finish.highlightTone.value.set(...look.highlightTone);
+    this.pass(this.finish, null);
+    renderer.autoClear = autoClear;
+  }
+
+  // The bright pass, then the mip chain down and back up into up[0].
+  renderBloom(look) {
     const pre = this.prefilter.uniforms;
     pre.tInput.value = this.hdr.texture;
     pre.texel.value.set(1 / this.width, 1 / this.height);
@@ -447,30 +480,6 @@ export class PostFX {
       this.pass(this.upsample, this.up[i]);
       previous = this.up[i];
     }
-
-    const finish = this.finish.uniforms;
-    finish.tInput.value = this.hdr.texture;
-    finish.tBloom.value = this.up[0].texture;
-    finish.resolution.value.set(this.width, this.height);
-    finish.time.value = reduceMotion ? 0 : time;
-    finish.exposure.value = renderer.toneMappingExposure;
-    finish.bloom.value = options.bloom === false ? 0 : look.bloom / this.down.length;
-    finish.saturation.value = look.saturation;
-    finish.contrast.value = look.contrast;
-    finish.vignette.value = options.vignette === false ? 0 : look.vignette;
-    finish.aberration.value = reduceMotion || options.aberration === false ? 0 : look.aberration;
-    finish.grain.value = reduceMotion || options.grain === false ? 0 : look.grain;
-    finish.rush.value = reduceMotion ? 0 : this.rush ?? 0;
-    finish.focus.value = this.focus ?? 0;
-    // Blur radius in pixels, scaled with the frame so it looks the same at any resolution.
-    finish.dofSize.value = options.dof === false ? 0 : (look.dof ?? 0) * this.height / 1080 * (1 - (this.sharpen ?? 0));
-    finish.tint.value.set(...look.tint);
-    finish.lift.value.set(...look.lift);
-    finish.gain.value.set(...look.gain);
-    finish.shadowTone.value.set(...look.shadowTone);
-    finish.highlightTone.value.set(...look.highlightTone);
-    this.pass(this.finish, null);
-    renderer.autoClear = autoClear;
   }
 
   dispose() {

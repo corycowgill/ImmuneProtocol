@@ -40,3 +40,11 @@ test('lit surfaces never write an infinite or NaN colour, and smoothness keeps t
   assert.match(THREE.ShaderChunk.opaque_fragment, /isnan\( outgoingLight \)[\s\S]*isinf\( outgoingLight \)[\s\S]*gl_FragColor/);
   assert.match(THREE.ShaderChunk.lights_fragment_begin, /clamp\( material\.roughness \* material\.roughness \+ aaKernel, \.0525 \* \.0525/);
 });
+
+test('a light at or behind the horizon skips the highlight it cannot light', () => {
+  const chunk = THREE.ShaderChunk.lights_physical_pars_fragment;
+  assert.match(chunk, /if \( dotNL > 0\.0 \) reflectedLight\.directSpecular \+= irradiance \* BRDF_GGX\(/);
+  assert.match(chunk, /if \( dotNLcc > 0\.0 \) clearcoatSpecularDirect \+= ccIrradiance \* BRDF_GGX_Clearcoat\(/);
+  // The skip is exact only because roughness keeps three.js's floor, so the lobe stays finite.
+  assert.match(THREE.ShaderChunk.lights_physical_fragment, /0\.0525/);
+});

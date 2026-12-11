@@ -323,7 +323,10 @@ export function createVisorOverlay(uniforms) {
           float edge = smoothstep(.2, .75, length(uv - .5));
           result = vec4(cytoplasm * (1. - edge * .35), gooInside * (.42 + churn * .18 + edge * .2));
         }
-        float t = coatAt(uv);
+        // With no coat and no residue the film is exactly zero everywhere (a cracked visor alone
+        // draws only its cracks), so it is not worked out at all.
+        float t = 0.;
+        if (gooCoat > 0. || gooResidue > 0.) t = coatAt(uv);
         if (t > .002) {
           vec2 e = vec2(1. / 900., 0.);
           float dx = coatAt(uv + e.xy) - coatAt(uv - e.xy);
@@ -362,6 +365,9 @@ export function createVisorOverlay(uniforms) {
           vec2 q = (uv - c.xy) * vec2(gooAspect, 1.) / c.z;
           float r = length(q), a = atan(q.y, q.x);
           float px = fwidth(r) * 1.1;
+          // Past every ray's reach (under 1), the web rings (within .36, plus their soft edge),
+          // the crushed spot and the halo, this crack leaves the pixel exactly as it was.
+          if (r >= max(1., .36 + px * 1.6)) continue;
           float lines = 0.;
           // Rays splintering out from the strike, each kinked and ending at its own reach.
           for (int k = 0; k < 8; k++) {

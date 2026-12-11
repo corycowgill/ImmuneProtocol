@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
-import { VisorGoo, VISOR_HOLD, VISOR_WIPE, VISOR_RESIDUE } from '../dist/visor-fx.mjs';
+import { VisorGoo, VISOR_HOLD, VISOR_WIPE, VISOR_RESIDUE, createVisorOverlay } from '../dist/visor-fx.mjs';
 import { createLevelProps } from '../dist/level-props.mjs';
 
 const cell = { colour: new THREE.Color(0xf3ece6), nucleus: new THREE.Color(0x8a5cb0) };
@@ -157,4 +157,25 @@ test('engulfed by the macrophage: a moment inside its cytoplasm, then a coat tha
   assert.equal(visor.state, 'coated');
   run(visor, VISOR_HOLD + .1);
   assert.equal(visor.state, 'wiping');
+});
+
+test('a clear or only cracked visor skips the goo film, and each crack skips the glass it cannot reach', () => {
+  const overlay = createVisorOverlay(new VisorGoo().uniforms);
+  const fragment = overlay.material.fragmentShader;
+  assert.match(fragment, /float t = 0\.;\s*if \(gooCoat > 0\. \|\| gooResidue > 0\.\) t = coatAt\(uv\);/);
+  // fwidth is taken before the skip, and the bound covers every ray, ring, the crush and halo.
+  assert.match(fragment, /float px = fwidth\(r\) \* 1\.1;\s*\/\/[^\n]*\n[^\n]*\n\s*if \(r >= max\(1\., \.36 \+ px \* 1\.6\)\) continue;/);
+  assert.match(fragment, /float reach = \.35 \+ hash\(vec2\(fk, c\.w \+ 1\.\)\) \* \.65;/, 'rays reach under 1');
+  assert.match(fragment, /float ring = \.16 \+ float\(k\) \* \.17 \+ \(mix\([^;]*- \.5\) \* \.05;/, 'rings lie within .355');
+  assert.match(fragment, /for \(int k = 0; k < 2; k\+\+\)/);
+  assert.match(fragment, /smoothstep\(\.0, \.06, r\)/);
+  assert.match(fragment, /smoothstep\(\.0, \.5, r\)\) \* \.06/);
+  // Goo is gone once the wipe and its residue have played out.
+  const visor = new VisorGoo();
+  visor.update(1 / 60, .5, cell);
+  assert.ok(visor.uniforms.gooCoat.value > 0);
+  for (let t = 0; t < VISOR_HOLD + VISOR_WIPE + VISOR_RESIDUE + 1; t += 1 / 60) visor.update(1 / 60, 0, null);
+  assert.equal(visor.state, 'idle');
+  assert.equal(visor.uniforms.gooCoat.value, 0);
+  assert.equal(visor.uniforms.gooResidue.value, 0);
 });

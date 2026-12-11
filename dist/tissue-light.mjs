@@ -27,6 +27,13 @@ const SCATTER = /* glsl */ `
     ${DIFFUSE}
   #endif`;
 
+// A light at or behind the horizon of a point (dotNL is 0) lights its highlight with zero
+// irradiance: the GGX lobe is finite (roughness never drops below three.js's .0525), so the term
+// it adds is exactly zero, and those lights skip working it out. The same holds for the clear coat
+// with its own normal. Light behind thin tissue still reaches the subsurface terms above.
+const SPECULAR = 'reflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );';
+const COAT = 'clearcoatSpecularDirect += ccIrradiance * BRDF_GGX_Clearcoat( directLight.direction, geometryViewDir, geometryClearcoatNormal, material );';
+
 // Specular anti-aliasing (Tokuyoshi & Kaplanyan's normal-variance filter). Wet tissue is very
 // smooth, but its normal maps carry sharp grooves: where the normal turns faster than a pixel
 // (cell borders at a grazing angle, the far floor) a tight highlight lands on one pixel this
@@ -62,7 +69,9 @@ export function patchTissueLighting() {
   if (patched) return;
   const chunk = THREE.ShaderChunk.lights_physical_pars_fragment;
   if (!chunk.includes(DIFFUSE)) return;
-  THREE.ShaderChunk.lights_physical_pars_fragment = chunk.replace(DIFFUSE, SCATTER);
+  THREE.ShaderChunk.lights_physical_pars_fragment = chunk.replace(DIFFUSE, SCATTER)
+    .replace(SPECULAR, 'if ( dotNL > 0.0 ) ' + SPECULAR)
+    .replace(COAT, 'if ( dotNLcc > 0.0 ) ' + COAT);
   THREE.ShaderChunk.lights_fragment_begin = SPECULAR_AA + THREE.ShaderChunk.lights_fragment_begin;
   THREE.ShaderChunk.opaque_fragment = FINITE_OUTPUT + THREE.ShaderChunk.opaque_fragment;
   patched = true;

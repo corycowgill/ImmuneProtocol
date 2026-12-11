@@ -241,48 +241,74 @@ export function paintGround(area, { nodes = [], obstacles = [], size = 2048 } = 
   return { macro, mask, second };
 }
 
-const GROUND_GLSL = /* glsl */ `
-  varying vec3 vGroundWorld;
-  uniform sampler2D groundMacro, groundMask, groundSecondMap;
-  uniform vec2 groundExtent;
-  uniform vec3 groundSecond, groundGlow;
-  uniform float groundOn, groundDetail;
+// Repetition-free sampling shared by the floor and the walls (after Inigo Quilez, "texture
+// repetition"): each lookup picks one of eight offsets of the tile by a slowly varying index and
+// blends the two nearest where they differ least.
+const NO_TILE_GLSL = /* glsl */ `
   float groundHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
   float groundNoise(vec2 p) {
     vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
     return mix(mix(groundHash(i), groundHash(i + vec2(1., 0.)), u.x), mix(groundHash(i + vec2(0., 1.)), groundHash(i + vec2(1., 1.)), u.x), u.y);
   }
-  // Repetition-free sampling: pick one of eight offsets of the tile by a slowly varying index and
-  // blend the two nearest where they differ least (after Inigo Quilez, "texture repetition").
-  vec4 textureNoTile(sampler2D samp, vec2 uv) {
-    float k = groundNoise(uv * .35);
+  // The offset index at uv. Lookups at the same uv (the colour and normal maps usually share
+  // one) work it out once and pass it on.
+  float noTileIndex(vec2 uv) { return groundNoise(uv * .35) * 8.; }
+  vec4 textureNoTileAt(sampler2D samp, vec2 uv, float l) {
     vec2 dx = dFdx(uv), dy = dFdy(uv);
-    float l = k * 8.;
     float f = fract(l);
     float ia = floor(l), ib = ia + 1.;
     vec4 a = textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy);
     vec4 b = textureGrad(samp, uv + sin(vec2(3., 7.) * ib), dx, dy);
     return mix(a, b, smoothstep(.2, .8, f - .1 * dot(a - b, vec4(1.))));
   }
-  // The same lookup as textureNoTile, filtered over \`spread\` pixels: the average a pixel's
-  // neighbourhood sees, for judging how much the surface varies inside it.
-  vec4 textureNoTileWide(sampler2D samp, vec2 uv, float spread) {
-    float k = groundNoise(uv * .35);
-    vec2 dx = dFdx(uv) * spread, dy = dFdy(uv) * spread;
-    float l = k * 8.;
+  vec4 textureNoTile(sampler2D samp, vec2 uv) { return textureNoTileAt(samp, uv, noTileIndex(uv)); }
+  // The same lookup filtered over 2 pixels (sharp) and over 4 (wide: the average a pixel's
+  // neighbourhood sees, for judging how much the surface varies inside it). Both share the
+  // index, the offsets and the choice between them.
+  void textureNoTileWide(sampler2D samp, vec2 uv, float l, out vec4 sharp, out vec4 wide) {
+    vec2 dx = dFdx(uv), dy = dFdy(uv);
+    vec2 dx2 = dx * 2., dy2 = dy * 2., dx4 = dx * 4., dy4 = dy * 4.;
     float ia = floor(l);
-    // Most pixels lie wholly on one offset; those skip the second fetch (same result).
+    vec2 uvA = uv + sin(vec2(3., 7.) * ia), uvB = uv + sin(vec2(3., 7.) * (ia + 1.));
+    // Most pixels lie wholly on one offset; those skip the second fetches (same result).
     float w = smoothstep(.3, .7, fract(l));
-    if (w <= 0.) return textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy);
-    if (w >= 1.) return textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy);
-    return mix(textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy), textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy), w);
+    if (w <= 0.) {
+      sharp = textureGrad(samp, uvA, dx2, dy2);
+      wide = textureGrad(samp, uvA, dx4, dy4);
+    } else if (w >= 1.) {
+      sharp = textureGrad(samp, uvB, dx2, dy2);
+      wide = textureGrad(samp, uvB, dx4, dy4);
+    } else {
+      sharp = mix(textureGrad(samp, uvA, dx2, dy2), textureGrad(samp, uvB, dx2, dy2), w);
+      wide = mix(textureGrad(samp, uvA, dx4, dy4), textureGrad(samp, uvB, dx4, dy4), w);
+    }
   }
   // Toksvig: unit normals averaged over a few pixels come out shorter where they disagree (the
   // grooves between cells). That spread is how much rougher the highlight there must be.
-  float normalSpread(sampler2D samp, vec2 uv) {
-    float len = length(textureNoTileWide(samp, uv, 4.).xyz * 2. - 1.);
+  float normalSpread(vec4 wide) {
+    float len = length(wide.xyz * 2. - 1.);
     return clamp((1. - len) / max(len, .05) * 5., 0., 1.);
   }
+`;
+
+// The normal map's anti-tiling index: the colour map's when both maps share a uv transform (the
+// usual case, so the noise is not worked out twice), its own otherwise.
+const NORMAL_INDEX = /* glsl */ `
+    #ifdef USE_MAP
+      float normalIndex = noTileMapIndex;
+      if (vNormalMapUv != vMapUv) normalIndex = noTileIndex(vNormalMapUv);
+    #else
+      float normalIndex = noTileIndex(vNormalMapUv);
+    #endif
+    vec4 normalSharp, normalWide;
+    textureNoTileWide(normalMap, vNormalMapUv, normalIndex, normalSharp, normalWide);`;
+
+const GROUND_GLSL = NO_TILE_GLSL + /* glsl */ `
+  varying vec3 vGroundWorld;
+  uniform sampler2D groundMacro, groundMask, groundSecondMap;
+  uniform vec2 groundExtent;
+  uniform vec3 groundSecond, groundGlow;
+  uniform float groundOn, groundDetail;
 `;
 
 const MAP_FRAGMENT = /* glsl */ `
@@ -292,7 +318,8 @@ const MAP_FRAGMENT = /* glsl */ `
     vec2 macroUv = (vGroundWorld.xz + groundExtent) / (2. * groundExtent);
     vec4 macroValue = groundOn > .5 ? texture2D(groundMacro, macroUv) : vec4(.5);
     groundMaskValue = groundOn > .5 ? texture2D(groundMask, macroUv) : vec4(1., 0., 0., 0.);
-    vec4 baseTex = textureNoTile(map, vMapUv);
+    float noTileMapIndex = noTileIndex(vMapUv);
+    vec4 baseTex = textureNoTileAt(map, vMapUv, noTileMapIndex);
     // The second tissue is a different surface altogether, at its own scale and angle.
     vec4 secondTex = textureNoTile(groundSecondMap, mat2(.8, -.6, .6, .8) * vMapUv * .62 + vec2(.37, .11));
     // Height-aware blend: the second tissue settles into the low parts of the first.
@@ -314,7 +341,8 @@ const NORMAL_FRAGMENT = /* glsl */ `
   #ifdef USE_NORMALMAP_TANGENTSPACE
     // Sampled pre-blurred over about two pixels (band-limited to what the screen can show), so no
     // groove is ever thinner than a pixel and no highlight can flicker between neighbours.
-    vec3 mapN = textureNoTileWide(normalMap, vNormalMapUv, 2.).xyz * 2. - 1.;
+    ${NORMAL_INDEX}
+    vec3 mapN = normalSharp.xyz * 2. - 1.;
     float detailFade = groundDetail * (1. - smoothstep(3., 14., length(vViewPosition)));
     if (detailFade > .01) {
       vec2 detailUv = vNormalMapUv * 4.7 + .31;
@@ -326,7 +354,7 @@ const NORMAL_FRAGMENT = /* glsl */ `
     float relief = mix(.35, 1.25, groundNoise(vGroundWorld.xz * .045 + 17.)) * mix(1., .45, groundBlend) * mix(1., .4, groundWet);
     mapN.xy *= normalScale * relief;
     // Where the normal varies inside the pixel: the grooves between cells.
-    groundCrevice = normalSpread(normalMap, vNormalMapUv) * min(1., relief * 1.5);
+    groundCrevice = normalSpread(normalWide) * min(1., relief * 1.5);
     normal = normalize(tbn * mapN);
   #else
     #include <normal_fragment_maps>
@@ -339,6 +367,11 @@ const CREVICE = name => /* glsl */ `
   material.roughness = max(material.roughness, ${name} * .3);
   material.specularColor *= 1. - ${name} * .5;
   material.specularF90 *= 1. - ${name} * .5;`;
+
+// Glowing veins, in the arenas whose palette has a glow (elsewhere it would add exactly zero, so
+// the shader leaves it out; the arena is part of the program's cache key).
+const GROUND_GLOW = /* glsl */ `
+  totalEmissiveRadiance += groundGlow * groundMaskValue.a * (.55 + .45 * sin(causticTime * 1.3 + vGroundWorld.x * .2 + vGroundWorld.z * .13));`;
 
 // Patches a floor material in place with the ground treatment and the floor caustics.
 // `time` and `detail` are shared { value } uniforms; `maps` comes from paintGround (or null).
@@ -366,7 +399,7 @@ export function patchGround(material, { time, area, maps, detail }) {
       .replace('#include <normal_fragment_maps>', NORMAL_FRAGMENT)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${causticTerm('vGroundWorld')}
-        totalEmissiveRadiance += groundGlow * groundMaskValue.a * (.55 + .45 * sin(causticTime * 1.3 + vGroundWorld.x * .2 + vGroundWorld.z * .13));`)
+        ${palette.glow ? GROUND_GLOW : ''}`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         ${CREVICE('groundCrevice')}
         #ifdef USE_CLEARCOAT
@@ -387,43 +420,11 @@ export function patchGround(material, { time, area, maps, detail }) {
 // across the surface, vessels climbing the walls and crossing the canopy (glowing in the brain and
 // inner ear), wet streaks running down the walls, a contact shadow where the walls meet the floor,
 // and the translucent-tissue rim glow (surface-fx.mjs addTissueSheen) on top.
-const SHELL_GLSL = /* glsl */ `
+const SHELL_GLSL = NO_TILE_GLSL + /* glsl */ `
   varying vec3 vShellWorld;
   uniform sampler2D shellSecondMap;
   uniform vec3 shellSecond, shellVein, shellGlow, sheenTint;
   uniform float shellWall, shellDetail, sheenStrength, shellTime;
-  float groundHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-  float groundNoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
-    return mix(mix(groundHash(i), groundHash(i + vec2(1., 0.)), u.x), mix(groundHash(i + vec2(0., 1.)), groundHash(i + vec2(1., 1.)), u.x), u.y);
-  }
-  vec4 textureNoTile(sampler2D samp, vec2 uv) {
-    float k = groundNoise(uv * .35);
-    vec2 dx = dFdx(uv), dy = dFdy(uv);
-    float l = k * 8.;
-    float f = fract(l);
-    float ia = floor(l), ib = ia + 1.;
-    vec4 a = textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy);
-    vec4 b = textureGrad(samp, uv + sin(vec2(3., 7.) * ib), dx, dy);
-    return mix(a, b, smoothstep(.2, .8, f - .1 * dot(a - b, vec4(1.))));
-  }
-  vec4 textureNoTileWide(sampler2D samp, vec2 uv, float spread) {
-    float k = groundNoise(uv * .35);
-    vec2 dx = dFdx(uv) * spread, dy = dFdy(uv) * spread;
-    float l = k * 8.;
-    float ia = floor(l);
-    // Most pixels lie wholly on one offset; those skip the second fetch (same result).
-    float w = smoothstep(.3, .7, fract(l));
-    if (w <= 0.) return textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy);
-    if (w >= 1.) return textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy);
-    return mix(textureGrad(samp, uv + sin(vec2(3., 7.) * ia), dx, dy), textureGrad(samp, uv + sin(vec2(3., 7.) * (ia + 1.)), dx, dy), w);
-  }
-  // Toksvig: unit normals averaged over a few pixels come out shorter where they disagree (the
-  // grooves between cells). That spread is how much rougher the highlight there must be.
-  float normalSpread(sampler2D samp, vec2 uv) {
-    float len = length(textureNoTileWide(samp, uv, 4.).xyz * 2. - 1.);
-    return clamp((1. - len) / max(len, .05) * 5., 0., 1.);
-  }
   float shellHash(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
   float shellNoise(vec3 x) {
     vec3 i = floor(x), f = fract(x);
@@ -438,10 +439,12 @@ const SHELL_GLSL = /* glsl */ `
   }
   // Branching vessels: the crest lines of warped noise, kept to some stretches of the surface.
   float shellVessels(vec3 p) {
+    // Most of the surface carries none: there the warped crests need not be found at all.
+    float present = smoothstep(.42, .62, shellNoise(p * .23 + 41.));
+    if (present <= 0.) return 0.;
     vec3 warp = vec3(shellNoise(p * .5), shellNoise(p * .5 + 17.), shellNoise(p * .5 + 31.)) - .5;
     float ridge = 1. - abs(shellNoise(p + warp * 2.2) * 2. - 1.);
     float fine = 1. - abs(shellNoise(p * 2.3 + warp * 3. + 5.) * 2. - 1.);
-    float present = smoothstep(.42, .62, shellNoise(p * .23 + 41.));
     return (smoothstep(.93, .985, ridge) + smoothstep(.95, .99, fine) * .55) * present;
   }
 `;
@@ -450,10 +453,12 @@ const SHELL_MAP = /* glsl */ `
   float shellWet = 0., shellBlend = 0., shellVesselMask = 0.;
   #ifdef USE_MAP
     vec3 sw = vShellWorld;
-    vec4 baseTex = textureNoTile(map, vMapUv);
+    float noTileMapIndex = noTileIndex(vMapUv);
+    vec4 baseTex = textureNoTileAt(map, vMapUv, noTileMapIndex);
     vec4 secondTex = shellDetail > .5 ? textureNoTile(shellSecondMap, mat2(.8, -.6, .6, .8) * vMapUv * .7 + vec2(.2, .53)) : baseTex;
     float baseHeight = dot(baseTex.rgb, vec3(.333)), secondHeight = dot(secondTex.rgb, vec3(.333));
-    shellBlend = smoothstep(.0, .22, shellFbm(sw * .045) + (secondHeight - baseHeight) * .9 - .42) * step(.5, shellDetail);
+    // Low detail keeps to the first tissue, without working out where the second would lie.
+    if (shellDetail >= .5) shellBlend = smoothstep(.0, .22, shellFbm(sw * .045) + (secondHeight - baseHeight) * .9 - .42);
     vec3 albedo = mix(baseTex.rgb, secondTex.rgb * shellSecond, shellBlend);
     // Broad blotches of lighter and darker tissue.
     albedo *= .68 + .62 * shellFbm(sw * .028 + 3.);
@@ -462,12 +467,18 @@ const SHELL_MAP = /* glsl */ `
     shellVesselMask = shellVessels(vesselSpace);
     albedo = mix(albedo, albedo * shellVein, min(1., shellVesselMask) * .85);
     if (shellWall > .5) {
-      // Wet streaks running down the walls: long in height, narrow around the chamber.
-      float streak = shellNoise(vec3(sw.x * .55, sw.y * .035, sw.z * .55)) * .7 + shellNoise(vec3(sw.x * 1.6, sw.y * .09, sw.z * 1.6)) * .3;
-      shellWet = smoothstep(.56, .78, streak) * smoothstep(19., 4., sw.y);
-      // Fluid gathered along the foot of the wall, its edge wavering as it laps.
-      float tide = .5 + .25 * shellNoise(vec3(sw.x * .7, shellTime * .25, sw.z * .7));
-      shellWet = max(shellWet, 1. - smoothstep(tide - .12, tide + .08, sw.y));
+      // Wet streaks running down the walls: long in height, narrow around the chamber. They end
+      // 19 m up (above that they are exactly dry, so the noise is not worked out there).
+      if (sw.y < 19.) {
+        float streak = shellNoise(vec3(sw.x * .55, sw.y * .035, sw.z * .55)) * .7 + shellNoise(vec3(sw.x * 1.6, sw.y * .09, sw.z * 1.6)) * .3;
+        shellWet = smoothstep(.56, .78, streak) * smoothstep(19., 4., sw.y);
+      }
+      // Fluid gathered along the foot of the wall, its edge wavering as it laps. The tide line
+      // never rises past .83 m, so higher up it adds nothing.
+      if (sw.y < .9) {
+        float tide = .5 + .25 * shellNoise(vec3(sw.x * .7, shellTime * .25, sw.z * .7));
+        shellWet = max(shellWet, 1. - smoothstep(tide - .12, tide + .08, sw.y));
+      }
       // Fluid running down the wall: thin rivulets, each in its own lane around the chamber,
       // a bead at the front sliding down and a glossy trail drying behind it.
       float lane = atan(sw.z, sw.x) * 70.;
@@ -499,7 +510,8 @@ const SHELL_NORMAL = /* glsl */ `
   #ifdef USE_NORMALMAP_TANGENTSPACE
     // Sampled pre-blurred over about two pixels (band-limited to what the screen can show), so no
     // groove is ever thinner than a pixel and no highlight can flicker between neighbours.
-    vec3 mapN = textureNoTileWide(normalMap, vNormalMapUv, 2.).xyz * 2. - 1.;
+    ${NORMAL_INDEX}
+    vec3 mapN = normalSharp.xyz * 2. - 1.;
     // Up close the wall breaks into finer pores and creases, fading out before it can shimmer.
     float shellNear = shellDetail * (1. - smoothstep(3., 12., length(vViewPosition)));
     if (shellNear > .01) {
@@ -509,7 +521,7 @@ const SHELL_NORMAL = /* glsl */ `
     }
     float relief = mix(.35, 1.3, shellNoise(vShellWorld * .05 + 7.)) * mix(1., .5, shellBlend) * mix(1., .45, shellWet);
     mapN.xy *= normalScale * relief;
-    shellCrevice = normalSpread(normalMap, vNormalMapUv) * min(1., relief * 1.5);
+    shellCrevice = normalSpread(normalWide) * min(1., relief * 1.5);
     normal = normalize(tbn * mapN);
   #else
     #include <normal_fragment_maps>
@@ -547,7 +559,7 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
         roughnessFactor = mix(roughnessFactor, .12, shellWet);`)
       .replace('#include <normal_fragment_maps>', SHELL_NORMAL)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance += shellGlow * min(1., shellVesselMask);`)
+        ${palette.glow ? 'totalEmissiveRadiance += shellGlow * min(1., shellVesselMask);' : ''}`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         ${CREVICE('shellCrevice')}
         #ifdef USE_CLEARCOAT
