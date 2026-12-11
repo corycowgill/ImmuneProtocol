@@ -1,19 +1,21 @@
-// Multisampling for Low quality without a multisampled canvas.
+// Multisampling for whatever draws straight to the screen, without a multisampled canvas.
 //
 // High quality draws the arena and weapon into post-fx.mjs's own multisampled targets and only
 // lays the finished picture on the screen, so a multisampled canvas would cost it a full-screen
 // multisample store and resolve every frame for nothing. The canvas is therefore made without
-// multisampling, and Low quality, which draws straight to the screen and needs multisampled
-// edges, draws into a framebuffer like the one the canvas had (same sample count, 8-bit colour,
-// 24-bit depth) that is then resolved onto the canvas: the same picture as before.
+// multisampling, and what draws straight to the screen (Low quality, and phones and tablets,
+// which have no post-processing at all) draws into a framebuffer like the one a multisampled
+// canvas has (same sample count, 8-bit colour, 24-bit depth) that is then resolved onto it.
 //
 // three.js decides tone mapping and colour output by whether it draws to the screen, so it still
-// believes it does: while Low draws, binding the screen (framebuffer null) binds this one.
+// believes it does: while this draws, binding the screen (framebuffer null) binds this one.
 const SAMPLES = 4;
 
 export class ScreenMultisample {
-  constructor(renderer) {
+  // Above `maxPixels` (a large tablet's screen on a tight memory budget) it draws directly.
+  constructor(renderer, maxPixels = Infinity) {
     this.renderer = renderer;
+    this.maxPixels = maxPixels;
     const gl = this.gl = renderer.getContext();
     this.samples = Math.min(SAMPLES, gl.getParameter(gl.MAX_SAMPLES) || 0);
     this.alpha = gl.getContextAttributes()?.alpha !== false;
@@ -29,7 +31,9 @@ export class ScreenMultisample {
   // onto the canvas. Without multisampling (allocation failed) it draws to the canvas as is.
   draw(draw) {
     const { gl } = this;
-    if (this.failed || !this.allocate(gl.drawingBufferWidth, gl.drawingBufferHeight)) return draw();
+    const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
+    if (width * height > this.maxPixels) this.release();
+    if (this.failed || width * height > this.maxPixels || !this.allocate(width, height)) return draw();
     // three.js binds the real screen first (setting it up for the screen the first time, which
     // a framebuffer would refuse), then this framebuffer stands in for it: three.js now considers
     // the screen bound and will not bind it again.
@@ -86,7 +90,7 @@ export class ScreenMultisample {
     return complete;
   }
 
-  // High quality has no use for it; it is made again the next time Low draws.
+  // High quality has no use for it; it is made again the next time the screen is drawn directly.
   release() {
     const { gl } = this;
     if (this.framebuffer) gl.deleteFramebuffer(this.framebuffer);

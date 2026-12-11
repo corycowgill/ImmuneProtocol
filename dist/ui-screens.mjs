@@ -302,14 +302,49 @@ function buildCombat(ui, model, area, full, size, state, measure) {
   }
   if (d.scope) ui.add({ kind: 'scope' }, full);
   for (const path of d.paths) ui.add({ kind: 'path', ...path }, full);
+  // The touch buttons' cluster at the bottom right (placed at the end of this function).
+  const touchX = w - right - 166, touchY = h - bottom - 95;
+  const touchButtons = [['swap', 0, 0], ['turret', 51, 0], ['reload', 0, 51], ['repair', 51, 51],
+    ['jump', 0, -51], ['dash', 51, -51], ['melee', 102, -51], ['crouch', 0, -102], ['grenade', 51, -102], ['stun', 102, -102]]
+    .filter(([name]) => model.actions[name]);
+  const grow = (r, gx, gy = gx) => ({ x: r.x - gx, y: r.y - gy, w: r.w + gx * 2, h: r.h + gy * 2 });
+  const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  // Screen-edge tags keep clear of the tracker, the touch buttons and one another.
+  const keepOut = radarRect ? [grow(radarRect, 6)] : [];
+  if (model.touch) {
+    const highest = Math.min(16, ...touchButtons.map(([, , yy]) => yy));
+    // Wide enough at the side for a tag's arrow, which points past the tag's end.
+    keepOut.push(grow({ x: touchX, y: touchY + highest, w: w - right - touchX, h: h - bottom - touchY - highest }, 18, 6));
+  }
+  const placed = [];
   for (const marker of d.markers) {
-    const width = marker.quiet ? 10 : Math.min(marker.kind === 'laser' ? 188 : compact ? 125 : 170, Math.max(65, ...marker.text.split('\n').map(line => measure(line, compact ? 10 : 11) + 12)));
-    const font = compact ? 10 : 11, height = marker.quiet ? 14 : lines(marker.text, width - 8, measure, font).length * font * 1.3 + 8;
+    // An edge tag's text is painted semi-bold between 8 px and 4 px of padding (ui-renderer marker()),
+    // so it is measured that way: measured lighter or wider, its last word wrapped out of sight.
+    const font = compact ? 10 : 11, weight = marker.edge ? 600 : 500, inset = marker.edge ? 12 : 8;
+    const width = marker.quiet ? 10 : Math.min(marker.kind === 'laser' ? 188 : compact ? 125 : 170, Math.max(65, ...marker.text.split('\n').map(line => measure(line, font, weight) + inset + 2)));
+    const height = marker.quiet ? 14 : lines(marker.text, width - inset, measure, font, weight).length * font * 1.3 + 8;
     const reservedTop = compact ? top + (portrait ? (d.special ? 235 : 165) : d.special ? 112 : 83) : top + 120;
-    const markerY = Math.max(reservedTop, Math.min(h - bottom - 170 - height, marker.y - (marker.edge ? height / 2 : height)));
+    const floor = h - bottom - 170;
+    const markerY = Math.max(reservedTop, Math.min(floor - height, marker.y - (marker.edge ? height / 2 : height)));
     const rect = { x: Math.max(2, Math.min(w - width - 2, marker.x - width / 2)), y: markerY, w: width, h: height };
-    // Markers at the right edge drop below the tracker rather than cover it.
-    if (radarRect && rect.x + rect.w > radarRect.x - 4 && rect.y < radarRect.y + radarRect.h + 6 && rect.y + rect.h > radarRect.y) rect.y = radarRect.y + radarRect.h + 6;
+    if (marker.edge) {
+      // A tag that would cover something moves to the nearest clear spot, preferring a sideways
+      // step to a long drop. With no clear spot at all it stays where it points.
+      const clear = r => !keepOut.some(other => overlaps(r, other)) && !placed.some(other => overlaps(r, other));
+      if (!clear(rect)) {
+        let best = null, cost = Infinity;
+        const xs = [], ys = [];
+        for (let k = -Math.ceil(w / 8); k <= Math.ceil(w / 8); k++) if (rect.x + k * 8 >= 2 && rect.x + k * 8 <= w - width - 2) xs.push(rect.x + k * 8);
+        for (let k = -Math.ceil(h / 4); k <= Math.ceil(h / 4); k++) if (rect.y + k * 4 >= reservedTop && rect.y + k * 4 <= floor - height) ys.push(rect.y + k * 4);
+        for (const y of ys) for (const x of xs) {
+          const move = Math.abs(x - rect.x) + 2 * Math.abs(y - rect.y);
+          if (move < cost && clear({ x, y, w: width, h: height })) { best = { x, y }; cost = move; }
+        }
+        if (best) Object.assign(rect, best);
+      }
+      // Room round it for its arrow, which sits outside the tag toward the target.
+      placed.push(grow(rect, 18, 4));
+    } else if (radarRect && overlaps(rect, keepOut[0])) rect.y = keepOut[0].y + keepOut[0].h;
     if (marker.attacker) ui.add({ kind: 'label', text: marker.text, color: marker.color, size: font, box: true }, rect);
     else ui.add({ kind: 'marker', text: marker.quiet ? '' : marker.text, color: marker.color, size: font, edge: marker.edge, angle: marker.angle, quiet: marker.quiet }, rect);
   }
@@ -431,11 +466,10 @@ function buildCombat(ui, model, area, full, size, state, measure) {
   }
   if ((!d.aiming && !d.scope) || d.hit) ui.add({ kind: 'reticle', offset: d.spread, hit: d.hit ? d.hitStrength || 1 : 0, crit: d.crit, kill: d.kill, aiming: d.aiming || d.scope, color: '#eaf8d4' }, { x: w / 2 - 40, y: h / 2 - 40, w: 80, h: 80 });
   if (model.touch) {
-    const by = h - bottom - 95, bx = w - right - 166;
+    const by = touchY, bx = touchX;
     ui.add({ kind: 'stick', id: 'game:stick', action: 'game:stick' }, { x: x + 5, y: h - bottom - 141, w: 92, h: 92 });
-    for (const [name, xx, yy] of [['swap', 0, 0], ['turret', 51, 0], ['reload', 0, 51], ['repair', 51, 51],
-      ['jump', 0, -51], ['dash', 51, -51], ['melee', 102, -51], ['crouch', 0, -102], ['grenade', 51, -102], ['stun', 102, -102]]) {
-      const source = act[name]; if (!source) continue;
+    for (const [name, xx, yy] of touchButtons) {
+      const source = act[name];
       ui.add({ ...source, kind: ['reload', 'repair', 'turret'].includes(name) ? 'hold' : 'button', text: source.text || name, size: 9, round: true,
         // While a Grip Phage holds the suit, the bash button calls for a tap.
         ...(name === 'melee' && d.grip ? { color: '#ff8a73', alarm: true } : {}) }, { x: bx + xx, y: by + yy, w: 44, h: 44 });

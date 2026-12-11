@@ -185,6 +185,34 @@ test('combat panels and touch targets stay separate at phone and desktop aspect 
   }
 });
 
+test('screen-edge tags on a phone stay whole and clear of the tracker, the touch buttons and each other', () => {
+  // Bold text measures wider, as in the browser.
+  const weighted = (s, size = 14, weight = 500) => String(s).length * size * (weight >= 600 ? .62 : .56);
+  const names = ['swap', 'turret', 'reload', 'repair', 'jump', 'dash', 'melee', 'grenade', 'stun', 'crouch'];
+  const edge = (text, x, y) => ({ x, y, text, edge: true, quiet: false, angle: Math.PI / 2, attacker: false, color: '#ff977d' });
+  // Three nodes under attack off the right of the screen, as an iPhone 15 Pro showed them.
+  for (const size of [{ w: 852, h: 393 }, { w: 667, h: 375 }, { w: 568, h: 320 }]) {
+    const markers = [edge('Core · 98%', size.w - 100, 153), edge('Branch · 97%', size.w - 100, 156), edge('Wall · 99%', size.w - 100, 181)];
+    // The smallest phone has room for one row of tags between the panels and the controls.
+    if (size.w > 600) markers.push(edge('Gash · 12 m', 100, 170));
+    const model = { id: 'game', type: 'combat', touch: true, actions: Object.fromEntries(['mute', 'pause', ...names].map(id => [id, btn('game:' + id)])),
+      hud: { radar: { contacts: [] }, nodes: ['Core', 'Branch', 'Wall'].map(name => ({ name, value: 98, danger: true })), paths: [], markers, special: null, health: 100, ammo: '30', weapon: 'Needle Carbine', wave: '01 / 05', threats: '45 threats left' } };
+    const scene = buildUiScreen(model, size, safe, state(), weighted);
+    const tags = scene.draw.filter(item => item.kind === 'marker');
+    const radar = scene.draw.find(item => item.kind === 'radar');
+    const buttons = scene.hits.filter(hit => names.includes(hit.id?.replace('game:', '')) || hit.id === 'game:fire');
+    assert.equal(tags.length, markers.length);
+    for (const [i, tag] of tags.entries()) {
+      const where = tag.text + ' ' + JSON.stringify(size);
+      // Painted semi-bold with 12 px of padding (ui-renderer marker()): every line is drawn.
+      assert.equal(lines(tag.text, tag.rect.w - 12, weighted, tag.size, 600).length, tag.text.split('\n').length, where);
+      assert.ok(tag.rect.x >= 0 && tag.rect.x + tag.rect.w <= size.w, where);
+      const touching = [radar, ...buttons, ...tags.slice(0, i)].filter(other => { const o = intersect(tag.rect, other.rect); return o.w * o.h > 0; });
+      assert.deepEqual(touching.map(other => other.id ?? other.text ?? other.kind), [], where);
+    }
+  }
+});
+
 test('short landscape settings keep the first options visible and every option reachable', () => {
   const slider = id => ({ kind: 'slider', id, action: id, label: id, value: 1, min: 0, max: 2 });
   const quality = { kind: 'choice', id: 'quality', action: 'quality', label: 'Graphics quality', value: 'high', options: [{ value: 'high', text: 'High' }] };

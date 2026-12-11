@@ -125,10 +125,12 @@ const NODE_CRITICAL = 32;
 export class World {
   constructor(canvas, area = 'artery') {
     this.canvas = canvas;
-    // No multisampled canvas: High multisamples in its own targets (post-fx.mjs) and Low in a
-    // framebuffer of its own (screen-multisample.mjs), so the canvas's would be wasted work.
+    // No multisampled canvas: High multisamples in its own targets (post-fx.mjs) and what draws
+    // straight to the screen in a framebuffer of its own (screen-multisample.mjs), so the canvas's
+    // would be wasted work. On a phone that framebuffer is a few megabytes (about 8 MB at Low on an
+    // iPhone 15 Pro); a big tablet screen on the same tight budget goes without.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.screenSamples = LOW_MEMORY ? null : new ScreenMultisample(this.renderer);
+    this.screenSamples = new ScreenMultisample(this.renderer, LOW_MEMORY ? 1e6 : Infinity);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
@@ -957,7 +959,7 @@ export class World {
     const next = low ? 'low' : 'high';
     if (next === this.quality) return;
     this.quality = next;
-    if (!low) this.screenSamples?.release();
+    if (!low && this.post) this.screenSamples?.release();
     this.renderer.shadowMap.enabled = !low;
     if (this.groundDetail) this.groundDetail.value = low ? 0 : 1;
     this.weaponKey.castShadow = !low;
@@ -1559,7 +1561,7 @@ export class World {
     } else this.renderDirect();
   }
 
-  // Low quality: straight to the screen, with no post-processing.
+  // Low quality (and every quality on a phone): straight to the screen, with no post-processing.
   renderDirect() {
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.scene, this.camera);
