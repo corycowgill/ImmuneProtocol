@@ -108,13 +108,16 @@ export function lumpySphere(detail, strength, seed) {
   const geometry = new THREE.SphereGeometry(1, segments * 2, segments);
   const p = geometry.attributes.position;
   const random = seeded(seed);
-  const waves = Array.from({ length: 6 }, () => [random() * 4 + 1, random() * 4 + 1, random() * 4 + 1, random() * TAU]);
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+  const waves = Array.from({ length: 6 }, () => [random() * 4 + 1, random() * 4 + 1, random() * 4 + 1, random() * TAU]).flat();
+  const array = p.array;
+  for (let i = 0; i < p.count * 3; i += 3) {
+    const x = array[i], y = array[i + 1], z = array[i + 2];
     let bump = 0;
-    for (const [a, b, c, phase] of waves) bump += Math.sin(x * a + y * b + z * c + phase) / waves.length;
+    for (let w = 0; w < 24; w += 4) bump += Math.sin(x * waves[w] + y * waves[w + 1] + z * waves[w + 2] + waves[w + 3]) / 6;
     const scale = 1 + bump * strength;
-    p.setXYZ(i, x * scale, y * scale, z * scale);
+    array[i] = x * scale;
+    array[i + 1] = y * scale;
+    array[i + 2] = z * scale;
   }
   geometry.computeVertexNormals();
   return geometry;
