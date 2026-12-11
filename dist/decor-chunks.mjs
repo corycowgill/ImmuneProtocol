@@ -21,8 +21,8 @@ function watch(mesh, pad) {
 // size in the batch's own units and `pad` covers vertex-shader sway. The group stands in for the
 // batch: it keeps its transform and visibility, and setFraction(0..1) thins every patch evenly.
 // `lod` is an optional coarser version of the geometry (same attributes) for patches whose largest
-// piece is only a few pixels across; the biggest fifth of the pieces get patches of their own, so
-// a few large ones do not hold their small neighbours on the full mesh.
+// piece is only a few pixels across. (Giving the largest pieces patches of their own coarsened a
+// few percent more but added a third more draw calls, so they share.)
 export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
   const matrices = mesh.instanceMatrix.array;
   const colors = mesh.instanceColor?.array;
@@ -37,10 +37,8 @@ export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
       matrices[m + 4] ** 2 + matrices[m + 5] ** 2 + matrices[m + 6] ** 2,
       matrices[m + 8] ** 2 + matrices[m + 9] ** 2 + matrices[m + 10] ** 2));
   }
-  const large = lod && mesh.count ? [...radii].sort((a, b) => a - b)[Math.floor(mesh.count * .8)] : Infinity;
   for (let i = 0; i < mesh.count; i++) {
-    const key = Math.floor(matrices[i * 16 + 12] / cell) + ':' + Math.floor(matrices[i * 16 + 14] / cell)
-      + (radii[i] > large ? ':large' : '');
+    const key = Math.floor(matrices[i * 16 + 12] / cell) + ':' + Math.floor(matrices[i * 16 + 14] / cell);
     let bucket = buckets.get(key);
     if (!bucket) buckets.set(key, bucket = []);
     bucket.push(i);
