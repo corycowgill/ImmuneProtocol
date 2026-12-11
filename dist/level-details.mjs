@@ -39,17 +39,49 @@ function within(dx, dz, reach) {
   return Math.hypot(dx, dz) < reach;
 }
 
+// The obstacles and raised patches a point must keep `gap` off, as [x, z, reach] discs bucketed on
+// a coarse grid by the box each disc's reach covers, so a point is only tested against the few
+// discs whose box it can be in. A point in no disc's box is in no disc (see within), so the
+// buckets never change an answer.
+const CLEAR_CELL = 4;
+function clearanceGrid(obstacles, keepOff, gap) {
+  const discs = [];
+  const spare = Math.max(0, gap);
+  for (const [x, z, radius] of obstacles) discs.push([x, z, radius + .6 + gap]);
+  for (const [x, z, radius] of keepOff) discs.push([x, z, radius + .4 + spare]);
+  const live = discs.filter(([, , reach]) => reach > 0);
+  if (!live.length) return null;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const [x, z, reach] of live) {
+    minX = Math.min(minX, x - reach); maxX = Math.max(maxX, x + reach);
+    minZ = Math.min(minZ, z - reach); maxZ = Math.max(maxZ, z + reach);
+  }
+  const columns = Math.floor((maxX - minX) / CLEAR_CELL) + 1, rows = Math.floor((maxZ - minZ) / CLEAR_CELL) + 1;
+  const cells = Array.from({ length: columns * rows }, () => []);
+  const column = x => Math.min(columns - 1, Math.max(0, Math.floor((x - minX) / CLEAR_CELL)));
+  const row = z => Math.min(rows - 1, Math.max(0, Math.floor((z - minZ) / CLEAR_CELL)));
+  for (const disc of live) {
+    const [x, z, reach] = disc;
+    for (let j = row(z - reach), j1 = row(z + reach); j <= j1; j++) {
+      for (let i = column(x - reach), i1 = column(x + reach); i <= i1; i++) cells[j * columns + i].push(disc);
+    }
+  }
+  return (x, z) => {
+    if (!(x >= minX && x <= maxX && z >= minZ && z <= maxZ)) return [];
+    return cells[row(z) * columns + column(x)];
+  };
+}
+
 export function placement(random, nodes, obstacles, floorHeight, keepOff = []) {
+  // One grid per gap in use (a handful), built on first use.
+  const grids = new Map();
   const clear = (x, z, gap) => {
     for (let i = 0; i < nodes.length; i++) if (within(nodes[i].x - x, nodes[i].z - z, 4.5 + gap)) return false;
-    for (let i = 0; i < obstacles.length; i++) {
-      const [ox, oz, radius] = obstacles[i];
-      if (within(ox - x, oz - z, radius + .6 + gap)) return false;
-    }
-    const spare = Math.max(0, gap);
-    for (let i = 0; i < keepOff.length; i++) {
-      const [ox, oz, radius] = keepOff[i];
-      if (within(ox - x, oz - z, radius + .4 + spare)) return false;
+    if (!grids.has(gap)) grids.set(gap, clearanceGrid(obstacles, keepOff, gap));
+    const discs = grids.get(gap)?.(x, z) ?? [];
+    for (let i = 0; i < discs.length; i++) {
+      const [ox, oz, reach] = discs[i];
+      if (within(ox - x, oz - z, reach)) return false;
     }
     return true;
   };
