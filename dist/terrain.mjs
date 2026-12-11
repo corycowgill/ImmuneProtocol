@@ -311,10 +311,19 @@ export function groundHeight(pieces, x, z, time = 0) {
 
 // Only the smooth pieces belong to the floor surface itself; shelves and ridges are their own
 // meshes (their sheer edges cannot be drawn by the floor grid).
+// The arenas' own (frozen) terrain lists keep their mounds on hand: the stomach's is 71 shelves
+// and 7 mounds, and this runs for every floor vertex, scattered piece and ground-map pixel.
+const MOUNDS = new WeakMap();
+function moundsOf(pieces) {
+  if (!Object.isFrozen(pieces)) return pieces.filter(piece => piece.kind === 'mound');
+  let mounds = MOUNDS.get(pieces);
+  if (!mounds) MOUNDS.set(pieces, mounds = pieces.filter(piece => piece.kind === 'mound'));
+  return mounds;
+}
+
 export function floorTerrainHeight(pieces, x, z) {
   let height = 0;
-  for (const piece of pieces) {
-    if (piece.kind !== 'mound') continue;
+  for (const piece of moundsOf(pieces)) {
     if (Math.abs(x - piece.x) > piece.radius + piece.slope || Math.abs(z - piece.z) > piece.radius + piece.slope) continue;
     height = Math.max(height, pieceHeight(piece, x, z));
   }

@@ -21,7 +21,7 @@
 //   - the floor caustics (surface-fx.mjs) and, in the brain and inner ear, faintly glowing veins.
 import * as THREE from './vendor/three.module.js';
 import { CAUSTIC_GLSL, causticTerm, causticUniforms } from './surface-fx.mjs';
-import { floorHeight } from './arena-scene.mjs';
+import { floorHeight, baseFloorHeight } from './arena-scene.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 import { bioTexture } from './bio-textures.mjs';
 
@@ -214,9 +214,12 @@ export function paintGround(area, { nodes = [], obstacles = [], size = 2048 } = 
     for (let i = 0; i < half; i++) {
       const x = (i + .5) / half * 2 * hx - hx;
       const o = (j * half + i) * 4;
-      const rim = Math.hypot(x / CHAMBER[0], z / CHAMBER[1]);
+      // Well inside the wall shadow's reach it is exactly 1; raised ground only ever adds to the
+      // base floor, so where that is already above the wet line the pixel is not low ground.
+      const rx = x / CHAMBER[0], rz = z / CHAMBER[1];
+      const rim = rx * rx + rz * rz < .7 ? 0 : Math.hypot(rx, rz);
       const wallShadow = 1 - Math.min(1, Math.max(0, (rim - .86) / .12)) * .6;
-      const low = Math.min(1, Math.max(0, (-.05 - floorHeight(x, z)) / .15));
+      const low = baseFloorHeight(x, z) >= -.05 ? 0 : Math.min(1, Math.max(0, (-.05 - floorHeight(x, z)) / .15));
       data[o] = aoData[o] * wallShadow;
       data[o + 1] = blendData[o];
       data[o + 2] = Math.min(255, wetData[o] + (palette.wet * .35 + low * .55 * palette.wet) * 255);
