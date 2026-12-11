@@ -8,6 +8,7 @@ import { World } from '../dist/world.mjs';
 import { Simulation, arenaObstacles, shotStandIn } from '../dist/simulation.mjs';
 import { CAMPAIGN_AREAS } from '../dist/coop-protocol.mjs';
 import { climbable, solidTopAt, suitSolids } from '../dist/solids.mjs';
+import { radarSnapshot } from '../dist/radar.mjs';
 
 function seeded(seed) {
   return () => {
@@ -380,5 +381,73 @@ test('decor of arenas outside the scene is left alone and culled as before once 
       assert.equal(patch.geometry === coarse, want.coarse);
     }
     assert.deepEqual(hidden.group.children.map(patch => [patch.visible, patch.geometry]), frozen, 'an arena out of the scene is not touched');
+  }
+});
+
+// The motion tracker as it was, building each contact through scratch objects.
+function referenceRadar(sim, { range = 30, reduceMotion = false } = {}) {
+  const player = sim?.player;
+  if (!player) return null;
+  const yaw = player.yaw ?? 0;
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  // The suit faces (-sin, -cos) in the arena; its right is (cos, -sin).
+  const place = (x, z) => {
+    const dx = x - player.x, dz = z - player.z;
+    return { x: (dx * cos - dz * sin) / range, y: (-dx * sin - dz * cos) / range };
+  };
+  const contacts = [];
+  const add = (kind, at, extra = {}, keepOnRim = false) => {
+    const point = place(at.x, at.z);
+    const distance = Math.hypot(point.x, point.y);
+    if (distance > 1) {
+      if (!keepOnRim) return;
+      point.x /= distance; point.y /= distance;
+      extra.rim = true;
+    }
+    contacts.push({ kind, ...point, ...extra });
+  };
+
+  for (const enemy of sim.enemies ?? []) {
+    if (enemy.hidden || enemy.health <= 0 || enemy.segmentOf && !enemy.boss) continue;
+    const height = (enemy.y ?? 0) - (player.y ?? 1.7);
+    const level = height > 2.2 ? 'above' : height < -1.4 ? 'below' : null;
+    if (enemy.boss) add('boss', enemy, { size: Math.min(2.4, (enemy.radius ?? 2) / 1.2), level }, true);
+    else if (enemy.nest) add('nest', enemy);
+    else add('enemy', enemy, { size: Math.max(.8, Math.min(1.5, (enemy.radius ?? 1) / .95)), level, ...(enemy.elite ? { elite: enemy.elite } : {}),
+      ...(enemy.action === 'cling' ? { gripping: true } : {}) });
+  }
+  (sim.nodes ?? []).forEach((node, index) => {
+    if (sim.airway || (sim.tutorial && index > 0)) return;
+    add('node', node, { index, health: node.health, attacked: !!node.underAttack }, true);
+  });
+  for (const pickup of sim.pickups ?? []) add('cache', pickup);
+  for (const mate of sim.players ?? []) {
+    if (mate === player || mate.id === player.id || mate.linked === false || (mate.health <= 0 && !mate.downed)) continue;
+    // A downed teammate stays on the tracker, and flashes while their call for help is fresh.
+    add('ally', mate, mate.downed ? { downed: true, help: (mate.helpUntil ?? 0) > (sim.clock ?? 0) } : {}, true);
+  }
+  const turrets = sim.turrets ?? (sim.turret ? [sim.turret] : []);
+  for (const turret of turrets) if (turret && !turret.carried) add('turret', turret, { own: (turret.ownerId ?? null) === (player.id ?? null) });
+  const drones = sim.drones ?? (sim.drone ? [sim.drone] : []);
+  for (const drone of drones) if (drone) add('drone', drone);
+
+  return { range, contacts, time: reduceMotion ? null : sim.clock ?? 0 };
+}
+
+test('the motion tracker lists the same contacts, key for key', () => {
+  const random = seeded(12);
+  const pick = list => list[Math.floor(random() * list.length)];
+  for (let round = 0; round < 300; round++) {
+    const player = { id: 'me', x: random() * 40 - 20, y: 1.7, z: random() * 40 - 20, yaw: random() * 7 };
+    const enemies = Array.from({ length: 30 }, (_, id) => ({
+      id, x: random() * 100 - 50, y: random() * 6, z: random() * 100 - 50, health: random() < .1 ? 0 : 50,
+      radius: random() < .2 ? undefined : random() * 3, hidden: random() < .05,
+      boss: random() < .06 ? 'thrombus' : undefined, nest: random() < .08, segmentOf: random() < .05 ? 1 : undefined,
+      elite: random() < .2 ? pick(['armoured', 'swift', 'splitting']) : undefined, action: random() < .1 ? 'cling' : 'idle',
+    }));
+    if (round % 7 === 0) enemies.push({ id: 99, x: NaN, y: 1, z: 0, health: 5 });
+    const sim = { player, enemies, clock: round, nodes: [{ x: 3, z: -40, health: 40 }], pickups: [{ x: 1, z: 2 }] };
+    assert.deepEqual(radarSnapshot(sim), referenceRadar(sim));
+    assert.deepEqual(radarSnapshot(sim).contacts.map(Object.keys), referenceRadar(sim).contacts.map(Object.keys));
   }
 });
