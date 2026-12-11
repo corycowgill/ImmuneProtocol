@@ -1344,7 +1344,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
     random: seeded([...area].reduce((sum, char) => sum * 37 + char.charCodeAt(0), 11) >>> 0), time,
     place: placement(seeded(91), nodes, obstacles, floorHeight, keepOff),
   });
-  updates.push(() => landmarks.update(time.value));
+  updates.push((dt, sim) => landmarks.update(time.value, sim, dt));
 
   return {
     root,

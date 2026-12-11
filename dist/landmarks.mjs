@@ -3,8 +3,9 @@
 //   artery, junction  capillary networks creeping over the roof with heartbeat pulses, amber
 //                     cholesterol crystals at the walls, antibodies drifting in the plasma;
 //   heart             Purkinje fibres across the roof, flickering with each beat, and antibodies;
-//   lungs             bronchiole trees hanging from the roof, oxygen racing down them to glowing
-//                     alveoli, and great iridescent surfactant bubbles drifting overhead;
+//   lungs             bronchiole trees hanging from the roof, breathing in step with the exhale:
+//                     airways widen and alveolar sacs balloon, then all collapse; and great
+//                     iridescent surfactant bubbles drifting overhead;
 //   stomach           gastric vents at the walls venting glowing bubble plumes, and acid crystals;
 //   intestines        bioluminescent jelly protists drifting overhead, trailing glowing tentacles;
 //   colon             bacteriophages landed against the walls, and glowing fungal colonies;
@@ -774,17 +775,84 @@ function bloodstream(root, random, time, place, area) {
   return updates;
 }
 
+// Bronchiole trees that breathe. Each vertex carries `breathe`: xyz is how far it moves at full
+// inhale (the tree stretching away from its root in the roof), w how far it swells along its normal
+// (an airway by its radius, an alveolar sac by more), from a little collapsed at the end of the
+// exhale to wide open at the top of the inhale. The inflation reaches the tips a moment after the
+// root, as the air would. `inhale` is the share of each breath spent breathing in.
+const BREATH_STRETCH = .06, BREATH_LAG = .006 / BREATH_STRETCH;
+
+function breathCurve(phase, inhale) {
+  const s = phase < inhale ? phase / inhale : (1 - phase) / (1 - inhale);
+  return s * s * (3 - 2 * s);
+}
+
+function breathing(material, inhale, key) {
+  const breath = { value: 0 };
+  material.onBeforeCompile = shader => {
+    shader.uniforms.breathPhase = breath;
+    shader.vertexShader = `uniform float breathPhase;
+attribute vec4 breathe;
+float breathCurve(float phase) {
+  float s = phase < ${inhale.toFixed(4)} ? phase / ${inhale.toFixed(4)} : (1.0 - phase) / ${(1 - inhale).toFixed(4)};
+  return s * s * (3.0 - 2.0 * s);
+}
+` + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  float breath = breathCurve(fract(breathPhase - length(breathe.xyz) * ${BREATH_LAG.toFixed(4)}));
+  transformed += breathe.xyz * breath + objectNormal * (breathe.w * (breath - 0.3));`);
+  };
+  material.customProgramCacheKey = () => 'landmark-breath-' + key;
+  material.userData.breath = breath;
+  return material;
+}
+
+// Sets `breathe` on a geometry already in place: it stretches from `root` and swells by swell(i).
+function breatheFrom(geometry, root, swell) {
+  const position = geometry.attributes.position;
+  const values = new Float32Array(position.count * 4);
+  for (let i = 0; i < position.count; i++) {
+    values[i * 4] = (position.getX(i) - root.x) * BREATH_STRETCH;
+    values[i * 4 + 1] = (position.getY(i) - root.y) * BREATH_STRETCH;
+    values[i * 4 + 2] = (position.getZ(i) - root.z) * BREATH_STRETCH;
+    values[i * 4 + 3] = swell(i);
+  }
+  geometry.setAttribute('breathe', new THREE.BufferAttribute(values, 4));
+  geometry.deleteAttribute('along');
+  return geometry;
+}
+
+// Each vertex's distance from the centre of its ring: a tube's radius where it stands.
+function tubeRadii(geometry) {
+  const { tubularSegments: rings, radialSegments: around } = geometry.parameters;
+  const position = geometry.attributes.position, radii = new Float32Array(position.count);
+  const center = new THREE.Vector3(), at = new THREE.Vector3();
+  for (let ring = 0; ring <= rings; ring++) {
+    const first = ring * (around + 1);
+    center.set(0, 0, 0);
+    for (let k = 0; k < around; k++) center.add(at.fromBufferAttribute(position, first + k));
+    center.divideScalar(around);
+    for (let k = 0; k <= around; k++) radii[first + k] = at.fromBufferAttribute(position, first + k).distanceTo(center);
+  }
+  return radii;
+}
+
 function lungs(root, random, time) {
   const updates = [];
-  // Bronchiole trees hanging from the roof, oxygen pulsing down to glowing alveolar clusters.
+  // Bronchiole trees hanging from the roof, alveolar clusters at their tips, breathing.
   const parts = [], tips = [];
   for (let i = 0; i < 7; i++) {
     const angle = i / 7 * TAU + random() * .5, r = .35 + random() * .5;
     const x = Math.cos(angle) * FLOOR_X * r, z = Math.sin(angle) * FLOOR_Z * r;
     const start = new THREE.Vector3(x, roofHeight(x, z) + .5, z);
+    const firstPart = parts.length, firstTip = tips.length;
     branching(random, start, new THREE.Vector3(0, -1, 0), {
       depth: 4, length: 3.6, radius: .75, taper: .66, shrink: .76, spread: .75, wander: .3, lift: .05, extra: .2, along: random() * 20,
     }, parts, tips);
+    for (const part of parts.slice(firstPart)) {
+      const radii = tubeRadii(part);
+      breatheFrom(part, start, index => radii[index] * .5);
+    }
+    for (const tip of tips.slice(firstTip)) tip.root = start;
   }
   // Keep every tip above head height.
   const sacs = [];
@@ -792,21 +860,36 @@ function lungs(root, random, time) {
     if (tip.at.y < 9) tip.at.y = 9 + random();
     const count = 2 + Math.floor(random() * 3);
     for (let i = 0; i < count; i++) {
-      const sac = new THREE.SphereGeometry(.38 + random() * .3, 9, 7);
-      stamp(sac, tip.along + .3);
+      const radius = .38 + random() * .3;
+      const sac = new THREE.SphereGeometry(radius, 9, 7);
       sac.translate(tip.at.x + (random() - .5) * .9, tip.at.y + (random() - .5) * .9, tip.at.z + (random() - .5) * .9);
-      sacs.push(sac);
+      sacs.push(breatheFrom(sac, tip.root, () => radius));
     }
   }
-  const material = pulsing(bioMaterial('mucosa', [1, 1], {
+  // One breath per exhale cycle: a slow inhale through the lull and the warning, then the trees
+  // collapse as the exhale blasts out. A gentle pull keeps the breathing in step with the hazard
+  // without ever jumping: after a restart a breath or two just quickens or slows.
+  const { recovery, warning, active } = ORGAN_MISSIONS.lungs.hazard;
+  const cycle = recovery + warning + active, inhale = (recovery + warning) / cycle;
+  const material = reactive(breathing(bioMaterial('mucosa', [1, 1], {
     color: 0xf8c8d2, emissive: 0x4a1424, emissiveIntensity: 1, roughness: .32, clearcoat: .9, clearcoatRoughness: .15,
-  }), time, { color: 0x8fd8ff, speed: 4.5, spacing: 9, tail: 4, strength: 2.6 }, 'bronchiole');
+  }), inhale, 'bronchiole'), time, 'bronchiole');
   root.add(new THREE.Mesh(merge([...parts, ...sacs]), material));
-  // The trees glow and dim with a slow breath.
-  updates.push(t => {
-    const breath = .5 + .5 * Math.sin(t * TAU / 6.5);
-    material.userData.pulse.pulseShape.value.w = 1.4 + 2.4 * breath;
-    material.emissiveIntensity = .55 + .7 * breath;
+  let phase = 0;
+  updates.push((t, high, sim, dt = 0) => {
+    const organ = sim?.organ;
+    let rate = 1 / cycle;
+    if (organ) {
+      const into = organ.phase === 'recovery' ? recovery - organ.remaining
+        : organ.phase === 'warning' ? recovery + warning - organ.remaining : cycle - organ.remaining;
+      let error = into / cycle - phase;
+      error -= Math.round(error);
+      rate *= 1 + Math.max(-.7, Math.min(.7, error * 3));
+    }
+    phase = (phase + dt * rate) % 1;
+    material.userData.breath.value = phase;
+    // The tissue flushes a little as it fills.
+    material.emissiveIntensity = .55 + .5 * breathCurve(phase, inhale);
   });
   // Great surfactant bubbles drifting overhead, their films shifting through the rainbow.
   const bubble = glassy(time, { core: 0xffffff, rim: 0xd8f0ff, opacity: .01, rimPower: 3.2, film: 1, rimAlpha: .5 });
@@ -1181,7 +1264,7 @@ const MIST = {
 
 const AREAS = { artery: bloodstream, junction: bloodstream, heart: bloodstream, lungs, stomach, intestines, colon, lymph, ear, brain };
 
-// Adds an arena's landmarks to `root`. Returns { update(time), setQuality(high) }.
+// Adds an arena's landmarks to `root`. Returns { update(time, sim, dt), setQuality(high) }.
 let sharedTime = { value: 0 };
 
 export function addLandmarks(area, root, { random, time, place }) {
@@ -1201,7 +1284,7 @@ export function addLandmarks(area, root, { random, time, place }) {
   let high = true;
   return {
     group,
-    update(t) { for (const update of updates) update(t, high); },
+    update(t, sim, dt) { for (const update of updates) update(t, high, sim, dt); },
     // A blast at (x, y, z) reaching `radius`: nearby glows flare, swarms scatter.
     react(x, y, z, radius, now) {
       const blast = blasts[nextBlast];

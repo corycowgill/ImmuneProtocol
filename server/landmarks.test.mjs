@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { createLevelProps } from '../dist/level-props.mjs';
 import { roofHeight, roofScale } from '../dist/landmarks.mjs';
+import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
 
@@ -41,4 +42,33 @@ test('a blast scatters a swarm, which drifts back', () => {
   swarm.getMatrixAt(0, matrix); at.setFromMatrixPosition(matrix);
   reference.getMatrixAt(0, matrix); before.setFromMatrixPosition(matrix);
   assert.ok(at.distanceTo(before) < .01, 'and drifts back');
+});
+
+test('the bronchiole trees breathe in step with the exhale, and hold still for reduced motion', () => {
+  const props = createLevelProps('lungs', { glow: null, floorHeight: () => 0 });
+  let breath = null;
+  props.root.traverse(object => { if (object.material?.userData?.breath) breath = object.material.userData.breath; });
+  assert.ok(breath, 'the trees have a breath');
+  const hazard = ORGAN_MISSIONS.lungs.hazard, next = { recovery: 'warning', warning: 'active', active: 'recovery' };
+  const cycle = hazard.recovery + hazard.warning + hazard.active;
+  // Start well out of step, part way through an exhale.
+  const sim = { player: { x: 0, z: 0 }, organ: { phase: 'active', remaining: 1.2 } };
+  const dt = 1 / 30;
+  let clock = 0;
+  const step = () => {
+    sim.organ.remaining -= dt;
+    if (sim.organ.remaining <= 1e-9) sim.organ = { phase: next[sim.organ.phase], remaining: hazard[next[sim.organ.phase]] };
+    props.update(sim, clock += dt, dt, false);
+  };
+  while (clock < cycle * 4) step();
+  // Settled: the inhale tops out as the warning ends and the exhale empties the trees.
+  const misses = [];
+  for (const [phase, at] of [['active', (hazard.recovery + hazard.warning) / cycle], ['recovery', 0]]) {
+    while (!(sim.organ.phase === phase && sim.organ.remaining > hazard[phase] - dt * 1.5)) step();
+    misses.push(Math.abs(((breath.value - at) % 1 + 1.5) % 1 - .5));
+  }
+  assert.ok(Math.max(...misses) < .02, `in step with the hazard (${misses.map(miss => miss.toFixed(3))})`);
+  const held = breath.value;
+  for (let i = 0; i < 60; i++) props.update(sim, 0, 1 / 60, true);
+  assert.equal(breath.value, held);
 });
