@@ -14,10 +14,20 @@ function seeded(seed) {
   };
 }
 
-// Periodic value noise on a gx by gy lattice, sampled across the whole texture.
+// Periodic value noise on a gx by gy lattice, sampled across the whole texture. The column
+// weights are the same on every row, so they are worked out once.
 function valueNoise(random, gx, gy) {
   const lattice = new Float32Array(gx * gy).map(() => random());
   const out = new Float32Array(SIZE * SIZE);
+  const left = new Int32Array(SIZE), right = new Int32Array(SIZE), blend = new Float64Array(SIZE);
+  for (let x = 0; x < SIZE; x++) {
+    const fx = x / SIZE * gx;
+    const x0 = Math.floor(fx);
+    const tx = fx - x0;
+    left[x] = x0;
+    right[x] = (x0 + 1) % gx;
+    blend[x] = tx * tx * (3 - 2 * tx);
+  }
   for (let y = 0; y < SIZE; y++) {
     const fy = y / SIZE * gy;
     const y0 = Math.floor(fy);
@@ -25,15 +35,12 @@ function valueNoise(random, gx, gy) {
     const sy = ty * ty * (3 - 2 * ty);
     const row0 = (y0 % gy) * gx;
     const row1 = ((y0 + 1) % gy) * gx;
+    const line = y * SIZE;
     for (let x = 0; x < SIZE; x++) {
-      const fx = x / SIZE * gx;
-      const x0 = Math.floor(fx);
-      const tx = fx - x0;
-      const sx = tx * tx * (3 - 2 * tx);
-      const x1 = (x0 + 1) % gx;
+      const x0 = left[x], x1 = right[x], sx = blend[x];
       const a = lattice[row0 + x0] + (lattice[row0 + x1] - lattice[row0 + x0]) * sx;
       const b = lattice[row1 + x0] + (lattice[row1 + x1] - lattice[row1 + x0]) * sx;
-      out[y * SIZE + x] = a + (b - a) * sy;
+      out[line + x] = a + (b - a) * sy;
     }
   }
   return out;
@@ -54,7 +61,8 @@ function fbm(random, base, octaves, gain = .5, stretch = 1) {
 
 function normalize(field) {
   let min = Infinity, max = -Infinity;
-  for (const value of field) {
+  for (let i = 0; i < field.length; i++) {
+    const value = field[i];
     if (value < min) min = value;
     if (value > max) max = value;
   }
@@ -64,8 +72,18 @@ function normalize(field) {
 }
 
 // Wrapped cellular noise: distance to the nearest cell seed and the gap to the second nearest.
+// The seeds are laid out once with a one-cell wrapped border, so the 3x3 search needs no modulo.
 function worley(random, cells, jitter = 1) {
   const seeds = new Float32Array(cells * cells * 2).map(() => .5 + (random() - .5) * jitter);
+  const span = cells + 2;
+  const seedX = new Float64Array(span * span), seedY = new Float64Array(span * span);
+  for (let gy = -1; gy <= cells; gy++) {
+    for (let gx = -1; gx <= cells; gx++) {
+      const index = (((gy % cells) + cells) % cells * cells + ((gx % cells) + cells) % cells) * 2;
+      seedX[(gy + 1) * span + gx + 1] = seeds[index];
+      seedY[(gy + 1) * span + gx + 1] = seeds[index + 1];
+    }
+  }
   const near = new Float32Array(SIZE * SIZE);
   const edge = new Float32Array(SIZE * SIZE);
   for (let y = 0; y < SIZE; y++) {
@@ -76,10 +94,11 @@ function worley(random, cells, jitter = 1) {
       const cx = Math.floor(fx);
       let f1 = 9, f2 = 9;
       for (let oy = -1; oy <= 1; oy++) {
+        const gy = cy + oy, dy0 = fy - gy, row = (gy + 1) * span + 1;
         for (let ox = -1; ox <= 1; ox++) {
-          const gx = cx + ox, gy = cy + oy;
-          const index = (((gy % cells) + cells) % cells * cells + ((gx % cells) + cells) % cells) * 2;
-          const d = Math.hypot(fx - gx - seeds[index], fy - gy - seeds[index + 1]);
+          const gx = cx + ox;
+          const dx = fx - gx - seedX[row + gx], dy = dy0 - seedY[row + gx];
+          const d = Math.sqrt(dx * dx + dy * dy);
           if (d < f1) {
             f2 = f1;
             f1 = d;
@@ -199,15 +218,16 @@ function build(name) {
   const { height, strength } = RECIPES[name](random, color);
   const albedo = new Uint8Array(SIZE * SIZE * 4);
   const normal = new Uint8Array(SIZE * SIZE * 4);
-  const h = (x, y) => height[((y + SIZE) % SIZE) * SIZE + (x + SIZE) % SIZE];
   for (let y = 0; y < SIZE; y++) {
+    const up = ((y + SIZE - 1) % SIZE) * SIZE, row = y * SIZE, down = ((y + 1) % SIZE) * SIZE;
     for (let x = 0; x < SIZE; x++) {
-      const i = y * SIZE + x;
+      const i = row + x;
       for (let c = 0; c < 3; c++) albedo[i * 4 + c] = Math.min(255, Math.max(0, color[i * 4 + c]));
       albedo[i * 4 + 3] = 255;
-      const dx = (h(x + 1, y) - h(x - 1, y)) * strength;
-      const dy = (h(x, y + 1) - h(x, y - 1)) * strength;
-      const length = Math.hypot(dx, dy, 1);
+      const left = (x + SIZE - 1) % SIZE, right = (x + 1) % SIZE;
+      const dx = (height[row + right] - height[row + left]) * strength;
+      const dy = (height[down + x] - height[up + x]) * strength;
+      const length = Math.sqrt(dx * dx + dy * dy + 1);
       normal[i * 4] = 127.5 * (1 - dx / length);
       normal[i * 4 + 1] = 127.5 * (1 + dy / length);
       normal[i * 4 + 2] = 127.5 * (1 + 1 / length);
