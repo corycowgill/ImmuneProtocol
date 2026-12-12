@@ -24,6 +24,7 @@ import { createTurret } from './turret.mjs';
 import { createGuardCarapace, createOrganEnvironment, organProfile } from './organ-world.mjs';
 import { createMegaVirus } from './mega-virus.mjs';
 import { bioSurface, createLevelProps } from './level-props.mjs';
+import { TISSUE_ANISOTROPY } from './bio-textures.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { createSquadView } from './squad-view.mjs';
 import { createTeammate } from './teammate.mjs';
@@ -256,7 +257,7 @@ export class World {
     this.magazineHandPosition = new THREE.Vector3();
     this.supportRest = this.carbine.supportHand.position.clone();
 
-    const anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const anisotropy = Math.min(TISSUE_ANISOTROPY, this.renderer.capabilities.getMaxAnisotropy());
     const tile = configureTile(fallbackTissue(), anisotropy, true);
     const normal = normalFromImage(tile.image, anisotropy);
     this.room = makeRoom(this.scene, tile, normal, this.glow, this.random);
@@ -689,7 +690,7 @@ export class World {
   // Gives an arena's floor its unique painted ground, blended tissue, wetness and caustics.
   dressGround(material, area) {
     const maps = paintGround(area, { nodes: TISSUE_NODES[area] ?? [], obstacles: arenaObstacles(area), size: LOW_MEMORY ? 1024 : 2048 });
-    if (maps) for (const texture of [maps.macro, maps.mask]) texture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    if (maps) for (const texture of [maps.macro, maps.mask]) texture.anisotropy = Math.min(TISSUE_ANISOTROPY, this.renderer.capabilities.getMaxAnisotropy());
     return patchGround(material, { time: this.surfaceTime, area, maps, detail: this.groundDetail });
   }
 

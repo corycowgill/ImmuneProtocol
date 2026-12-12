@@ -81,3 +81,14 @@ A browser trace of the artery training showed 60 fps script frames interrupted b
 ## Armory check
 
 `/__armory` (same server as `/__profile`) renders every weapon with every part option on the armory bench and draws a contact sheet per weapon. It reports any build where the weapon does not appear (nothing in the picture moves when it is turned), an attachment point falls outside the picture, or a part card is blank. `?weapons=sniper,pistol` narrows it. All 80 builds pass.
+
+# Organ chambers vs the artery — 2026-12-12
+
+Reported on an M2 MacBook Air: the artery ran near 40 fps, the Inner Ear and Bronchial Fork 14–20. Measured here (software GPU, so ratios rather than absolute times):
+
+- CPU is not the difference. Scene update (~2 ms), draw submission (~8 ms), draw calls (650–750) and the simulation step (under 0.35 ms at 25–47 pathogens) are the same in every arena.
+- The difference is per-pixel GPU work: from the spawn point the ear's frame costs about 1.35× the artery's and the lungs' about 1.5×, with similar triangle counts and lit lights (12–16).
+- The tissue shell (floor, walls, roof) is about two thirds of every frame, and in the ear it cost about 1.45× the artery's for the same screen share, with the same shader and the same textures (swapping the artery's in changed nothing). The organ chambers' low roofs and close walls put far more of the screen at a slant, where 8× anisotropic filtering multiplies the ten-odd texture fetches per pixel: dropping to 1× saved 49% of the ear's frame and 36% of the artery's.
+- Smaller extras in the organ chambers: the floor carpet (nodules, papilla tufts, grit) covers open floor that the artery's river hides (about a fifth of the ear's frame), there are more transparent layers (ground mist, floor ripples, tectorial arches), and later waves keep more pathogens alive (47 vs 34 on average).
+
+Change: tissue textures (`TISSUE_ANISOTROPY` in bio-textures.mjs: walls, floor, roof, painted ground, decor) filter at 4× instead of 8×. Side-by-side renders show no visible difference from standing height. Frame time from the spawn point: ear 3330 → 2534 ms (−24%), lungs 4087 → 3284 ms (−20%), artery about −8%.

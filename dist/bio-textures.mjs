@@ -200,13 +200,19 @@ const RECIPES = {
   },
 };
 
+// Anisotropic filtering for the arena's tissue (walls, floor, roof, decor). The tissue shaders
+// read about ten filtered textures a pixel, and the enclosed organ chambers fill the screen with
+// surfaces seen at a slant, where each extra anisotropic level costs another fetch: 8x made those
+// chambers markedly slower than the open artery. 4x looks the same from standing height.
+export const TISSUE_ANISOTROPY = 4;
+
 function dataTexture(data, srgb) {
   const texture = new THREE.DataTexture(data, SIZE, SIZE);
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.generateMipmaps = true;
-  texture.anisotropy = 8;
+  texture.anisotropy = TISSUE_ANISOTROPY;
   if (srgb) texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
