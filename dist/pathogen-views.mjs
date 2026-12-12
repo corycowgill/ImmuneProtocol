@@ -6,6 +6,7 @@ import { createGuardCarapace } from './organ-world.mjs';
 import { OBJECTIVE } from './simulation.mjs';
 import { addPathogenRim, animatePathogen, cloneEnemyModel, pathogenMotion, reapplyMachineGrime } from './enemy-models.mjs';
 import { createNanonautRig, updateNanonautView } from './nanonaut-view.mjs';
+import { useLods } from './mesh-lod.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 import { poseBoss, poseNanobot } from './boss-motion.mjs';
 import { ELITES } from './elites.mjs';
@@ -186,6 +187,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     if (!view && world.enemyTemplate(enemy.type).userData.humanoid) {
       // A Nanonaut: its own skeleton, carbine and animation layers (nanonaut-view.mjs).
       const model = cloneEnemyModel(world.enemyTemplate(enemy.type));
+      useLods(model);
       world.scene.add(model);
       const shadow = new THREE.Mesh(world.shadowGeometry, world.shadowMaterial.clone());
       shadow.rotation.x = -Math.PI / 2;
@@ -195,6 +197,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     }
     if (!view) {
       const model = world.enemyTemplate(enemy.type).clone();
+      useLods(model);
       const membrane = model.getObjectByName('attack-membrane');
       const clonedMembrane = membrane ? membrane.material.clone() : null;
       if (clonedMembrane) {

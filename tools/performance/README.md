@@ -82,6 +82,31 @@ A browser trace of the artery training showed 60 fps script frames interrupted b
 
 `/__armory` (same server as `/__profile`) renders every weapon with every part option on the armory bench and draws a contact sheet per weapon. It reports any build where the weapon does not appear (nothing in the picture moves when it is turned), an attachment point falls outside the picture, or a part card is blank. `?weapons=sniper,pistol` narrows it. All 80 builds pass.
 
+# GPU review — 2026-12-11
+
+The first review on a real graphics card (RTX 4060, Chrome, Direct3D 11, 1920 × 1080, High quality). The earlier ones used a software rasterizer, so they could not see GPU time. `npm run benchmark:gpu` repeats it: GPU timer queries around every pass with vsync off, checked against wall-clock time.
+
+| View (mean of ten arenas) | Before | After | Uncapped |
+| --- | ---: | ---: | ---: |
+| 18 pathogens | 10.67 ms | 5.34 ms | 94 → 187 fps |
+| Empty arena | 9.80 ms | 4.76 ms | 102 → 210 fps |
+| Late wave, 80 pathogens | 11.45 ms | 6.05 ms | 87 → 165 fps |
+
+The whole game (Bronchial Fork, 47 pathogens, interface and simulation, uncapped, 12 seconds, two runs): 80 fps before and 121 and 158 after, with about 80 frames over 33 ms before and 1 to 5 after.
+
+What changed, in order of what it saved:
+
+- **Explicit mip levels in the post shaders** (3.7 ms, same pixels). The combine pass cost 5.4 ms whether or not reflections, occlusion and mist were switched on. Its `texture2D` reads inside branches and loops made Direct3D's compiler flatten them, so every pixel ran the whole reflection march. `textureLod` keeps the branches.
+- **Half-resolution occlusion and mist** (1 ms). Worked out in their own pass and brought back along depth edges. Averaged over 8 × 8 pixels the picture moves by 0.2 of 255 levels, with no change in brightness.
+- **Pathogen level of detail** (0.5 to 0.8 ms in a late wave). See `dist/mesh-lod.mjs`. Nothing is drawn where its outline would be out by a pixel.
+- **Wall and canopy noise from a baked 3D texture** (0.45 ms). The graphics card bakes it with the shader's own hash, because that hash depends on the card's float rounding. The vessels keep their style, and nearly all of them their place.
+- **Opaque draw order** (0.3 ms, same pixels). Three distance bands, nearest first, with the floor, walls and canopy last.
+- **Decor level of detail** (0.2 to 0.3 ms). Coarse meshes for grit, tufts and rods, and for every patch under 10 pixels instead of 5.
+
+Comparing pictures between two runs does not work: particles and loading order differ. `--setup` can define `__bench.variant(on)`, which draws the same frozen frame both ways (and once more as a control); `--ab` times the two turn and turn about, which cancels the card's clock drift.
+
+Not done: the CPU takes 5 to 7 ms a frame in a late wave on an i9-13900F, the largest share of it submitting around 1,000 draw calls, so a slower processor may be the limit there.
+
 # Organ chambers vs the artery — 2026-12-12
 
 Reported on an M2 MacBook Air: the artery ran near 40 fps, the Inner Ear and Bronchial Fork 14–20. Measured here (software GPU, so ratios rather than absolute times):

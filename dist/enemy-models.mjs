@@ -2,6 +2,7 @@ import * as THREE from './vendor/three.module.js';
 import { versionQuery } from './asset-versions.mjs';
 import { loadModel } from './asset-loading.mjs';
 import { cloneSkinned, createNanonautDisplay } from './nanonaut-view.mjs';
+import { buildLods, lodsReady } from './mesh-lod.mjs';
 
 // Photoreal pathogen models. Each one is a 3D scan that tools/enemies/process.py
 // refines, retopologises, texture-bakes and animates in Blender
@@ -76,14 +77,17 @@ export function addPathogenRim(material) {
   return material;
 }
 
-// Human soldiers wear red and yellow in arenas of red tissue, so on top of the pathogen rim they
-// carry a broad warm-white edge light that reads at range, the way shooter enemies are lit to pop
-// from their surroundings. HOSTILE_RIM.strength is the tuning knob.
-export const HOSTILE_RIM = Object.freeze({ color: 0xffe2b0, strength: 1.35, width: 2 });
-const HOSTILE = { hostileRim: { value: new THREE.Color(HOSTILE_RIM.color).multiplyScalar(HOSTILE_RIM.strength) } };
+// Human soldiers wear red and yellow in arenas of red tissue, so they carry their own edge light
+// in place of the pathogen rim. Up close it all but vanishes and the suit's baked materials and the
+// arena's lights do the work; with distance it strengthens so a soldier can still be picked out.
+// near/far: strength at those ends of `range` (metres). lift: the suit's own colour raised out of
+// shadow at the far end, where a soldier is only a few pixels tall.
+export const HOSTILE_RIM = Object.freeze({ color: 0xffe2b0, near: .1, far: 1.6, range: [7, 22], lift: 1.1 });
+const HOSTILE = { hostileRim: { value: new THREE.Color(HOSTILE_RIM.color) } };
 export function addHostileRim(material) {
   if (!material || material.userData.hostileRim || !('emissive' in material)) return material;
   material.userData.hostileRim = true;
+  const { near, far, range, lift } = HOSTILE_RIM;
   const previous = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     previous?.call(material, shader, renderer);
@@ -91,8 +95,16 @@ export function addHostileRim(material) {
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', 'uniform vec3 hostileRim;\nvoid main() {')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float hostileEdge = 1. - saturate(dot(normalize(normal), normalize(vViewPosition)));
-        totalEmissiveRadiance += hostileRim * pow(hostileEdge, ${HOSTILE_RIM.width.toFixed(1)});`);
+        // The unmapped normal: the body's outline, not every stitch and buckle of the normal map.
+        vec3 hostileNormal = normalize(nonPerturbedNormal);
+        float hostileFar = smoothstep(${range[0].toFixed(1)}, ${range[1].toFixed(1)}, length(vViewPosition));
+        // A thin edge up close, broader at range.
+        float hostileEdge = pow(1. - saturate(dot(hostileNormal, normalize(vViewPosition))), mix(3., 1.7, hostileFar));
+        // Lit from above, like the arena, so it falls on shoulders and helmet more than on legs.
+        float hostileSky = .6 + .4 * dot(hostileNormal, normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz));
+        totalEmissiveRadiance += hostileRim * mix(diffuseColor.rgb, vec3(1.), .25 + .35 * hostileFar)
+          * hostileEdge * hostileSky * mix(${near.toFixed(2)}, ${far.toFixed(2)}, hostileFar);
+        totalEmissiveRadiance += diffuseColor.rgb * mix(.04, ${lift.toFixed(2)}, hostileFar);`);
   };
   const key = material.customProgramCacheKey?.bind(material);
   material.customProgramCacheKey = () => (key ? key() : '') + '|hostile-rim';
@@ -157,8 +169,7 @@ const clips = new WeakMap();
 const loads = new Map();
 
 // The Nanonaut's model: a skinned mesh and its clips. Its suit material keeps its baked PBR maps;
-// the visor glows through the emission map, and it gets the pathogens' rim light so it reads
-// against the tissue behind it.
+// it gets the soldiers' edge light (addHostileRim) so it reads against the tissue behind it at range.
 function prepareHumanoid(type, gltf) {
   const root = new THREE.Group();
   root.name = type;
@@ -169,7 +180,6 @@ function prepareHumanoid(type, gltf) {
     [part.material].flat().forEach(material => {
       material.emissiveIntensity = 1.8;
       material.envMapIntensity = 1.1;
-      addPathogenRim(material);
       addHostileRim(material);
     });
   });
@@ -235,7 +245,11 @@ export function loadEnemyModel(type) {
     // A rebuilt model's version makes it a new file to the offline cache (asset-versions.mjs).
     const url = new URL('./assets/enemies/' + (ENEMY_MODELS[type].file ?? type) + '.glb' + versionQuery(type), import.meta.url).href;
     loads.set(type, loadModel(url)
-      .then(gltf => prepare(type, gltf))
+      .then(async gltf => {
+        await lodsReady;
+        gltf.scene.traverse(part => { if (part.isMesh) buildLods(part.geometry); });
+        return prepare(type, gltf);
+      })
       .catch(error => {
         console.warn('Could not load the ' + type + ' model; showing a placeholder', error);
         return null;

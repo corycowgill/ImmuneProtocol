@@ -881,9 +881,9 @@ function groundCover(root, random, place, area) {
   const noduleMesh = instanced(root, pebble(3.1, 9, 6), bioMaterial(texture, [1, 1], { color: look.nodule, roughness: .32, clearcoat: .8, clearcoatRoughness: .18 }),
     nodules, { name: 'ground-nodules', cell: 18, lod: pebble(3.1, 6, 4) });
   const tuftMesh = instanced(root, fingerGeometry(4, 5), new THREE.MeshPhysicalMaterial({ color: look.tuft, roughness: .35, clearcoat: .7, clearcoatRoughness: .2 }),
-    tufts, { name: 'papilla-tufts', cell: 18 });
+    tufts, { name: 'papilla-tufts', cell: 18, lod: fingerGeometry(2, 4) });
   const gritMaterial = new THREE.MeshPhysicalMaterial({ color: look.grit, roughness: .25, clearcoat: .8 });
-  const gritMesh = instanced(root, pebble(7.7, 5, 3, .35), gritMaterial, grit, { name: 'floor-grit', cell: 18 });
+  const gritMesh = instanced(root, pebble(7.7, 5, 3, .35), gritMaterial, grit, { name: 'floor-grit', cell: 18, lod: pebble(7.7, 4, 2, .35) });
   return { setFraction: f => { noduleMesh?.setFraction(f); tuftMesh?.setFraction(f); gritMesh?.setFraction(f); } };
 }
 
@@ -1118,6 +1118,8 @@ function pollen(root, random, place) {
 function rodColonies(root, random, place) {
   const rod = new THREE.CapsuleGeometry(.3, 1.2, 4, 8);
   rod.rotateZ(Math.PI / 2);
+  const coarseRod = new THREE.CapsuleGeometry(.3, 1.2, 2, 6);
+  coarseRod.rotateZ(Math.PI / 2);
   const items = [];
   for (let colony = 0; colony < 230; colony++) {
     const spot = place.inside(.2);
@@ -1130,7 +1132,7 @@ function rodColonies(root, random, place) {
     }
   }
   const material = new THREE.MeshPhysicalMaterial({ color: 0xb8c070, roughness: .3, clearcoat: .9, clearcoatRoughness: .15, emissive: 0x161a04, emissiveIntensity: .4 });
-  return instanced(root, rod, material, items, { name: 'rod-colonies', cell: 20 });
+  return instanced(root, rod, material, items, { name: 'rod-colonies', cell: 20, lod: coarseRod });
 }
 
 // Floor clusters: `clusters` spots, each scattering up to `per` pieces of size `size` [min, max].

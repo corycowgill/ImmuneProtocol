@@ -347,9 +347,11 @@ const NORMAL_FRAGMENT = /* glsl */ `
     ${NORMAL_INDEX}
     vec3 mapN = normalSharp.xyz * 2. - 1.;
     float detailFade = groundDetail * (1. - smoothstep(3., 14., length(vViewPosition)));
+    // (The gradients are taken outside the branch: inside, Direct3D would run it everywhere.)
+    vec2 detailDx = dFdx(vNormalMapUv) * 9.4, detailDy = dFdy(vNormalMapUv) * 9.4;
     if (detailFade > .01) {
       vec2 detailUv = vNormalMapUv * 4.7 + .31;
-      vec3 detailN = textureGrad(normalMap, detailUv, dFdx(detailUv) * 2., dFdy(detailUv) * 2.).xyz * 2. - 1.;
+      vec3 detailN = textureGrad(normalMap, detailUv, detailDx, detailDy).xyz * 2. - 1.;
       mapN.xy += detailN.xy * .7 * detailFade;
     }
     // Relief varies across the floor (smooth glossy sheets beside rough ridged tissue), and the
@@ -423,17 +425,62 @@ export function patchGround(material, { time, area, maps, detail }) {
 // across the surface, vessels climbing the walls and crossing the canopy (glowing in the brain and
 // inner ear), wet streaks running down the walls, a contact shadow where the walls meet the floor,
 // and the translucent-tissue rim glow (surface-fx.mjs addTissueSheen) on top.
+// The lattice the shell's 3D noise reads: shellHash's random value at every point of a 64-point
+// cube that then repeats. Walls and canopy take about a dozen octaves of noise per pixel, so
+// looking these values up instead of hashing them afresh is most of what they used to cost.
+// The graphics card fills it in itself (bakeShellNoise): the hash turns on the last bits of its
+// own arithmetic, so only the card's values put the vessels and blotches where they were.
+const NOISE_SIZE = 64;
+const SHELL_HASH = /* glsl */ `
+  float shellHash(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+`;
+let noiseTarget = null;
+export function bakeShellNoise(renderer) {
+  noiseTarget = new THREE.WebGL3DRenderTarget(NOISE_SIZE, NOISE_SIZE, NOISE_SIZE, { depthBuffer: false });
+  // Set on the texture itself: three.js (r169) ignores a 3D target's texture options.
+  Object.assign(noiseTarget.texture, {
+    format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, wrapR: THREE.RepeatWrapping, generateMipmaps: false,
+  });
+  const material = new THREE.ShaderMaterial({
+    uniforms: { layer: { value: 0 } }, depthTest: false, depthWrite: false,
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 0., 1.); }',
+    // Points 64 apart share a value, worked out for -16 to 47: the range the shader's broad
+    // octaves and their offsets (+41 chooses where vessels run) fall in.
+    fragmentShader: `uniform float layer; ${SHELL_HASH}
+      void main() {
+        vec3 point = vec3(floor(gl_FragCoord.xy), layer);
+        gl_FragColor = vec4(shellHash(point - 64. * step(48., point)));
+      }`,
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  quad.frustumCulled = false;
+  const scene = new THREE.Scene(), camera = new THREE.Camera();
+  scene.add(quad);
+  const previous = renderer.getRenderTarget();
+  for (let layer = 0; layer < NOISE_SIZE; layer++) {
+    material.uniforms.layer.value = layer;
+    renderer.setRenderTarget(noiseTarget, layer);
+    renderer.render(scene, camera);
+  }
+  renderer.setRenderTarget(previous);
+  quad.geometry.dispose();
+  material.dispose();
+}
+
 const SHELL_GLSL = NO_TILE_GLSL + /* glsl */ `
   varying vec3 vShellWorld;
   uniform sampler2D shellSecondMap;
+  uniform highp sampler3D shellNoiseMap;
+  #define NOISE_SIZE ${NOISE_SIZE.toFixed(1)}
   uniform vec3 shellSecond, shellVein, shellGlow, sheenTint;
   uniform float shellWall, shellDetail, sheenStrength, shellTime;
-  float shellHash(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  ${SHELL_HASH}
+  // Value noise from a baked lattice (bakeShellNoise): one filtered read in place of eight hashes.
+  // The smoothstep between lattice points is applied to the coordinate before the hardware blends.
   float shellNoise(vec3 x) {
     vec3 i = floor(x), f = fract(x);
-    f = f * f * (3. - 2. * f);
-    return mix(mix(mix(shellHash(i), shellHash(i + vec3(1., 0., 0.)), f.x), mix(shellHash(i + vec3(0., 1., 0.)), shellHash(i + vec3(1., 1., 0.)), f.x), f.y),
-               mix(mix(shellHash(i + vec3(0., 0., 1.)), shellHash(i + vec3(1., 0., 1.)), f.x), mix(shellHash(i + vec3(0., 1., 1.)), shellHash(i + vec3(1., 1., 1.)), f.x), f.y), f.z);
+    return textureLod(shellNoiseMap, (i + f * f * (3. - 2. * f) + .5) / NOISE_SIZE, 0.).r;
   }
   float shellFbm(vec3 p) {
     float v = 0., a = .5;
@@ -517,9 +564,11 @@ const SHELL_NORMAL = /* glsl */ `
     vec3 mapN = normalSharp.xyz * 2. - 1.;
     // Up close the wall breaks into finer pores and creases, fading out before it can shimmer.
     float shellNear = shellDetail * (1. - smoothstep(3., 12., length(vViewPosition)));
+    // (The gradients are taken outside the branch: inside, Direct3D would run it everywhere.)
+    vec2 detailDx = dFdx(vNormalMapUv) * 10.6, detailDy = dFdy(vNormalMapUv) * 10.6;
     if (shellNear > .01) {
       vec2 detailUv = vNormalMapUv * 5.3 + .47;
-      vec3 detailN = textureGrad(normalMap, detailUv, dFdx(detailUv) * 2., dFdy(detailUv) * 2.).xyz * 2. - 1.;
+      vec3 detailN = textureGrad(normalMap, detailUv, detailDx, detailDy).xyz * 2. - 1.;
       mapN.xy += detailN.xy * .6 * shellNear;
     }
     float relief = mix(.35, 1.3, shellNoise(vShellWorld * .05 + 7.)) * mix(1., .5, shellBlend) * mix(1., .45, shellWet);
@@ -540,7 +589,7 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
   const second = typeof document === 'undefined' ? null : bioTexture(palette.surface ?? 'neural', [1, 1]);
   if (second) second.wrapS = second.wrapT = THREE.RepeatWrapping;
   const uniforms = {
-    shellSecondMap: { value: second }, shellDetail: detail,
+    shellSecondMap: { value: second }, shellNoiseMap: { value: noiseTarget?.texture ?? null }, shellDetail: detail,
     shellWall: { value: kind === 'wall' ? 1 : 0 }, shellTime: SHELL_TIME,
     shellSecond: { value: new THREE.Vector3(...palette.second) },
     shellVein: { value: new THREE.Vector3(...palette.vein) },

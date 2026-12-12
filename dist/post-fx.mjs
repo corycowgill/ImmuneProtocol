@@ -1,15 +1,23 @@
 // The cinematic image: the arena is drawn into an HDR target and finished here instead of going
 // straight to the screen. Each frame:
-//   1. combine   the scene (with its depth) and the first-person weapon (drawn into its own
-//                target so it never picks up mist), darken creases with depth-based ambient
-//                occlusion, and march a short ray through the depth buffer to lay drifting
-//                volumetric mist in the low ground;
+//   1. air       at half resolution, from the scene's depth: ambient occlusion in creases, and a
+//                short ray marched through the air for the drifting ground mist and lamp haze;
+//      combine   the scene (its occlusion and mist brought back to full resolution along depth
+//                edges), reflections on wet ground, and the first-person weapon (drawn into its
+//                own target so it never picks up mist);
 //   2. bloom     a soft-knee bright pass, then a mip chain down and back up (13-tap down, tent
 //                up), so glows spread naturally around lit tissue, muzzle flashes and hazards;
 //   3. finish    bloom, a gentle chromatic fringe toward the edges, ACES tone mapping at the
 //                renderer's exposure, then a per-arena colour grade (tint, lift, gain,
 //                saturation, contrast), vignette and fine film grain, written in sRGB.
 // Only High quality uses it; Low draws straight to the screen as before.
+//
+// Every texture read below names its mip level (textureLod, texelFetch). None of these targets has
+// mips, so the picture is the same, but it matters a great deal for speed on Windows: a plain
+// texture2D works out its mip from the neighbouring pixels, so Direct3D's compiler must run it on
+// every pixel and flattens the branches and loops around it. With texture2D the reflection march
+// ran for the whole screen, even with reflections switched off: 5.4 ms of a 10.7 ms frame on an
+// RTX 4060 at 1080p, 1.8 ms without.
 import * as THREE from './vendor/three.module.js';
 
 const FLOOR = /* glsl */ `
@@ -61,7 +69,9 @@ export class PostFX {
     const samples = renderer.capabilities.isWebGL2 ? 4 : 0;
     this.sceneTarget = target(1, 1, { depthBuffer: true, samples });
     this.sceneTarget.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
-    this.weaponTarget = target(1, 1, { depthBuffer: true, samples });
+    // Nothing reads the weapon's depth, so it is not resolved out of the multisampled buffer.
+    this.weaponTarget = target(1, 1, { depthBuffer: true, samples, resolveDepthBuffer: false });
+    this.airTarget = target(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     this.hdr = target(1, 1);
     this.down = Array.from({ length: 6 }, () => target(1, 1));
     this.up = Array.from({ length: 6 }, () => target(1, 1));
@@ -79,45 +89,34 @@ export class PostFX {
     const shader = (fragmentShader, uniforms) => new THREE.ShaderMaterial({
       uniforms, vertexShader: VERTEX, fragmentShader, depthTest: false, depthWrite: false, toneMapped: false,
     });
-    this.combine = shader(/* glsl */ `
-      uniform sampler2D tScene, tDepth, tWeapon;
-      uniform mat4 projectionInverse, cameraWorld, viewProjection;
-      uniform float reflectStrength;
+    // Occlusion and air, at half resolution: each texel stands for a 2x2 block of the screen and
+    // carries the occlusion (r), the mist's cover (g), the lamp haze (b) and the depth it was
+    // worked out at (a), which is how the combine pass keeps it inside its own surface's edges.
+    this.air = shader(/* glsl */ `
+      uniform sampler2D tDepth;
+      uniform mat4 projectionInverse, cameraWorld;
       uniform vec2 resolution;
-      uniform vec3 reflectTint;
-      uniform vec3 cameraPos, mistColor, lampTint;
-      uniform float lampHazeStrength;
-      uniform float time, mistDensity, mistHeight, mistReach, cameraNear, cameraFar, projectionScale, aspect, aoStrength, focusFar;
-      varying vec2 vUv;
+      uniform vec3 cameraPos;
+      uniform float time, mistDensity, mistHeight, mistReach, cameraNear, cameraFar, projectionScale, aspect, aoStrength;
       ${FLOOR}
       float viewDepth(float d) { return cameraNear * cameraFar / (cameraFar - d * (cameraFar - cameraNear)); }
-      // The scene is drawn to a half-float target, which overflows to infinity past ~65000. A
-      // pixel that did (a mirror-smooth highlight), or a NaN, would come out of tone mapping
-      // black with a bloom halo around it, so every read of the scene is made finite here.
-      vec3 sceneColor(vec2 uv) {
-        vec3 c = texture2D(tScene, uv).rgb;
-        if (any(isnan(c)) || any(isinf(c))) return vec3(0.);
-        return min(c, vec3(256.));
-      }
-      vec3 worldAt(vec2 uv) {
-        vec4 v = projectionInverse * vec4(uv * 2. - 1., texture2D(tDepth, uv).x * 2. - 1., 1.);
-        return (cameraWorld * vec4(v.xyz / v.w, 1.)).xyz;
-      }
       void main() {
-        vec3 color = sceneColor(vUv);
-        float depth = texture2D(tDepth, vUv).x;
+        ivec2 block = ivec2(gl_FragCoord.xy) * 2;
+        vec2 uv = (vec2(block) + .5) / resolution;
+        float depth = texelFetch(tDepth, block, 0).x;
+        float z = viewDepth(depth);
+        float lit = 1.;
         // Ambient occlusion from the depth buffer: nearby surfaces in front of this one darken
         // creases, contacts and folds; the range cutoff keeps far objects from haloing.
         float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
         if (aoStrength > 0. && depth < 1.) {
-          float z = viewDepth(depth);
           float radius = .55 * projectionScale / z;
           float occlusion = 0.;
           for (int i = 0; i < 8; i++) {
             float a = (float(i) + jitter) * 2.39996;
             float r = radius * (float(i) + 1.) / 8.;
             vec2 offset = vec2(cos(a) / aspect, sin(a)) * r;
-            float d = viewDepth(texture2D(tDepth, vUv + offset).x);
+            float d = viewDepth(textureLod(tDepth, uv + offset, 0.).x);
             float closer = z - d;
             occlusion += smoothstep(.04, .3, closer) * (1. - smoothstep(.9, 1.8, closer));
           }
@@ -128,12 +127,100 @@ export class PostFX {
           for (int i = 0; i < 6; i++) {
             float a = (float(i) + jitter) * 2.39996 + 1.1;
             float r = wide * (float(i) + 1.5) / 6.;
-            float d = viewDepth(texture2D(tDepth, vUv + vec2(cos(a) / aspect, sin(a)) * r).x);
+            float d = viewDepth(textureLod(tDepth, uv + vec2(cos(a) / aspect, sin(a)) * r, 0.).x);
             float closer = z - d;
             broad += smoothstep(.15, 1.2, closer) * (1. - smoothstep(3.5, 7., closer));
           }
-          color *= (1. - aoStrength * occlusion / 8.) * (1. - aoStrength * .55 * broad / 6.);
+          lit = (1. - aoStrength * occlusion / 8.) * (1. - aoStrength * .55 * broad / 6.);
         }
+        vec4 view = projectionInverse * vec4(uv * 2. - 1., depth * 2. - 1., 1.);
+        vec3 ray = (cameraWorld * vec4(view.xyz / view.w, 1.)).xyz - cameraPos;
+        float dist = length(ray);
+        vec3 dir = ray / max(dist, 1e-4);
+        float reach = min(dist, mistReach);
+        // The same interleaved-gradient jitter hides the mist march's steps.
+        float amount = 0., lampHaze = 0.;
+        // The helmet lamp lights the haze it passes through, most strongly close to the visor
+        // and along the middle of its cone, so the beam shows in the murk and dies at a wall.
+        float lampReach = min(dist, 24.);
+        float cone = smoothstep(.6, 1., dot(dir, -normalize(cameraWorld[2].xyz)));
+        cone *= cone * cone;
+        for (int i = 0; i < 6; i++) {
+          vec3 p = cameraPos + dir * ((float(i) + jitter) / 6. * reach);
+          float height = max(0., p.y - floorH(p.xz));
+          float drift = vnoise(p.xz * .085 + vec2(time * .05, time * .03)) * .75 + vnoise(p.xz * .26 - vec2(time * .09, -time * .04)) * .45;
+          amount += exp(-height / mistHeight) * (.25 + drift);
+          float t = (float(i) + jitter) / 6. * lampReach;
+          vec3 q = cameraPos + dir * t;
+          float lampDensity = .35 + vnoise(q.xz * .3 + q.y * .2 + vec2(time * .07, -time * .05));
+          lampHaze += lampDensity / (1. + t * t * .045);
+        }
+        float mist = 1. - exp(-amount * reach / 6. * mistDensity);
+        gl_FragColor = vec4(lit, mist, cone * lampHaze * lampReach / 6. * mistDensity, z);
+      }
+    `, {
+      tDepth: { value: null }, resolution: { value: new THREE.Vector2(1, 1) },
+      projectionInverse: { value: new THREE.Matrix4() }, cameraWorld: { value: new THREE.Matrix4() },
+      cameraPos: { value: new THREE.Vector3() },
+      time: { value: 0 }, mistDensity: { value: 0 }, mistHeight: { value: 1 }, mistReach: { value: 50 },
+      cameraNear: { value: .1 }, cameraFar: { value: 100 }, projectionScale: { value: 1 }, aspect: { value: 1 }, aoStrength: { value: .6 },
+    });
+    this.combine = shader(/* glsl */ `
+      uniform sampler2D tScene, tDepth, tWeapon, tAir;
+      uniform mat4 projectionInverse, cameraWorld, viewProjection;
+      uniform float reflectStrength;
+      uniform vec2 resolution;
+      uniform vec3 reflectTint;
+      uniform vec3 cameraPos, mistColor, lampTint;
+      uniform float lampHazeStrength;
+      uniform float cameraNear, cameraFar, focusFar;
+      varying vec2 vUv;
+      ${FLOOR}
+      float viewDepth(float d) { return cameraNear * cameraFar / (cameraFar - d * (cameraFar - cameraNear)); }
+      // The scene is drawn to a half-float target, which overflows to infinity past ~65000. A
+      // pixel that did (a mirror-smooth highlight), or a NaN, would come out of tone mapping
+      // black with a bloom halo around it, so every read of the scene is made finite here.
+      vec3 sceneColor(vec2 uv) {
+        vec3 c = textureLod(tScene, uv, 0.).rgb;
+        if (any(isnan(c)) || any(isinf(c))) return vec3(0.);
+        return min(c, vec3(256.));
+      }
+      vec3 worldAt(vec2 uv) {
+        vec4 v = projectionInverse * vec4(uv * 2. - 1., textureLod(tDepth, uv, 0.).x * 2. - 1., 1.);
+        return (cameraWorld * vec4(v.xyz / v.w, 1.)).xyz;
+      }
+      void main() {
+        // The weapon in hand covers a good part of the screen: nothing behind it needs working out.
+        vec4 weapon = textureLod(tWeapon, vUv, 0.);
+        if (weapon.a >= 1.) {
+          gl_FragColor = vec4(weapon.rgb, 0.);
+          return;
+        }
+        vec3 color = sceneColor(vUv);
+        float depth = textureLod(tDepth, vUv, 0.).x;
+        // The half-resolution air and occlusion, from the nine texels around this pixel (a smooth
+        // kernel, which also averages the dither out of them), weighted by how near their depth
+        // is to this pixel's so neither bleeds across an object's edge.
+        vec2 low = gl_FragCoord.xy * .5;
+        ivec2 middle = ivec2(low), lowLast = textureSize(tAir, 0) - 1;
+        vec2 f = fract(low);
+        vec2 spline[3];
+        spline[0] = .5 * (1. - f) * (1. - f);
+        spline[1] = .75 - (f - .5) * (f - .5);
+        spline[2] = .5 * f * f;
+        float z = viewDepth(depth);
+        vec3 air = vec3(0.);
+        float weights = 0.;
+        for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) {
+          vec4 texel = texelFetch(tAir, clamp(middle + ivec2(x, y) - 1, ivec2(0), lowLast), 0);
+          float w = spline[x].x * spline[y].y / (.004 + abs(texel.a - z) / z);
+          air += texel.rgb * w;
+          weights += w;
+        }
+        air /= weights;
+        color *= air.r;
+        // Interleaved-gradient noise, to hide the reflection march's steps.
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
         vec4 view = projectionInverse * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
         view /= view.w;
         vec3 world = (cameraWorld * vec4(view.xyz, 1.)).xyz;
@@ -169,7 +256,7 @@ export class PostFX {
               if (clip.w <= 0.) break;
               vec2 uv = clip.xy / clip.w * .5 + .5;
               if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
-              float sceneZ = viewDepth(texture2D(tDepth, uv).x);
+              float sceneZ = viewDepth(textureLod(tDepth, uv, 0.).x);
               float behind = clip.w - sceneZ;
               // Only once the ray has climbed clear of the bumpy ground it left from.
               if (q.y - world.y > .35 && behind > 0. && behind < .6 + t * .3) {
@@ -180,7 +267,7 @@ export class PostFX {
                   float mid = (near + far) * .5;
                   vec4 c = viewProjection * vec4(world + reflected * mid, 1.);
                   vec2 u = c.xy / c.w * .5 + .5;
-                  if (c.w - viewDepth(texture2D(tDepth, u).x) > 0.) far = mid; else near = mid;
+                  if (c.w - viewDepth(textureLod(tDepth, u, 0.).x) > 0.) far = mid; else near = mid;
                 }
                 vec4 c = viewProjection * vec4(world + reflected * far, 1.);
                 uv = c.xy / c.w * .5 + .5;
@@ -196,29 +283,8 @@ export class PostFX {
         }
         vec3 ray = world - cameraPos;
         float dist = length(ray);
-        vec3 dir = ray / max(dist, 1e-4);
-        float reach = min(dist, mistReach);
-        // The same interleaved-gradient jitter hides the mist march's steps.
-        float amount = 0., lampHaze = 0.;
-        // The helmet lamp lights the haze it passes through, most strongly close to the visor
-        // and along the middle of its cone, so the beam shows in the murk and dies at a wall.
-        float lampReach = min(dist, 24.);
-        float cone = smoothstep(.6, 1., dot(dir, -normalize(cameraWorld[2].xyz)));
-        cone *= cone * cone;
-        for (int i = 0; i < 6; i++) {
-          vec3 p = cameraPos + dir * ((float(i) + jitter) / 6. * reach);
-          float height = max(0., p.y - floorH(p.xz));
-          float drift = vnoise(p.xz * .085 + vec2(time * .05, time * .03)) * .75 + vnoise(p.xz * .26 - vec2(time * .09, -time * .04)) * .45;
-          amount += exp(-height / mistHeight) * (.25 + drift);
-          float t = (float(i) + jitter) / 6. * lampReach;
-          vec3 q = cameraPos + dir * t;
-          float lampDensity = .35 + vnoise(q.xz * .3 + q.y * .2 + vec2(time * .07, -time * .05));
-          lampHaze += lampDensity / (1. + t * t * .045);
-        }
-        float mist = 1. - exp(-amount * reach / 6. * mistDensity);
-        color = mix(color, mistColor * (.45 + .55 * min(1., length(color) * 1.5)), mist * .7);
-        color += lampTint * cone * lampHaze * lampReach / 6. * mistDensity * lampHazeStrength;
-        vec4 weapon = texture2D(tWeapon, vUv);
+        color = mix(color, mistColor * (.45 + .55 * min(1., length(color) * 1.5)), air.g * .7);
+        color += lampTint * air.b * lampHazeStrength;
         color = color * (1. - weapon.a) + weapon.rgb;
         // Depth of field: the far side of the chamber softens like a lens focused on the fight.
         // Alpha carries the blur size to the finish pass; the weapon in hand stays sharp.
@@ -226,14 +292,13 @@ export class PostFX {
         gl_FragColor = vec4(color, coc * (1. - weapon.a));
       }
     `, {
-      tScene: { value: null }, tDepth: { value: null }, tWeapon: { value: null },
+      tScene: { value: null }, tDepth: { value: null }, tWeapon: { value: null }, tAir: { value: null },
       projectionInverse: { value: new THREE.Matrix4() }, cameraWorld: { value: new THREE.Matrix4() },
       // The reflection march's world-to-clip transform, multiplied once here rather than per step.
       viewProjection: { value: new THREE.Matrix4() },
       reflectStrength: { value: 0 }, resolution: { value: new THREE.Vector2(1, 1) }, reflectTint: { value: new THREE.Vector3(1, 1, 1) },
       cameraPos: { value: new THREE.Vector3() }, mistColor: { value: new THREE.Color() },
-      time: { value: 0 }, mistDensity: { value: 0 }, mistHeight: { value: 1 }, mistReach: { value: 50 },
-      cameraNear: { value: .1 }, cameraFar: { value: 100 }, projectionScale: { value: 1 }, aspect: { value: 1 }, aoStrength: { value: .6 }, focusFar: { value: 30 }, lampTint: { value: new THREE.Vector3(1, .93, .85) }, lampHazeStrength: { value: 0 },
+      cameraNear: { value: .1 }, cameraFar: { value: 100 }, focusFar: { value: 30 }, lampTint: { value: new THREE.Vector3(1, .93, .85) }, lampHazeStrength: { value: 0 },
     });
     this.prefilter = shader(/* glsl */ `
       uniform sampler2D tInput; uniform vec2 texel; uniform float threshold, knee;
@@ -302,10 +367,10 @@ export class PostFX {
         float edge = dot(centered, centered);
         // A faint lens fringe that grows toward the corners.
         vec2 shift = centered * edge * aberration * 40.;
-        vec4 centre = texture2D(tInput, vUv);
+        vec4 centre = textureLod(tInput, vUv, 0.);
         vec3 color = centre.rgb;
         // Without the fringe both shifted reads land on the centre: no need to make them.
-        if (aberration != 0.) color = vec3(texture2D(tInput, vUv - shift).r, centre.g, texture2D(tInput, vUv + shift).b);
+        if (aberration != 0.) color = vec3(textureLod(tInput, vUv - shift, 0.).r, centre.g, textureLod(tInput, vUv + shift, 0.).b);
         // Lens blur, a golden-angle disc gathered from neighbours at least as far out of focus
         // (so sharp foreground never smears into the blurred background behind it).
         float coc = centre.a * dofSize;
@@ -315,7 +380,7 @@ export class PostFX {
           for (int i = 0; i < 16; i++) {
             float r = sqrt((float(i) + .5) / 16.) * coc;
             float a = float(i) * 2.39996;
-            vec4 tap = texture2D(tInput, vUv + vec2(cos(a), sin(a)) * r / resolution);
+            vec4 tap = textureLod(tInput, vUv + vec2(cos(a), sin(a)) * r / resolution, 0.);
             float w = smoothstep(0., 1., tap.a * dofSize - r + 1.);
             sum += tap.rgb * w;
             total += w;
@@ -326,10 +391,10 @@ export class PostFX {
         if (rush > .001) {
           vec3 streak = color;
           float reach = rush * .055 * smoothstep(.02, .3, edge);
-          for (int i = 1; i <= 6; i++) streak += texture2D(tInput, vUv - centered * reach * float(i) / 6.).rgb;
+          for (int i = 1; i <= 6; i++) streak += textureLod(tInput, vUv - centered * reach * float(i) / 6., 0.).rgb;
           color = streak / 7.;
         }
-        if (bloom != 0.) color += texture2D(tBloom, vUv).rgb * bloom;
+        if (bloom != 0.) color += textureLod(tBloom, vUv, 0.).rgb * bloom;
         color *= tint;
         color = aces(color);
         color = lift + color * (gain - lift);
@@ -367,6 +432,7 @@ export class PostFX {
     this.height = height;
     this.sceneTarget.setSize(width, height);
     this.weaponTarget.setSize(width, height);
+    this.airTarget.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
     this.hdr.setSize(width, height);
     let w = width, h = height;
     for (let i = 0; i < this.down.length; i++) {
@@ -397,11 +463,28 @@ export class PostFX {
     const alpha = renderer.getClearAlpha();
     renderer.setClearColor(0x000000, 0);
     renderer.setRenderTarget(this.weaponTarget);
-    renderer.clear();
     renderer.render(weaponScene, weaponCamera);
     renderer.setClearColor(clear, alpha);
 
     const look = this.look;
+    const options = this.options ?? {};
+    const air = this.air.uniforms;
+    air.tDepth.value = this.sceneTarget.depthTexture;
+    air.resolution.value.set(this.width, this.height);
+    air.projectionInverse.value.copy(camera.projectionMatrixInverse);
+    air.cameraWorld.value.copy(camera.matrixWorld);
+    camera.getWorldPosition(air.cameraPos.value);
+    air.time.value = reduceMotion ? 0 : time;
+    air.mistDensity.value = look.mistDensity;
+    air.mistHeight.value = look.mistHeight;
+    air.mistReach.value = look.mistReach;
+    air.cameraNear.value = camera.near;
+    air.cameraFar.value = camera.far;
+    air.projectionScale.value = camera.projectionMatrix.elements[5] * .5;
+    air.aspect.value = camera.aspect;
+    air.aoStrength.value = options.ao === false ? 0 : look.ao;
+    this.pass(this.air, this.airTarget);
+
     const combine = this.combine.uniforms;
     combine.tScene.value = this.sceneTarget.texture;
     combine.tDepth.value = this.sceneTarget.depthTexture;
@@ -410,18 +493,11 @@ export class PostFX {
     combine.cameraWorld.value.copy(camera.matrixWorld);
     combine.viewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     combine.resolution.value.set(this.width, this.height);
-    camera.getWorldPosition(combine.cameraPos.value);
-    combine.time.value = reduceMotion ? 0 : time;
+    combine.tAir.value = this.airTarget.texture;
+    combine.cameraPos.value.copy(air.cameraPos.value);
     combine.mistColor.value.setRGB(...look.mist);
-    combine.mistDensity.value = look.mistDensity;
-    combine.mistHeight.value = look.mistHeight;
-    combine.mistReach.value = look.mistReach;
     combine.cameraNear.value = camera.near;
     combine.cameraFar.value = camera.far;
-    combine.projectionScale.value = camera.projectionMatrix.elements[5] * .5;
-    combine.aspect.value = camera.aspect;
-    const options = this.options ?? {};
-    combine.aoStrength.value = options.ao === false ? 0 : look.ao;
     combine.focusFar.value = look.focusFar ?? 30;
     combine.lampHazeStrength.value = look.lampHaze ?? 0;
     combine.reflectStrength.value = options.reflections === false ? 0 : look.reflect ?? 0;
@@ -483,7 +559,7 @@ export class PostFX {
   }
 
   dispose() {
-    for (const item of [this.sceneTarget, this.weaponTarget, this.hdr, ...this.down, ...this.up]) item.dispose();
-    for (const material of [this.combine, this.prefilter, this.downsample, this.upsample, this.finish]) material.dispose();
+    for (const item of [this.sceneTarget, this.weaponTarget, this.airTarget, this.hdr, ...this.down, ...this.up]) item.dispose();
+    for (const material of [this.air, this.combine, this.prefilter, this.downsample, this.upsample, this.finish]) material.dispose();
   }
 }

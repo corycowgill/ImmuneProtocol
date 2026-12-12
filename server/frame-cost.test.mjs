@@ -363,7 +363,7 @@ test('decor of arenas outside the scene is left alone and culled as before once 
     const visible = near < Math.sqrt(-Math.log(.01)) / scene.fog.density;
     if (!visible) return { visible, coarse: wasCoarse };
     const px = patch.userData.lod.radius * scale * camera.projectionMatrix.elements[5] * 540 / Math.max(near, .01);
-    return { visible, coarse: px < 5 ? true : px > 6 ? false : wasCoarse };
+    return { visible, coarse: px < 10 ? true : px > 11 ? false : wasCoarse };
   };
   for (const patch of away.group.children) { patch.visible = true; patch.geometry = geometry; }
   for (let frame = 0; frame < 60; frame++) {
