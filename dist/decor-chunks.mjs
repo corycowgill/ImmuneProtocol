@@ -6,7 +6,7 @@ import * as THREE from './vendor/three.module.js';
 // patches outside the view, and cullDecor skips the ones the fog has already hidden.
 const center = new THREE.Vector3();
 const patches = new Set();
-// Pixels across (radius, at a 1080-line screen) below which a patch takes its coarse mesh, and
+// Pixels across (radius in the drawing buffer) below which a patch takes its coarse mesh, and
 // above which it takes the full one back: the gap keeps a patch from flipping at the boundary.
 const LOD_COARSE_PX = 10, LOD_FULL_PX = 11;
 
@@ -123,10 +123,10 @@ export function flowPatches(parent, geometry, material, bounds, capacity) {
 // Patches of arenas that are not in any scene (every arena prepared but the current one) are
 // skipped: they cannot be drawn, and are culled afresh on the frame their arena returns, before
 // it is drawn.
-export function cullDecor(camera, fog) {
+export function cullDecor(camera, fog, height = 1080) {
   const reach = fog?.density > 0 ? Math.sqrt(-Math.log(.01)) / fog.density : Infinity;
-  // Pixels per metre at one metre on a 1080-line screen.
-  const focal = camera.projectionMatrix.elements[5] * 540;
+  // Pixels per metre at one metre at the current render resolution.
+  const focal = camera.projectionMatrix.elements[5] * height * .5;
   // A batch's patches sit together in the set under one parent, so its answer is reused.
   let parent = null, inScene = false;
   for (const patch of patches) {

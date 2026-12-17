@@ -40,7 +40,7 @@ export const OPTIONS = Object.freeze([
   { id: 'resolution-scale', group: 'Video', type: 'select', label: 'Resolution scale', value: 'auto',
     options: [['auto', 'Dynamic'], ['1', '100%'], ['0.85', '85%'], ['0.7', '70%'], ['0.5', '50%']] },
   { id: 'frame-limit', group: 'Video', type: 'select', label: 'Frame rate limit', value: '0',
-    options: [['0', 'Display rate'], ['144', '144 FPS'], ['120', '120 FPS'], ['60', '60 FPS'], ['30', '30 FPS']] },
+    options: [['0', 'Display rate'], ['144', '144 FPS'], ['120', '120 FPS'], ['90', '90 FPS'], ['60', '60 FPS'], ['30', '30 FPS']] },
   { id: 'bloom', group: 'Video', type: 'toggle', label: 'Bloom', value: true, highOnly: true },
   { id: 'ambient-occlusion', group: 'Video', type: 'toggle', label: 'Ambient occlusion', value: true, highOnly: true },
   { id: 'vignette', group: 'Video', type: 'toggle', label: 'Vignette', value: true, highOnly: true },
@@ -150,7 +150,7 @@ export function createSettings(dialog, apply) {
 
   const note = document.createElement('small');
   note.id = 'setting-effects-note';
-  note.textContent = 'Bloom, ambient occlusion, vignette, grain and aberration apply on High quality.';
+  note.textContent = 'Desktop effects start at Medium. Reflections and depth of field require High or Ultra.';
   controls.get('chromatic-aberration').closest('.setting-row').after(note);
 
   function show(id) {

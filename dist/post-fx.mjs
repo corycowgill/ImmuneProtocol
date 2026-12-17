@@ -10,7 +10,7 @@
 //   3. finish    bloom, a gentle chromatic fringe toward the edges, ACES tone mapping at the
 //                renderer's exposure, then a per-arena colour grade (tint, lift, gain,
 //                saturation, contrast), vignette and fine film grain, written in sRGB.
-// Only High quality uses it; Low draws straight to the screen as before.
+// Medium and above use it; Low draws straight to the screen as before.
 //
 // Every texture read below names its mip level (textureLod, texelFetch). None of these targets has
 // mips, so the picture is the same, but it matters a great deal for speed on Windows: a plain
@@ -18,6 +18,7 @@
 // every pixel and flattens the branches and loops around it. With texture2D the reflection march
 // ran for the whole screen, even with reflections switched off: 5.4 ms of a 10.7 ms frame on an
 // RTX 4060 at 1080p, 1.8 ms without.
+import { presets } from './graphics-presets.mjs';
 import * as THREE from './vendor/three.module.js';
 
 const FLOOR = /* glsl */ `
@@ -66,11 +67,13 @@ function target(width, height, options = {}) {
 export class PostFX {
   constructor(renderer) {
     this.renderer = renderer;
-    const samples = renderer.capabilities.isWebGL2 ? 4 : 0;
-    this.sceneTarget = target(1, 1, { depthBuffer: true, samples });
+    this.size = new THREE.Vector2();
+    this.clear = new THREE.Color();
+    this.reflectionTarget = target(1, 1);
+    this.sceneTarget = target(1, 1, { depthBuffer: true });
     this.sceneTarget.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
     // Nothing reads the weapon's depth, so it is not resolved out of the multisampled buffer.
-    this.weaponTarget = target(1, 1, { depthBuffer: true, samples, resolveDepthBuffer: false });
+    this.weaponTarget = target(1, 1, { depthBuffer: true, resolveDepthBuffer: false });
     this.airTarget = target(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     this.hdr = target(1, 1);
     this.down = Array.from({ length: 6 }, () => target(1, 1));
@@ -82,7 +85,44 @@ export class PostFX {
     this.screen.add(this.quad);
     this.look = { ...LOOKS.artery };
     this.width = this.height = 0;
+    this.options = {};
     this.makeMaterials();
+    this.setQuality('high');
+  }
+
+  setQuality(quality) {
+    if (quality === this.quality) return;
+    this.quality = quality;
+    const preset = presets[quality];
+    this.levels = preset.bloom;
+    // Low bypasses this pipeline. Let Three release the underlying GPU storage
+    // while retaining the descriptors for a later switch back at the same size.
+    if (!this.levels) {
+      this.releaseTargets();
+      return;
+    }
+    // Some drivers round a request for two samples up to four. Use single
+    // sampling on those devices, and only multisample the weapon on Ultra.
+    const gl = this.renderer.getContext();
+    const supported = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
+    const samples = supported?.includes(preset.samples) ? preset.samples : 0;
+    for (const buffer of [this.sceneTarget, this.weaponTarget]) {
+      const count = buffer === this.weaponTarget && quality !== 'ultra' ? 0 : samples;
+      if (buffer.samples !== count) {
+        buffer.dispose();
+        buffer.samples = count;
+      }
+    }
+    this.finish.uniforms.blurSamples.value = quality === 'ultra' ? 16 : 8;
+    this.air.uniforms.aoSamples.value = quality === 'medium' ? 4 : 8;
+    if (quality !== 'high') this.reflectionTarget.dispose();
+    this.releaseBloom(this.levels);
+  }
+
+  releaseBloom(levels = 0) {
+    for (let i = levels; i < this.down.length; i++) this.down[i].dispose();
+    // The upsample chain starts one level above the smallest downsample.
+    for (let i = Math.max(0, levels - 1); i < this.up.length; i++) this.up[i].dispose();
   }
 
   makeMaterials() {
@@ -93,6 +133,7 @@ export class PostFX {
     // carries the occlusion (r), the mist's cover (g), the lamp haze (b) and the depth it was
     // worked out at (a), which is how the combine pass keeps it inside its own surface's edges.
     this.air = shader(/* glsl */ `
+      uniform int aoSamples;
       uniform sampler2D tDepth;
       uniform mat4 projectionInverse, cameraWorld;
       uniform vec2 resolution;
@@ -112,9 +153,9 @@ export class PostFX {
         if (aoStrength > 0. && depth < 1.) {
           float radius = .55 * projectionScale / z;
           float occlusion = 0.;
-          for (int i = 0; i < 8; i++) {
+          for (int i = 0; i < aoSamples; i++) {
             float a = (float(i) + jitter) * 2.39996;
-            float r = radius * (float(i) + 1.) / 8.;
+            float r = radius * (float(i) + 1.) / float(aoSamples);
             vec2 offset = vec2(cos(a) / aspect, sin(a)) * r;
             float d = viewDepth(textureLod(tDepth, uv + offset, 0.).x);
             float closer = z - d;
@@ -131,7 +172,7 @@ export class PostFX {
             float closer = z - d;
             broad += smoothstep(.15, 1.2, closer) * (1. - smoothstep(3.5, 7., closer));
           }
-          lit = (1. - aoStrength * occlusion / 8.) * (1. - aoStrength * .55 * broad / 6.);
+          lit = (1. - aoStrength * occlusion / float(aoSamples)) * (1. - aoStrength * .55 * broad / 6.);
         }
         vec4 view = projectionInverse * vec4(uv * 2. - 1., depth * 2. - 1., 1.);
         vec3 ray = (cameraWorld * vec4(view.xyz / view.w, 1.)).xyz - cameraPos;
@@ -162,7 +203,7 @@ export class PostFX {
       tDepth: { value: null }, resolution: { value: new THREE.Vector2(1, 1) },
       projectionInverse: { value: new THREE.Matrix4() }, cameraWorld: { value: new THREE.Matrix4() },
       cameraPos: { value: new THREE.Vector3() },
-      time: { value: 0 }, mistDensity: { value: 0 }, mistHeight: { value: 1 }, mistReach: { value: 50 },
+      aoSamples: { value: 8 }, time: { value: 0 }, mistDensity: { value: 0 }, mistHeight: { value: 1 }, mistReach: { value: 50 },
       cameraNear: { value: .1 }, cameraFar: { value: 100 }, projectionScale: { value: 1 }, aspect: { value: 1 }, aoStrength: { value: .6 },
     });
     this.combine = shader(/* glsl */ `
@@ -189,9 +230,77 @@ export class PostFX {
         vec4 v = projectionInverse * vec4(uv * 2. - 1., textureLod(tDepth, uv, 0.).x * 2. - 1., 1.);
         return (cameraWorld * vec4(v.xyz / v.w, 1.)).xyz;
       }
+      uniform sampler2D tReflection;
+      uniform bool halfSize, showWeapon;
+      vec4 traceReflection(float depth) {
+        // Interleaved-gradient noise, to hide the reflection march's steps.
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+        vec3 world = worldAt(vUv);
+        // Wet ground mirrors what stands above it. The surface normal comes from the depth
+        // buffer, so any floor, puddle or flat shelf reflects (with its own bumps), and the
+        // reflected ray is marched through the depth buffer until it passes behind the scene.
+        // Fresnel keeps it to grazing angles: strong looking ahead, nearly gone looking down.
+        if (reflectStrength > 0. && depth < 1.) {
+          // The normal from depth a few pixels either side: smooth across the frame, where
+          // screen derivatives change in 2x2 blocks and broke the reflection into tiles.
+          vec2 px = 3. / resolution;
+          vec3 surfaceN = normalize(cross(worldAt(vUv + vec2(px.x, 0.)) - worldAt(vUv - vec2(px.x, 0.)),
+                                          worldAt(vUv + vec2(0., px.y)) - worldAt(vUv - vec2(0., px.y))));
+          if (surfaceN.y < 0.) surfaceN = -surfaceN;
+          vec3 toSurface = normalize(world - cameraPos);
+          float level = smoothstep(.82, .96, surfaceN.y);
+          float facing = max(0., dot(-toSurface, surfaceN));
+          // A film of fluid over the tissue: a gentler curve than bare water, so the floor a few
+          // metres ahead already mirrors, as it does in a wet street at night.
+          float fresnel = .12 + .88 * pow(1. - facing, 3.);
+          float wetness = .55 + .45 * vnoise(world.xz * .21 + 3.7);
+          float weight = level * fresnel * wetness * reflectStrength;
+          if (weight > .01) {
+            // A film of fluid levels itself: reflect about the vertical, with a hint of the bumps.
+            vec3 bent = normalize(vec3(surfaceN.x * .2, 1., surfaceN.z * .2));
+            vec3 reflected = reflect(toSurface, bent);
+            float t = .4 + jitter * .3;
+            vec3 hit = vec3(0.);
+            float found = 0.;
+            for (int i = 0; i < STEPS; i++) {
+              vec3 q = world + reflected * t;
+              vec4 clip = viewProjection * vec4(q, 1.);
+              if (clip.w <= 0.) break;
+              vec2 uv = clip.xy / clip.w * .5 + .5;
+              if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
+              float sceneZ = viewDepth(textureLod(tDepth, uv, 0.).x);
+              float behind = clip.w - sceneZ;
+              // Only once the ray has climbed clear of the bumpy ground it left from.
+              if (q.y - world.y > .35 && behind > 0. && behind < .6 + t * .3) {
+                // Narrow down between the last step in front and this one behind, so the
+                // reflection lands on the surface instead of in coarse stair-stepped bands.
+                float near = t / STEP_RATIO, far = t;
+                for (int k = 0; k < REFINEMENTS; k++) {
+                  float mid = (near + far) * .5;
+                  vec4 c = viewProjection * vec4(world + reflected * mid, 1.);
+                  vec2 u = c.xy / c.w * .5 + .5;
+                  if (c.w - viewDepth(textureLod(tDepth, u, 0.).x) > 0.) far = mid; else near = mid;
+                }
+                vec4 c = viewProjection * vec4(world + reflected * far, 1.);
+                uv = c.xy / c.w * .5 + .5;
+                vec2 edge = smoothstep(vec2(0.), vec2(.12), uv) * smoothstep(vec2(1.), vec2(.88), uv);
+                hit = sceneColor(uv);
+                found = edge.x * edge.y * (1. - smoothstep(30., 55., t));
+                break;
+              }
+              t *= STEP_RATIO;
+            }
+            return vec4(hit * reflectTint, 1.) * (weight * found);
+          }
+        }
+        return vec4(0.);
+      }
       void main() {
+        #ifdef TRACE_ONLY
+        gl_FragColor = traceReflection(textureLod(tDepth, vUv, 0.).x);
+        #else
         // The weapon in hand covers a good part of the screen: nothing behind it needs working out.
-        vec4 weapon = textureLod(tWeapon, vUv, 0.);
+        vec4 weapon = showWeapon ? textureLod(tWeapon, vUv, 0.) : vec4(0.);
         if (weapon.a >= 1.) {
           gl_FragColor = vec4(weapon.rgb, 0.);
           return;
@@ -219,68 +328,11 @@ export class PostFX {
         }
         air /= weights;
         color *= air.r;
-        // Interleaved-gradient noise, to hide the reflection march's steps.
-        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
-        vec4 view = projectionInverse * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
-        view /= view.w;
-        vec3 world = (cameraWorld * vec4(view.xyz, 1.)).xyz;
-        // Wet ground mirrors what stands above it. The surface normal comes from the depth
-        // buffer, so any floor, puddle or flat shelf reflects (with its own bumps), and the
-        // reflected ray is marched through the depth buffer until it passes behind the scene.
-        // Fresnel keeps it to grazing angles: strong looking ahead, nearly gone looking down.
-        if (reflectStrength > 0. && depth < 1.) {
-          // The normal from depth a few pixels either side: smooth across the frame, where
-          // screen derivatives change in 2x2 blocks and broke the reflection into tiles.
-          vec2 px = 3. / resolution;
-          vec3 surfaceN = normalize(cross(worldAt(vUv + vec2(px.x, 0.)) - worldAt(vUv - vec2(px.x, 0.)),
-                                          worldAt(vUv + vec2(0., px.y)) - worldAt(vUv - vec2(0., px.y))));
-          if (surfaceN.y < 0.) surfaceN = -surfaceN;
-          vec3 toSurface = normalize(world - cameraPos);
-          float level = smoothstep(.82, .96, surfaceN.y);
-          float facing = max(0., dot(-toSurface, surfaceN));
-          // A film of fluid over the tissue: a gentler curve than bare water, so the floor a few
-          // metres ahead already mirrors, as it does in a wet street at night.
-          float fresnel = .12 + .88 * pow(1. - facing, 3.);
-          float wetness = .55 + .45 * vnoise(world.xz * .21 + 3.7);
-          float weight = level * fresnel * wetness * reflectStrength;
-          if (weight > .01) {
-            // A film of fluid levels itself: reflect about the vertical, with a hint of the bumps.
-            vec3 bent = normalize(vec3(surfaceN.x * .2, 1., surfaceN.z * .2));
-            vec3 reflected = reflect(toSurface, bent);
-            float t = .4 + jitter * .3;
-            vec3 hit = vec3(0.);
-            float found = 0.;
-            for (int i = 0; i < 16; i++) {
-              vec3 q = world + reflected * t;
-              vec4 clip = viewProjection * vec4(q, 1.);
-              if (clip.w <= 0.) break;
-              vec2 uv = clip.xy / clip.w * .5 + .5;
-              if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
-              float sceneZ = viewDepth(textureLod(tDepth, uv, 0.).x);
-              float behind = clip.w - sceneZ;
-              // Only once the ray has climbed clear of the bumpy ground it left from.
-              if (q.y - world.y > .35 && behind > 0. && behind < .6 + t * .3) {
-                // Narrow down between the last step in front and this one behind, so the
-                // reflection lands on the surface instead of in coarse stair-stepped bands.
-                float near = t / 1.38, far = t;
-                for (int k = 0; k < 5; k++) {
-                  float mid = (near + far) * .5;
-                  vec4 c = viewProjection * vec4(world + reflected * mid, 1.);
-                  vec2 u = c.xy / c.w * .5 + .5;
-                  if (c.w - viewDepth(textureLod(tDepth, u, 0.).x) > 0.) far = mid; else near = mid;
-                }
-                vec4 c = viewProjection * vec4(world + reflected * far, 1.);
-                uv = c.xy / c.w * .5 + .5;
-                vec2 edge = smoothstep(vec2(0.), vec2(.12), uv) * smoothstep(vec2(1.), vec2(.88), uv);
-                hit = sceneColor(uv);
-                found = edge.x * edge.y * (1. - smoothstep(30., 55., t));
-                break;
-              }
-              t *= 1.38;
-            }
-            color = mix(color, hit * reflectTint, weight * found);
-          }
+        if (reflectStrength > 0.) {
+          vec4 reflection = halfSize ? textureLod(tReflection, vUv, 0.) : traceReflection(depth);
+          color = color * (1. - reflection.a) + reflection.rgb;
         }
+        vec3 world = worldAt(vUv);
         vec3 ray = world - cameraPos;
         float dist = length(ray);
         color = mix(color, mistColor * (.45 + .55 * min(1., length(color) * 1.5)), air.g * .7);
@@ -290,8 +342,10 @@ export class PostFX {
         // Alpha carries the blur size to the finish pass; the weapon in hand stays sharp.
         float coc = depth < 1. ? smoothstep(focusFar, focusFar * 2.6, dist) : 1.;
         gl_FragColor = vec4(color, coc * (1. - weapon.a));
+        #endif
       }
     `, {
+      halfSize: { value: false }, showWeapon: { value: true }, tReflection: { value: null },
       tScene: { value: null }, tDepth: { value: null }, tWeapon: { value: null }, tAir: { value: null },
       projectionInverse: { value: new THREE.Matrix4() }, cameraWorld: { value: new THREE.Matrix4() },
       // The reflection march's world-to-clip transform, multiplied once here rather than per step.
@@ -300,6 +354,9 @@ export class PostFX {
       cameraPos: { value: new THREE.Vector3() }, mistColor: { value: new THREE.Color() },
       cameraNear: { value: .1 }, cameraFar: { value: 100 }, focusFar: { value: 30 }, lampTint: { value: new THREE.Vector3(1, .93, .85) }, lampHazeStrength: { value: 0 },
     });
+    this.combine.defines = { STEPS: 16, REFINEMENTS: 5, STEP_RATIO: 1.38 };
+    this.reflection = shader(this.combine.fragmentShader, this.combine.uniforms);
+    this.reflection.defines = { TRACE_ONLY: 1, STEPS: 12, REFINEMENTS: 3, STEP_RATIO: 1.53 };
     this.prefilter = shader(/* glsl */ `
       uniform sampler2D tInput; uniform vec2 texel; uniform float threshold, knee;
       varying vec2 vUv;
@@ -344,6 +401,7 @@ export class PostFX {
     this.finish = shader(/* glsl */ `
       uniform sampler2D tInput, tBloom;
       uniform vec2 resolution;
+      uniform int blurSamples;
       uniform float time, exposure, bloom, saturation, contrast, vignette, aberration, grain, rush, focus, dofSize;
       uniform vec3 tint, lift, gain, shadowTone, highlightTone;
       varying vec2 vUv;
@@ -377,8 +435,8 @@ export class PostFX {
         if (coc > .25) {
           vec3 sum = color;
           float total = 1.;
-          for (int i = 0; i < 16; i++) {
-            float r = sqrt((float(i) + .5) / 16.) * coc;
+          for (int i = 0; i < blurSamples; i++) {
+            float r = sqrt((float(i) + .5) / float(blurSamples)) * coc;
             float a = float(i) * 2.39996;
             vec4 tap = textureLod(tInput, vUv + vec2(cos(a), sin(a)) * r / resolution, 0.);
             float w = smoothstep(0., 1., tap.a * dofSize - r + 1.);
@@ -414,7 +472,7 @@ export class PostFX {
     `, {
       tInput: { value: null }, tBloom: { value: null }, resolution: { value: new THREE.Vector2() },
       time: { value: 0 }, exposure: { value: 1 }, bloom: { value: .5 }, saturation: { value: 1 }, contrast: { value: 1 },
-      vignette: { value: .3 }, aberration: { value: 0 }, grain: { value: 0 }, rush: { value: 0 }, focus: { value: 0 }, dofSize: { value: 0 },
+      blurSamples: { value: 8 }, vignette: { value: .3 }, aberration: { value: 0 }, grain: { value: 0 }, rush: { value: 0 }, focus: { value: 0 }, dofSize: { value: 0 },
       tint: { value: new THREE.Vector3(1, 1, 1) }, lift: { value: new THREE.Vector3() }, gain: { value: new THREE.Vector3(1, 1, 1) },
       shadowTone: { value: new THREE.Vector3() }, highlightTone: { value: new THREE.Vector3() },
     });
@@ -432,6 +490,7 @@ export class PostFX {
     this.height = height;
     this.sceneTarget.setSize(width, height);
     this.weaponTarget.setSize(width, height);
+    this.reflectionTarget.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
     this.airTarget.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
     this.hdr.setSize(width, height);
     let w = width, h = height;
@@ -452,22 +511,24 @@ export class PostFX {
   // Draws the arena and weapon through the pipeline to the screen.
   render(scene, camera, weaponScene, weaponCamera, time, reduceMotion) {
     const { renderer } = this;
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    const size = renderer.getDrawingBufferSize(this.size);
     this.setSize(size.x, size.y);
     const autoClear = renderer.autoClear;
     renderer.autoClear = true;
     renderer.setRenderTarget(this.sceneTarget);
     renderer.render(scene, camera);
     // The weapon: its own target, cleared transparent, so it is laid over the misted arena.
-    const clear = renderer.getClearColor(new THREE.Color());
-    const alpha = renderer.getClearAlpha();
-    renderer.setClearColor(0x000000, 0);
-    renderer.setRenderTarget(this.weaponTarget);
-    renderer.render(weaponScene, weaponCamera);
-    renderer.setClearColor(clear, alpha);
+    if (weaponScene.visible) {
+      const clear = renderer.getClearColor(this.clear);
+      const alpha = renderer.getClearAlpha();
+      renderer.setClearColor(0x000000, 0);
+      renderer.setRenderTarget(this.weaponTarget);
+      renderer.render(weaponScene, weaponCamera);
+      renderer.setClearColor(clear, alpha);
+    }
 
     const look = this.look;
-    const options = this.options ?? {};
+    const options = this.options;
     const air = this.air.uniforms;
     air.tDepth.value = this.sceneTarget.depthTexture;
     air.resolution.value.set(this.width, this.height);
@@ -488,7 +549,8 @@ export class PostFX {
     const combine = this.combine.uniforms;
     combine.tScene.value = this.sceneTarget.texture;
     combine.tDepth.value = this.sceneTarget.depthTexture;
-    combine.tWeapon.value = this.weaponTarget.texture;
+    combine.showWeapon.value = weaponScene.visible;
+    combine.tWeapon.value = weaponScene.visible ? this.weaponTarget.texture : null;
     combine.projectionInverse.value.copy(camera.projectionMatrixInverse);
     combine.cameraWorld.value.copy(camera.matrixWorld);
     combine.viewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -500,17 +562,25 @@ export class PostFX {
     combine.cameraFar.value = camera.far;
     combine.focusFar.value = look.focusFar ?? 30;
     combine.lampHazeStrength.value = look.lampHaze ?? 0;
-    combine.reflectStrength.value = options.reflections === false ? 0 : look.reflect ?? 0;
+    combine.reflectStrength.value = this.quality === 'medium' || options.reflections === false ? 0 : look.reflect ?? 0;
     combine.reflectTint.value.set(...(look.reflectTint ?? [1, 1, 1]));
+    combine.halfSize.value = this.quality === 'high' && combine.reflectStrength.value > 0;
+    if (!combine.halfSize.value && combine.tReflection.value) this.reflectionTarget.dispose();
+    combine.tReflection.value = null;
+    if (combine.halfSize.value) {
+      this.pass(this.reflection, this.reflectionTarget);
+      combine.tReflection.value = this.reflectionTarget.texture;
+    }
     this.pass(this.combine, this.hdr);
 
     // With bloom switched off the finish pass adds none of it, so the chain is not run at all.
-    const bloom = options.bloom === false ? 0 : look.bloom / this.down.length;
+    const bloom = options.bloom === false ? 0 : look.bloom / this.levels;
     if (bloom !== 0) this.renderBloom(look);
 
     const finish = this.finish.uniforms;
     finish.tInput.value = this.hdr.texture;
-    finish.tBloom.value = this.up[0].texture;
+    if (!bloom && finish.tBloom.value) this.releaseBloom();
+    finish.tBloom.value = bloom ? this.up[0].texture : null;
     finish.resolution.value.set(this.width, this.height);
     finish.time.value = reduceMotion ? 0 : time;
     finish.exposure.value = renderer.toneMappingExposure;
@@ -523,7 +593,7 @@ export class PostFX {
     finish.rush.value = reduceMotion ? 0 : this.rush ?? 0;
     finish.focus.value = this.focus ?? 0;
     // Blur radius in pixels, scaled with the frame so it looks the same at any resolution.
-    finish.dofSize.value = options.dof === false ? 0 : (look.dof ?? 0) * this.height / 1080 * (1 - (this.sharpen ?? 0));
+    finish.dofSize.value = this.quality === 'medium' || options.dof === false ? 0 : (look.dof ?? 0) * this.height / 1080 * (1 - (this.sharpen ?? 0));
     finish.tint.value.set(...look.tint);
     finish.lift.value.set(...look.lift);
     finish.gain.value.set(...look.gain);
@@ -541,14 +611,14 @@ export class PostFX {
     pre.threshold.value = look.threshold;
     pre.knee.value = look.knee;
     this.pass(this.prefilter, this.down[0]);
-    for (let i = 1; i < this.down.length; i++) {
+    for (let i = 1; i < this.levels; i++) {
       const source = this.down[i - 1];
       this.downsample.uniforms.tInput.value = source.texture;
       this.downsample.uniforms.texel.value.set(1 / source.width, 1 / source.height);
       this.pass(this.downsample, this.down[i]);
     }
-    let previous = this.down[this.down.length - 1];
-    for (let i = this.down.length - 2; i >= 0; i--) {
+    let previous = this.down[this.levels - 1];
+    for (let i = this.levels - 2; i >= 0; i--) {
       const up = this.upsample.uniforms;
       up.tInput.value = previous.texture;
       up.tBase.value = this.down[i].texture;
@@ -558,8 +628,15 @@ export class PostFX {
     }
   }
 
+  releaseTargets() {
+    this.finish.uniforms.tBloom.value = null;
+    this.combine.uniforms.tReflection.value = null;
+    this.releaseBloom();
+    for (const item of [this.sceneTarget, this.weaponTarget, this.reflectionTarget, this.airTarget, this.hdr]) item.dispose();
+  }
+
   dispose() {
-    for (const item of [this.sceneTarget, this.weaponTarget, this.airTarget, this.hdr, ...this.down, ...this.up]) item.dispose();
-    for (const material of [this.air, this.combine, this.prefilter, this.downsample, this.upsample, this.finish]) material.dispose();
+    this.releaseTargets();
+    for (const material of [this.air, this.reflection, this.combine, this.prefilter, this.downsample, this.upsample, this.finish]) material.dispose();
   }
 }

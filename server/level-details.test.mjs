@@ -4,13 +4,15 @@ import * as THREE from '../dist/vendor/three.module.js';
 import { createLevelProps } from '../dist/level-props.mjs';
 import { arenaObstacles, TISSUE_NODES } from '../dist/simulation.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
+import { cullDecor } from '../dist/decor-chunks.mjs';
+import { presets } from '../dist/graphics-presets.mjs';
 import { floorHeight } from '../dist/arena-scene.mjs';
 
 const nodesOf = area => TISSUE_NODES[area] ?? ORGAN_MISSIONS[area]?.nodes ?? [];
-const AREAS = ['artery', 'junction', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
+const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
 // The small intestine's villus forest and the colon's microbiome (level-props.mjs) already carpet
 // those floors, so they add fewer, larger pieces.
-const MINIMUM = { intestines: 15, colon: 50, artery: 300, junction: 300, lungs: 1000, stomach: 300, lymph: 200, ear: 300, brain: 20 };
+const MINIMUM = { intestines: 15, colon: 50, artery: 300, junction: 300, heart: 300, lungs: 1000, stomach: 300, lymph: 200, ear: 300, brain: 20 };
 
 test('every arena gets close-up dressing that leaves the tissue nodes clear', () => {
   const position = new THREE.Vector3(), matrix = new THREE.Matrix4();
@@ -32,7 +34,40 @@ test('every arena gets close-up dressing that leaves the tissue nodes clear', ()
       }
     });
     assert.ok(instances >= MINIMUM[area], area + ' scatters plenty of detail (' + instances + ')');
+    const crawlers = details.getObjectByName('crawlers');
+    const cover = details.getObjectByName('ground-nodules');
+    const count = group => group.children.reduce((total, patch) => total + patch.count, 0);
+    const fullCount = count(cover);
+    props.setQuality(true, presets.medium.detail);
+    const mediumCount = count(cover);
+    props.setQuality(true, presets.high.detail);
+    assert.ok(mediumCount < count(cover) && count(cover) < fullCount, area);
+    props.setQuality(true, presets.ultra.detail);
+    assert.equal(count(cover), fullCount);
+    assert.ok(crawlers.children.length > 1);
+    const scene = new THREE.Scene();
+    scene.add(props.root);
+    scene.updateMatrixWorld();
+    const camera = new THREE.PerspectiveCamera(80, 16 / 9, .063, 240);
+    const special = { artery: 'activated-platelets', junction: 'activated-platelets', heart: 'activated-platelets',
+      lungs: 'pollen', brain: 'vesicles', lymph: 'apoptotic-bodies' }[area];
+    for (const group of special ? [crawlers, details.getObjectByName(special)] : [crawlers]) {
+      const patch = group.children[0];
+      const { full, coarse } = patch.userData.lod;
+      const vertices = g => g.index?.count ?? g.attributes.position.count;
+      assert.ok(vertices(coarse) < vertices(full));
+      assert.deepEqual(Object.keys(coarse.attributes).sort(), Object.keys(full.attributes).sort());
+      camera.position.set(0, 1, 500);
+      cullDecor(camera, null);
+      assert.equal(patch.geometry, coarse);
+      camera.position.copy(patch.boundingSphere.center).applyMatrix4(patch.matrixWorld);
+      cullDecor(camera, null);
+      assert.equal(patch.geometry, full);
+    }
+    scene.remove(props.root);
     props.setQuality(false);
+    assert.equal(crawlers.visible, false);
+    assert.ok(count(cover) < mediumCount);
     props.update({}, 1, 1 / 60, false);
   }
 });

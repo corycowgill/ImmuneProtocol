@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RenderScale } from '../dist/render-scale.mjs';
+import { RenderScale, FrameLimiter } from '../dist/render-scale.mjs';
 
 // Feeds whole seconds of frames at a rate that can depend on the current scale.
 function run(governor, seconds, fpsAt) {
@@ -52,4 +52,29 @@ test('ignores pauses and never leaves its bounds', () => {
   const before = governor.scale;
   run(governor, 5, () => 12);
   assert.equal(governor.scale, before);
+});
+
+test('matches the selected cap and reacts within a half-second window', () => {
+  const governor = new RenderScale();
+  for (const target of [30, 90, 120, 144, 60]) {
+    governor.setTarget(target);
+    run(governor, 2, () => target);
+    assert.equal(governor.scale, 1);
+    governor.reset();
+    for (let i = 0; i < Math.ceil(target / 4) + 1; i++) governor.sample(2 / target);
+    assert.ok(governor.scale < 1);
+  }
+});
+
+test('frame caps retain fractional refresh intervals and reset after pauses', () => {
+  const limiter = new FrameLimiter();
+  let last = 0, draws = 0;
+  for (let i = 0; i < 120; i++) {
+    const now = 100 + i * 1000 / 120;
+    if (limiter.due(now, 90, last)) { last = now; draws++; }
+  }
+  assert.equal(draws, 90);
+  assert.ok(limiter.due(5000, 90, last));
+  assert.ok(!limiter.due(5005, 90, 5000));
+  assert.ok(limiter.due(5006, 30, 0));
 });

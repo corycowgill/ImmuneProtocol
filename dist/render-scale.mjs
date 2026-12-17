@@ -1,11 +1,19 @@
 // Dynamic resolution. The arenas are fill-rate bound on modest GPUs, so when the frame rate
 // sags the canvas is drawn with fewer pixels and scaled back up, then restored once there is
 // headroom again. Pure bookkeeping: the renderer asks for the scale and applies it.
-const WINDOW = 1; // Seconds of frames behind each decision.
+const WINDOW = .5; // Seconds of frames behind each decision.
 
 export class RenderScale {
-  constructor({ floor = .6, low = 50, high = 57 } = {}) {
+  constructor({ floor = .6, low = 55, high = 59 } = {}) {
     Object.assign(this, { floor, low, high, enabled: true });
+    this.reset();
+  }
+
+  setTarget(fps) {
+    if (fps === (this.target ?? 60)) return;
+    this.target = fps;
+    this.low = fps * 55 / 60;
+    this.high = fps * 59 / 60;
     this.reset();
   }
 
@@ -60,7 +68,7 @@ export class RenderScale {
       this.trial ??= { from: this.scale, fps, drops: 0 };
       this.trial.drops++;
       // Frame time follows the pixel count, which follows the square of the scale.
-      const step = Math.min(.93, Math.max(.8, Math.sqrt(fps / 60)));
+      const step = Math.min(.93, Math.max(.8, Math.sqrt(fps / (this.target ?? 60))));
       this.scale = Math.max(this.floor, this.scale * step);
       this.settle = 1;
       return true;
@@ -70,11 +78,27 @@ export class RenderScale {
       this.steady = 0;
       return false;
     }
-    if (++this.steady < this.patience) return false;
+    if ((this.steady += elapsed) < this.patience) return false;
     this.steady = 0;
     this.scale = Math.min(1, this.scale * 1.1);
     this.raised = true;
     this.settle = 1;
+    return true;
+  }
+}
+
+// Keep the deadline independent of the actual simulation timestamp. For example,
+// at 90 FPS on a 120 Hz display, carry the fractional refresh into the next frame.
+export class FrameLimiter {
+  due(now, limit, lastFrame) {
+    if (!limit || !lastFrame || limit !== this.limit) {
+      this.limit = limit;
+      this.next = now;
+    }
+    if (!limit) return true;
+    if (now + 1 < this.next) return false;
+    const interval = 1000 / limit;
+    this.next = (now - this.next >= interval ? now : this.next) + interval;
     return true;
   }
 }

@@ -3,7 +3,8 @@
 // and the markers projected from the 3D world (nodes, gash, turret, nests, caches, bosses,
 // attackers, inlets). It only reads the game; field-events.mjs and game.mjs change it.
 import { radarSnapshot } from './radar.mjs';
-import { hudFeed } from './hud-feed.mjs';
+import { hudFeed, scoreSnapshot } from './hud-feed.mjs';
+import { language, translate } from './i18n.mjs';
 import { grippedBy } from './grip-phage.mjs';
 import './interface-setup.mjs';
 import { JUNCTION_INLETS, RULES } from './simulation.mjs';
@@ -534,13 +535,10 @@ function drawGastricHud() {
   setText(gastricTime, timer > 0 ? Math.ceil(timer) + 's' : '');
 }
 
-// Score on screen: one line per player with points and kills, and the team total in co-op.
-let drawnScores = '';
-
 // Clears what the HUD remembers between frames, for a fresh mission.
 export function resetHud() {
   drawnWave = '';
-  drawnScores = '';
+  hudFeed.score = null;
   outroSecond = 0;
   nodeHitUntil.clear();
   attackerMarkers.clear();
@@ -553,22 +551,18 @@ export function resetHud() {
 }
 
 function drawScoreboard() {
-  const squad = session.onlineRun ? session.sim.players ?? [] : [];
-  const rows = squad.map(player => ({
-    name: player.name || 'Player', score: player.score ?? 0, kills: player.kills ?? 0, self: player.id === session.sim.player.id,
-  }));
-  rows.push({ name: squad.length ? 'Team' : 'Score', score: session.sim.score, kills: session.sim.kills, team: squad.length > 0 });
-  const signature = rows.map(row => row.name + ':' + Math.round(row.score) + ':' + row.kills).join('|');
-  if (signature === drawnScores) return;
-  drawnScores = signature;
-  scoreboard.replaceChildren(...rows.map(row => {
+  const snapshot = scoreSnapshot(hudFeed.score, session.sim, session.onlineRun, language(), translate);
+  if (snapshot === hudFeed.score) return;
+  hudFeed.score = snapshot;
+  // Keep the HTML scoreboard available for accessibility.
+  scoreboard.replaceChildren(...snapshot.rows.map(row => {
     const item = document.createElement('li');
     const name = document.createElement('span');
     const score = document.createElement('strong');
     const kills = document.createElement('small');
     name.textContent = row.name;
-    score.textContent = Math.round(row.score).toLocaleString();
-    kills.textContent = row.kills === 1 ? '1 kill' : row.kills + ' kills';
+    score.textContent = row.points;
+    kills.textContent = row.killLabel;
     if (row.self) item.dataset.self = 'true';
     if (row.team) item.dataset.team = 'true';
     item.append(name, score, kills);
@@ -771,6 +765,12 @@ function valveTimer(state) {
   return state.phase === 'open' ? 'Open ' + Math.ceil(state.remaining) + 's' : 'Opens ' + Math.ceil(state.remaining) + 's';
 }
 
+// Snap to half a CSS pixel so small camera movements do not rewrite the HUD.
+function positionMarker(marker, point) {
+  setStyle(marker, 'left', Math.round(point.x * 2) / 2 + 'px');
+  setStyle(marker, 'top', Math.round(point.y * 2) / 2 + 'px');
+}
+
 export function drawMarkers() {
   const player = session.sim.player;
   const width = window.innerWidth;
@@ -803,8 +803,7 @@ export function drawMarkers() {
       element.classList.toggle('critical', node.health <= 32);
     }
     if (!marker.hidden) {
-      marker.style.left = point.x + 'px';
-      marker.style.top = point.y + 'px';
+      positionMarker(marker, point);
       setText(label, markerName);
       setText(distanceLabel, (port && !port.open ? 'Blocked · ' : '') + (valveState ? valveTimer(valveState) + ' · ' : '') + Math.round(distance) + ' m');
     }
@@ -824,12 +823,11 @@ export function drawMarkers() {
   let bossMarked = false;
   if (weakPoint) {
     const point = session.world.project(weakPoint.x, weakPoint.y + weakPoint.radius + .24, weakPoint.z);
-    const hazardBounds = organHazard.getBoundingClientRect();
-    const clear = organHazard.hidden || point.y > hazardBounds.bottom + 28 ||
+    const hazardBounds = point.visible && !organHazard.hidden && organHazard.getBoundingClientRect();
+    const clear = !hazardBounds || point.y > hazardBounds.bottom + 28 ||
       point.x + 50 < hazardBounds.left || point.x - 50 > hazardBounds.right;
     if (point.visible && clear && point.y > top + 12 && point.y < height * .76 && point.x > 51 && point.x < width - 51) {
-      bossMarker.style.left = point.x + 'px';
-      bossMarker.style.top = point.y + 'px';
+      positionMarker(bossMarker, point);
       setText(bossMarkerLabel, weakPoint.label);
       bossMarked = true;
     }
@@ -868,8 +866,7 @@ function drawGastricMarker(top, width, height, occupied) {
   setHidden(gastricMarker, !visible);
   setHidden(gastricEdge, visible);
   if (visible) {
-    gastricMarker.style.left = point.x + 'px';
-    gastricMarker.style.top = point.y + 'px';
+    positionMarker(gastricMarker, point);
     setText(gastricMarkerLabel, label);
     setText(gastricMarkerDistance, distance);
   } else {
@@ -924,8 +921,7 @@ function drawGash(edgePositions) {
   setHidden(gashEdge, session.sim.nearGash || readable);
   const label = branches[branch].name + ' GASH';
   if (!gashMarker.hidden) {
-    gashMarker.style.left = point.x + 'px';
-    gashMarker.style.top = point.y + 'px';
+    positionMarker(gashMarker, point);
     setText(gashLabel, label);
     setText(gashDistance, Math.round(Math.hypot(dx, dz)) + ' m');
   }
@@ -993,8 +989,7 @@ function drawFieldMarkers(top, width, height, occupied) {
     if (visible) {
       const quiet = compact && target.kind === 'cache' && Math.hypot(dx, dz) > 14;
       view.marker.classList.toggle('quiet', quiet);
-      view.marker.style.left = point.x + 'px';
-      view.marker.style.top = point.y + 'px';
+      positionMarker(view.marker, point);
       setText(view.label, target.label);
       setText(view.detail, range + ' · ' + target.detail);
     } else {
@@ -1020,8 +1015,7 @@ function drawTurretMarker(top, width, height) {
   const point = session.world.project(turret.x, turret.y + 1.75, turret.z);
   setHidden(turretMarker, !point.visible || distance < 4 || point.y < top || point.y > worldMarkerBottom(height, .78) || point.x < 52 || point.x > width - 52);
   if (turretMarker.hidden) return;
-  turretMarker.style.left = point.x + 'px';
-  turretMarker.style.top = point.y + 'px';
+  positionMarker(turretMarker, point);
   setText(turretMarkerDistance, Math.round(distance) + ' m');
 }
 
@@ -1059,8 +1053,7 @@ export function drawBranches() {
     const point = session.world.project(x, y + 1.8, z);
     setHidden(branch.marker, !point.visible || point.y < worldMarkerTop(127) || point.x < 56 || point.x > window.innerWidth - 56);
     if (!branch.marker.hidden) {
-      branch.marker.style.left = point.x + 'px';
-      branch.marker.style.top = point.y + 'px';
+      positionMarker(branch.marker, point);
     }
   }
 }

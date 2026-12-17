@@ -1,12 +1,7 @@
 // Multisampling for whatever draws straight to the screen, without a multisampled canvas.
 //
-// High quality draws the arena and weapon into post-fx.mjs's own multisampled targets and only
-// lays the finished picture on the screen, so a multisampled canvas would cost it a full-screen
-// multisample store and resolve every frame for nothing. The canvas is therefore made without
-// multisampling, and what draws straight to the screen (Low quality, and phones and tablets,
-// which have no post-processing at all) draws into a framebuffer like the one a multisampled
-// canvas has (same sample count, 8-bit colour, 24-bit depth) that is then resolved onto it.
-//
+// Desktop post-processing owns its own targets. Low draws directly to the
+// canvas. High on constrained devices uses this separate multisampled buffer.
 // three.js decides tone mapping and colour output by whether it draws to the screen, so it still
 // believes it does: while this draws, binding the screen (framebuffer null) binds this one.
 const SAMPLES = 4;

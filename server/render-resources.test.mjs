@@ -78,3 +78,42 @@ test('reused pathogen rigs retain isolated membrane materials and reset combat s
   assert.equal(first.model.visible, true);
   assert.equal(world.scene.children.length, 4);
 });
+
+test('camera turns restore culled cells with their original colours', () => {
+  const cells = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 2);
+  cells.setColorAt(0, new THREE.Color(0xff0000));
+  cells.setColorAt(1, new THREE.Color(0x00ff00));
+  const cellPath = [10, -10].map(z => ({ x: 0, y: 0, z, phase: 0, spin: 0, radius: .5 }));
+  const world = Object.assign(Object.create(World.prototype), {
+    atmosphere: { cells, cellPath, motes: new THREE.Object3D(), clouds: [] },
+    camera: new THREE.PerspectiveCamera(), cellBudget: 2, clock: 0,
+    cellFrustum: new THREE.Frustum(), cellProjection: new THREE.Matrix4(),
+    cellBounds: new THREE.Sphere(), cellColors: cells.instanceColor.clone(),
+    tempPosition: new THREE.Vector3(), transform: new THREE.Object3D(),
+  });
+  for (const [yaw, hex] of [[0, 0x00ff00], [Math.PI, 0xff0000], [0, 0x00ff00]]) {
+    world.camera.rotation.y = yaw;
+    world.camera.updateMatrixWorld();
+    world.updateAtmosphere(.01);
+    assert.equal(cells.count, 1);
+    const color = new THREE.Color();
+    cells.getColorAt(0, color);
+    assert.equal(color.getHex(), hex);
+  }
+});
+
+test('direct rendering skips depth clear and weapon draw while spectating', () => {
+  const scene = new THREE.Scene(), weaponScene = new THREE.Scene(), calls = [];
+  const renderer = {
+    autoClear: true, setRenderTarget() {}, render(target) { calls.push(target); }, clearDepth() { calls.push('clear'); },
+  };
+  const world = { scene, weaponScene, renderer };
+  weaponScene.visible = false;
+  World.prototype.renderDirect.call(world);
+  assert.deepEqual(calls, [scene]);
+  calls.length = 0;
+  weaponScene.visible = true;
+  World.prototype.renderDirect.call(world);
+  assert.deepEqual(calls, [scene, 'clear', weaponScene]);
+  assert.equal(renderer.autoClear, true);
+});

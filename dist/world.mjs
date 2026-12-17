@@ -40,6 +40,7 @@ const PATHOGEN_RIMS = {
   artery: [0xb8d8f0, .42], junction: [0xb8d8f0, .4], heart: [0xb8d4f0, .4], lungs: [0xfff0e0, .35], stomach: [0xb0e0f0, .35],
   intestines: [0xb8e0f0, .38], colon: [0xc0e0f0, .35], lymph: [0xffe0b8, .3], ear: [0xffdcc0, .3], brain: [0xd8f8c0, .32],
 };
+import { presets, qualityFor } from './graphics-presets.mjs';
 import { RenderScale } from './render-scale.mjs';
 import { LOW_MEMORY, loadTexture } from './asset-loading.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
@@ -138,12 +139,10 @@ const NODE_CRITICAL = 32;
 export class World {
   constructor(canvas, area = 'artery') {
     this.canvas = canvas;
-    // No multisampled canvas: High multisamples in its own targets (post-fx.mjs) and what draws
-    // straight to the screen in a framebuffer of its own (screen-multisample.mjs), so the canvas's
-    // would be wasted work. On a phone that framebuffer is a few megabytes (about 8 MB at Low on an
-    // iPhone 15 Pro); a big tablet screen on the same tight budget goes without.
+    // Low draws straight to the canvas. Other presets multisample offscreen
+    // where supported, so the canvas itself never needs MSAA.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.screenSamples = new ScreenMultisample(this.renderer, LOW_MEMORY ? 1e6 : Infinity);
+    this.screenSamples = LOW_MEMORY ? new ScreenMultisample(this.renderer, 1e6) : null;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
@@ -214,7 +213,7 @@ export class World {
     this.explosions = new ExplosionFX(this.scene, { floorHeight, burst: (...args) => this.burst(...args) });
     this.deaths = new DeathFX(this);
     this.impacts = new ImpactFX(this);
-    // The HDR finishing pipeline (bloom, mist, grade); High quality only.
+    // The HDR finishing pipeline (bloom, mist, grade); Medium and above.
     this.post = LOW_MEMORY ? null : new PostFX(this.renderer);
 
     this.weaponScene = new THREE.Scene();
@@ -278,6 +277,10 @@ export class World {
     for (const mesh of [this.room.floor, this.room.wall, this.room.canopy]) mesh.renderOrder = SHELL_ORDER;
     this.areaLights = { ambient, backlight, fill, warm, side };
     this.atmosphere = makeAtmosphere(this.scene, this.glow, this.random);
+    this.cellColors = this.atmosphere.cells.instanceColor.clone();
+    this.cellFrustum = new THREE.Frustum();
+    this.cellProjection = new THREE.Matrix4();
+    this.cellBounds = new THREE.Sphere();
     this.organEnvironments = new Map();
     this.levelProps = new Map();
     this.baseShellMaterials = [this.room.floor.material, this.room.wall.material, this.room.canopy.material];
@@ -548,7 +551,7 @@ export class World {
         glow: this.glow, floorHeight, nodes: TISSUE_NODES[this.area], obstacles: arenaObstacles(this.area),
         keepOff: terrainFootprints(terrainFor(this.area)),
       });
-      props.setQuality(this.quality !== 'low');
+      props.setQuality(this.quality !== 'low', presets[this.quality]?.detail);
       this.levelProps.set(this.area, props);
     }
     this.props?.root.removeFromParent();
@@ -893,6 +896,11 @@ export class World {
     this.renderer.toneMappingExposure = 1.14 * options.brightness;
     this.fieldOfView = options['field-of-view'];
     this.cameraView = options['camera-view'] ?? 'first';
+    const target = Number(options['frame-limit']) || 60;
+    if (target !== (this.renderScale.target ?? 60)) {
+      this.renderScale.setTarget(target);
+      this.resize(true);
+    }
     const fixed = options['resolution-scale'] === 'auto' ? null : Number(options['resolution-scale']);
     if (fixed !== this.fixedScale) {
       this.fixedScale = fixed;
@@ -971,23 +979,36 @@ export class World {
   }
 
   setQuality(quality) {
-    const low = quality === 'low';
-    const next = low ? 'low' : 'high';
+    const next = qualityFor(quality, LOW_MEMORY);
+    const low = next === 'low';
+    const preset = presets[next];
     if (next === this.quality) return;
     this.quality = next;
-    if (!low && this.post) this.screenSamples?.release();
+    this.renderScale.reset();
+    this.post?.setQuality(next);
+    const shadow = this.weaponKey.shadow;
+    if (!preset.shadow || shadow.mapSize.width !== preset.shadow) {
+      shadow.map?.dispose();
+      shadow.map = null;
+      if (preset.shadow) shadow.mapSize.setScalar(preset.shadow);
+    }
+    if (low || this.post) this.screenSamples?.release();
     this.renderer.shadowMap.enabled = !low;
     if (this.groundDetail) this.groundDetail.value = low ? 0 : 1;
     this.weaponKey.castShadow = !low;
     this.weaponKey.shadow.needsUpdate = !low;
     const { growths, cilia } = this.room;
-    growths.setFraction(low ? 330 / growths.total : 1);
-    cilia.setFraction(low ? 170 / cilia.total : 1);
+    growths.setFraction(low ? 330 / growths.total : preset.detail);
+    cilia.setFraction(low ? 170 / cilia.total : preset.detail);
     const { cells, cellPath, motes, clouds } = this.atmosphere;
-    cells.count = low ? 35 : cellPath.length;
-    motes.geometry.setDrawRange(0, low ? 280 : motes.geometry.attributes.position.count);
-    clouds.forEach(({ cloud }, index) => { cloud.visible = !low || index % 3 === 2; });
-    for (const props of this.levelProps.values()) props.setQuality(!low);
+    this.cellBudget = low ? 35 : Math.round(cellPath.length * preset.particles);
+    cells.count = this.cellBudget;
+    this.particleBudget = Math.round(MAX_PARTICLES * preset.particles);
+    const pool = this.particlePool ??= [];
+    while (this.particles.length > this.particleBudget) pool.push(this.particles.pop());
+    motes.geometry.setDrawRange(0, low ? 280 : Math.round(motes.geometry.attributes.position.count * preset.particles));
+    clouds.forEach(({ cloud }, index) => { cloud.visible = low ? index % 3 === 2 : index % 10 < preset.particles * 10; });
+    for (const props of this.levelProps.values()) props.setQuality(!low, preset.detail);
     this.resize(true);
   }
 
@@ -997,9 +1018,9 @@ export class World {
     if (!force && width === this.width && height === this.height) return;
     this.width = width;
     this.height = height;
-    const low = this.quality === 'low';
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, low ? .87 : 1.45,
-      Math.sqrt((low ? 950000 : 2300000) / (width * height))) * (this.fixedScale ?? this.renderScale.scale);
+    const { pixels, dpr } = presets[this.quality];
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, dpr,
+      Math.sqrt(pixels / (width * height))) * (this.fixedScale ?? this.renderScale.scale);
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
@@ -1017,10 +1038,17 @@ export class World {
   updateAtmosphere(dt) {
     this.clock += dt;
     const { cells, cellPath, motes, clouds } = this.atmosphere;
-    for (let i = 0; i < cells.count; i++) {
+    // Compact only visible instances. Keep the original colours indexed by path
+    // so turning the camera never changes a cell's tint.
+    this.cellFrustum.setFromProjectionMatrix(this.cellProjection.multiplyMatrices(
+      this.camera.projectionMatrix, this.camera.matrixWorldInverse));
+    let visible = 0;
+    for (let i = 0; cells.visible && i < this.cellBudget; i++) {
       const { x, y, z, radius, phase, spin } = cellPath[i];
       const angle = phase + this.clock * .47;
       this.tempPosition.set(x + Math.sin(angle) * .86, y + Math.sin(angle * .61) * .58, z + Math.cos(angle * .72) * .79);
+      this.cellBounds.set(this.tempPosition, radius * 1.5);
+      if (!this.cellFrustum.intersectsSphere(this.cellBounds)) continue;
       this.transform.rotation.set(phase + this.clock * spin, phase * 1.7, phase * .3 + this.clock * spin * .58);
       // A cell drifting into the lens shrinks away instead of filling the frame with a blurry blob.
       const near = THREE.MathUtils.smoothstep(this.tempPosition.distanceTo(this.camera.position), 1.2 + radius, 2.6 + radius * 2);
@@ -1029,9 +1057,14 @@ export class World {
       this.transform.position.copy(this.tempPosition);
       this.transform.scale.set(size, size, size * (1 + Math.sin(phase) * .14));
       this.transform.updateMatrix();
-      cells.setMatrixAt(i, this.transform.matrix);
+      cells.instanceColor.copyAt(visible, this.cellColors, i);
+      cells.setMatrixAt(visible++, this.transform.matrix);
     }
-    cells.instanceMatrix.needsUpdate = true;
+    cells.count = visible;
+    if (visible) {
+      cells.instanceMatrix.needsUpdate = true;
+      cells.instanceColor.needsUpdate = true;
+    }
     motes.position.x = Math.sin(this.clock * .15) * .43;
     motes.position.y = Math.sin(this.clock * .22) * .28;
     for (let i = 0; i < clouds.length; i++) {
@@ -1173,7 +1206,7 @@ export class World {
     // Spent particles are reused, so steady fire leaves no garbage behind.
     const pool = this.particlePool ??= [];
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= MAX_PARTICLES) pool.push(this.particles.shift());
+      if (this.particles.length >= (this.particleBudget ?? MAX_PARTICLES)) pool.push(this.particles.shift());
       const speed = (.25 + this.random() * .9) * spread;
       const angle = this.random() * TAU;
       const life = .14 + this.random() * .37;
@@ -1217,10 +1250,15 @@ export class World {
     }
     this.particles.length = count;
     const geometry = this.particleCloud.geometry;
-    geometry.attributes.position.needsUpdate = true;
-    geometry.attributes.color.needsUpdate = true;
-    geometry.attributes.pSize.needsUpdate = true;
     geometry.setDrawRange(0, count);
+    this.particleCloud.visible = count > 0;
+    if (!count) return;
+    this.particleAttributes ??= [geometry.attributes.position, geometry.attributes.color, geometry.attributes.pSize];
+    for (const attribute of this.particleAttributes) {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, count * attribute.itemSize);
+      attribute.needsUpdate = true;
+    }
   }
 
   updateWeapon(...args) {
@@ -1516,7 +1554,7 @@ export class World {
     // again. Hidden branches are skipped until they are shown (shown-matrices.mjs).
     this.syncLights();
     updateShownMatrices(this.scene, false, isDecorPatch);
-    cullDecor(this.camera, this.scene.fog);
+    cullDecor(this.camera, this.scene.fog, this.canvas.height);
     if (draw) this.drawFrame(reduceMotion, true);
     return this.weaponPose.aim > .94;
   }
@@ -1572,7 +1610,7 @@ export class World {
   renderScene(reduceMotion) {
     if (this.post && this.quality !== 'low') {
       this.post.render(this.scene, this.camera, this.weaponScene, this.weaponCamera, this.clock, reduceMotion);
-    } else if (this.screenSamples) {
+    } else if (this.screenSamples && this.quality !== 'low') {
       this.screenSamples.draw(() => this.renderDirect());
     } else this.renderDirect();
   }
@@ -1581,6 +1619,7 @@ export class World {
   renderDirect() {
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.scene, this.camera);
+    if (!this.weaponScene.visible) return;
     // Give the close-up model its own depth buffer without clearing the artery.
     this.renderer.autoClear = false;
     this.renderer.clearDepth();

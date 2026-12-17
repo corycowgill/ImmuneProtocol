@@ -1348,11 +1348,11 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
 
   return {
     root,
-    setQuality(high) {
+    setQuality(high, fraction = 1) {
       quality = high;
       landmarks.setQuality(high);
       updates.quality?.(high);
-      detailQuality(high);
+      detailQuality(high, fraction);
     },
     immersion(point) { return cellImmersion(root, point); },
     // A blast in the arena: the landmarks flare and scatter round it.

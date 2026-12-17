@@ -460,11 +460,11 @@ Settings is available from the main menu and pause screen. All settings are save
 | --- | --- |
 | Controls | Look sensitivity (mouse, touch and the right stick), invert vertical look, aim sensitivity (multiplies look speed while aiming down sights), controller look speed, hold or toggle aim, and ability hints. |
 | Key bindings and controller buttons | Rebind every action (see [Controls](#controls)). |
-| Video | Graphics quality (Low reduces rendering load), brightness, field of view (55–90°; optics keep their relative zoom), resolution scale (Dynamic, or a fixed 100/85/70/50%), frame-rate limit (display rate, 144, 120, 60 or 30 FPS), bloom, ambient occlusion, vignette, film grain, chromatic aberration (these five apply on High), and an on-screen frame-rate counter. |
+| Video | Graphics quality (Low, Medium, High or Ultra on desktop), brightness, field of view (55–90°; optics keep their relative zoom), resolution scale (Dynamic, or a fixed 100/85/70/50%), frame-rate limit (display rate, 144, 120, 90, 60 or 30 FPS), bloom, ambient occlusion, vignette, film grain, chromatic aberration (Medium and above), reflections and depth of field (High and Ultra), and an on-screen frame-rate counter. |
 | Audio | Master, music, effects and ambience volume, and mute all audio. |
 | Accessibility | Camera shake strength, damage flash strength, and reduce motion (match the system setting, or force it on or off). |
 
-With Dynamic resolution, the game renders at a lower resolution when the frame rate drops below about 50 fps, down to 60% per axis, and sharpens again once it has headroom. Phones and tablets default to Low graphics unless you choose otherwise. If a heavy scene still runs slowly, try Low graphics.
+With Dynamic resolution, the game renders at a lower resolution when the frame rate drops below about 55 FPS at a 60 FPS target, down to 60% per axis, and sharpens again once it has headroom. The target follows the frame limit, or 60 FPS at Display rate. Memory-constrained devices offer Low and High without desktop post-processing and default to Low. If a heavy scene still runs slowly, try Low graphics.
 
 ## Language
 

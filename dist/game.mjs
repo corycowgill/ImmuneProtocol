@@ -1,3 +1,5 @@
+import { qualityFor } from './graphics-presets.mjs';
+import { FrameLimiter } from './render-scale.mjs';
 import { Simulation, JUNCTION_INLETS, RULES, TISSUE_NODES, TURN_SENSITIVITY, shotStandIn } from './simulation.mjs';
 import { versionQuery } from './asset-versions.mjs';
 import { AimAssist } from './aim-assist.mjs';
@@ -146,6 +148,7 @@ let campaign = null;
 let selectedUpgrade = null;
 let practice = null;
 let loading = false;
+const limiter = new FrameLimiter();
 let lastFrame = 0;
 let animation = 0;
 // A lost mission's closing shot, before the report: { start, until } in frame time.
@@ -293,7 +296,12 @@ let campaignCheckpoint = readCheckpoint();
 let megaVirusReached = readSetting(megaVirusKey) === 'true';
 session.trainingComplete = readSetting(tutorialKey) === 'true';
 session.sensitivity = clamp(Number.parseFloat(readSetting(sensitivityKey)) || 1, 0.5, 2.5);
-let graphicsQuality = readSetting(qualityKey) === 'low' || (LOW_MEMORY && readSetting(qualityKey) !== 'high') ? 'low' : 'high';
+if (LOW_MEMORY) {
+  for (const option of [...qualityControl.options]) {
+    if (option.value === 'medium' || option.value === 'ultra') option.remove();
+  }
+}
+let graphicsQuality = qualityFor(readSetting(qualityKey), LOW_MEMORY);
 const savedLevel = key => {
   const value = Number.parseFloat(readSetting(key));
   return Number.isFinite(value) ? clamp(value, 0, 1) : 1;
@@ -1353,7 +1361,7 @@ function playFrame(now) {
   // Frame-rate limit: skip display refreshes until the next frame is due (1 ms of slack absorbs
   // refresh jitter so a 60 FPS cap on a 60 Hz display never drops to 30).
   const limit = Number(session.options['frame-limit']);
-  if (limit > 0 && lastFrame && now - lastFrame < 1000 / limit - 1) {
+  if (!limiter.due(now, limit, lastFrame)) {
     animation = requestAnimationFrame(frame);
     return;
   }

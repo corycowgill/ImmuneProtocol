@@ -8,7 +8,7 @@ const port = Number(process.env.PORT || 8027);
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://127.0.0.1');
-    const fixtures = { '/__hud': './hud-check.mjs', '/__ui': './ui-check.mjs', '/__keys': './keys-check.mjs', '/__play': './play-check.mjs', '/__look': './look-check.mjs' };
+    const fixtures = { '/__frame-stats': './frame-stats.mjs', '/__hud': './hud-check.mjs', '/__ui': './ui-check.mjs', '/__keys': './keys-check.mjs', '/__play': './play-check.mjs', '/__look': './look-check.mjs' };
     if (fixtures[url.pathname]) {
       const html = (await readFile(new URL('../../dist/index.html', import.meta.url), 'utf8'))
         .replace(/<script src="intro\/[^\"]+"><\/script>/g, '')
