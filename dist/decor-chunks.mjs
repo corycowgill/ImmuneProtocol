@@ -32,15 +32,17 @@ export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
   const colors = mesh.instanceColor?.array;
   const buckets = new Map();
   if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
-  const reach = mesh.geometry.boundingSphere.radius;
-  const radii = new Float32Array(mesh.count);
-  for (let i = 0; i < mesh.count; i++) {
-    const m = i * 16;
-    radii[i] = reach * Math.sqrt(Math.max(
-      matrices[m] ** 2 + matrices[m + 1] ** 2 + matrices[m + 2] ** 2,
-      matrices[m + 4] ** 2 + matrices[m + 5] ** 2 + matrices[m + 6] ** 2,
-      matrices[m + 8] ** 2 + matrices[m + 9] ** 2 + matrices[m + 10] ** 2));
+  const fullBounds = mesh.geometry.boundingSphere;
+  const reach = fullBounds.radius;
+  // Static details can use zero sway padding, but an offset coarse mesh can
+  // still extend past the full mesh. Include that difference at patch scale.
+  let extraRadius = 0;
+  if (lod) {
+    if (!lod.boundingSphere) lod.computeBoundingSphere();
+    const coarse = lod.boundingSphere;
+    extraRadius = Math.max(0, fullBounds.center.distanceTo(coarse.center) + coarse.radius - reach);
   }
+  const matrix = new THREE.Matrix4();
   for (let i = 0; i < mesh.count; i++) {
     const key = Math.floor(matrices[i * 16 + 12] / cell) + ':' + Math.floor(matrices[i * 16 + 14] / cell);
     let bucket = buckets.get(key);
@@ -55,7 +57,9 @@ export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
   group.visible = mesh.visible;
   for (const bucket of buckets.values()) {
     const patch = new THREE.InstancedMesh(mesh.geometry, mesh.material, bucket.length);
+    let maxScale = 0;
     bucket.forEach((source, index) => {
+      if (lod) maxScale = Math.max(maxScale, matrix.fromArray(matrices, source * 16).getMaxScaleOnAxis());
       patch.instanceMatrix.array.set(matrices.subarray(source * 16, source * 16 + 16), index * 16);
     });
     if (colors) {
@@ -65,8 +69,8 @@ export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
     patch.castShadow = mesh.castShadow;
     patch.receiveShadow = mesh.receiveShadow;
     patch.userData.instances = bucket.length;
-    watch(patch, pad);
-    if (lod) patch.userData.lod = { full: mesh.geometry, coarse: lod, radius: bucket.reduce((most, i) => Math.max(most, radii[i]), 0) };
+    watch(patch, pad + maxScale * extraRadius);
+    if (lod) patch.userData.lod = { full: mesh.geometry, coarse: lod, radius: maxScale * reach };
     group.add(patch);
   }
   group.total = mesh.count;

@@ -890,12 +890,14 @@ function groundCover(root, random, place, area) {
     }
   }
   const [texture] = (DECALS[area] ?? DECALS.artery).debris;
+  // These static pieces only shrink toward their origin in the vertex shader.
+  // The larger patches for sub-decimetre grit and fluid save draw calls.
   const noduleMesh = instanced(root, pebble(3.1, 9, 6), bioMaterial(texture, [1, 1], { color: look.nodule, roughness: .32, clearcoat: .8, clearcoatRoughness: .18 }),
-    nodules, { name: 'ground-nodules', cell: 18, lod: pebble(3.1, 6, 4) });
+    nodules, { name: 'ground-nodules', pad: 0, cell: 18, lod: pebble(3.1, 6, 4) });
   const tuftMesh = instanced(root, fingerGeometry(4, 5), new THREE.MeshPhysicalMaterial({ color: look.tuft, roughness: .35, clearcoat: .7, clearcoatRoughness: .2 }),
-    tufts, { name: 'papilla-tufts', cell: 18, lod: fingerGeometry(2, 4) });
+    tufts, { name: 'papilla-tufts', pad: 0, cell: 18, lod: fingerGeometry(2, 4) });
   const gritMaterial = new THREE.MeshPhysicalMaterial({ color: look.grit, roughness: .25, clearcoat: .8 });
-  const gritMesh = instanced(root, pebble(7.7, 5, 3, .35), gritMaterial, grit, { name: 'floor-grit', cell: 18, lod: pebble(7.7, 4, 2, .35) });
+  const gritMesh = instanced(root, pebble(7.7, 5, 3, .35), gritMaterial, grit, { name: 'floor-grit', pad: 0, cell: 22, lod: pebble(7.7, 4, 2, .35) });
   return { setFraction: f => { noduleMesh?.setFraction(f); tuftMesh?.setFraction(f); gritMesh?.setFraction(f); } };
 }
 
@@ -931,7 +933,7 @@ function minutiae(root, random, place, area, time) {
   const bead = new THREE.MeshPhysicalMaterial({ color: look.fluid, roughness: .04, metalness: 0, clearcoat: 1, clearcoatRoughness: .02, ior: 1.36, specularIntensity: 1 });
   bead.userData.noScatter = true;
   const dropMesh = instanced(root, new THREE.SphereGeometry(1, 12, 7, 0, TAU, 0, Math.PI / 2), bead, drops,
-    { name: 'droplets', cell: 18, lod: new THREE.SphereGeometry(1, 7, 4, 0, TAU, 0, Math.PI / 2) });
+    { name: 'droplets', pad: 0, cell: 22, lod: new THREE.SphereGeometry(1, 6, 3, 0, TAU, 0, Math.PI / 2) });
 
   const parts = [];
   for (let i = 0; i < 400; i++) {
@@ -976,7 +978,7 @@ function minutiae(root, random, place, area, time) {
     transparent: true, opacity: .32, depthWrite: false });
   bubble.userData.noScatter = true;
   const bubbleMesh = instanced(root, new THREE.SphereGeometry(1, 10, 6), bubble, bubbles,
-    { name: 'clinging-bubbles', cell: 18, lod: new THREE.SphereGeometry(1, 7, 4) });
+    { name: 'clinging-bubbles', pad: 0, cell: 22, lod: new THREE.SphereGeometry(1, 6, 4) });
 
   // Rings spreading across the wet patches, as drops from above land in them.
   let ripples = null;

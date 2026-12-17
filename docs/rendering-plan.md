@@ -29,22 +29,22 @@ The canvas HUD reuses scoreboard text until the score, kills, roster, local play
 
 ## 3. Arena geometry results
 
-On High, the estimated mean per view fell from 1,428,023 to 1,141,658 prop triangles across ten arenas, a 20.1% reduction. Visible prop meshes increased from 185.1 to 189.4 per view because the crawling cells now occupy separately culled patches. The comparison covers scenery from `createLevelProps` only. The frame also includes the room, characters, weapons and full-screen effects. Triangle counts alone cannot predict FPS.
+On High, the estimated mean per view fell from 1,428,023 to 1,111,679 prop triangles across ten arenas, a 22.2% reduction. Visible prop meshes fell from 185.1 to 175.8 per view. The first pass (2687d92) averaged 1,141,658 triangles and 189.4 visible meshes. Larger patches for grit, droplets and bubbles reduced the number of visible meshes. Tighter bounds on stationary pieces and simpler distant fluid geometry reduced triangle counts. The comparison covers scenery from `createLevelProps` only. The frame also includes the room, characters, weapons and full-screen effects. Triangle counts alone cannot predict FPS.
 
 | Arena | Previous High | Updated High | Fewer triangles |
 |---|---:|---:|---:|
-| Artery | 1,539,261 | 1,233,414 | 19.9% |
-| Junction | 1,408,476 | 1,130,992 | 19.7% |
-| Heart | 1,395,399 | 1,079,247 | 22.7% |
-| Lungs | 1,577,937 | 1,256,983 | 20.3% |
-| Stomach | 1,119,455 | 908,712 | 18.8% |
-| Intestines | 1,296,634 | 1,077,111 | 16.9% |
-| Colon | 1,713,993 | 1,445,511 | 15.7% |
-| Lymph | 1,607,661 | 1,196,473 | 25.6% |
-| Ear | 1,230,555 | 1,003,477 | 18.5% |
-| Brain | 1,390,863 | 1,084,662 | 22.0% |
+| Artery | 1,539,261 | 1,204,831 | 21.7% |
+| Junction | 1,408,476 | 1,099,648 | 21.9% |
+| Heart | 1,395,399 | 1,020,943 | 26.8% |
+| Lungs | 1,577,937 | 1,233,299 | 21.8% |
+| Stomach | 1,119,455 | 877,252 | 21.6% |
+| Intestines | 1,296,634 | 1,057,985 | 18.4% |
+| Colon | 1,713,993 | 1,428,762 | 16.6% |
+| Lymph | 1,607,661 | 1,181,496 | 26.5% |
+| Ear | 1,230,555 | 982,866 | 20.1% |
+| Brain | 1,390,863 | 1,029,704 | 26.0% |
 
-Run `node tools/performance/decor-bench.mjs` for the same eight views per arena at 1920 × 1080. Optionally pass area IDs and set the `QUALITY` environment variable to a preset. The sweep counts triangles after fog, detail selection and frustum culling. It excludes extra passes such as shadows. The baseline uses the previous level detail and prop builders with the same cameras and culling rules.
+Run `node tools/performance/decor-bench.mjs` for the same eight views per arena at 1920 × 1080. Optionally pass area IDs and set the `QUALITY` environment variable to a preset. The sweep counts triangles after fog, detail selection and frustum culling. It excludes extra passes such as shadows. The baseline uses the level detail and prop builders from 9a4274d with the same cameras and resolution.
 
 Crawling cells, pollen, platelets, vesicles and cell fragments use simpler meshes at distance. Small decorations follow preset density. A fixed shuffle distributes the remaining floor cover across each patch without changing simulation randomness.
 

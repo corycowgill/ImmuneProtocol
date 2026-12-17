@@ -12,10 +12,11 @@ const nodesOf = area => TISSUE_NODES[area] ?? ORGAN_MISSIONS[area]?.nodes ?? [];
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
 // The small intestine's villus forest and the colon's microbiome (level-props.mjs) already carpet
 // those floors, so they add fewer, larger pieces.
+const STATIC_DETAILS = new Set(['ground-nodules', 'papilla-tufts', 'floor-grit', 'droplets', 'clinging-bubbles']);
 const MINIMUM = { intestines: 15, colon: 50, artery: 300, junction: 300, heart: 300, lungs: 1000, stomach: 300, lymph: 200, ear: 300, brain: 20 };
 
 test('every arena gets close-up dressing that leaves the tissue nodes clear', () => {
-  const position = new THREE.Vector3(), matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3(), matrix = new THREE.Matrix4(), piece = new THREE.Sphere();
   for (const area of AREAS) {
     const props = createLevelProps(area, { glow: new THREE.Texture(), floorHeight, nodes: nodesOf(area), obstacles: arenaObstacles(area) });
     const details = props.root.getObjectByName('level-details-' + area);
@@ -27,6 +28,15 @@ test('every arena gets close-up dressing that leaves the tissue nodes clear', ()
         object.getMatrixAt(i, matrix);
         position.setFromMatrixPosition(matrix);
         instances++;
+        if (STATIC_DETAILS.has(object.parent.name)) {
+          const bounds = object.boundingSphere;
+          assert.ok(bounds.containsPoint(position), 'the scale-to-zero endpoint must stay inside the patch');
+          for (const geometry of [object.userData.lod.full, object.userData.lod.coarse]) {
+            piece.copy(geometry.boundingSphere).applyMatrix4(matrix);
+            assert.ok(piece.center.distanceTo(bounds.center) + piece.radius <= bounds.radius + 1e-5,
+              area + ' ' + object.parent.name + ' needs larger culling bounds');
+          }
+        }
         // Floor scatter keeps a suit-wide gap around each node so repairs are never obstructed.
         if (position.y < 1.5) for (const node of nodesOf(area)) {
           assert.ok(Math.hypot(node.x - position.x, node.z - position.z) > 3.8, `${area} dressing sits on ${node.name}`);
