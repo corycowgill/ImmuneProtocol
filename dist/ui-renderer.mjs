@@ -267,11 +267,19 @@ export class CanvasUiRenderer {
         c.stroke();
         c.fillStyle = '#ff5a4a'; c.beginPath(); c.arc(r.x + 22, r.y + 22, 3, 0, Math.PI * 2); c.fill();
         this.text('LIVE', { x: r.x + 30, y: r.y + 16, w: 120, h: 14 }, 10, t.paper, 700, 'left', 1, 1.2, 'mono');
-        this.text('DRAG TO ROTATE', { x: r.x + 12, y: r.y + r.h - 22, w: r.w - 24, h: 16 }, 10, t.muted, 500, 'right', 1, 1.3, 'mono');
+        this.text(item.rotateHint ?? 'DRAG TO ROTATE', { x: r.x + 12, y: r.y + r.h - 22, w: r.w - 24, h: 16 }, 10, t.muted, 500, 'right', 1, 1.3, 'mono');
       }
       return;
     }
     if (kind === 'button' || kind === 'hold') {
+      if (item.variant === 'loadout') {
+        this.box(r, active ? '#26382d' : '#142028ed', focused ? t.paper : item.selected ? t.green : t.line);
+        const line = { x: r.x + 14, w: r.w - 24, h: 24 };
+        this.text(upper(item.text), { ...line, y: r.y + 9 }, 11, item.selected ? t.green : t.muted, 600, 'left', 1);
+        this.text(item.detail, { ...line, y: r.y + 27 }, 19, t.paper, 800, 'left', 1);
+        if (item.selected) this.box({ x: r.x, y: r.y, w: 4, h: r.h }, t.green, null, 0);
+        return;
+      }
       if (item.variant === 'operator') {
         this.box(r, active ? '#26382de8' : '#142028d9', focused || item.selected ? t.green : t.line);
         if (item.compact) {
@@ -345,6 +353,7 @@ export class CanvasUiRenderer {
         this.box(r, tab || ghost ? fill : (() => { const g = c.createLinearGradient(0, r.y, 0, r.y + r.h); g.addColorStop(0, active ? '#24363e' : '#172630f0'); g.addColorStop(1, active ? '#1b2a31' : '#0f1a21f0'); return g; })(), focused ? t.green : tab || ghost ? '#0000' : active ? '#c8f79480' : t.line);
         if (!tab && !ghost) this.box({ x: r.x + 1, y: r.y + 1, w: r.w - 2, h: 1 }, active ? '#c8f79433' : '#ffffff12', null, 0);
       }
+      if (focused && item.armory) this.box(r, null, t.paper);
       if (tab) this.box({ x: r.x, y: r.y + r.h - 2, w: r.w, h: 2 }, item.selected ? t.green : t.line, null, 0);
       else if (item.selected || (active && !ghost && !item.primary)) this.box({ x: r.x, y: r.y, w: item.selected ? 3 : 4, h: r.h }, t.green, null, 0);
       const ink = item.primary ? '#142015' : destructive ? t.hot : t.paper;
@@ -366,7 +375,7 @@ export class CanvasUiRenderer {
       const caps = !item.detail && !item.src && !item.swatch && String(item.text ?? '').length <= 26;
       const th = this.text(caps ? upper(item.text) : item.text, textRect, caps ? size - 1 : size, ink, caps ? 700 : 600, 'left', Infinity, 1.4, undefined, caps ? .5 : 0);
       if (item.detail) this.text(item.detail, { ...textRect, y: textRect.y + th + 5, h: r.h - padding * 2 - th - 5 }, 13, item.primary ? '#324631' : t.muted);
-      if (item.selected && !tab) this.icon('check', { x: r.x + r.w - 27, y: r.y + (r.h - 15) / 2, w: 15, h: 15 }, t.green);
+      if (item.selected && !tab) this.icon('check', { x: r.x + r.w - (item.swatch ? 58 : 27), y: r.y + (r.h - 15) / 2, w: 15, h: 15 }, t.green);
       else if (item.expanded != null) this.icon('down', { x: r.x + r.w - 28, y: r.y + (r.h - 18) / 2, w: 18, h: 18 }, t.muted);
       return;
     }
@@ -527,12 +536,13 @@ export class CanvasUiRenderer {
       // The two carried weapons as key-capped chips, the drawn one lit.
       let x = r.x + r.w;
       for (const slot of [...item.slots].reverse()) {
-        const label = upper(slot.name), width = this.measure(label, 10, 700) + 34;
+        const cap = Math.max(16, this.measure(slot.key, 10, 700, 'mono') + 8);
+        const label = upper(slot.name), width = this.measure(label, 11, 700) + cap + 20;
         x -= width;
         this.box({ x, y: r.y, w: width, h: r.h }, slot.active ? '#22301ed9' : '#0a0f12b3', slot.active ? t.green : '#ffffff26', 2);
-        this.box({ x: x + 6, y: r.y + 5, w: 14, h: r.h - 10 }, null, slot.active ? t.green : '#ffffff55', 2);
-        this.text(slot.key, { x: x + 6, y: r.y + 6, w: 14, h: 12 }, 9, slot.active ? t.green : t.muted, 700, 'center', 1, 1.2, 'mono');
-        this.text(label, { x: x + 25, y: r.y + 6, w: width - 28, h: 14 }, 10, slot.active ? t.green : t.muted, 700, 'left', 1, 1.2);
+        this.box({ x: x + 6, y: r.y + 5, w: cap, h: r.h - 10 }, null, slot.active ? t.green : '#ffffff55', 2);
+        this.text(slot.key, { x: x + 6, y: r.y + 6, w: cap, h: 12 }, 10, slot.active ? t.green : t.muted, 700, 'center', 1, 1.2, 'mono');
+        this.text(label, { x: x + cap + 11, y: r.y + 5, w: width - cap - 13, h: 16 }, 11, slot.active ? t.green : t.muted, 700, 'left', 1, 1.2);
         x -= 6;
       }
       return;

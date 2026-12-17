@@ -48,7 +48,9 @@ export class BrowserUiBindings {
     if (tag === 'SUMMARY') return { ...base, kind: 'button', text: this.text(el), expanded: el.parentElement.open };
     const title = el.querySelector('strong');
     const all = this.text(el), main = this.text(title) || all || label;
-    const detail = FIELD_UPGRADES[el.dataset.upgrade]?.shortDescription ?? (title ? clean(all.replace(main, '')) : '');
+    const detail = el.classList.contains('gs-option')
+      ? [...el.querySelectorAll('.gs-option-kind,small,li,em')].map(node => this.text(node)).filter(Boolean).join('  ·  ')
+      : FIELD_UPGRADES[el.dataset.upgrade]?.shortDescription ?? (title ? clean(all.replace(main, '')) : '');
     const image = el.querySelector('img');
     if (el.classList.contains('coop-suit')) return { ...base, kind: 'button', variant: 'operator', text: main, detail: this.text(el.querySelector('small')), src: this.resource(image), height: 178, label };
     // Armory part cards show their picture at 96 x 56 on a framed slate tile.
@@ -182,17 +184,21 @@ export class BrowserUiBindings {
     const excluded = new Set([...footerEls, root.querySelector('h2'), root.querySelector('.eyebrow,#deploy-mode'), ...root.querySelectorAll('.close-dialog,.deploy-back,#coop-close')].filter(Boolean));
     if (id === 'armory-dialog') {
       model.tabs = this.controls('#armory-modes button');
-      model.defaultFocus = model.tabs.find(tab => tab.selected)?.id;
-      const canvas = this.get('armory-preview')?.querySelector('canvas');
-      model.left = [canvas ? { kind: 'preview', id: this.id(this.get('armory-preview')), action: this.id(this.get('armory-preview')), src: this.resource(canvas), height: 220 } : null, heading(this.value('armory-weapon-name')), { kind: 'text', text: this.value('armory-weapon-detail'), size: 12 }, this.block(this.get('armory-stats'))].filter(Boolean);
-      const parts = this.controls('#armory-subtabs button');
-      const selected = parts.find(p => p.selected) ?? parts[0];
-      model.contextKey = root.dataset.mode + ':' + root.dataset.editing + ':' + selected?.action + ':' + this.value('armory-weapon-name');
-      // In Gunsmith and Customize, which item is being edited: either weapon or the auto-turret.
-      const items = this.controls('#armory-items button');
-      const item = items.find(control => control.selected);
-      const editing = items.length ? { kind: 'choice', id: '@armory-item', action: '@armory-item', actionOptions: true, label: 'EDITING', value: item?.action, options: items.map(control => ({ value: control.action, text: control.text })) } : null;
-      model.body = [this.block(this.get('coop-armory-status')), editing, parts.length ? { kind: 'choice', id: '@armory-part', action: '@armory-part', actionOptions: true, label: root.dataset.mode === 'gunsmith' ? 'ATTACHMENT SLOT' : root.dataset.mode === 'customize' ? 'FINISH CATEGORY' : 'WEAPON SLOT', value: selected?.action, options: parts.map((p, i) => ({ value: p.action, text: (root.dataset.mode === 'weapons' ? (['Primary · ', 'Secondary · ', 'Companion · ', 'Sealer · '][i] ?? '') : '') + p.text, disabled: p.disabled })) } : heading(this.value('armory-panel-title')), this.block(this.get('armory-options')), this.block(root.querySelector('.armory-loadout'))].filter(Boolean);
+      model.mode = root.dataset.mode;
+      const loadout = model.mode === 'weapons';
+      model.slots = this.controls(loadout ? '#armory-subtabs button' : '#armory-items button').map(control => {
+        const { slotLabel, carried } = this.actions.get(control.action).dataset;
+        return { ...control, text: slotLabel, detail: carried, label: slotLabel + ' · ' + carried };
+      });
+      model.parts = loadout ? [] : this.controls('#armory-subtabs button');
+      model.contextKey = [model.mode, root.dataset.editing, model.parts.find(p => p.selected)?.id].join('/');
+      model.options = this.controls('#armory-options button');
+      model.defaultFocus = (model.options.find(o => o.selected) ?? model.options.find(o => !o.disabled))?.id;
+      const viewer = this.get('armory-preview'), canvas = viewer.querySelector('canvas');
+      if (canvas) model.preview = { kind: 'preview', id: this.id(viewer), action: this.id(viewer), src: this.resource(canvas) };
+      model.stats = this.block(this.get('armory-stats'));
+      model.notice = this.block(this.get('coop-armory-status'));
+      model.body = [];
     } else if (id === 'mission-dialog') {
       model.defaultFocus = this.id(this.get('deploy-practice'));
       model.sidebar = this.controls('#mission-gallery button').map(item => {
@@ -379,11 +385,14 @@ export class BrowserUiBindings {
       radar: hudFeed.radar,
       grip: hudFeed.grip ? { text: translate('Grabbed') + ' · ' + translate('Bash it off'), key: hudFeed.grip.key } : null,
       shielded: hudFeed.shielded ? { text: translate(hudFeed.shielded.text) } : null,
-      nodes, markers, paths, special, health: parseFloat(t('health-value')), ammo: t('ammo-value'), weapon: t('equipment-label'), mode: t('wave-mode'), wave: t('wave-value'), threats: t('threats'), ammoState: t('reload-state'), reload: this.shown(this.get('reload-progress')) ? Number(this.get('reload-progress').value) : 0,
+      nodes, markers, paths, special, health: parseFloat(t('health-value')), ammo: visibleText('ammo-value'), reloadKey: hudFeed.reloadKey, weapon: t('equipment-label'), mode: t('wave-mode'), wave: t('wave-value'), threats: t('threats'), ammoState: t('reload-state'), reload: this.shown(this.get('reload-progress')) ? Number(this.get('reload-progress').value) : 0,
       repair: this.shown(this.get('repair-meter')) ? Number(this.get('repair-meter').getAttribute('aria-valuenow')) : 0,
       ally: visibleText('coop-match-status') || visibleText('coop-hud'), hazard: visibleText('organ-hazard') ? [t('organ-hazard-label'), visibleText('organ-hazard-time')].filter(Boolean).join(' · ') : '', notice: visibleText('encounter-card'), training: visibleText('training-hint') || visibleText('ability-hint'), alert: partsText('game-alert') || partsText('wave-outro'), surge: visibleText('junction-surge'), prompt: visibleText('action-prompt'), score: hudFeed.score?.text ?? t('scoreboard'),
       magazine: { size: Number(this.get('ammo-value')?.dataset.size) || 0, count: Number(this.get('ammo-value')?.dataset.count) || 0, hidden: !!this.get('ammo-value')?.hidden },
-      weaponSlots: [...(this.get('weapon-strip')?.children ?? [])].map(item => ({ key: this.text(item.firstElementChild), name: this.text(item.lastElementChild), active: item.dataset.active === 'true' })).filter(slot => slot.name), turret: t('turret-status-value'), weaponStrip: t('weapon-strip'),
+      weaponSlots: [...(this.get('weapon-strip')?.children ?? [])].map((item, i) => {
+        const active = item.dataset.active === 'true';
+        return { key: hudFeed.swapOnly && active ? '✓' : hudFeed.weaponKeys[i], name: this.text(item.lastElementChild), active };
+      }).filter(slot => slot.name), turret: t('turret-status-value'), weaponStrip: t('weapon-strip'),
       abilities: this.shown(this.get('ability-hud')) ? (({ grenades, stuns, dash, bash, keys }) => ({ grenades: +grenades, stuns: +stuns, dash: +dash, bash: +bash, keys: (keys ?? '').split('|') }))(this.get('ability-hud').dataset) : null,
       supply: this.shown(this.get('junction-supply')) ? this.controls('[data-junction-supply]') : [], supplyNote: t('junction-supply-note'),
       scope: this.get('scope-overlay')?.dataset.visible === 'true', hit: Number(this.get('hit-marker')?.style.opacity) > 0,

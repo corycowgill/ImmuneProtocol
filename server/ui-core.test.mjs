@@ -306,3 +306,79 @@ test('the co-op squad lobby fills the screen, keeps every control on it and give
   const phone = buildUiScreen({ id: 'coop-dialog', type: 'dialog', title: 'Lab', body: [btn('suit')], left: [{ kind: 'image', src: 'media:bay' }], footer, lobby }, sizes[0], safe, state(), measure);
   assert.equal(phone.draw.filter(item => item.kind === 'nameplate').length, 0);
 });
+
+function armoryModel() {
+  const group = (name, count) => Array.from({ length: count }, (_, i) => btn(name + i, { selected: !i }));
+  return {
+    type: 'dialog', id: 'armory-dialog', title: 'Armory', body: [],
+    tabs: group('tab', 3), slots: group('slot', 4), parts: group('part', 5),
+    options: group('option', 12), defaultFocus: 'option0',
+    preview: { kind: 'preview', id: 'weapon' }, stats: { kind: 'grid', children: [] },
+    footer: [btn('dom:armory-reset', { label: 'Reset carbine' }), btn('dom:armory-done')],
+  };
+}
+
+test('armory keeps navigation, stats and exit outside the scrolling options', () => {
+  for (const [w, h] of [[1280, 720], [1024, 600], [390, 844], [740, 360], [568, 320]]) {
+    const model = armoryModel();
+    const scene = buildUiScreen(model, { w, h }, safe, { scroll: { body: 300 } }, measure);
+    const list = scene.panes.find(p => p.id === 'body');
+    assert.ok(list.max > 0 && list.rect.h >= 48);
+    const fixed = scene.hits.filter(item => !item.pane);
+    for (const id of ['@back', '@armory-stats', 'dom:armory-done', 'tab2', w >= 1000 ? 'slot3' : '@armory-item']) {
+      const hit = fixed.find(item => item.id === id);
+      assert.ok(hit, id);
+      assert.ok(hit.rect.h >= 44 && hit.rect.y + hit.rect.h <= h);
+      assert.equal(hitTest(scene.hits, hit.rect.x + hit.rect.w / 2, hit.rect.y + hit.rect.h / 2).id, id);
+    }
+    assert.ok(list.rect.y + list.rect.h < fixed.find(item => item.id === '@armory-stats').rect.y);
+  }
+});
+
+test('armory gamepad cycles slots and modes, restores stats focus and guards reset', () => {
+  const ui = new GameUi(), calls = [];
+  ui.active = true;
+  ui.model = armoryModel();
+  ui.bindings = { actions: new Map(), active: () => ui.model, activate: id => calls.push(id) };
+  const draw = () => { ui.scene = buildUiScreen(ui.model, { w: 1280, h: 720 }, safe, ui.state, measure); };
+  const pad = (edges, pressed = {}) => ui.menuGamepad({ edges, pressed, menuX: 0, menuY: 0 }, 100);
+  draw();
+  pad(1 << 4); pad(1 << 5); pad(1 << 6); pad(1 << 7);
+  assert.deepEqual(calls, ['tab2', 'tab1', 'slot3', 'slot1']);
+  ui.state.focus = 'option0';
+  ui.key('ArrowDown');
+  assert.equal(ui.state.focus, 'option1');
+  ui.key('ArrowLeft');
+  assert.equal(calls.pop(), 'part4');
+  ui.state.focus = 'option1';
+  pad(4, { reload: true }); draw();
+  assert.equal(ui.state.popup.id, '@armory-stats');
+  pad(32);
+  assert.equal(calls.length, 4);
+  pad(2, { back: true }); draw();
+  assert.equal(ui.state.focus, 'option1');
+  ui.activate(ui.model.footer[0]); draw();
+  pad(1, { confirm: true });
+  assert.equal(ui.state.popup, null);
+  assert.equal(calls.length, 4);
+  ui.activate(ui.model.footer[0]); draw();
+  ui.key('ArrowDown'); ui.key('Enter');
+  assert.equal(calls.at(-1), 'dom:armory-reset');
+});
+
+test('combat HUD reserves separate rows for reload, rounds and companion status', () => {
+  const hud = {
+    nodes: [], paths: [], markers: [], health: 100, ammo: '04', weapon: 'Needle Carbine',
+    wave: '01 / 05', threats: '9 threats left', magazine: { size: 30, count: 4 },
+    ammoState: 'MAGAZINE LOW', reloadKey: 'X', turret: 'Drone ready',
+  };
+  const draw = () => buildUiScreen({ id: 'game', type: 'combat', actions: {}, hud }, { w: 1280, h: 720 }, safe, state(), measure).draw;
+  const scene = draw();
+  const rounds = scene.find(item => item.kind === 'rounds').rect;
+  const warning = scene.find(item => item.text?.includes?.('[X] Reload')).rect;
+  const companion = scene.find(item => item.text === hud.turret).rect;
+  assert.ok(rounds.y + rounds.h <= warning.y && warning.y + warning.h <= companion.y);
+  assert.ok(scene.some(item => item.text === '/ 30'));
+  hud.magazine.hidden = true;
+  assert.ok(!draw().some(item => item.kind === 'rounds' || item.text === '/ 30' || item.text === hud.ammo));
+});

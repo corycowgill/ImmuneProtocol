@@ -1,3 +1,4 @@
+import { padLabel } from './keybinds.mjs';
 import { upper, verbatim } from './i18n.mjs';
 import { UiLayout, lines } from './ui-core.mjs';
 import { compactHud } from './hud-layout.mjs';
@@ -53,6 +54,7 @@ export function buildUiScreen(model, size, safe, state, measure) {
   else if (model.type === 'combat') buildCombat(ui, model, area, full, size, state, measure);
   else if (['new-campaign-dialog', 'profile-delete-dialog', 'ui-recovery'].includes(model.id)) buildConfirmation(ui, model, area, full, size);
   else if (model.id === 'coop-dialog' && model.lobby && w >= 1000 && h >= 600) buildSquadLobby(ui, model, area, full, size);
+  else if (model.id === 'armory-dialog' && model.slots) buildArmory(ui, model, area, state);
   else buildDialog(ui, model, area, full, size, state, measure);
   if (state.popup) {
     const popup = state.popup, start = ui.draw.length, pw = Math.min(620, area.w), px = (w - pw) / 2;
@@ -136,7 +138,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   if (model.canBack !== false) ui.add(button('@back', 'Back', { icon: 'back', variant: 'ghost' }), { x: x + area.w - 120, y: top, w: 120, h: 44 });
   let y = Math.round(top + titleH + 38);
   ui.add({ kind: 'rule' }, { x, y: y - 8, w: area.w, h: 1 });
-  const footer = [...(model.id === 'armory-dialog' && model.left?.length ? [button('@armory-stats', 'Build stats')] : []), ...(model.footer ?? [])].map(b => ({ ...polish(b), detail: null, ...(short ? { height: 44 } : {}) }));
+  const footer = (model.footer ?? []).map(b => ({ ...polish(b), detail: null, ...(short ? { height: 44 } : {}) }));
   let footerGrid = grid(footer, phone ? 145 : 160, 5), footerWidth = area.w;
   if (!phone && footer.length && footer.length <= 4) footerWidth = Math.min(area.w, footer.length * 205 + (footer.length - 1) * 10);
   const columns = ui.columns(footerGrid, footerWidth);
@@ -192,15 +194,11 @@ function buildDialog(ui, model, area, full, size, state, measure) {
     else { const views = [{ id: 'specimen', text: 'Specimen', body: specimen }, { id: 'intel', text: 'Intel', body: intel }], current = selectedView(model, state, views); tabsFor(ui, views, current.id, content, full); pane(ui, 'body', current.body, { ...content, y: content.y + 54, h: Math.max(35, content.h - 54) }); }
   } else if (left?.length && !phone) {
     const leftW = Math.min(720, r.w * .57), content = { ...r, x: x + leftW + 24, w: r.w - leftW - 24 };
-    const displayLeft = short && model.id === 'coop-dialog' ? [left[0], { ...text(model.squadText, 11, T.muted), height: 36, maxLines: 2 }] : short && model.id === 'armory-dialog' ? left.slice(0, 1) : model.id === 'armory-dialog' ? [...left.slice(0, 3), ...(left[3]?.children ? [{ ...left[3], children: left[3].children.slice(0, 3) }] : [])] : left;
+    const displayLeft = short && model.id === 'coop-dialog' ? [left[0], { ...text(model.squadText, 11, T.muted), height: 36, maxLines: 2 }] : left;
     const previewNodes = displayLeft.map(n => n.kind === 'preview' || n.kind === 'image' ? { ...n, height: short ? Math.max(80, r.h - (model.id === 'coop-dialog' ? 64 : 16)) : Math.max(175, Math.min(370, r.h - 180)), cover: true } : n);
-    pane(ui, 'preview', previewNodes, { ...r, w: leftW }); inspector(ui, model, body, content);
+    pane(ui, 'preview', previewNodes, { ...r, w: leftW }); pane(ui, 'body', body, content);
   } else if (left?.length && phone) {
-    if (model.id === 'armory-dialog') {
-      const preview = left.slice(0, 3).map(n => n.kind === 'preview' ? { ...n, height: 205, cover: true } : n);
-      const views = [{ id: 'build', text: 'Configure', body }, { id: 'preview', text: 'Weapon preview', body: preview }], current = selectedView(model, state, views);
-      tabsFor(ui, views, current.id, r, full); inspector(ui, model, current.body, { ...r, y: r.y + 54, h: Math.max(35, r.h - 54) });
-    } else if (model.id === 'coop-dialog') {
+    if (model.id === 'coop-dialog') {
       const views = [{ id: 'squad', text: 'Squad', body: left.map(n => n.kind === 'image' ? { ...n, height: 220, cover: true } : n) }, { id: 'suits', text: 'Suit selection', body }], current = selectedView(model, state, views);
       tabsFor(ui, views, current.id, r, full); pane(ui, 'body', current.body, { ...r, y: r.y + 54, h: Math.max(35, r.h - 54) });
     } else pane(ui, 'body', [...left, ...body], r);
@@ -275,14 +273,74 @@ function buildSquadLobby(ui, model, area, full, size) {
     { x: centerX + (centerW - rowW) / 2 + index * (plateW + gap), y: colBottom - plateH, w: plateW, h: plateH }));
 }
 
-function inspector(ui, model, nodes, r) {
-  const part = model.id === 'armory-dialog' ? nodes.find(n => n.id === '@armory-part') : null;
-  const sticky = part ? { ...part, ...(r.h < 250 ? { label: '' } : {}) } : null;
-  if (sticky) {
-    ui.add(sticky, { x: r.x, y: r.y, w: r.w, h: ui.height(sticky, r.w) });
-    const sh = ui.height(sticky, r.w) + 14;
-    pane(ui, 'body', nodes.filter(n => n !== part), { ...r, y: r.y + sh, h: Math.max(35, r.h - sh) });
-  } else pane(ui, 'body', nodes, r);
+// Keep the selected item and mode outside the scrolling list, even on a short display.
+function buildArmory(ui, model, area, state) {
+  const { x, w, h } = area, narrow = w < 720, short = h < 480;
+  const gap = short ? 5 : 10, bottom = area.y + h - 46;
+  let y = area.y;
+  const row = (items, height, top = y) => {
+    const width = (w - gap * (items.length - 1)) / items.length;
+    items.forEach((item, i) => ui.add(item, { x: x + i * (width + gap), y: top, w: width, h: height }));
+  };
+  const tab = item => ({ ...item, detail: null, variant: 'tab', size: narrow ? 13 : 15 });
+  const choice = (id, items) => ({
+    kind: 'choice', id, action: id, label: '', actionOptions: true,
+    value: items.find(item => item.selected)?.action,
+    options: items.map(item => ({ value: item.action, text: item.label || item.text, disabled: item.disabled })),
+  });
+  const previewOnly = narrow && state.pages?.[model.id] === 'preview';
+  if (!short) {
+    ui.add(heading(model.title, narrow ? 29 : 38), { x, y, w: narrow ? w - 112 : 180, h: 44 });
+    ui.add(button('@back', state.pad ? padLabel(1) + '  Back' : 'Back', { variant: 'ghost' }), { x: x + w - 102, y, w: 102, h: 44 });
+    if (!narrow) {
+      const horizontal = '← / →  ' + (model.parts.length ? 'Category' : 'Slot');
+      const hints = state.pad ? [
+        padLabel(4) + ' / ' + padLabel(5) + '  Mode',
+        padLabel(6) + ' / ' + padLabel(7) + '  Slot',
+        ...(model.parts.length && w >= 960 ? [horizontal] : []),
+        padLabel(0) + '  Select',
+        padLabel(2) + '  Stats',
+      ] : ['Q / E  Mode', horizontal, 'Enter  Select'];
+      if (w > 960) hints.push('Saves automatically');
+      ui.add(text(model.notice?.text || hints.join('  •  '), 13, T.green), { x: x + 180, y: y + 13, w: w - 296, h: 30 });
+    }
+    y += 44 + gap;
+  }
+  row(model.tabs.map(tab), 44);
+  y += 44 + gap;
+  const compactSlots = narrow || short;
+  if (compactSlots) {
+    const controls = [choice('@armory-item', model.slots)];
+    if (short && model.parts.length) controls.push(choice('@armory-part', model.parts));
+    if (short) controls.push(button('@back', 'Back'));
+    row(controls, 48);
+  } else row(model.slots.map(item => ({ ...item, variant: 'loadout' })), 62);
+  y += (compactSlots ? 48 : 62) + gap;
+  if (!short && model.parts.length) {
+    row(w >= model.parts.length * 145 ? model.parts.map(tab) : [choice('@armory-part', model.parts)], 48);
+    y += 48 + gap;
+  }
+  const height = bottom - gap - y, left = narrow ? 0 : Math.round(w * .49);
+  if (!narrow || previewOnly) {
+    const width = narrow ? w : left - gap;
+    const stats = model.stats?.children ?? [];
+    const columns = Math.max(1, Math.min(3, Math.floor(width / 160)));
+    const rows = height > 430 ? 2 : height > 235 ? 1 : 0;
+    const shown = stats.filter(s => s.change && s.change !== 'none')
+      .concat(stats.filter(s => !s.change || s.change === 'none')).slice(0, columns * rows);
+    const view = { x, y, w: width, h: height - Math.ceil(shown.length / columns) * 80 };
+    if (model.preview) ui.add({ ...model.preview, rotateHint: state.pad ? 'RIGHT STICK TO ROTATE' : undefined }, view, view);
+    const cell = (width + 8) / columns;
+    shown.forEach((stat, i) => ui.add(stat, { x: x + (i % columns) * cell, y: y + view.h + 8 + Math.floor(i / columns) * 80, w: cell - 8, h: 72 }));
+  }
+  if (!previewOnly) {
+    const options = model.options.map(o => ({ ...o, size: 16, armory: true, ...(w < 420 && o.src ? { thumbnail: 54, thumbHeight: 36 } : {}) }));
+    pane(ui, 'body', [narrow && model.notice, ...model.body, ...options], { x: x + left, y, w: w - left, h: height });
+  }
+  const actions = [button('@armory-stats', state.pad ? padLabel(2) + '  Stats' : 'Stats'), ...model.footer.map(item =>
+    item.id === 'dom:armory-reset' ? { ...item, text: 'Reset', variant: 'ghost' } : item)];
+  if (narrow) actions.unshift(button(previewOnly ? '@view:build' : '@view:preview', previewOnly ? 'Edit' : 'View'));
+  row(actions.map(item => ({ ...item, size: narrow ? 13 : 15 })), 46, bottom);
 }
 
 function buildCombat(ui, model, area, full, size, state, measure) {
@@ -393,18 +451,28 @@ function buildCombat(ui, model, area, full, size, state, measure) {
   if (!compact) ui.add({ ...text('SUIT INTEGRITY', 10, '#9fb5b0'), weight: 700, tracking: 1.6 }, { x: x + 12, y: h - bottom - 90, w: healthW - 20, h: 18 });
   ui.add({ ...heading(d.health + '%', compact ? 28 : 46), color: healthColor }, { x: x + 10, y: h - bottom - (compact ? 40 : 68), w: healthW - 16, h: 40 });
   ui.add({ kind: 'meter', value: d.health, color: healthColor, text: '', detail: '', segments: compact ? 10 : 20, thick: compact ? 3 : 5 }, { x: x + 10, y: h - bottom - (compact ? 10 : 13), w: healthW - 20, h: 11 });
-  const ammoW = compact ? 114 : 210, ammoH = compact ? 56 : 112;
+  const ammoW = compact ? 114 : 220, ammoH = compact ? 64 : 120;
   const ammoX = compact && model.touch && !portrait ? w - right - 182 - ammoW : w - right - ammoW;
   const ammoY = h - bottom - ammoH - (compact && portrait && model.touch ? 110 : 0);
   ui.add({ kind: 'panel', hud: true, accent: d.ammoState ? '#ffc888' : '#c8f794' }, { x: ammoX, y: ammoY, w: ammoW, h: ammoH });
-  ui.add({ ...text(d.weapon, compact ? 9 : 10, '#9fb5b0'), weight: 700, tracking: 1.4 }, { x: ammoX + 12, y: ammoY + 8, w: ammoW - 20, h: 18 });
-  ui.add({ ...heading(d.ammo, compact ? 28 : 46), align: 'right', color: d.ammoState ? '#ffc888' : '#eaf8d4' }, { x: ammoX + 8, y: ammoY + 18, w: ammoW - 18, h: 42 });
-  if (!compact && d.magazine?.size > 0) ui.add({ kind: 'rounds', ...d.magazine, color: d.ammoState ? '#ffc888' : '#c8f794' }, { x: ammoX + 12, y: ammoY + 64, w: ammoW - 24, h: 10 });
-  if (d.ammoState) ui.add(text(d.ammoState, 9, '#ffc888'), { x: ammoX + 8, y: ammoY + ammoH - 12, w: ammoW - 16, h: 12 });
-  if (d.reload > 0) ui.add({ kind: 'meter', value: d.reload, text: '', detail: '' }, { x: ammoX + 8, y: ammoY + ammoH - 7, w: ammoW - 16, h: 8 });
+  const ammoColor = d.ammoState ? '#ffc888' : '#eaf8d4';
+  ui.add({ ...text(d.weapon, compact ? 9 : 12, '#c5d7d4'), weight: 700, maxLines: 1 }, { x: ammoX + 10, y: ammoY + 6, w: ammoW - 18, h: 17 });
+  if (!d.magazine?.hidden) {
+    const capacity = !compact && d.magazine?.size > 0;
+    ui.add({ ...heading(d.ammo, compact ? 26 : 42), align: 'right', color: ammoColor }, { x: ammoX + 8, y: ammoY + (compact ? 16 : 20), w: ammoW - (capacity ? 70 : 18), h: compact ? 28 : 44 });
+    if (capacity) {
+      ui.add(heading('/ ' + d.magazine.size, 22), { x: ammoX + ammoW - 55, y: ammoY + 38, w: 52, h: 24 });
+      ui.add({ kind: 'rounds', ...d.magazine, color: ammoColor }, { x: ammoX + 12, y: ammoY + 66, w: ammoW - 24, h: 10 });
+    }
+    if (d.ammoState) {
+      const message = d.reloadKey && !compact ? d.ammoState + '   [' + d.reloadKey + '] Reload' : d.ammoState;
+      ui.add({ ...text(message, compact ? 9 : 11, ammoColor), weight: 700, maxLines: 1 }, { x: ammoX + 10, y: ammoY + (compact ? 44 : 78), w: ammoW - 20, h: 16 });
+    }
+    if (d.reload > 0) ui.add({ kind: 'meter', value: d.reload, text: '', detail: '' }, { x: ammoX + 8, y: ammoY + ammoH - 6, w: ammoW - 16, h: 6 });
+  }
   if (!compact) {
     ui.add({ ...text(d.score, 11, '#d7e6e1'), align: 'right', weight: 600, tracking: .6 }, { x: w - right - 250, y: radarRect ? radarRect.y + radarRect.h + 8 : top + 54, w: 250, h: 20 });
-    ui.add({ ...text(d.turret, 10, '#8fe4dd'), align: 'right' }, { x: ammoX, y: ammoY + ammoH - 20, w: ammoW - 10, h: 16 });
+    ui.add({ ...text(d.turret, 11, '#8fe4dd'), align: 'right' }, { x: ammoX, y: ammoY + ammoH - 23, w: ammoW - 10, h: 16 });
     if (d.weaponSlots?.length) ui.add({ kind: 'slots', slots: d.weaponSlots }, { x: ammoX, y: ammoY - 30, w: ammoW, h: 24 });
   } else if (!model.touch) ui.add({ ...text(d.turret, 9, '#8fe4dd'), align: 'right' }, { x: ammoX, y: ammoY - 18, w: ammoW, h: 16 });
   if (d.abilities) {

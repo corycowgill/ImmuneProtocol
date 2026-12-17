@@ -635,6 +635,9 @@ export function drawHud() {
   setText(suitValue, suitPercent + '%');
   fillMeter(healthMeter, healthFill, suitPercent);
   setText(equipmentLabel, session.sim.repairing ? 'TISSUE SEALER' : session.sim.switching > 0 ? 'DRAWING ' + weaponName(session.sim) : weaponName(session.sim));
+  hudFeed.weaponKeys[0] = session.usingGamepad ? padActionKey('swap') : actionKey('primary');
+  hudFeed.weaponKeys[1] = session.usingGamepad ? padActionKey('swap') : actionKey('secondary');
+  hudFeed.swapOnly = session.usingGamepad;
   setHidden(ammoValue, session.sim.repairing);
   setHidden(reserveValue, session.sim.repairing);
   setText(ammoValue, pad(player.ammo));
@@ -657,6 +660,9 @@ export function drawHud() {
     }
   }
   if (ammoPanel.dataset.state !== ammoStatus) ammoPanel.dataset.state = ammoStatus;
+  hudFeed.reloadKey = ammoStatus === 'low' || ammoStatus === 'empty'
+    ? session.usingGamepad ? padActionKey('reload') : isTouch ? '' : actionKey('reload')
+    : '';
   setText(reloadState, ammoMessage);
   setHidden(reloadProgress, ammoStatus !== 'reloading');
   if (!reloadProgress.hidden) reloadProgress.value = Math.floor(session.sim.reloadProgress * 100);

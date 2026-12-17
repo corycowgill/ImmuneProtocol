@@ -201,13 +201,25 @@ Every weapon spreads its shots in a cone. Aiming down sights (hold right click o
 
 ### The Armory
 
-The Armory is a gunsmith bench on a hospital lab workbench. The weapon floats over a maintenance pad and turns when you drag it, above stat bars for the current build. It is open from the title menu, the deployment briefing and the report between missions; it stays closed during a mission, where each wave is followed by a short countdown to the next. It has three tabs:
+Open the Armory from the title menu, deployment briefing or between-mission report. It opens on your primary weapon. Pick a slot, then choose what to change. On a phone, tap the current slot to switch items and **View** to inspect the model.
 
-- **Weapons** picks your primary and secondary, your **nano companion** (the auto-turret or the medic drone, see [below](#nano-companions-turret-or-medic-drone)) and lists your **tissue sealer** (see [below](#the-tissue-sealer)). A row of item tabs in Gunsmith and Customize switches between all four.
-- **Gunsmith** pins a callout to each attachment point on the weapon — barrel, muzzle, optic, receiver and magazine; pick one to list its three options, each with a picture and its gains and losses. Parts change damage, fire rate, spread, zoom, capacity, and reload speed, scaled to each weapon.
-- **Customize** covers finish, accent, skin, decal, sticker and charm.
+- **Loadout** shows your primary, secondary, [companion](#nano-companions-turret-or-medic-drone) and [sealer](#the-tissue-sealer). Choosing the other carried gun swaps the two weapons.
+- **Gunsmith** groups parts by attachment point. Choose a category such as Barrel or Optic and browse the options. The sealer has fixed parts.
+- **Customize** changes finish, accent, skin, decal, sticker and charm. Some charms also affect stats.
 
-Pointing at or focusing any option previews its effect on the stat bars in green and red before you equip it. Builds for all five weapons are saved in the browser and work alongside your field upgrade. Each weapon has its own cosmetics:
+| Action | Controller (Xbox labels) | Keyboard |
+| --- | --- | --- |
+| Change mode | LB / RB | Q / E |
+| Switch item in any mode | LT / RT | Tab to the slot, then Enter |
+| Browse choices | D-pad up / down | ↑ / ↓ |
+| Change category or Loadout slot while browsing | D-pad left / right | ← / → |
+| Equip and save | A | Enter |
+| Full comparison | X | Select Stats |
+| Go back one level | B | Esc |
+
+Hover or move focus to preview weapons, parts and finishes. Drag or use the right stick to turn the model. Green and red show gains and losses. The check marks the equipped choice. **Done** exits directly. **Reset** asks before restoring factory parts and finishes for just the selected item.
+
+Builds for all five weapons are saved in the browser and work alongside your field upgrade. Each weapon has its own cosmetics:
 
 - **Body finish**: Factory ivory, Obsidian, Arctic, Crimson, Moss, Desert, Gunmetal, Midnight navy, Cobalt, Deep teal, Toxic lime, Plum, Bubblegum, Rose gold, Burnt copper or Ash gray, and an **accent color**.
 - **Skins** that wrap the polymer furniture in a pattern: Tiger, Zebra, Winter camo, Woodland camo, Urban digital, Carbon fiber, and the glowing Cyberpunk and Molten core. The body finish still colors the metal.
@@ -236,7 +248,7 @@ More finishes, accents, skins, stickers and decals are unlocked by [achievements
 
 ## Nano companions: turret or medic drone
 
-Every suit brings one nano companion. Pick it in the Armory's Weapons tab under **Companion**; the choice is saved with your loadout and shown on the deployment briefing. In co-op each player picks their own, so a squad can field two turrets and a drone, three drones, or any mix.
+Every suit brings one nano companion. Pick it in the Armory's Loadout tab under **Companion**; the choice is saved with your loadout and shown on the deployment briefing. In co-op each player picks their own, so a squad can field two turrets and a drone, three drones, or any mix.
 
 ### The auto-turret
 

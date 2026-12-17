@@ -202,7 +202,9 @@ export async function prepareArmoryArt(renderer) {
   // Keeps the camera's angle but brings it in so the part fills most of the card.
   function frameOnPart(lens, parts) {
     if (!parts.length) return;
-    carbine.model.updateMatrixWorld(true);
+    // Refresh the parent turntable too. Otherwise the first card after a live
+    // preview frames the part at the previous camera orbit's transform.
+    carbine.model.updateWorldMatrix(true, true);
     partBounds.makeEmpty();
     for (const mesh of parts) partBounds.expandByObject(mesh);
     if (partBounds.isEmpty()) return;

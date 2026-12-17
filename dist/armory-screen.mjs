@@ -68,7 +68,7 @@ const CALLOUT_SPOTS = {
   muzzle: [.11, .34], barrel: [.33, .17], optic: [.56, .1], receiver: [.83, .26], magazine: [.63, .7],
 };
 const MODES = [
-  ['weapons', 'Weapons', 'Choose what you carry'],
+  ['weapons', 'Loadout', 'Choose what you carry'],
   ['gunsmith', 'Gunsmith', 'Swap parts'],
   ['customize', 'Customize', 'Looks and charms'],
 ];
@@ -86,7 +86,7 @@ function setText(node, value) {
 }
 
 // `locked(slot, id)` returns why a cosmetic is unavailable (an achievement reward not yet earned), or null.
-export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticArt, getLoadout, equip, baseCapacity, locked = () => null }) {
+export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticArt, getLoadout, equip, baseCapacity, renderPreview = () => {}, locked = () => null }) {
   const byId = id => document.getElementById(id);
   const kicker = byId('armory-kicker');
   const modeTabs = byId('armory-modes');
@@ -103,7 +103,7 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
   const options = byId('armory-options');
   const reset = byId('armory-reset');
 
-  const state = { mode: 'gunsmith', editing: 'primary', part: Object.keys(WEAPON_SLOTS)[0], cosmetic: Object.keys(cosmetics)[0], preview: null };
+  const state = { mode: 'weapons', editing: 'primary', part: Object.keys(WEAPON_SLOTS)[0], cosmetic: Object.keys(cosmetics)[0], preview: null };
   // Which kind of thing is on the bench: a carried weapon, the turret, the drone or the sealer.
   const kind = () => state.editing === 'sealer' ? 'sealer' : state.editing === 'companion'
     ? getLoadout().arsenal.companion : 'weapon';
@@ -250,6 +250,8 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
 
   // Leader lines run from each callout to its part on the turning weapon.
   function drawLeaders() {
+    // The canvas uses category buttons. Avoid layout reads and SVG writes for hidden callouts.
+    if (document.documentElement.dataset.ui === 'canvas') return;
     const points = state.mode === 'gunsmith' ? art.anchors?.() : null;
     const width = stage.clientWidth;
     const height = stage.clientHeight;
@@ -287,10 +289,12 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
   function previewable(card, candidate) {
     const show = () => {
       state.preview = candidate();
+      renderPreview();
       drawStats();
     };
     const clear = () => {
       state.preview = null;
+      renderPreview();
       drawStats();
     };
     card.addEventListener('pointerenter', show);
@@ -323,6 +327,9 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
       tab.type = 'button';
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(slot === state.editing));
+      tab.id = 'armory-slot-' + slot;
+      tab.dataset.slotLabel = itemLabel(slot);
+      tab.dataset.carried = carried.name;
       const hint = slot === 'companion' ? 'Companion · key Q' : slot === 'sealer' ? 'Repair tool · hold E'
         : (slot === 'primary' ? 'Primary' : 'Secondary') + ' · key ' + (slot === 'primary' ? 1 : 2);
       tab.append(element(document, 'span', '', hint), element(document, 'strong', '', carried.name), element(document, 'small', '', carried.role));
@@ -398,7 +405,7 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
       const card = element(document, 'button', 'gs-option gs-weapon');
       card.type = 'button';
       card.append(element(document, 'span', 'gs-option-kind', SEALER_TYPE.name), element(document, 'strong', '', 'Customize'),
-        element(document, 'small', '', 'Finish, accent, skin, decal, sticker and charm.'));
+        element(document, 'small', '', 'The sealer has no swappable parts. Choose its finish and decorations.'));
       card.addEventListener('click', () => {
         state.mode = 'customize';
         draw();
@@ -432,11 +439,12 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
       card.setAttribute('aria-pressed', String(equipped));
       const picture = element(document, 'img');
       picture.alt = '';
-      picture.src = cards[slot]?.[id]?.src ?? '';
+      const source = cards[slot]?.[id]?.src;
+      if (source) picture.src = source;
       const text = element(document, 'div');
       text.append(element(document, 'strong', '', option.name), element(document, 'small', '', option.detail),
         tradeoffList(withPart(slot, id), equipped));
-      card.append(...(picture.src ? [picture] : []), text);
+      card.append(...(source ? [picture] : []), text);
       previewable(card, () => withPart(slot, id));
       card.addEventListener('click', () => {
         if (!equipped) equipPart(slot, id);
@@ -494,12 +502,12 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
       }
       card.append(element(document, 'strong', '', option.name));
       if (option.detail) card.append(element(document, 'small', '', option.detail));
+      previewable(card, () => withPart(slot, id));
       // Charms are the one cosmetic that changes how the weapon handles.
       if (slot === 'charm' && kind() === 'sealer') {
         card.append(element(document, 'em', equipped ? 'gs-equipped' : '', equipped ? 'Equipped' : 'Cosmetic on the sealer'));
       } else if (slot === 'charm') {
         card.append(tradeoffList(withPart(slot, id), equipped));
-        previewable(card, () => withPart(slot, id));
       } else if (equipped) card.append(element(document, 'em', 'gs-equipped', 'Equipped'));
       card.addEventListener('click', () => {
         if (!equipped) equipPart(slot, id);
@@ -516,6 +524,9 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
     items.replaceChildren(...ITEMS.map(slot => {
       const tab = element(document, 'button', 'gs-item', itemLabel(slot) + ' · ' + itemName(slot));
       tab.type = 'button';
+      tab.id = 'armory-slot-' + slot;
+      tab.dataset.slotLabel = itemLabel(slot);
+      tab.dataset.carried = itemName(slot);
       tab.dataset.item = slot;
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(slot === state.editing));
@@ -557,6 +568,7 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
     ({ weapons: weaponsPanel, gunsmith: gunsmithPanel, customize: customizePanel })[state.mode]();
     options.scrollTop = scroll;
     if (focused >= 0) options.children[Math.min(focused, options.children.length - 1)]?.focus({ preventScroll: true });
+    renderPreview();
     drawStats();
     drawLeaders();
   }
@@ -565,10 +577,12 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
     draw,
     drawLeaders,
     edited,
+    previewed: () => state.preview ?? edited(),
     get editing() { return state.editing; },
     // Opening always starts on the bench with nothing previewed.
     open() {
-      state.preview = null;
+      state.mode = 'weapons';
+      state.editing = 'primary';
       draw();
     },
   };

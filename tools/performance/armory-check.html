@@ -56,6 +56,9 @@ try {
     sheet.dataset.weapon = weapon;
     const c = sheet.getContext('2d');
     c.font = 'bold 13px monospace';
+    // Players see a rotated Loadout preview before opening Gunsmith. Exercise
+    // that transform even when the fixture tests only one weapon.
+    art.render(loadoutInSlot(base, 'primary'), { yaw: 1.2, pitch: .2 });
     const cards = art.thumbnailsFor(weapon);
     for (const [index, [label, loadout]] of builds.entries()) {
       const edited = loadoutInSlot(loadout, 'primary');

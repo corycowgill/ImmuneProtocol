@@ -123,9 +123,13 @@ export class GameUi {
       const previous = this.model;
       this.model = this.bindings.snapshot();
       if (previous && this.model?.id === previous.id && (this.model.selection !== previous.selection || this.model.contextKey !== previous.contextKey)) { this.state.scroll.body = 0; this.kinetic.clear(); }
-      if (previous && this.model && previous.id === this.model.id) {
-        if (this.model.id === 'mission-dialog' && this.model.selection !== previous.selection) this.state.pages[this.model.id] = 'briefing';
-        if (this.model.id === 'armory-dialog' && this.model.tabs?.find(tab => tab.selected)?.id !== previous.tabs?.find(tab => tab.selected)?.id) this.state.pages[this.model.id] = 'build';
+      if (this.model?.slots && previous?.contextKey !== this.model.contextKey) {
+        this.state.focus = this.model.defaultFocus;
+        this.state.pages[this.model.id] = 'build';
+        this.pendingReveal = true;
+      }
+      if (this.model?.id === 'mission-dialog' && previous?.id === this.model.id && this.model.selection !== previous.selection) {
+        this.state.pages[this.model.id] = 'briefing';
       }
       this.lastSnapshot = now; this.dirty = false; this.changed = true;
     }
@@ -141,6 +145,14 @@ export class GameUi {
     const live = combat || this.model.type === 'intro' || this.model.id === 'armory-dialog' || this.model.id === 'guide-dialog' || this.model.id === 'coop-dialog';
     if (!this.changed && (!live || now - this.lastPaint < (combat || this.model.type === 'intro' ? 16 : 32))) return;
     this.scene = buildUiScreen(this.model, this.size, this.safe, this.state, this.renderer.measure);
+    if (this.pendingReveal) {
+      this.pendingReveal = false;
+      const target = this.scene.hits.find(hit => hit.id === this.state.focus);
+      if (target?.pane) {
+        this.reveal(target);
+        this.scene = buildUiScreen(this.model, this.size, this.safe, this.state, this.renderer.measure);
+      }
+    }
     if (this.editing) {
       let field = this.scene.hits.find(item => item.id === this.editing.id);
       if (field) {
@@ -151,6 +163,10 @@ export class GameUi {
         }
         this.placeEditor(field);
       }
+    }
+    if (this.model.preview && this.model.id === 'armory-dialog') {
+      const source = this.bindings.resources.get(this.model.preview.src);
+      if (source) source.armoryVisible = !this.state.popup && this.scene.draw.some(node => node.id === this.model.preview.id);
     }
     for (const item of this.scene.draw) {
       const source = this.bindings.resources.get(item.src);
@@ -183,7 +199,7 @@ export class GameUi {
     this.canvas.addEventListener('contextmenu', e => e.preventDefault());
     this.canvas.addEventListener('selectstart', e => e.preventDefault());
     this.canvas.addEventListener('pointerdown', e => {
-      e.preventDefault(); this.state.showFocus = false;
+      e.preventDefault(); this.state.showFocus = false; this.state.pad = false;
       const point = this.point(e), item = this.hit(point); if (!item) return;
       if (item.pane) this.kinetic.delete(item.pane);
       if (this.editing && item.id !== this.editing.id) this.closeEditor();
@@ -213,6 +229,12 @@ export class GameUi {
       if (document.documentElement.dataset.rebinding) return;
       if (!this.active || (e.target === this.editor && !['Escape', 'Enter', 'Tab'].includes(e.key))) return;
       if (this.model?.type === 'combat' && !this.state.popup && e.key !== 'Tab' && !(this.state.showFocus && ['Enter', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key))) { this.state.showFocus = false; return; }
+      this.state.pad = false;
+      if (this.model?.slots && !this.state.popup && !e.ctrlKey && !e.altKey && !e.metaKey && ['KeyQ', 'KeyE'].includes(e.code)) {
+        e.preventDefault(); e.stopImmediatePropagation(); this.state.showFocus = true;
+        if (!e.repeat) this.cycleArmory(this.model.tabs, e.code === 'KeyQ' ? -1 : 1);
+        return;
+      }
       if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape', 'Tab', 'PageDown', 'PageUp', 'Home', 'End'].includes(e.key)) return;
       e.preventDefault(); e.stopImmediatePropagation(); this.state.showFocus = true;
       if (this.editing) {
@@ -233,15 +255,43 @@ export class GameUi {
     this.editor.addEventListener('input', () => { if (this.editing) this.bindings.setValue(this.editing.action, this.editor.value); this.invalidate(); });
     this.editor.addEventListener('blur', () => { this.editing = null; this.editor.hidden = true; this.invalidate(); });
   }
+  cycleArmory(items, step) {
+    const enabled = items.filter(item => !item.disabled);
+    const index = enabled.findIndex(item => item.selected);
+    this.activate(enabled[(index + step + enabled.length) % enabled.length]);
+  }
   activate(item) {
     if (!item || item.disabled) return;
     if (item.id === '@reload-ui') { location.reload(); return; }
     this.state.focus = item.id;
     if (item.id?.startsWith('@view:')) {
+      if (this.model.slots && item.id === '@view:build') {
+        this.state.focus = this.model.defaultFocus;
+        this.pendingReveal = true;
+      }
       this.state.pages[this.model.id] = item.id.slice(6); this.state.scroll.body = 0; this.kinetic.clear(); this.invalidate(); return;
     }
-    if (item.id === '@close-popup') { this.state.popup = null; this.invalidate(); return; }
-    if (item.id === '@armory-stats') { this.state.popup = { id: '@armory-stats', label: 'Build stats', body: this.model.left?.slice(3) ?? [] }; this.invalidate(); return; }
+    if (item.id === '@close-popup' || item.id === '@cancel-reset') {
+      this.state.focus = this.state.popup?.returnFocus ?? this.state.popup?.id;
+      this.state.popup = null; this.invalidate(); return;
+    }
+    if (item.id === '@armory-stats' || item.id === 'dom:armory-reset') {
+      const reset = item.id === 'dom:armory-reset';
+      this.state.popup = {
+        id: item.id, returnFocus: item.returnFocus, label: reset ? item.label + '?' : 'Build stats',
+        body: reset ? [
+          { kind: 'text', text: 'Restore factory parts and finishes for this item?' },
+          { kind: 'button', id: '@cancel-reset', action: '@cancel-reset', text: 'Cancel', primary: true },
+          { kind: 'button', id: '@confirm-reset', action: '@confirm-reset', text: 'Restore defaults', tone: 'danger' },
+        ] : [this.model.stats].filter(Boolean),
+      };
+      this.state.focus = reset ? '@cancel-reset' : '@close-popup';
+      this.state.scroll.popup = 0; this.invalidate(); return;
+    }
+    if (item.id === '@confirm-reset') {
+      this.state.popup = null; this.state.focus = 'dom:armory-reset';
+      this.bindings.activate('dom:armory-reset'); this.invalidate(); return;
+    }
     if (item.id?.startsWith('@achievement:')) {
       const id = item.id.slice(13), body = this.model.details?.[id];
       if (body) { this.state.popup = { id: item.id, label: 'Achievement', body }; this.state.scroll.popup = 0; this.invalidate(); }
@@ -274,13 +324,23 @@ export class GameUi {
   }
   key(key, shift = false) {
     if (!this.scene) return;
-    if (key === 'Escape') { if (this.state.popup) this.state.popup = null; else this.bindings.back(); this.invalidate(); return; }
+    if (key === 'Escape') {
+      if (this.state.popup) return this.activate({ id: '@close-popup' });
+      if (this.model?.slots && this.state.pages[this.model.id] === 'preview') return this.activate({ id: '@view:build' });
+      this.bindings.back(); this.invalidate(); return;
+    }
     const hits = this.scene.hits.filter(h => !h.disabled && h.focusable !== false && !['look', 'stick', 'preview'].includes(h.kind));
     let current = hits.find(h => h.id === this.state.focus);
     if (!current) { current = hits.find(h => h.id === this.model?.defaultFocus) ?? hits.find(h => h.primary || h.selected) ?? hits[0]; if (current) this.state.focus = current.id; }
     if (!current) return;
     if (key === 'Enter' || key === ' ') return this.activate(current);
     const direction = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[key];
+    if (this.state.popup?.id === '@armory-stats' && direction) {
+      this.scroll('popup', direction === 'up' || direction === 'left' ? -88 : 88); return;
+    }
+    if (current.armory && ['left', 'right'].includes(direction)) {
+      return this.cycleArmory(this.model.parts.length ? this.model.parts : this.model.slots, direction === 'left' ? -1 : 1);
+    }
     if (current.kind === 'slider' && ['left', 'right'].includes(direction)) {
       this.bindings.setValue(current.action, clamp(Number(current.value) + (direction === 'left' ? -1 : 1) * Number(current.step || 1), current.min, current.max)); this.invalidate(); return;
     }
@@ -292,12 +352,23 @@ export class GameUi {
     }
     let next;
     if (key === 'Tab') next = hits[(hits.indexOf(current) + (shift ? hits.length - 1 : 1)) % hits.length];
+    else if (current.armory && direction) {
+      const list = hits.filter(hit => hit.armory);
+      const up = direction === 'up';
+      next = list[list.indexOf(current) + (up ? -1 : 1)];
+      if (!next && up) {
+        const group = this.model.parts.length ? this.model.parts : this.model.slots;
+        const selected = group.find(o => o.selected)?.id;
+        next = hits.find(hit => hit.id === selected || hit.id === '@armory-part') ?? hits.find(hit => hit.id === '@armory-item');
+      } else if (!next) next = hits.find(hit => hit.id === 'dom:armory-done');
+    }
     else if (direction) next = nextFocus(hits, current.id, direction);
     else if (['PageDown', 'PageUp', 'Home', 'End'].includes(key)) {
       const pane = this.scene.panes.find(p => p.id === current.pane) ?? this.scene.panes[0];
       if (pane) this.scroll(pane.id, key === 'Home' ? -Infinity : key === 'End' ? Infinity : pane.rect.h * (key === 'PageUp' ? -.8 : .8));
     }
     if (next) {
+      if (current.armory) this.bindings.actions.get(current.action)?.dispatchEvent(new Event('blur'));
       this.state.focus = next.id; this.reveal(next);
       this.bindings.actions.get(next.action)?.dispatchEvent(new Event('focus'));
     }
@@ -307,6 +378,23 @@ export class GameUi {
     if (!this.active || this.bindings.active()?.id === 'game') return false;
     const direction = Math.max(Math.abs(pad.menuX), Math.abs(pad.menuY)) < .55 ? null : Math.abs(pad.menuX) > Math.abs(pad.menuY) ? (pad.menuX < 0 ? 'ArrowLeft' : 'ArrowRight') : (pad.menuY < 0 ? 'ArrowUp' : 'ArrowDown');
     if (!this.state.showFocus) { this.state.showFocus = true; this.changed = true; }
+    this.state.pad = true;
+    if (this.model?.slots && !this.state.popup) {
+      if (pad.lookX || pad.lookY) {
+        this.bindings.actions.get(this.model.preview?.action)?.dispatchEvent(
+          new CustomEvent('inspectweapon', { detail: { x: pad.lookX, y: pad.lookY, time: now } }));
+      }
+      // Standard Gamepad API positions, independent of combat bindings.
+      const lb = 1 << 4, rb = 1 << 5, lt = 1 << 6, rt = 1 << 7;
+      if (pad.edges & (lb | rb)) this.cycleArmory(this.model.tabs, pad.edges & lb ? -1 : 1);
+      else if (pad.edges & (lt | rt)) this.cycleArmory(this.model.slots, pad.edges & lt ? -1 : 1);
+      else if (pad.pressed.reload) this.activate({ id: '@armory-stats', returnFocus: this.state.focus });
+      else return this.menuDirection(pad, direction, now);
+      return true;
+    }
+    return this.menuDirection(pad, direction, now);
+  }
+  menuDirection(pad, direction, now) {
     if (pad.pressed.back || pad.pressed.pause) this.key('Escape');
     else if (pad.pressed.confirm) this.key('Enter');
     else if (direction && (direction !== this.padDirection || now >= (this.padRepeat ?? 0))) {
