@@ -444,7 +444,7 @@ function makeHeartChamber(scene, skin, glow, random) {
   light.position.set(0, 9, 0);
   chamber.add(light);
   for (const [x, z] of [[0, 0], [-24, -22], [24, 24]]) {
-    const haze = sprite(glow, 0xdb978c, 22, .14);
+    const haze = sprite(glow, 0x8a2c44, 22, .14);
     haze.position.set(x, 3.4, z);
     chamber.add(haze);
   }

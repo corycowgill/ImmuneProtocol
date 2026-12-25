@@ -1007,7 +1007,7 @@ function stentArch(root, time, z, place) {
     stamp(light, length);
     lights.push(light);
   }
-  const metal = new THREE.MeshStandardMaterial({ color: 0xc8d4dc, metalness: .55, roughness: .3, emissive: 0x1f86a6, emissiveIntensity: .8 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0xc8d4dc, metalness: .55, roughness: .3, emissive: 0x1a9aa6, emissiveIntensity: .8 });
   root.add(new THREE.Mesh(mergeGeometries([...rails, ...struts].map(part => { part.deleteAttribute('uv'); return part; })), metal));
   root.add(new THREE.Mesh(mergeGeometries(lights), pulsing(new THREE.MeshStandardMaterial({ color: 0x1a3a44, emissive: 0x2ab8d8, emissiveIntensity: .8, roughness: .3, fog: false }),
     time, { color: 0x9af4ff, speed: 22, spacing: 14, tail: 5, strength: 3.6 }, 'stent')));

@@ -82,8 +82,8 @@ export const LOOKS = Object.freeze({
   artery: { ...BASE, exposure: 1.05, saturation: 1, contrast: 1.45, tint: [.99, .99, 1], lift: [.001, .001, .002], gain: [1.04, .98, .96], shade: [.45, .2, .8, .6], mist: [.2, .08, .17], mistDensity: 0.019, lampHaze: .15, shadowTone: [0, .0008, .002] },
   // The darkest: the stent's cyan and the nerves' orange carry the picture.
   junction: { ...BASE, exposure: 1.02, saturation: 1.02, contrast: 1.45, tint: [.98, .99, 1], lift: [.001, .001, .002], shade: [.4, .2, .85, .65], mist: [.14, .07, .18], mistDensity: 0.016, lampHaze: .12, shadowTone: [0, .0008, .002] },
-  // A burgundy cathedral.
-  heart: { ...BASE, exposure: 1.06, bloom: .62, saturation: 1, contrast: 1.4, tint: [1, .99, 1], lift: [.002, .0005, .001], gain: [1.04, .95, .94], shade: [.55, .2, .6, .55], mist: [.22, .07, .13], mistDensity: 0.019, lampHaze: .15, shadowTone: [0, .0008, .0016] },
+  // A burgundy cathedral: wine where the artery is crimson.
+  heart: { ...BASE, exposure: 1.05, bloom: .62, saturation: 1, contrast: 1.45, tint: [.97, .98, 1.14], lift: [.0015, .0005, .0015], gain: [1.02, .95, 1.02], shade: [.5, .2, .6, .6], mist: [.17, .055, .12], mistDensity: 0.019, lampHaze: .15, shadowTone: [0, .0008, .0016] },
   // Airy rose with cool breath in it. Bright, so it takes strong contrast to keep its depth.
   lungs: { ...BASE, exposure: .8, bloom: .55, saturation: .98, contrast: 1.45, tint: [.97, .985, 1.05], lift: [0, 0, .002], gain: [1.03, 1.01, 1.03], mist: [.78, .6, .66], mistDensity: 0.012, mistHeight: 1.7, mistReach: 36, shadowTone: [0, .001, .003] },
   // Bile: olive air and amber light over the red wall.

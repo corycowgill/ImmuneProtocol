@@ -39,7 +39,7 @@ const CHAMBER = [Math.round(51 * ARENA_GROWTH), Math.round(71 * ARENA_GROWTH)];
 export const GROUND = Object.freeze({
   artery: { shadow: [.5, .4, .62], inner: [.44, .038, .032], innerRoof: [.3, .03, .035], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.56, .23, .28], surface: 'leukocyte', wet: .5, veins: 80 },
   junction: { shadow: [.42, .36, .6], inner: [.42, .04, .06], innerRoof: [.2, .025, .05], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.5, .22, .3], surface: 'leukocyte', wet: .45, veins: 70 },
-  heart: { shadow: [.44, .34, .54], inner: [.3, .03, .035], vein: [.46, .14, .16], stain: [.5, .22, .25], second: [.42, .16, .2], surface: 'leukocyte', wet: .5, veins: 60 },
+  heart: { shadow: [.44, .34, .54], inner: [.36, .026, .05], innerRoof: [.2, .018, .035], vein: [.46, .14, .16], stain: [.5, .22, .25], second: [.42, .16, .2], surface: 'leukocyte', wet: .5, veins: 60 },
   lungs: { inner: [.3, .12, .14], vein: [.72, .3, .42], stain: [.92, .78, .84], second: [1.06, .88, .92], surface: 'neural', wet: .15, veins: 90 },
   stomach: { inner: [.3, .13, .03], vein: [.6, .3, .2], stain: [.86, .72, .42], second: [1.1, 1, .7], surface: 'biofilm', wet: .65, veins: 50 },
   intestines: { inner: [.34, .15, .04], vein: [.5, .17, .3], stain: [.72, .5, .6], second: [.78, .58, .7], surface: 'leukocyte', wet: .55, veins: 70 },
