@@ -86,6 +86,64 @@ export function addPathogenRim(material) {
   return material;
 }
 
+// The Shellback's shield: seven overlapping scutes over exactly the front that turns shots
+// (GUARD_FRONT_THRESHOLD in simulation.mjs, a cone of 57 degrees about +Z), so what is covered and
+// what is not is plain from any side. One mesh: its skin is also what the dying body sheds.
+const SHIELD = { radius: 1.13, ring: .6, scutes: 6 };
+export function createGuardCarapace(membraneMaps) {
+  // Rings from its middle out, and how far each lies below it: two terraces, as it has grown, and the rim.
+  const RINGS = [[0, 0], [.25, .02], [.44, .05], [.49, .12], [.7, .16], [.75, .23], [.94, .29], [1, .36], [1, .36], [.97, .48]], AROUND = 24, EDGE = 7;
+  const positions = [], uvs = [], index = [];
+  const axis = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3(), point = new THREE.Vector3();
+  const scute = (away, turn, width, height, lift, tip) => {
+    // The scute's middle on the sphere, and its keel running outward from the shield's own middle.
+    const cos = Math.cos(turn), sin = Math.sin(turn);
+    axis.set(Math.sin(away) * cos, Math.sin(away) * sin, Math.cos(away));
+    up.set(Math.cos(away) * cos, Math.cos(away) * sin, -Math.sin(away));
+    side.crossVectors(up, axis);
+    const first = positions.length / 3;
+    for (const [r, sunk] of RINGS) {
+      for (let k = 0; k < AROUND; k++) {
+        const angle = k / AROUND * Math.PI * 2, x = Math.sin(angle), y = Math.cos(angle);
+        // A rounded hexagon, drawn out to a blunt point at its outer end.
+        const hexagon = 1 - .07 * Math.cos(angle * 6), out = Math.max(0, y) ** 3 * tip;
+        const u = r * x * width * hexagon * (1 - out * .5), v = r * y * height * (hexagon + out), d = Math.hypot(u, v);
+        // Domed, with a keel down its length, its outer end lifted clear.
+        const keel = .055 * Math.max(0, 1 - Math.abs(r * x) / .3) * (1 - r * r);
+        const rise = lift + .07 * (1 - r * r) + keel - sunk * .28 + .13 * tip * Math.max(0, r * y) ** 2;
+        point.copy(axis).multiplyScalar(Math.cos(d));
+        if (d > 0) point.addScaledVector(side, Math.sin(d) * u / d).addScaledVector(up, Math.sin(d) * v / d);
+        point.multiplyScalar(SHIELD.radius + rise);
+        positions.push(point.x, point.y, point.z);
+        uvs.push(.5 + r * x * .16 + away, .5 + r * y * .16 + turn);
+      }
+    }
+    for (let ring = 0; ring < RINGS.length - 1; ring++) {
+      if (ring === EDGE) continue; // a hard edge: its normals are not shared
+      for (let k = 0; k < AROUND; k++) {
+        const a = first + ring * AROUND + k, b = first + ring * AROUND + (k + 1) % AROUND, c = a + AROUND, d = b + AROUND;
+        index.push(a, b, c, b, d, c);
+      }
+    }
+  };
+  // One reaches out to either side on the level, where the player goes round it.
+  for (let i = 0; i < SHIELD.scutes; i++) scute(SHIELD.ring, i / SHIELD.scutes * Math.PI * 2, .345, .32, i % 2 ? .012 : 0, .55);
+  scute(0, Math.PI / 2, .4, .4, .075, 0);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  const plates = new THREE.Mesh(geometry, addPathogenRim(new THREE.MeshPhysicalMaterial({
+    ...membraneMaps(57183, [218, 214, 190]), color: 0xb4d6c8, roughness: .56, clearcoat: .35, clearcoatRoughness: .4,
+    sheen: .2, sheenColor: 0x8fe0d6, normalScale: new THREE.Vector2(.5, .5), side: THREE.DoubleSide,
+  })));
+  const shield = new THREE.Group();
+  shield.name = 'guard-carapace';
+  shield.add(plates);
+  return shield;
+}
+
 // Human soldiers wear red and yellow in arenas of red tissue, so they carry their own edge light
 // in place of the pathogen rim. Up close it all but vanishes and the suit's baked materials and the
 // arena's lights do the work; with distance it strengthens so a soldier can still be picked out.

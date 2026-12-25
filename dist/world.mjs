@@ -21,7 +21,7 @@ const HEADLAMP = { artery: 30, junction: 30, heart: 26, lungs: 24, stomach: 30, 
 import { terrainFor, terrainFootprints } from './terrain.mjs';
 import { AbilityFX } from './ability-fx.mjs';
 import { createTurret } from './turret.mjs';
-import { createGuardCarapace, createOrganEnvironment, organProfile } from './organ-world.mjs';
+import { createOrganEnvironment, organProfile } from './organ-world.mjs';
 import { createMegaVirus } from './mega-virus.mjs';
 import { bioSurface, createLevelProps } from './level-props.mjs';
 import { TISSUE_ANISOTROPY } from './bio-textures.mjs';

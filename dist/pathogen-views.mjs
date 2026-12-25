@@ -2,11 +2,11 @@
 // simulation (drift, spin, attack wind-ups, latching tethers, nests and bosses), and the spore
 // globules in flight. Called through World's methods of the same names.
 import * as THREE from './vendor/three.module.js';
-import { createGuardCarapace } from './organ-world.mjs';
 import { OBJECTIVE } from './simulation.mjs';
-import { addPathogenRim, animatePathogen, cloneEnemyModel, pathogenMotion, reapplyMachineGrime } from './enemy-models.mjs';
+import { addPathogenRim, animatePathogen, cloneEnemyModel, createGuardCarapace, pathogenMotion, reapplyMachineGrime } from './enemy-models.mjs';
 import { createNanonautRig, updateNanonautView } from './nanonaut-view.mjs';
 import { useLods } from './mesh-lod.mjs';
+import { RIFLE } from './nanonaut.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 import { poseBoss, poseNanobot } from './boss-motion.mjs';
 import { ELITES } from './elites.mjs';
@@ -178,21 +178,48 @@ export function attackHeat(action, progress, reduceMotion = false) {
   }
 }
 
+const tellColor = new THREE.Color(), away = new THREE.Vector3();
+// One soft additive glow per attacking body, made the first time it winds up and reused with it.
+function tellSprite(world, view) {
+  view.tell = new THREE.Sprite(new THREE.SpriteMaterial({ map: world.glow, color: 0xffffff, transparent: true,
+    depthWrite: false, blending: THREE.AdditiveBlending }));
+  view.tell.renderOrder = 1;
+  world.scene.add(view.tell);
+}
+
+// A soldier's tell: its sight glints as it settles its aim on a suit, brightest as the burst is due.
+// The rifle is a hand's breadth across at 20 m; the glint is drawn no smaller than the eye can find.
+const GLINT = new THREE.Color(0xffd68a);
+const FIRES_FROM = new Set(['strafe', 'peek', 'push', 'backoff', 'search', 'advance']);
+export function aimGlint(soldier) {
+  if (!soldier || soldier.targetId == null || soldier.burst > 0 || soldier.rest > .35 || !FIRES_FROM.has(soldier.state)) return 0;
+  return clamp(soldier.aimTime / RIFLE.firstShotDelay, 0, 1) ** 2 * (1 - soldier.rest / .35);
+}
+function showGlint(world, enemy, view, reduceMotion) {
+  const strength = aimGlint(enemy.soldier);
+  if (strength > .02 && !view.tell) tellSprite(world, view);
+  if (!view.tell) return;
+  view.tell.visible = strength > .02 && view.model.visible && view.rig.gun.visible;
+  if (!view.tell.visible) return;
+  view.rig.muzzle.getWorldPosition(view.tell.position);
+  away.copy(world.camera.position).sub(view.tell.position);
+  const distance = away.length() || 1;
+  view.tell.position.addScaledVector(away, .1 / distance);
+  const flicker = reduceMotion ? 1 : .85 + .15 * Math.sin(world.clock * 31 + view.phase);
+  view.tell.scale.setScalar((.16 + .022 * distance) * (.5 + .5 * strength) * flicker);
+  view.tell.material.color.copy(GLINT);
+  view.tell.material.opacity = strength;
+}
+
 // The light a wind-up throws: the body's outline burns (the rim shader's attackHeat) and a glow
 // builds behind it, so it stands out as a dark shape against its own light at any range and on every
 // quality tier. The glow is drawn wider far off, where the body itself is only a few pixels.
-const tellColor = new THREE.Color(), away = new THREE.Vector3();
 function showHeat(world, enemy, view, heat) {
   const membrane = view.attackMembrane, tint = ATTACK_GLOW[enemy.type] ?? WHITE_HOT;
   tellColor.copy(tint).lerp(WHITE_HOT, smoothstep(heat, .6, 2.6) * .6);
   membrane?.attackHeat?.value.copy(tellColor).multiplyScalar(heat);
   const strength = enemy.action === 'cling' ? 0 : smoothstep(heat, .3, 2.6);
-  if (strength > .01 && !view.tell) {
-    view.tell = new THREE.Sprite(new THREE.SpriteMaterial({ map: world.glow, color: 0xffffff, transparent: true,
-      depthWrite: false, blending: THREE.AdditiveBlending }));
-    view.tell.renderOrder = 1;
-    world.scene.add(view.tell);
-  }
+  if (strength > .01 && !view.tell) tellSprite(world, view);
   if (!view.tell) return;
   view.tell.visible = strength > .01 && view.model.visible;
   if (!view.tell.visible) return;
@@ -275,20 +302,23 @@ export function enemyTemplate(world, type) {
   return world.missingPathogen;
 }
 
-// The Shellback's armored front is a gameplay tell, so the scanned capsid wears
-// the procedural carapace on the side that blocks shots.
+// Each Shellback's plates light up on their own when they turn a shot.
+const PLATE_FLASH = new THREE.Color(0xc8fff6), BARE_BACK = new THREE.Color(0xff8a2a).multiplyScalar(1.7);
+function ownPlates(model) {
+  const mesh = model.getObjectByName('guard-carapace')?.children[0];
+  if (!mesh?.isMesh) return null;
+  const material = mesh.material.clone();
+  material.userData.pathogenRim = false;
+  mesh.material = addPathogenRim(material);
+  material.emissive.copy(PLATE_FLASH);
+  material.emissiveIntensity = 0;
+  return material;
+}
+
+// The Shellback's armoured front is a gameplay tell, so the scanned capsid wears plates on the side
+// that blocks shots.
 export function dressGuardModel(world) {
-  const model = world.enemyModels.get('guard');
-  if (!model) return;
-  const carapace = createGuardCarapace(membraneMaps);
-  carapace.traverse(part => {
-    if (!part.material) return;
-    part.material = part.material.clone();
-    part.material.color.setHex(0x9ec9c0);
-    part.material.sheenColor?.setHex(0x8fe0d6);
-  });
-  carapace.scale.setScalar(1.12);
-  model.add(carapace);
+  world.enemyModels.get('guard')?.add(createGuardCarapace(membraneMaps));
 }
 
 // How far the Valve Colony scan's roots reach below its centre at its rendered size (the scan spans
@@ -323,7 +353,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
         view.knock?.set(0, 0, 0);
         view.phase = world.random() * TAU;
         view.motion?.mixer?.setTime(0);
-        if (view.rig) Object.assign(view.rig, { lastPosition: null, facing: null, full: null, recoil: 0, flashTime: 0, vx: 0, vz: 0 });
+        if (view.rig) Object.assign(view.rig, { lastPosition: null, facing: null, full: null, recoil: 0, flashTime: 0, vx: 0, vz: 0, owed: 0, turnTaken: 9 });
         world.enemyViews.set(enemy.id, view);
       }
     }
@@ -360,6 +390,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
         spikes: model.getObjectByName('virus-spikes'),
         fringe: model.getObjectByName('spore-fringe'),
         guard: model.getObjectByName('guard-carapace'),
+        plates: ownPlates(model),
         sacs: model.children.filter(part => part.name === 'splitter-sac'),
         motion: pathogenMotion(model),
         clench: 0,
@@ -379,6 +410,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     if (enemy.type === 'rogue-bot' || enemy.type === 'crawler') { updateBotView(world, enemy, view, dt, reduceMotion); dressElite(world, enemy, view, reduceMotion); continue; }
     if (view.rig) {
       updateNanonautView(world, enemy, view, frameDt, reduceMotion, baseFloorHeight(enemy.x, enemy.z));
+      showGlint(world, enemy, view, reduceMotion);
       dressElite(world, enemy, view, reduceMotion);
       placeShadow(world, enemy, view, 1.05, .06);
       continue;
@@ -461,7 +493,14 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       view.model.rotation.x += thrust * .15;
     }
     view.block = Math.max(0, (view.block ?? 0) - frameDt);
-    if (view.guard) view.guard.rotation.x = view.block > 0 && !reduceMotion ? Math.sin(view.block / .22 * Math.PI) * .12 : 0;
+    if (view.guard) {
+      view.guard.rotation.x = view.block > 0 && !reduceMotion ? Math.sin(view.block / .22 * Math.PI) * .12 : 0;
+      if (view.plates) {
+        const flash = (reduceMotion ? .4 : 1) * (view.block / .22) ** 2;
+        view.plates.emissiveIntensity = .16 * flash;
+        view.plates.attackHeat.value.copy(PLATE_FLASH).multiplyScalar(1.1 * flash);
+      }
+    }
     // Winding up it draws back from its target.
     if (Math.abs(body.pull) > .002) {
       view.model.position.x -= Math.sin(enemy.heading) * body.pull;
@@ -480,6 +519,8 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       tipBack(view, push, view.model.rotation.y, 1.5);
     } else view.knock?.set(0, 0, 0);
     showHeat(world, enemy, view, view.heat);
+    // The Shellback's bare back smoulders behind its cool plates: that is the side to shoot.
+    if (view.guard) view.attackMembrane?.attackHeat?.value.lerp(BARE_BACK, .5 + (reduceMotion ? 0 : .2 * Math.sin(world.clock * 2.6 + view.phase)));
     dressElite(world, enemy, view, reduceMotion);
     placeShadow(world, enemy, view, 1.6);
   }
@@ -509,6 +550,7 @@ export function releaseEnemyView(world, view) {
     view.shadow.material.dispose();
     if (view.tethers) world.scene.remove(...view.tethers);
     view.clonedMembrane?.dispose();
+    view.plates?.dispose();
     view.eliteHalo?.material.dispose();
     if (view.tell) { world.scene.remove(view.tell); view.tell.material.dispose(); }
     releaseNanobot(world, view);

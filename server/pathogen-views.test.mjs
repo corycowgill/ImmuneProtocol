@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { World } from '../dist/world.mjs';
-import { addPathogenRim } from '../dist/enemy-models.mjs';
-import { STRIKE_TIME, attackHeat, blockShot } from '../dist/pathogen-views.mjs';
+import { addPathogenRim, createGuardCarapace } from '../dist/enemy-models.mjs';
+import { STRIKE_TIME, aimGlint, attackHeat, blockShot } from '../dist/pathogen-views.mjs';
 
 const SPECIES = ['virus', 'bacillus', 'spore', 'phage', 'flagellate', 'splitter', 'blister', 'filovirus', 'amoeba', 'rogue', 'guard'];
 
@@ -138,4 +138,29 @@ test('a wind-up builds to the strike, draws back from the target, and lets go of
   step(world, [enemy('virus')]);
   assert.equal(world.scene.children.length, children, 'one glow per body, reused with it');
   assert.equal(tell.visible, false);
+});
+
+test('a soldier\'s sight glints as its burst comes due, and only then', () => {
+  const soldier = { state: 'strafe', targetId: 'a', burst: 0, rest: 0, aimTime: 0 };
+  assert.equal(aimGlint(soldier), 0);
+  assert.ok(aimGlint({ ...soldier, aimTime: .2 }) < aimGlint({ ...soldier, aimTime: .35 }));
+  assert.equal(aimGlint({ ...soldier, aimTime: 2 }), 1);
+  assert.ok(aimGlint({ ...soldier, aimTime: 2, rest: .3 }) < .2, 'resting between bursts it dims');
+  for (const other of [{ burst: 3 }, { rest: .8 }, { state: 'reload' }, { state: 'cover' }, { targetId: null }]) assert.equal(aimGlint({ ...soldier, aimTime: 2, ...other }), 0);
+});
+
+test('the Shellback\'s plates cover the front that turns shots, and no more', () => {
+  const shield = createGuardCarapace(() => ({})), [plates] = shield.children;
+  assert.equal(shield.name, 'guard-carapace');
+  assert.equal(shield.children.length, 1, 'one mesh, one draw');
+  const { position } = plates.geometry.attributes, point = new THREE.Vector3();
+  let widest = 0, across = 0;
+  for (let i = 0; i < position.count; i++) {
+    const away = point.fromBufferAttribute(position, i).angleTo(new THREE.Vector3(0, 0, 1));
+    widest = Math.max(widest, away);
+    if (Math.abs(point.y) < .1) across = Math.max(across, away);
+  }
+  // guardFaces (simulation.mjs) turns shots from within acos(.55) of its heading, on the level.
+  assert.ok(Math.abs(across - Math.acos(.55)) < .16, `on the level it reaches ${(across * 57.3).toFixed(0)} degrees`);
+  assert.ok(widest < Math.acos(.55) + .16);
 });
