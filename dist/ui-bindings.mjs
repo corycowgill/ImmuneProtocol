@@ -204,8 +204,10 @@ export class BrowserUiBindings {
     } else if (id === 'mission-dialog') {
       model.defaultFocus = this.id(this.get('deploy-practice'));
       model.sidebar = this.controls('#mission-gallery button').map(item => {
-        const number = item.text.match(/\s(\d{2})$/);
-        return number ? { ...item, text: item.text.slice(0, -3), badge: number[1] } : item;
+        const number = item.text.match(/\s(\d{2})$/), card = this.actions.get(item.action);
+        if (number) return { ...item, text: item.text.slice(0, -3), badge: number[1] };
+        // A locked operation says under its name how to open it.
+        return { ...item, text: this.text(card.querySelector('.mission-card-title')) || item.text, detail: item.disabled ? this.text(card.querySelector('.mission-brief')) : '' };
       });
       model.selection = model.sidebar.find(b => b.selected)?.text;
       model.body = [this.block(this.get('deploy-hero-art')), heading(this.value('mission-preview-title')), { kind: 'text', text: this.value('mission-preview-detail'), size: 14 }, this.block(this.get('deploy-intel')), heading('Expected pathogens'), this.block(this.get('deploy-threats')), this.block(this.get('deploy-difficulty')), heading(this.value('deploy-upgrade-title')), this.block(this.get('deploy-upgrades')), this.block(this.get('deploy-loadout')), this.block(this.get('mission-error'))].filter(Boolean);
@@ -390,7 +392,7 @@ export class BrowserUiBindings {
         return { key: feed.swapOnly && active ? '✓' : feed.weaponKeys[i], name: content(item.lastElementChild), active };
       }).filter(slot => slot.name),
       turret: content(this.get('turret-status-value')),
-      supply: supply && !supply.hidden ? [...supply.querySelectorAll('[data-junction-supply]')].map(el => ({ ...control(el), text: content(el.querySelector('span')), key: touch ? '' : content(el.querySelector('kbd')) })) : [],
+      supply: supply && !supply.hidden ? [...supply.querySelectorAll('[data-junction-supply]')].map(el => ({ ...control(el), text: content(el.querySelector('span')), label: content(el.querySelector('span')), key: touch ? '' : content(el.querySelector('kbd')) })) : [],
       supplyNote: content(this.get('junction-supply-note')),
       scope: this.get('scope-overlay')?.dataset.visible === 'true',
       spread: parseFloat(this.get('reticle')?.style.getPropertyValue('--offset')) || 8,

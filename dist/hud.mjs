@@ -46,6 +46,18 @@ function syncHudLayout() {
   layoutKey = key; compact = compactHud(width, height, isTouch);
   setData(game, 'hud', compact ? 'compact' : 'full');
 }
+// A phone shows the short form of a node's name in the player's language: "Arterial Core" is "Core",
+// "Núcleo arterial" is "arterial".
+const shortNames = new Map();
+function shortName(node, nodes) {
+  const key = language() + session.sim.area + node.name;
+  let name = shortNames.get(key);
+  if (!name) {
+    const named = nodes.map(entry => ({ name: translate(entry.name) }));
+    shortNames.set(key, name = shortNodeName(named[nodes.indexOf(node)], named));
+  }
+  return name;
+}
 export const turretStatus = byId('turret-status');
 const turretStatusValue = byId('turret-status-value');
 export const touchTurret = byId('touch-turret');
@@ -108,7 +120,8 @@ function drawValve(valve) {
   const adds = session.sim.enemies.filter(enemy => enemy.type !== 'colony').length;
   wave.mode = state.name.toUpperCase() + ' VALVE';
   wave.value = valveLabel(state);
-  wave.threats = (state.phase === 'open' ? 'CLOSES IN ' : 'OPENS IN ') + Math.ceil(state.remaining) + 's' +
+  const left = Math.ceil(state.remaining);
+  wave.threats = (state.phase === 'open' ? 'CLOSES IN ' + left + 's' : 'OPENS IN ' + left + 's') +
     (valve.open ? ' · ' + valve.open + ' OF 4 OPEN' : '');
   wave.fill = clamp(state.remaining / state.duration, 0, 1);
   wave.notes = [valve.colonyDefeated ? 'COLONIES NEUTRALIZED'
@@ -122,7 +135,7 @@ export function drawJunctionStatus() {
   const planning = area === 'junction' && phase === 'intermission' && !settling && !!forecast;
   setHidden(junctionSupply, !planning);
   hudFeed.forecast = planning ? { name: 'NEXT WAVE · ' + forecast.name, plan: forecast.surges.slice(0, 2).map(group =>
-    (group.branch === 'left' ? 'Amber' : 'Teal') + ' ' + group.threat.toLowerCase()).join(' → ') } : null;
+    translate(group.branch === 'left' ? 'Amber' : 'Teal') + ': ' + translate(group.threat)).join('  →  ') } : null;
   if (!planning) return;
   const choice = session.sim.junctionSupply;
   for (const button of supplyButtons) {
@@ -175,7 +188,7 @@ function drawNodes() {
   list.length = tutorial ? 1 : nodes.length;
   for (let index = 0; index < list.length; index++) {
     const node = nodes[index], view = list[index] ??= {}, state = nodeStatus(node);
-    view.name = compact ? shortNodeName(node, nodes) : node.name;
+    view.name = compact ? shortName(node, nodes) : node.name;
     view.value = Math.ceil(node.health);
     view.state = state;
     view.tone = inDanger(state) ? 'danger' : state ? 'good' : '';
@@ -446,7 +459,7 @@ function drawWave() {
   else if (sim.extractionPending) status = 'EXTRACTION READY';
   else if (phase === 'intermission') {
     status = sim.settling && sim.gash ? 'SEAL GASH TO EXTRACT'
-      : (sim.settling ? 'EXTRACT IN ' : 'NEXT WAVE IN ') + Math.ceil(intermission) + 's';
+      : sim.settling ? 'EXTRACT IN ' + Math.ceil(intermission) + 's' : 'NEXT WAVE IN ' + Math.ceil(intermission) + 's';
   }
   else if (remaining === 0 && sim.projectiles.length) status = 'SPORE SHOTS IN FLIGHT';
   else if (remaining > 0 && enemies === remaining && sim.enemies.every(enemy => enemy.nest)) status = remaining === 1 ? 'DESTROY THE BROOD NEST' : 'DESTROY THE BROOD NESTS';
@@ -587,7 +600,7 @@ function markNodes() {
     const distance = metres(node), port = sim.airway?.ports[index], danger = inDanger(nodeStatus(node));
     if (distance <= RULES.repairRadius && !danger) continue;
     const important = importantNode(node, sim);
-    mark('node', 'node' + index, node, node.y + (valveState ? .96 : 1.65), port?.name ?? (compact ? shortNodeName(node, sim.nodes) : node.name),
+    mark('node', 'node' + index, node, node.y + (valveState ? .96 : 1.65), port?.name ?? (compact ? shortName(node, sim.nodes) : node.name),
       join(port && !port.open && 'Blocked', valveState && valveTimer(valveState), danger && Math.ceil(node.health) + '%', distance + ' m'), {
         priority: danger ? 101 - node.health / 100 : 50, color: danger ? DANGER : nodeColor(sim.area, index), danger, pulse: node.health <= 32,
         quiet: compact && !important, tag: !compact || important,
@@ -676,7 +689,7 @@ export function drawBranches() {
       count++;
       lane.hot ||= !!enemy.attackingTissue;
     }
-    lane.text = branches[side].name + ' ' + count;
+    lane.text = index ? 'TEAL ' + count : 'AMBER ' + count;
     lane.count = count;
     lane.color = LANE_COLORS[side];
     lane.held = session.sim.reinforcement?.branch === side;

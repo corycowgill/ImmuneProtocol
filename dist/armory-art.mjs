@@ -93,7 +93,7 @@ function createCapture(renderer, width, height) {
     return canvas;
   }
 
-  return { draw, dispose: () => target.dispose() };
+  return { canvas, draw, dispose: () => target.dispose() };
 }
 
 // WebP encoding through toBlob runs off the main thread; toDataURL blocks it for every card.
@@ -418,8 +418,15 @@ export async function prepareArmoryArt(renderer) {
       }
       return (weaponThumbnails[weapon] = cards);
     },
-    // `view` turns the camera around the weapon ({ yaw, pitch } in radians).
+    // `view` turns the camera around the weapon ({ yaw, pitch } in radians). The interface sets
+    // frameAspect on the canvas to the shape of the frame it shows the picture in. The canvas keeps
+    // its size and is stretched to that shape when drawn, so a new shape allocates nothing.
     render(loadout, view) {
+      const aspect = preview.canvas.frameAspect || width / height;
+      if (previewCamera.aspect !== aspect) {
+        previewCamera.aspect = orbitCamera.aspect = aspect;
+        previewCamera.updateProjectionMatrix();
+      }
       const prop = props[loadout.weapon] ?? null;
       carbine.model.visible = !prop;
       for (const { view } of Object.values(props)) view.model.visible = view === prop?.view;
@@ -433,10 +440,17 @@ export async function prepareArmoryArt(renderer) {
       // The drone's rotor span leaves its pod small in the frame; come in closer.
       if (prop?.view === drone) framed.position.lerp(focus, .3);
       const lens = orbit(framed, view);
+      // The bench picture fills the frame whatever its shape, without stretching.
+      if (bench) {
+        const wide = aspect / (width / height);
+        bench.repeat.set(Math.min(1, wide), Math.min(1, 1 / wide));
+        bench.offset.set((1 - bench.repeat.x) / 2, (1 - bench.repeat.y) / 2);
+      }
       // Only the big preview stands on the bench; part cards keep their plain backdrop.
       photography.background = bench ?? studio;
       turntable.updateMatrixWorld(true);
       const picture = preview.draw(photography, lens);
+      picture.viewAspect = aspect;
       photography.background = studio;
       return picture;
     },

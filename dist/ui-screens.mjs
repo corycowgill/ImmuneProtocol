@@ -93,25 +93,26 @@ function buildMenu(ui, model, area, full, size) {
   ui.add({ ...heading(verbatim('PROTOCOL'), logoSize), color: T.green, lineHeight: .9 }, { x, y: logoY + logoSize * .9, w: leftW, h: logoSize });
   ui.add(text(model.detail, landscape ? 14 : 15, '#c1cdd2'), { x, y: logoY + logoH + 15, w: Math.min(450, leftW), h: landscape ? 64 : 52 });
   const icons = { deploy: 'arrow', 'new-campaign': 'reset', 'mission-select': 'target', 'endless-open': 'infinity', 'coop-open': 'users', 'armory-open': 'weapon', 'achievements-open': 'trophy', guide: 'shield', manual: 'book' };
-  const nav = model.buttons.map((b, i) => ({ ...b, primary: i === 0, variant: i === 0 ? b.variant : 'menu', size: i === 0 ? (landscape ? (w < 750 ? 14 : 16) : 17) : landscape ? 17 : 21, icon: icons[b.id?.replace(/^dom:/, '')] ?? 'arrow', height: i === 0 ? (landscape ? 68 : 76) : landscape ? 44 : 48, detail: i === 0 ? b.detail : null }));
-  const nodes = [nav[0], { ...grid(nav.slice(1), phone ? 145 : 160, 2), gap: 4 }, ...(model.notices ?? []).map(note => text(note, 12, '#ffca96'))];
   const navX = landscape ? x + leftW + 26 : x, navY = landscape ? y : logoY + logoH + 91;
-  const navW = landscape ? area.w - leftW - 26 : Math.min(550, area.w);
-  ui.pane('menu-actions', nodes, { x: navX, y: navY, w: navW, h: h - navY - Math.max(16, h - area.y - area.h) });
-  if (!phone && !landscape && model.operator) {
-    // The operator record is a slim strip under the menu, in the shaded text column, so it no
-    // longer covers the key art.
+  const navW = landscape ? area.w - leftW - 26 : Math.min(550, area.w), floor = h - Math.max(16, h - area.y - area.h);
+  // The operator record is a slim strip under the menu, in the shaded text column, so it no longer
+  // covers the key art. On a short window the rows close up to make room for it.
+  const rows = Math.ceil((model.buttons.length - 1) / 2), stripY = floor - 46;
+  const fits = rowH => navY + 86 + rows * (rowH + 4) <= stripY;
+  const strip = !phone && !landscape && model.operator && fits(44), rowH = landscape || strip && !fits(48) ? 44 : 48;
+  const nav = model.buttons.map((b, i) => ({ ...b, primary: i === 0, variant: i === 0 ? b.variant : 'menu', size: i === 0 ? (landscape ? (w < 750 ? 14 : 16) : 17) : landscape ? 17 : 21, icon: icons[b.id?.replace(/^dom:/, '')] ?? 'arrow', height: i === 0 ? (landscape ? 68 : 76) : rowH, detail: i === 0 ? b.detail : null }));
+  const nodes = [nav[0], { ...grid(nav.slice(1), phone ? 145 : 160, 2), gap: 4 }, ...(model.notices ?? []).map(note => text(note, 12, '#ffca96'))];
+  ui.pane('menu-actions', nodes, { x: navX, y: navY, w: navW, h: (strip ? stripY - 4 : floor) - navY });
+  if (strip) {
     const best = /^[\s—–-]*$/.test(model.operator.best ?? '') ? 'No runs yet' : model.operator.best;
-    const sy = h - Math.max(16, h - area.y - area.h) - 46, sw = Math.min(550, area.w);
-    if (sy > navY + 76 + 3 * 52) {
-      ui.add({ kind: 'panel', hud: true, accent: '#c8f79470' }, { x, y: sy, w: sw, h: 46 });
-      const cells = [['OPERATOR', model.profile?.name ?? ''], ['SECURED', model.operator.progress], ['BEST SCORE', best], ['DIFFICULTY', model.operator.difficulty]];
-      const cw = (sw - 24) / cells.length;
-      cells.forEach(([label, value], i) => {
-        ui.add({ ...text(label, 9, i ? T.muted : T.green), weight: 700, tracking: 1.2 }, { x: x + 14 + i * cw, y: sy + (i || value ? 8 : 17), w: cw - 8, h: 14 });
-        if (value) ui.add({ ...text(value, 15, T.paper), weight: 700 }, { x: x + 14 + i * cw, y: sy + 22, w: cw - 8, h: 20 });
-      });
-    }
+    const sw = Math.min(550, area.w);
+    ui.add({ kind: 'panel', hud: true, accent: '#c8f79470' }, { x, y: stripY, w: sw, h: 46 });
+    const cells = [['OPERATOR', model.profile?.name ?? ''], ['SECURED', model.operator.progress], ['BEST SCORE', best], ['DIFFICULTY', model.operator.difficulty]];
+    const cw = (sw - 24) / cells.length;
+    cells.forEach(([label, value], i) => {
+      ui.add({ ...text(label, 9, i ? T.muted : T.green), weight: 700, tracking: 1.2 }, { x: x + 14 + i * cw, y: stripY + (i || value ? 8 : 17), w: cw - 8, h: 14 });
+      if (value) ui.add({ ...text(value, 15, T.paper), weight: 700 }, { x: x + 14 + i * cw, y: stripY + 22, w: cw - 8, h: 20 });
+    });
   }
 }
 
@@ -139,7 +140,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   if (model.canBack !== false) ui.add(button('@back', 'Back', { icon: 'back', variant: 'ghost' }), { x: x + area.w - 120, y: top, w: 120, h: 44 });
   let y = Math.round(top + titleH + 38);
   ui.add({ kind: 'rule' }, { x, y: y - 8, w: area.w, h: 1 });
-  const footer = (model.footer ?? []).map(b => ({ ...polish(b), detail: null, ...(short ? { height: 44 } : {}) }));
+  const footer = (model.footer ?? []).map(b => ({ ...polish(b), detail: null, align: 'center', ...(short ? { height: 44 } : {}) }));
   let footerGrid = grid(footer, phone ? 145 : 160, 5), footerWidth = area.w;
   if (!phone && footer.length && footer.length <= 4) footerWidth = Math.min(area.w, footer.length * 205 + (footer.length - 1) * 10);
   const columns = ui.columns(footerGrid, footerWidth);
@@ -148,7 +149,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   if (model.tabs?.length) { const tabs = grid(model.tabs.map(b => ({ ...polish(b), variant: 'tab', detail: null, height: 44 })), 95, model.tabs.length); ui.flow([tabs], { x, y, w: area.w, h: 44 }, full); y += 56; }
   const bodyH = Math.max(40, h - (h - top - area.h) - footerH - y - 8), r = { x, y, w: area.w, h: bodyH };
   const compactOperators = node => ({ ...node, ...(short && node.variant === 'operator' ? { height: 74, compact: true } : {}), ...(node.children ? { children: node.children.map(compactOperators) } : {}) });
-  const body = model.body.map(polish).map(compactOperators), left = model.left?.map(polish), sidebar = model.sidebar?.map(b => ({ ...polish(b), src: model.id === 'guide-dialog' ? b.src : null, detail: null, size: 14, thumbnail: 40, height: model.id === 'guide-dialog' ? 56 : 48 }));
+  const body = model.body.map(polish).map(compactOperators), left = model.left?.map(polish), sidebar = model.sidebar?.map(b => ({ ...polish(b), src: model.id === 'guide-dialog' ? b.src : null, detail: b.disabled ? b.detail : null, size: 14, thumbnail: 40, height: b.disabled && b.detail ? undefined : model.id === 'guide-dialog' ? 56 : 48 }));
   if (model.id === 'pause-dialog' && model.pauseActions) {
     if (phone) pane(ui, 'body', [...body, section('Mission controls'), ...model.pauseActions.map(polish)], r);
     else { const aw = Math.min(330, r.w * .36); pane(ui, 'pause-actions', model.pauseActions.map(polish).map(n => short ? { ...n, height: 44 } : n), { ...r, w: aw }, short ? null : 'Mission controls'); pane(ui, 'body', body, { ...r, x: x + aw + 24, w: r.w - aw - 24 }, 'Mission status'); }
@@ -341,5 +342,5 @@ function buildArmory(ui, model, area, state) {
   const actions = [button('@armory-stats', state.pad ? padLabel(2) + '  Stats' : 'Stats'), ...model.footer.map(item =>
     item.id === 'dom:armory-reset' ? { ...item, text: 'Reset', variant: 'ghost' } : item)];
   if (narrow) actions.unshift(button(previewOnly ? '@view:build' : '@view:preview', previewOnly ? 'Edit' : 'View'));
-  row(actions.map(item => ({ ...item, size: narrow ? 13 : 15 })), 46, bottom);
+  row(actions.map(item => ({ ...item, align: 'center', size: narrow ? 13 : 15 })), 46, bottom);
 }

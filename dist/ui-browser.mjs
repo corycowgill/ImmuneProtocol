@@ -173,7 +173,8 @@ export class GameUi {
     }
     if (this.model.preview && this.model.id === 'armory-dialog') {
       const source = this.bindings.resources.get(this.model.preview.src);
-      if (source) source.armoryVisible = !this.state.popup && this.scene.draw.some(node => node.id === this.model.preview.id);
+      const frame = this.state.popup ? null : this.scene.draw.find(node => node.id === this.model.preview.id);
+      if (source) { source.armoryVisible = !!frame; if (frame) source.frameAspect = frame.rect.w / frame.rect.h; }
     }
     for (const item of this.scene.draw) {
       const source = this.bindings.resources.get(item.src);

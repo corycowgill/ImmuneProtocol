@@ -6,7 +6,7 @@
 // guess about its neighbours, and the world labels are fitted last into what is left. Readouts rest
 // at a lower strength while nothing is wrong and come up when a node or the suit is in danger. And
 // changes ease over a fifth of a second, or not at all with Settings > Reduce motion.
-import { upper } from './i18n.mjs';
+import { translate, upper } from './i18n.mjs';
 import { clamp, fitLine, lines } from './ui-core.mjs';
 import { bannerEase, keycap } from './hud-feed.mjs';
 import { compactHud, edgePoint, placeLabels } from './hud-layout.mjs';
@@ -301,7 +301,8 @@ function centrePanel(ui, d, { compact, state, w, h, x, top }, { area, portrait, 
     return r;
   }
   const lanes = d.lanes ?? [], notes = compact ? [] : d.notes ?? [], threats = d.threats ?? '';
-  const width = compact ? clamp(measure(threats, 10, 700) + 26, 150, portrait ? area.w - 104 : 230) : Math.max(196, ...[threats, ...notes].map(line => measure(line, 11, 700) + 40));
+  const laneWidth = lanes.reduce((sum, lane) => sum + measure(lane.text, 10, 700) + 26, 0);
+  const width = compact ? clamp(Math.max(measure(threats, 10, 700) + 26, laneWidth), 150, portrait ? area.w - 104 : 230) : Math.max(196, ...[threats, ...notes].map(line => measure(line, 11, 700) + 40));
   const extra = (lanes.length ? compact ? 15 : 24 : 0) + notes.length * 16 + (d.fill != null ? compact ? 3 : 8 : 0);
   const r = place(width, (compact ? 45 : 92) + extra), alpha = presence('wave', !!d.lanes?.some(lane => lane.hot) || d.fill != null, .86);
   ui.add({ ...panel('#ffc888', left ? 'left' : 'centre'), alpha }, r);
@@ -335,7 +336,7 @@ function weaponPanel(ui, d, { compact }, r, alpha) {
       else ui.add({ kind: 'rounds', ...d.magazine, color, alpha }, { x: r.x + pad, y: r.y + 70, w: r.w - pad * 2, h: 8 });
     }
     if (d.ammoState) {
-      const message = d.reloadKey && !compact ? d.ammoState + '   ' + keycap(d.reloadKey) + ' Reload' : d.ammoState;
+      const message = d.reloadKey && !compact ? translate(d.ammoState) + '   ' + keycap(d.reloadKey) + ' ' + translate('Reload') : d.ammoState;
       ui.add(text(message, compact ? 10 : 11, color, { weight: 700, align: compact ? 'left' : 'right' }), { x: r.x + pad, y: r.y + (compact ? 26 : 82), w: compact ? 46 : r.w - pad * 2, h: 15 });
     }
     if (compact && d.reload > 0) ui.add({ kind: 'meter', value: d.reload, text: '', detail: '', color: '#ffc888', thick: 3 }, { x: r.x + pad, y: r.y + r.h - 11, w: r.w - pad * 2, h: 9 });

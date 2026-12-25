@@ -233,9 +233,10 @@ export class CanvasUiRenderer {
     if (!image || !(image.videoWidth ?? image.naturalWidth ?? image.width) || image.complete === false) return;
     const iw = image.videoWidth || image.naturalWidth || image.width, ih = image.videoHeight || image.naturalHeight || image.height;
     if (!iw || !ih) return;
-    const scale = cover ? Math.max(r.w / iw, r.h / ih) : Math.min(r.w / iw, r.h / ih);
+    // A picture photographed for another shape than its canvas (the Armory's weapon) says which.
+    const shape = image.viewAspect ?? iw / ih, w = (cover ? r.w / r.h > shape : r.w / r.h < shape) ? r.w : r.h * shape, h = w / shape;
     const c = this.c; c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.globalAlpha *= alpha;
-    try { c.drawImage(image, r.x + (r.w - iw * scale) / 2, r.y + (r.h - ih * scale) / 2, iw * scale, ih * scale); } catch { /* A still-loading/failed optional portrait gets the themed placeholder. */ }
+    try { c.drawImage(image, r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h); } catch { /* A still-loading/failed optional portrait gets the themed placeholder. */ }
     c.restore();
   }
   // Right-aligned text whose digits all take the width of a zero (tabular figures), in the body
@@ -472,7 +473,7 @@ export class CanvasUiRenderer {
       if (item.swatch) { this.box({ x: r.x + r.w - 34, y: r.y + 10, w: 24, h: 24 }, item.swatch, '#ffffff60'); textRect.w -= 32; }
       if (item.selected != null && !tab) textRect.w -= 20;
       const size = item.size ?? 16, caps = !item.detail && !item.src && !item.swatch && String(item.text ?? '').length <= 26;
-      if (!item.detail) this.centred(caps ? upper(item.text) : item.text, { ...textRect, y: r.y + 4, h: r.h - 8 }, caps ? size - 1 : size, ink, caps ? 700 : 600, 'left', { tracking: caps ? .5 : 0 });
+      if (!item.detail) this.centred(caps ? upper(item.text) : item.text, { ...textRect, y: r.y + 4, h: r.h - 8 }, caps ? size - 1 : size, ink, caps ? 700 : 600, item.icon ? 'left' : item.align ?? 'left', { tracking: caps ? .5 : 0 });
       const th = item.detail ? this.text(item.text, textRect, size, ink, 600) : 0;
       if (item.detail) this.text(item.detail, { ...textRect, y: textRect.y + th + 5, h: r.h - padding * 2 - th - 5 }, 13, item.primary ? '#324631' : t.muted);
       if (item.selected && !tab) this.icon('check', { x: r.x + r.w - (item.swatch ? 58 : 27), y: r.y + (r.h - 15) / 2, w: 15, h: 15 }, t.green);
@@ -701,7 +702,7 @@ export class CanvasUiRenderer {
       g.addColorStop(0, 'rgba(110,0,4,0)'); g.addColorStop(.4, `rgba(104,0,4,${(edge * .34).toFixed(3)})`); g.addColorStop(1, `rgba(20,0,2,${(edge * .9).toFixed(3)})`);
       c.fillStyle = g; c.fillRect(0, 0, w, h);
     }
-    const radius = Math.min(w, h) * .27;
+    const radius = Math.min(w, h) * (h > w ? .22 : .27);
     for (const hit of item.hits) {
       const a = hit.bearing - Math.PI / 2, thick = 4 + 6 * hit.weight, span = .2 + .16 * hit.weight, ink = Math.min(1, hit.strength * 1.6);
       const arc = (color, width, half) => { c.strokeStyle = color; c.lineWidth = width; c.beginPath(); c.arc(cx, cy, radius, a - half, a + half); c.stroke(); };
@@ -1053,12 +1054,15 @@ export class CanvasUiRenderer {
   // The junction's two inlets: how many pathogens came through each. One already at the tissue
   // lights up; one with a held reinforcement is underlined.
   lanes(item, r) {
-    const size = item.compact ? 10 : 12, half = r.w / 2;
+    const size = item.compact ? 10 : 12, sizes = item.lanes.map(lane => this.measure(lane.text, size, 700) + String(lane.text).length * .5);
+    const spare = (r.w - sizes.reduce((sum, w) => sum + w, 0)) / sizes.length;
+    let x = r.x;
     item.lanes.forEach((lane, i) => {
-      const x = r.x + i * half, chip = { x: x + 3, y: r.y, w: half - 6, h: r.h };
+      const w = sizes[i] + spare, chip = { x: x + 2, y: r.y, w: w - 4, h: r.h };
       if (lane.hot) this.box(chip, lane.color, null, 3);
       this.label(lane.text, chip, size, lane.hot ? '#160f08' : lane.count ? lane.color : '#a5b0ab', 700, 'center', { tracking: .5 });
-      if (lane.held) this.box({ x: x + half / 2 - 14, y: r.y + r.h, w: 28, h: 2 }, UI_THEME.green, null, 1);
+      if (lane.held) this.box({ x: x + w / 2 - 14, y: r.y + r.h, w: 28, h: 2 }, UI_THEME.green, null, 1);
+      x += w;
     });
   }
 
@@ -1148,7 +1152,7 @@ export class CanvasUiRenderer {
       const x = cx + p.x * scale, y = cy - p.y * scale;
       c.globalAlpha = pinged(p);
       if (p.kind === 'node') {
-        const color = p.health <= 32 ? DANGER : nodeColor(item.area, p.index), s = p.rim ? 3.2 : 4.2;
+        const color = p.attacked || p.health <= 32 ? DANGER : nodeColor(item.area, p.index), s = p.rim ? 3.2 : 4.2;
         c.fillStyle = color; c.strokeStyle = '#061014'; c.lineWidth = 1;
         c.beginPath(); c.moveTo(x, y - s); c.lineTo(x + s, y); c.lineTo(x, y + s); c.lineTo(x - s, y); c.closePath(); c.fill(); c.stroke();
         if (p.attacked) { c.strokeStyle = color; c.globalAlpha *= .7; c.beginPath(); c.arc(x, y, s + 3, 0, Math.PI * 2); c.stroke(); }

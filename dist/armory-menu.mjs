@@ -113,16 +113,17 @@ function spinArmory(now) {
   if (now - armorySpinAt < 40) return;
   const dt = armorySpinAt ? Math.min(.1, (now - armorySpinAt) / 1000) : 0;
   armorySpinAt = now;
-  if (armoryDrag || !dt || pendingPreview || armoryPreview.firstElementChild?.armoryVisible === false) return;
+  const canvas = armoryPreview.firstElementChild;
+  if (armoryDrag || !dt || pendingPreview || canvas?.armoryVisible === false) return;
   const stick = now - inspect.time < 90;
   if (stick) {
     armoryView.yaw -= inspect.x * dt * 3;
     armoryView.pitch = clamp(armoryView.pitch + inspect.y * dt * 1.5, -.45, .6);
     armoryRest = armoryView.yaw;
     armorySway = 0;
-  } else if (reducedMotion) return;
+  } else if (reducedMotion && (!canvas?.frameAspect || canvas.frameAspect === canvas.viewAspect)) return;
   // The weapon idles with a slow sway around wherever it was last turned to.
-  if (!stick) armorySway += dt;
+  if (!stick && !reducedMotion) armorySway += dt;
   armoryView.yaw = armoryRest + Math.sin(armorySway * .55) * .2;
   session.armoryArt.render(session.armoryScreen.previewed(), armoryView);
   session.armoryScreen.drawLeaders();
