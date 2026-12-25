@@ -66,7 +66,7 @@ To run the co-op server instead, see [Online co-op server](#online-co-op-server)
 | `/__hazards?area=stomach&noweapon` | Any arena's hazard in its warning or active state. |
 | `/__gpu` | Real GPU time per pass and per draw, and repeatable pictures. Driven by `npm run benchmark:gpu`. |
 | `/__look?area=artery` | One arena at High quality on demand, for before-and-after captures. `&fast` skips the loading screen's rehearsal. |
-| `/__soak?area=artery` | The balance bot plays a whole mission through the real view and HUD code in about a minute. Reports transforms that are not numbers, pathogens drawn away from themselves, a fight that stalls for a minute, objects that pile up, CPU cost and steps over 50 ms in `window.__soak`. `&prepared` does the loading screen's work first. |
+| `/__soak?area=artery` | The balance bot plays a whole mission through the real view and HUD code in about a minute. Reports transforms that are not numbers, pathogens drawn away from themselves, a fight that stalls for a minute, objects that pile up, CPU cost and steps over 50 ms in `window.__soak`. `&prepared` does the loading screen's work first and then reports every shader built in play, and with `&draw=20` every large texture sent in play: each is a freeze the loading screen should have taken. |
 | `/__hud` | The real HUD and renderer with selectable combat, boss, hazard, training and objective states. |
 | `/__mobile?memory=low` | The mobile loading path on a desktop (via `npm run verify:loading`). This override is ignored on public hosts. |
 

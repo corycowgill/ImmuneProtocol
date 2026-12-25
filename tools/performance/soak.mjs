@@ -42,6 +42,15 @@ function shaders(world, inPlay) {
     renderer.compile(scene, camera);
   }
   renderer.setRenderTarget(target);
+  // Pictures sent to the graphics card since the last look (only drawing sends them, so `draw`).
+  for (const scene of [world.scene, world.weaponScene]) scene.traverse(object => {
+    for (const material of object.material ? [object.material].flat() : []) for (const [slot, texture] of Object.entries(material)) {
+      if (!texture?.isTexture || built.has(texture) || !renderer.properties.get(texture).__webglInit) continue;
+      built.add(texture);
+      const width = texture.image?.width ?? 0;
+      if (inPlay && width >= 256) problem(`picture sent in play: ${path(object)} ${slot}`, `${width} x ${texture.image.height}, ${texture.name}`);
+    }
+  });
   for (const program of renderer.info.programs) {
     if (built.has(program)) continue;
     built.add(program);
