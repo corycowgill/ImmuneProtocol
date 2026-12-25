@@ -54,10 +54,7 @@ export const DEATHS = Object.freeze({
   crawler: { style: 'crash', flash: 0xffb060, gore: 0x1a1414, splat: 1.6, curl: true },
   // The Nanonaut falls the way the killing shot pushed it (motion capture), its suit vents and bleeds,
   // and it lies there a while before the host's tissue takes it.
-  nanonaut: { style: 'human', flash: 0xffc08a, gore: 0x5a0d0c, splat: 1.1, time: 9, lie: 6,
-    // Seconds into a captured fall at which the body gives way: until then its actor is on his feet,
-    // and a soldier shot dead stood with his arms out for as long.
-    from: { MDeathBack: 1.35, MDeathBlown: .75 } },
+  nanonaut: { style: 'human', flash: 0xffc08a, gore: 0x5a0d0c, splat: 1.1, time: 9, lie: 6 },
   colony: { style: 'collapse', flash: 0xd8ff9a, gore: 0x7a9a3a, splat: 1.5, time: 1.5 },
   nest: { style: 'collapse', flash: 0xffd080, gore: 0xb0482a, splat: 1.5, time: 1.4 },
   segment: { style: 'rupture', flash: 0xfff0c0, gore: 0xc8a860, chunk: 'blob', chunks: 9, swell: .2, time: .12, splat: 1.2 },
@@ -600,9 +597,7 @@ export class DeathFX {
       case 'crash': clench = this.poseCrash(corpse, dt, reduceMotion); break;
       case 'human': {
         if (!view.rig) break;
-        const shot = !corpse.humanDeath;
         lying = dieNanonaut(view.rig, model, corpse, dt, (x, z) => this.ground(x, z, corpse.position.y + .3));
-        if (shot && view.rig.actions[corpse.humanDeath]) view.rig.actions[corpse.humanDeath].time = recipe.from[corpse.humanDeath] ?? 0;
         // Once down, a pool spreads under it; after lying still it sinks into the tissue.
         if (!corpse.puddle && (lying.still && corpse.t > .8 || corpse.t > 2.5)) corpse.puddle = this.splat(lying.x, lying.z, recipe.gore, recipe.splat, { grow: .5, life: recipe.time, from: corpse.position.y + .3 });
         const sink = Math.max(0, corpse.t - recipe.lie) / Math.max(.1, recipe.time - recipe.lie);

@@ -9,7 +9,7 @@ import { clearSegment } from '../dist/ai-navigation.mjs';
 import * as THREE from '../dist/vendor/three.module.js';
 import { GLTFLoader } from '../dist/vendor/GLTFLoader.js';
 import { MeshoptDecoder } from '../dist/vendor/meshopt_decoder.mjs';
-import { DEATHS } from '../dist/death-fx.mjs';
+import { FALL_FROM } from '../dist/nanonaut-view.mjs';
 
 const DT = 1 / 60;
 // A Nanonaut at the origin and a suit up the arena, looking away unless a test turns it round.
@@ -191,21 +191,23 @@ async function skeleton(path) {
   return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(whole.buffer.slice(whole.byteOffset, whole.byteOffset + whole.length), '');
 }
 
-test('a soldier shot dead goes down at once, whichever way the shot throws it', async () => {
-  const { scene, animations } = await skeleton('../dist/assets/enemies/nanonaut.glb');
-  const mixer = new THREE.AnimationMixer(scene), hips = scene.getObjectByName('Hips'), at = new THREE.Vector3();
-  for (const name of ['MDeathBack', 'MDeathFront', 'MDeathBlown']) {
-    const action = mixer.stopAllAction().clipAction(animations.find(clip => clip.name === name)).play();
-    const height = seconds => {
-      action.time = (DEATHS.nanonaut.from[name] ?? 0) + seconds;
-      mixer.update(0);
-      scene.updateMatrixWorld(true);
-      return hips.getWorldPosition(at).y;
-    };
-    const standing = height(0);
-    assert.ok(standing > .7, `${name} starts on its feet, hips at ${standing.toFixed(2)} m`);
-    assert.ok(height(.5) < standing - .1, `${name}: still upright half a second on, at ${height(.5).toFixed(2)} m`);
-    assert.ok(height(1.7) < .35, `${name}: not down after 1.7 s`);
+test('a soldier shot dead and a teammate going down fall at once, whichever way they are thrown', async () => {
+  for (const file of ['enemies/nanonaut', ...['vanguard', 'wraith', 'lifeline', 'bathysphere'].map(suit => 'suits/rigged/' + suit)]) {
+    const { scene, animations } = await skeleton(`../dist/assets/${file}.glb`);
+    const mixer = new THREE.AnimationMixer(scene), hips = scene.getObjectByName('Hips'), at = new THREE.Vector3();
+    for (const name of ['MDeathBack', 'MDeathFront', 'MDeathBlown']) {
+      const action = mixer.stopAllAction().clipAction(animations.find(clip => clip.name === name)).play();
+      const height = seconds => {
+        action.time = (FALL_FROM[name] ?? 0) + seconds;
+        mixer.update(0);
+        scene.updateMatrixWorld(true);
+        return hips.getWorldPosition(at).y;
+      };
+      const standing = height(0);
+      assert.ok(standing > .7, `${file} ${name} starts on its feet, hips at ${standing.toFixed(2)} m`);
+      assert.ok(height(.5) < standing - .1, `${file} ${name}: still upright half a second on, at ${height(.5).toFixed(2)} m`);
+      assert.ok(height(1.7) < .35, `${file} ${name}: not down after 1.7 s`);
+    }
   }
 });
 

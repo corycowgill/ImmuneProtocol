@@ -34,6 +34,9 @@ const FULL_CLIPS = ['DodgeL', 'DodgeR', 'Stagger', 'DeathBack', 'DeathFront', 'M
 // The motion-captured deaths and hit reaction from Meshy's library (the regenerated suits carry
 // them, tools/suits/meshy_motion.py), each falling back to the Kimodo clip on a rig without them.
 const prefer = (actions, ...names) => names.find(name => actions[name]) ?? names[names.length - 1];
+// Seconds into a captured fall at which the body gives way: until then its actor is on his feet, and
+// whoever was shot or went down stood with his arms out for as long.
+export const FALL_FROM = { MDeathBack: 1.35, MDeathBlown: .75 };
 // The speed each locomotion clip was captured at (tools/nanonaut/reports/clips.json): playback
 // is scaled to the real speed so feet do not slide.
 const CLIP_SPEED = { Walk: 1.78, WalkBack: 1.38, StrafeL: 1.65, StrafeR: 1.16, Run: 2.78, CrouchWalk: .61, Sprint: 3.18, RunBack: 3.07, RunL: 2.9, RunR: 2.91 };
@@ -667,6 +670,7 @@ function playFull(rig, name) {
   const action = rig.actions[name];
   if (!action) return;
   action.reset().play();
+  action.time = FALL_FROM[name] ?? 0;
   rig.weights[name] = 0;
 }
 
