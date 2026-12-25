@@ -212,6 +212,8 @@ function boundaryWall(root, uniforms, circle, height, fragmentBody, { additive =
     void main() {
       vec3 col = tint; float alpha = 0.;
       ${fragmentBody}
+      ${circle ? /* glsl */ `// Seen edge on, at its left and right, a round wall ends in a hard line: it thins out there.
+      alpha *= smoothstep(0., .4, abs(dot(normalize(vLocal), normalize(cameraPosition.xz - vWorld))));` : ''}
       gl_FragColor = vec4(col, alpha);
       ${FINISH}
     }
