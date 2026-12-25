@@ -106,6 +106,26 @@ test('a fired shot shows at once, and the server\'s copy only confirms it', () =
   assert.equal(coop.frame(0, { lookX: 0, lookY: 0 }, 1100).events.find(event => event.type === 'shot').echo, undefined);
 });
 
+test('with the trigger held, the client and the server fire on the same commands', () => {
+  const { sim } = crossing();
+  sim.enemies = [];
+  const { coop, sent } = client();
+  coop.receive(snapshot(sim, 0));
+  const drawn = [], fired = [];
+  for (let tick = 1; tick <= 90; tick++) {
+    const view = coop.frame(TICK * 1.0001, { fire: true, lookX: 0, lookY: 0 }, 1000 + tick * TICK_MS);
+    const packet = sent.filter(message => message.type === 'input').at(-1);
+    if (view.events.some(event => event.type === 'shot' && event.predicted)) drawn.push(packet.seq);
+    sim.enemies = []; sim.suits[0].player.ammo = 30;
+    sim.step(TICK, { a: packet.input });
+    const shots = sim.events.filter(event => event.type === 'shot' && event.playerId === 'a');
+    if (shots.length) fired.push(packet.seq);
+    coop.receive(snapshot(sim, tick, packet.seq, JSON.parse(JSON.stringify(shots))));
+  }
+  assert.deepEqual(drawn, fired);
+  assert.ok(Math.abs(fired.length - 90 * TICK / sim.suits[0].weapon.interval) <= 1.5, `${fired.length} shots in three seconds`);
+});
+
 test('a predicted shot the server never fired is dropped when its packet is acknowledged', () => {
   const { sim } = crossing();
   const { coop, sent } = client();

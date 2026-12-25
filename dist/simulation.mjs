@@ -310,6 +310,12 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+// Counts a gun's pause between shots down by a step. The step that ends it leaves the part it did
+// not need as a negative remainder, which the next shot's pause starts from (Math.min(0, cooldown)
+// + interval): held down, a gun keeps its rated fire at any frame rate. A step later it is plain
+// zero, so letting go or waiting earns nothing.
+export const cooled = (cooldown, dt) => cooldown > 0 ? cooldown - dt : 0;
+
 export function chamberRadius(x, z) {
   return Math.hypot(x / RULES.arenaX, z / RULES.arenaZ);
 }
@@ -1656,7 +1662,7 @@ export class Simulation {
     this.advanceRockets(suit);
     if (input.swap) this.swapWeapon(suit);
     const { player, magazineSize, weapon } = suit;
-    suit.fireCooldown = Math.max(0, suit.fireCooldown - dt);
+    suit.fireCooldown = cooled(suit.fireCooldown, dt);
     if (suit.switching > 0) {
       suit.switching = Math.max(0, suit.switching - dt);
       suit.reloadHeld = Boolean(input.reload);
@@ -1752,7 +1758,7 @@ export class Simulation {
   }
 
   fireTurret(turret, dt) {
-    turret.cooldown = Math.max(0, turret.cooldown - dt);
+    turret.cooldown = cooled(turret.cooldown, dt);
     if (turret.carried) return;
     // An EMP (the Mega Nano Bot's) knocks it offline for a while.
     const knocked = (turret.empUntil ?? 0) > this.clock;
@@ -1789,7 +1795,7 @@ export class Simulation {
     turret.pitch = Math.atan2(dy, Math.hypot(dx, dz));
     if (turret.cooldown > 0) return;
 
-    turret.cooldown = stats.interval;
+    turret.cooldown = Math.min(0, turret.cooldown) + stats.interval;
     target.slowRemaining = this.turretSlowDuration * stats.slow / TURRET_SLOW_TIME;
     const stagger = this.clock >= (target.turretStaggerAt ?? -Infinity);
     if (target.boss || target.segmentOf || !stagger) {
@@ -1813,7 +1819,7 @@ export class Simulation {
     const { player, weapon } = suit;
     this.ai.emit('gunfire', player, { key: 'player:' + (player.id ?? 'solo'), radius: 38 });
     player.ammo -= 1;
-    suit.fireCooldown = weapon.interval;
+    suit.fireCooldown = Math.min(0, suit.fireCooldown) + weapon.interval;
     const spread = aiming ? weapon.aimSpread : weapon.hipSpread;
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this.aimRay(player, this.tutorial ? 0 : spread);
