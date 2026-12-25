@@ -78,3 +78,53 @@ stomach        0/12   0%         0/12  34%       0/12   0%         6/12  14%
 
 Colonic Reservoir on Hard is the one place left where the bot hardly ever wins. The rover mostly loses the
 Heart Valve on Medium (6/40 in a longer run, the same as before the last fixes) because it leaves its wounds.
+
+Boosts and the first mission's surges, 2026-12-25. Played with person-like hands from here on (--hands average
+or novice: they see late, turn slowly and miss), because the bot's own hands win nearly everything on Medium.
+Rover, in the heart anchor; seed 1; 24 runs a cell; "now" takes a random card at every offer.
+
+              Medium: before      now               Hard: before        now
+artery               11/24  12%   24/24  84%              0/24   3%     10/24  10%
+junction             24/24  58%   24/24  59%             24/24  21%     23/24  23%
+heart                21/24  10%   23/24  17%              8/24   3%     16/24   7%
+lungs                16/24  35%   22/24  31%              0/24  27%      1/24  27%
+stomach              14/24  11%   17/24  16%              1/24  22%      2/24  20%
+intestines            3/24  45%   16/24  40%              0/24  49%      1/24  51%
+colon                17/24   7%   21/24  14%              0/24  16%      0/24  14%
+lymph                10/24  21%   19/24  27%              0/24  35%      9/24  29%
+ear                  10/24  13%   14/24  15%              4/24  11%      4/24   6%
+brain                 1/24  33%    7/24  38%              0/24  24%      2/24  20%
+all                 127/240      187/240                 37/240         68/240
+
+Whoever ignores the cards plays the game as it was: on Medium without them (--boosts none) lungs 18/24, colon 18/24,
+lymph 12/24, brain 0/24, intestines 2/16. What eased is what a card gives, most of it in the arenas that were
+spikes for these hands: the bend, the lymph node and the cortex. One card held from the start of the bend, 14 runs each:
+Phagocyte 10, Cytotoxic rounds 7, Antibody arc 6, Fury 6, Strength 5, Lysozyme dash 1, Complement cascade 1.
+
+Arterial Junction, by hands (won, median minutes of a won run)
+              Easy               Medium             Hard
+novice        12/12  7.2         30/40  8.9         not measured         (Medium before: 0/24)
+average       not measured       24/24  7.5         10/24  8.6           (Medium before: 11/24, 10.3)
+stock         not measured       12/12  6.7         12/12  7.5           (Hard before: 10/12, 9.7)
+
+Novice hands on Easy, 12 runs each: lungs 11, intestines 11, lymph 12, brain 12.
+
+Stock hands, rover, 12 runs a cell, beside the closing measurement above
+              Medium: above   now       Hard: above    now
+artery               12      12           -            12
+lungs                12      12           7             9
+stomach              12      11           6             7
+intestines           12      12           6             7
+colon                11      12           1             2
+lymph                12      12           -            10
+ear                   9      12           6             6
+brain                11      11           2             9
+(Medium's lungs and colon were played with waves a little harder than the ones the game now has.)
+
+Arterial Junction's last wave on Medium, average hands, mean of 4 runs, every 5 s
+before   arrivals  6  7  6  7  7  6  7  6  8  6  7  7  4  6  6  7  5        84-88 s
+         alive     6 10 15 18 23 25 27 28 32 36 40 44 43 44 45 47 37
+now      arrivals  8  8  2  0  0  8  8  4  0  0  7  8  9                    66-68 s
+         alive     9 15 14  8  3  9 14 14 10  8 12 17 21
+Hard     arrivals  8  8  9  2  7  8  9  6  3  9  5  3  8  6  2               69-77 s
+         alive     8 14 22 21 26 30 36 40 38 43 46 45 47 39 14
