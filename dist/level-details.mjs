@@ -796,7 +796,9 @@ function groundDecals(root, random, place, area) {
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'ground-decals-' + kind;
-    mesh.renderOrder = 1;
+    // Straight after the floor: they hover a little over it, so drawn later they would tint the
+    // droplets and the feet of whatever grows there.
+    mesh.renderOrder = -1;
     root.add(mesh);
   }
 }
