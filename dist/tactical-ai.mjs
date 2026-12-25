@@ -17,7 +17,7 @@ export class EnemyMemory {
       ? { x: clamp((position.x - previous.x) / elapsed, -12, 12), z: clamp((position.z - previous.z) / elapsed, -12, 12) }
       : { x: 0, z: 0 };
     const record = { ...point(position), key, kind, source, confidence, visible, health, seenAt: now,
-      acquiredAt: previous?.acquiredAt ?? now, velocity };
+      acquiredAt: previous?.acquiredAt ?? now, velocity, aimed: previous?.aimed ?? false };
     this.targets.set(key, record);
     return record;
   }
@@ -157,10 +157,13 @@ export class EnemyAIController {
       const record = this.memory.observe(key, target, now, { visible: true, health: target.health });
       // Far targets take longer to acquire. Damage/hearing can alert, but never bypass LOS.
       record.visible = now - record.acquiredAt >= p.reaction * world.difficulty.reaction * (.65 + d / p.sight);
-      if (record.visible && p.evasion >= .2 && (enemy.dodgeRest ?? 0) <= 0 && !(enemy.dodge > 0) && d > 2) {
-        const bearing = Math.atan2(-dx, -dz);
-        const angle = Math.abs(Math.atan2(Math.sin(bearing - target.yaw), Math.cos(bearing - target.yaw)));
-        if (angle < .07 + enemy.radius / d && world.random() < p.evasion) {
+      if (record.visible && p.evasion >= .2 && d > 2) {
+        // One chance to flinch each time a crosshair settles on it, not one per look: rolled every
+        // tick it was aimed at, any evasion at all would mean a dodge every time. An attack it has
+        // already wound up for, it goes through with.
+        const noticed = record.aimed;
+        record.aimed = aimedAt(target, enemy, enemy.radius, .07);
+        if (record.aimed && !noticed && enemy.action === 'idle' && (enemy.dodgeRest ?? 0) <= 0 && !(enemy.dodge > 0) && world.random() < p.evasion) {
           enemy.dodge = .42; enemy.dodgeRest = 2.1;
           this.dangerUntil = now + .42; this.nextDecision = now;
         }
@@ -418,6 +421,14 @@ export class EnemyAIController {
     this.memory.clear(); this.path.length = 0; this.coverCandidates.length = 0;
     this.target = null; this.destination = null; this.enemy = null; this.world = null; this.disposed = true;
   }
+}
+
+// Whether a suit's crosshair is on something `radius` wide (give or take `slack` radians): a suit
+// looks along (-sin yaw, -cos yaw).
+export function aimedAt(suit, enemy, radius, slack) {
+  if (suit.yaw == null) return false;
+  const dx = suit.x - enemy.x, dz = suit.z - enemy.z, off = Math.atan2(dx, dz) - suit.yaw;
+  return Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < slack + radius / Math.hypot(dx, dz);
 }
 
 // Who follows a suit up onto a clot or mound: floating pathogens, flying bots and crawlers.

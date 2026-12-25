@@ -7,6 +7,7 @@
 // and routes; nanonaut-view.mjs animates it from the state recorded on enemy.soldier.
 import { clearSegment } from './ai-navigation.mjs';
 import { raySolids } from './solids.mjs';
+import { aimedAt } from './tactical-ai.mjs';
 
 export const NANONAUT_SPEC = Object.freeze({ behavior: 'rifle', radius: .5, y: 1.05, health: 120, speed: 4.4,
   suitDamage: 14, tissueDamage: 0, score: 280, humanoid: true });
@@ -224,9 +225,9 @@ export function stepNanonaut(sim, enemy, dt, spec, speedFactor, controller) {
   }
   if (target && s.dodgeRest <= 0 && s.state !== 'reload' && s.state !== 'cover' && sim.clock >= (s.nextAimCheck ?? 0)) {
     s.nextAimCheck = sim.clock + .25;
-    if (aimedAt(target, enemy) && sim.ai.random() < controller.profile.evasion) s.wantDodge = true;
+    if (dist2(target, enemy) >= 2 && aimedAt(target, enemy, RIFLE.body, .06) && sim.ai.random() < controller.profile.evasion) s.wantDodge = true;
   }
-  // (The shared perception's own crosshair flag is not used: it reads the suit's yaw the other way round.)
+  // (The shared perception's flinch is a floating pathogen's; a soldier dives aside on its own terms.)
   enemy.dodge = 0;
   if (s.wantDodge && s.dodgeRest <= 0 && target && s.state !== 'reload' && s.state !== 'cover') {
     s.wantDodge = false;
@@ -326,15 +327,6 @@ export function stepNanonaut(sim, enemy, dt, spec, speedFactor, controller) {
     }
   }
   finishStep(sim, enemy, target, s, dt, threat);
-}
-
-// Whether a suit's view is lined up on it: the suit looks along (-sin yaw, -cos yaw).
-function aimedAt(suit, enemy) {
-  const dx = enemy.x - suit.x, dz = enemy.z - suit.z, d = Math.hypot(dx, dz);
-  if (d < 2 || suit.yaw == null) return false;
-  const bearing = Math.atan2(-dx, -dz);
-  const off = Math.abs(Math.atan2(Math.sin(bearing - suit.yaw), Math.cos(bearing - suit.yaw)));
-  return off < .06 + RIFLE.body / d;
 }
 
 function decide(sim, enemy, controller, target, threat, s) {

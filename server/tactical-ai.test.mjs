@@ -300,15 +300,30 @@ test('every arena has reachable tissue routes and a finite 40-enemy combat simul
   }
 });
 
-test('crosshair evasion requires direct sight and has a recovery period', () => {
-  const open = fixture('virus'); open.sim.player.yaw = Math.PI;
+test('crosshair evasion answers a suit aiming at it, once per aim, and has a recovery period', () => {
+  // The suit stands at z = 8 and looks along (-sin yaw, -cos yaw): yaw 0 faces the pathogen at the origin.
+  const open = fixture('virus'); open.sim.player.yaw = 0;
+  open.sim.ai.random = () => 0;
   sense(open.sim, open.c, .8);
   assert.ok(open.enemy.dodge > 0); assert.ok(open.enemy.dodgeRest > 0);
   for (let i = 0; i < 30; i++) open.c.tick(DT);
   assert.equal(open.enemy.dodge, 0); assert.ok(open.enemy.dodgeRest > 0);
-  const hidden = fixture('virus', [[0, 4, 2]]); hidden.sim.player.yaw = Math.PI;
+  // A crosshair held on it through the recovery earns no second dodge; taken off and put back, it does.
+  open.enemy.dodgeRest = 0; sense(open.sim, open.c, .5);
+  assert.equal(open.enemy.dodge, 0);
+  open.sim.player.yaw = 1; sense(open.sim, open.c, .3);
+  open.sim.player.yaw = 0; sense(open.sim, open.c, .3);
+  assert.ok(open.enemy.dodge > 0);
+  // Facing away, it is left alone; so is one that cannot see the suit, or whose nerve holds.
+  const away = fixture('virus'); away.sim.player.yaw = Math.PI; away.sim.ai.random = () => 0;
+  sense(away.sim, away.c, .8);
+  assert.equal(away.enemy.dodge, undefined);
+  const hidden = fixture('virus', [[0, 4, 2]]); hidden.sim.player.yaw = 0; hidden.sim.ai.random = () => 0;
   sense(hidden.sim, hidden.c, .8);
   assert.equal(hidden.enemy.dodge, undefined);
+  const steady = fixture('virus'); steady.sim.player.yaw = 0; steady.sim.ai.random = () => .99;
+  sense(steady.sim, steady.c, 3);
+  assert.equal(steady.enemy.dodge, undefined);
 });
 
 test('a launched tissue projectile keeps its original objective when its owner retargets', () => {
