@@ -74,3 +74,32 @@ test('the stomach acid rises with the hazard and swirls down while draining', ()
   assert.equal(swirl.value, 1);
   assert.ok(level.value < .1, 'a draining basin sinks');
 });
+
+test('a sweeping squeeze leans the way it is going, and says so before it sets off', () => {
+  for (const area of ['intestines', 'colon']) {
+    const root = new THREE.Group(), update = createHazardFX(area, root, floorHeight);
+    const { travel } = root.children[0].children.find(child => child.material?.uniforms?.travel).material.uniforms;
+    const { hazard } = ORGAN_MISSIONS[area], along = hazard.endX !== undefined ? 'x' : 'z';
+    for (const way of [1, -1]) {
+      const state = (phase, at) => ({ phase, x: 0, z: 0, [along]: at, width: hazard.width, depth: hazard.depth, remaining: 1 });
+      update(state('warning', -40 * way), 0, false, null, null);
+      assert.equal(travel.value, way, area + ' warns of its direction');
+      for (let i = 0; i < 20; i++) {
+        update(state('active', way * (-40 + i * .5)), i / 60, false, null, null);
+        assert.equal(travel.value, way);
+      }
+      update(state('recovery', 0), 1, false, null, null);
+    }
+  }
+});
+
+test('the acid seeps up through the warning rather than arriving all at once', () => {
+  const root = new THREE.Group(), update = createHazardFX('stomach', root, floorHeight);
+  const { level } = root.children[0].children.find(child => child.material?.uniforms?.level).material.uniforms;
+  const levels = [];
+  for (let i = 0; i <= 36; i++) {
+    update({ phase: 'warning', x: 0, z: -6, radius: 90, remaining: 3.6 - i * .1 }, i * .1, false, null, null);
+    levels.push(level.value);
+  }
+  assert.ok(levels.at(-1) > levels[10] + .05 && levels.at(-1) < 0, `rises from ${levels[10]} to ${levels.at(-1)}, below the flood`);
+});

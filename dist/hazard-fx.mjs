@@ -6,10 +6,14 @@
 // (centre, size, phase) from the simulation's organ state and draws a warning look first.
 //
 // Almost everything animates on the GPU from a time uniform: particle fields are instanced
-// quads posed in the vertex shader, and the floor surfaces sample the arena's floor height in
-// GLSL, so moving zones cost no per-frame geometry updates. Only the brain's lightning is
-// rebuilt on the CPU, a few times a second.
+// quads posed in the vertex shader, and the floor surfaces read the height of the floor as it is
+// drawn (ground-sheet.mjs), so moving zones cost no per-frame geometry updates and lie on the
+// ground without a gap or a hole. Only the brain's lightning is rebuilt on the CPU, a few times a
+// second.
 import * as THREE from './vendor/three.module.js';
+import { SHEET, SHEET_FLOOR, SHEET_GLSL } from './ground-sheet.mjs';
+import { ORGAN_MISSIONS } from './organs.mjs';
+import { terrainFor } from './terrain.mjs';
 
 const TAU = Math.PI * 2;
 
@@ -20,6 +24,13 @@ const COMMON = /* glsl */ `
   float vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
     return mix(mix(hash12(i), hash12(i + vec2(1., 0.)), u.x), mix(hash12(i + vec2(0., 1.)), hash12(i + vec2(1., 1.)), u.x), u.y);
+  }
+  // The same noise with its slope: x is the value, yz how it changes across x and y.
+  vec3 noised(vec2 p) {
+    vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f), du = 6. * f * (1. - f);
+    float a = hash12(i), b = hash12(i + vec2(1., 0.)), c = hash12(i + vec2(0., 1.)), d = hash12(i + vec2(1., 1.));
+    float k = a - b - c + d;
+    return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * (vec2(b - a, c - a) + k * u.yx));
   }
   float fbm(vec2 p) {
     float v = 0., a = .5;
@@ -43,10 +54,13 @@ const COMMON = /* glsl */ `
   float floorH(vec2 p) {
     return .115 * sin(p.x * .67 + p.y * .16) * cos(p.y * .46) + .075 * cos(p.y * .98 - p.x * .24) + .035 * sin(p.x * 2.8 + p.y * 1.7);
   }
+  ${SHEET_GLSL}
+  // The floor as drawn, raised ground included; the formula alone will do for drifting particles.
+  float groundH(vec2 p) { return sheetOn > .5 ? drawnGround(p).a : floorH(p); }
 `.replaceAll('TAU_', '6.2831853');
 
 const HEADER = /* glsl */ `
-  uniform float time, live, warn, level, swirl, crestHeight;
+  uniform float time, live, warn, level, swirl, crestHeight, travel;
   uniform vec2 center, halfSize;
   uniform vec3 tint, accent;
   ${COMMON}
@@ -58,7 +72,7 @@ const FINISH = /* glsl */ `
 
 function sharedUniforms(tint, accent) {
   return {
-    time: { value: 0 }, live: { value: 0 }, warn: { value: 0 }, level: { value: 1 }, swirl: { value: 0 }, crestHeight: { value: 0 },
+    time: { value: 0 }, live: { value: 0 }, warn: { value: 0 }, level: { value: 1 }, swirl: { value: 0 }, crestHeight: { value: 0 }, travel: { value: 1 },
     center: { value: new THREE.Vector2() }, halfSize: { value: new THREE.Vector2(1, 1) },
     tint: { value: new THREE.Color(tint) }, accent: { value: new THREE.Color(accent) },
   };
@@ -66,7 +80,7 @@ function sharedUniforms(tint, accent) {
 
 function material(uniforms, vertexShader, fragmentShader, { additive = false, side = THREE.DoubleSide, extra = {} } = {}) {
   return new THREE.ShaderMaterial({
-    uniforms: { ...uniforms, ...extra }, vertexShader: HEADER + vertexShader, fragmentShader: HEADER + fragmentShader + '',
+    uniforms: { ...uniforms, ...SHEET, ...extra }, vertexShader: HEADER + vertexShader, fragmentShader: HEADER + fragmentShader + '',
     transparent: true, depthWrite: false, side,
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
   });
@@ -82,21 +96,25 @@ function addTo(root, geometry, mat, order = 2) {
 
 // A floor-hugging surface over the zone (local -1..1 on both axes, `reach` times the zone).
 // reach: how far past the zone the floor effect extends, either one factor or [across x, across z].
-function zoneFloor(root, uniforms, fragmentBody, { reach = 1, lift = .06, additive = false, segments = 64, order = 2 } = {}) {
+// `chamber`: a zone as wide as the arena is drawn on the arena's own floor mesh, corner for
+// corner, since no grid of its own could be fine enough to stay above it.
+function zoneFloor(root, uniforms, fragmentBody, { reach = 1, lift = .035, additive = false, segments = 64, order = 2, chamber = false, declare = '', extra = {} } = {}) {
   const [reachX, reachZ] = Array.isArray(reach) ? reach : [reach, reach];
-  const geometry = new THREE.PlaneGeometry(2 * reachX, 2 * reachZ, segments, segments);
+  const [columns, rows] = Array.isArray(segments) ? segments : [segments, segments];
+  const geometry = new THREE.PlaneGeometry(2 * reachX, 2 * reachZ, columns, rows);
   geometry.rotateX(-Math.PI / 2);
   const vertex = /* glsl */ `
-    varying vec2 vLocal, vWorld;
+    varying vec2 vLocal, vWorld; varying float vGround;
     void main() {
-      vLocal = position.xz;
-      vec2 w = center + position.xz * halfSize;
+      ${chamber ? 'vec2 w = position.xz; vLocal = (w - center) / halfSize; vGround = position.y;'
+    : 'vLocal = position.xz; vec2 w = center + position.xz * halfSize; vGround = groundH(w);'}
       vWorld = w;
-      gl_Position = projectionMatrix * viewMatrix * vec4(w.x, floorH(w) + ${lift.toFixed(3)}, w.y, 1.);
+      gl_Position = projectionMatrix * viewMatrix * vec4(w.x, vGround + ${lift.toFixed(3)}, w.y, 1.);
     }
   `;
   const fragment = /* glsl */ `
-    varying vec2 vLocal, vWorld;
+    ${declare}
+    varying vec2 vLocal, vWorld; varying float vGround;
     void main() {
       vec3 col = vec3(0.); float alpha = 0.;
       ${fragmentBody}
@@ -104,7 +122,11 @@ function zoneFloor(root, uniforms, fragmentBody, { reach = 1, lift = .06, additi
       ${FINISH}
     }
   `;
-  return addTo(root, geometry, material(uniforms, vertex, fragment, { additive }), order);
+  const mat = material(uniforms, vertex, fragment, { additive, extra });
+  Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const mesh = addTo(root, geometry, mat, order);
+  if (chamber) root.userData.chamber = [...root.userData.chamber ?? [], mesh];
+  return mesh;
 }
 
 // Instanced quads posed in the vertex shader. The body sets P (world position), and either a
@@ -197,45 +219,50 @@ function boundaryWall(root, uniforms, circle, height, fragmentBody, { additive =
   return addTo(root, geometry, material(uniforms, vertex, fragment, { additive, extra }), 3);
 }
 
-// A fleshy pressure crest spanning the zone: long along `along` ('x' or 'z'), a bump across it.
+// The wave of a contraction: a long roll of muscle lying across the zone (`along` is the axis it
+// lies on) and travelling over it. Its back climbs slowly, its lip leans over its own front, and
+// it swells and slackens along its length. vRoll: x how far over the roll from tail (-1) to toe
+// (1), y metres along it, z height (0..1).
 function pressureCrest(root, uniforms, along, fragmentBody) {
-  const geometry = new THREE.PlaneGeometry(2, 2, 72, 28);
+  const geometry = new THREE.PlaneGeometry(2, 2, 168, 30);
+  const place = along === 'x' ? 'vec2(l.x * halfSize.x, forward * halfSize.y)' : 'vec2(forward * halfSize.x, l.x * halfSize.y)';
   const vertex = /* glsl */ `
-    varying vec2 vLocal, vWorld; varying float vHeight; varying vec3 vNormal, vView;
-    float crest(vec2 l) {
-      float across = l.y * 1.6;
-      float edge = smoothstep(1., .78, abs(l.x));
-      float ripple = .82 + .18 * sin(l.x * 9. + time * 3.) + .1 * vnoise(vec2(l.x * 5., time * .8));
-      return exp(-across * across * 2.6) * edge * ripple;
+    varying vec3 vRoll, vNormal, vWorld3;
+    vec3 roll(vec2 l, out float height) {
+      float metres = l.x * ${along === 'x' ? 'halfSize.x' : 'halfSize.y'};
+      float swellings = vnoise(vec2(metres * .3, time * .5)) * .6 + vnoise(vec2(metres * .12 + 7., time * .3)) * .4;
+      height = smoothstep(-1., .22, l.y) * (1. - smoothstep(.3, .88, l.y)) * smoothstep(1., .9, abs(l.x)) * (.66 + .34 * smoothstep(.2, .75, swellings));
+      float forward = travel * (l.y * .84 + .4 * height * height + .05 * height * sin(time * 2.2 + metres * .5));
+      vec2 w = ${place};
+      return vec3(center.x + w.x, height * crestHeight, center.y + w.y);
     }
     void main() {
-      vec2 l = position.xy; vLocal = l;
-      vec2 span = ${along === 'x' ? 'vec2(l.x * halfSize.x, l.y * halfSize.y)' : 'vec2(l.y * halfSize.x, l.x * halfSize.y)'};
-      vec2 w = center + span;
-      vWorld = w;
-      float h = crest(l);
-      vHeight = h;
-      vec2 e = vec2(.02, 0.);
-      float dx = crest(l + e.xy) - crest(l - e.xy), dy = crest(l + e.yx) - crest(l - e.yx);
-      vec3 n = normalize(vec3(-dx * crestHeight * 12., 1., -dy * crestHeight * 4.));
-      vNormal = ${along === 'x' ? 'n' : 'vec3(n.z, n.y, n.x)'};
-      vec3 world = vec3(w.x, floorH(w) - .1 + h * crestHeight, w.y);
-      vView = normalize(cameraPosition - world);
-      gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
+      vec2 l = position.xy;
+      float height, unused;
+      vec3 here = roll(l, height);
+      vec3 beside = roll(l + vec2(.004, 0.), unused) - here, over = roll(l + vec2(0., .03), unused) - here;
+      vNormal = normalize(cross(over, beside));
+      if (vNormal.y < 0. && height < .2) vNormal = -vNormal;
+      vRoll = vec3(l.y, l.x * ${along === 'x' ? 'halfSize.x' : 'halfSize.y'}, height);
+      here.y += groundH(here.xz) - .03;
+      vWorld3 = here;
+      gl_Position = projectionMatrix * viewMatrix * vec4(here, 1.);
     }
   `;
   const fragment = /* glsl */ `
-    varying vec2 vLocal, vWorld; varying float vHeight; varying vec3 vNormal, vView;
+    varying vec3 vRoll, vNormal, vWorld3;
     void main() {
       vec3 col = tint; float alpha = 0.;
-      float fres = pow(1. - abs(dot(normalize(vNormal), vView)), 2.2);
+      vec3 view = normalize(cameraPosition - vWorld3);
       ${fragmentBody}
       gl_FragColor = vec4(col, alpha);
       ${FINISH}
     }
   `;
+  // It writes depth: a roll that leans over itself must hide its own far side.
   const mat = material(uniforms, vertex, fragment);
-  return addTo(root, geometry, mat, 4);
+  mat.depthWrite = true;
+  return addTo(root, geometry, mat, 1);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -301,92 +328,186 @@ function exhale(root, u) {
   return { light: [0xcfe6ff, 0], height: 5 };
 }
 
+// How far each point of the stomach's floor is from the nearest thing standing in the acid (its
+// islands and obstacles), out to ISLAND_REACH metres: one small texture, read with the depth of
+// the liquid to draw its shoreline.
+const ISLAND_REACH = 3, ISLAND_HALF = [70, 96];
+function islandMap() {
+  const [columns, rows] = [256, 352], data = new Uint8Array(columns * rows).fill(255);
+  const discs = [...terrainFor('stomach').filter(piece => piece.kind === 'shelf').map(({ x, z, radius }) => [x, z, radius + .2]),
+    ...ORGAN_MISSIONS.stomach.obstacles];
+  const cellX = 2 * ISLAND_HALF[0] / columns, cellZ = 2 * ISLAND_HALF[1] / rows;
+  for (const [x, z, radius] of discs) {
+    const reach = radius + ISLAND_REACH;
+    for (let j = Math.max(0, Math.floor((z - reach + ISLAND_HALF[1]) / cellZ)); j < rows && (j + .5) * cellZ - ISLAND_HALF[1] < z + reach; j++) {
+      for (let i = Math.max(0, Math.floor((x - reach + ISLAND_HALF[0]) / cellX)); i < columns && (i + .5) * cellX - ISLAND_HALF[0] < x + reach; i++) {
+        const away = Math.hypot((i + .5) * cellX - ISLAND_HALF[0] - x, (j + .5) * cellZ - ISLAND_HALF[1] - z) - radius;
+        data[j * columns + i] = Math.min(data[j * columns + i], Math.max(0, away / ISLAND_REACH * 255));
+      }
+    }
+  }
+  const map = new THREE.DataTexture(data, columns, rows, THREE.RedFormat);
+  map.magFilter = map.minFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+const ISLANDS = /* glsl */ `
+  uniform sampler2D islands;
+  float offIsland(vec2 p) { return textureLod(islands, p / vec2(${ISLAND_HALF.map(v => (2 * v).toFixed(1)).join(', ')}) + .5, 0.).r * ${ISLAND_REACH.toFixed(1)}; }
+`;
+
 function acid(root, u) {
-  // The pool: a flat liquid level that floods the lowest ground first, with a glowing body,
-  // flowing caustics, popping bubbles, a foam shoreline and a fresnel sheen.
-  const pool = new THREE.PlaneGeometry(2, 2, 96, 96);
+  const extra = { islands: { value: islandMap() } };
+  // The pool: a flat liquid level that floods the lowest ground first. It is clear in the
+  // shallows and thick and glowing where it is deep, it laps up the floor and round the islands
+  // under a lip of froth, and it is worked per pixel against the floor as drawn, so the waterline
+  // follows every fold.
+  const pool = new THREE.PlaneGeometry(2, 2, 64, 64);
   pool.rotateX(-Math.PI / 2);
   const surface = material(u, /* glsl */ `
-    varying vec2 vLocal, vWorld; varying vec3 vView; varying float vDepth;
+    varying vec2 vLocal; varying vec3 vWorld3;
     void main() {
       vLocal = position.xz;
       vec2 w = center + position.xz * halfSize;
-      vWorld = w;
-      float wave = (vnoise(w * .6 + time * .5) - .5) * .05 + sin(length(w - center) * 2.2 - time * 2.4) * .012 * live;
-      float y = level + wave;
-      vDepth = y - floorH(w);
-      vec3 world = vec3(w.x, y, w.y);
-      vView = normalize(cameraPosition - world);
-      gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
+      vWorld3 = vec3(w.x, level, w.y);
+      gl_Position = projectionMatrix * viewMatrix * vec4(vWorld3, 1.);
     }
-  `, /* glsl */ `
-    varying vec2 vLocal, vWorld; varying vec3 vView; varying float vDepth;
+  `, ISLANDS + /* glsl */ `
+    varying vec2 vLocal; varying vec3 vWorld3;
     void main() {
+      vec2 at = vWorld3.xz;
       float r = length(vLocal);
       float inside = 1. - smoothstep(.95, 1., r);
-      if (inside <= 0. || vDepth <= 0.) discard;
+      if (inside <= 0.) discard;
       // Draining swirls the acid into the drain.
-      vec2 rel = vWorld - center;
+      vec2 rel = at - center;
       float ang = swirl * (2.5 / (.6 + length(rel) * .25)) * time * .6;
       vec2 sw = center + mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * rel;
-      vec2 flow = sw * .35 + vec2(time * .08, -time * .05);
-      float n1 = fbm(flow), n2 = fbm(flow * 2.1 + 7.);
-      vec2 e = vec2(.05, 0.);
-      vec3 normal = normalize(vec3(fbm(flow + e.xy) - fbm(flow - e.xy), .18, fbm(flow + e.yx) - fbm(flow - e.yx)));
-      vec3 deep = accent * .3, bright = tint * .75;
-      vec3 body = mix(deep, bright, smoothstep(.3, .8, n1) * .55 + .08);
-      vec3 cell = cells(sw * .9, time * 1.3);
-      float caustic = smoothstep(.12, 0., cell.y) * (.4 + .6 * n2);
-      // Bubbles: rings that swell and pop in each cell.
-      vec3 b = cells(sw * 2.4 + 31., 0.);
-      float life = fract(time * (.45 + b.z * .5) + b.z * 7.);
-      float bubble = smoothstep(.05, 0., abs(b.x - life * .38)) * (1. - life) * step(.35, b.z);
-      float shore = 1. - smoothstep(.0, .09, vDepth);
-      float foam = shore * smoothstep(.5, .75, fbm(vWorld * 4. + time * .6));
-      vec3 lightDir = normalize(vec3(.3, 1., .2));
-      float spec = pow(max(0., dot(reflect(-lightDir, normal), vView)), 40.) * .8;
-      float fres = pow(1. - max(0., dot(vView, vec3(0., 1., 0.))), 3.);
-      vec3 sky = vec3(.16, .13, .07);
-      // Foam, bubbles and glints take the acid's own colour: a near-white shoreline drew a white
-      // shimmer around the pool's edge.
-      vec3 col = mix(body * (.5 + .6 * live) + bright * caustic * .55, sky, fres * .6)
-        + mix(bright, vec3(1., 1., .8), .25) * (bubble * .8 + foam * .3) + mix(bright, vec3(1.), .3) * spec * .55;
-      float alpha = inside * (smoothstep(0., .035, vDepth) * (.8 + .15 * fres) + foam * .2);
-      gl_FragColor = vec4(col, clamp(alpha, 0., .96));
+      vec3 toEye = cameraPosition - vWorld3;
+      float range = length(toEye);
+      vec3 view = toEye / range;
+      // Slow swells, a cross-chop bent by them, and a fine shiver that fades with distance.
+      vec3 swell = noised(sw * .42 + vec2(time * .16, -time * .1));
+      vec3 chop = noised(sw * 1.25 + swell.yz * .35 + vec2(-time * .22, time * .3));
+      float close = smoothstep(26., 6., range);
+      vec3 shiver = noised(sw * 4.6 + chop.yz * .3 + time * vec2(.5, -.4));
+      // The level breathes, so the waterline creeps up the floor and slides back.
+      float lap = .018 * sin(time * 1.5 + swell.x * 9.) + (chop.x - .5) * .03;
+      float depth = vWorld3.y + lap - groundH(at);
+      if (depth <= 0.) discard;
+      float off = offIsland(at);
+      // Rings running out from whatever stands in it.
+      float ring = sin(off * 8. - time * 2.6 + swell.x * 4.) * exp(-off * 1.1);
+      vec2 slope = swell.yz * .5 + chop.yz * .5 + shiver.yz * .22 * close + ring * .35;
+      vec3 normal = normalize(vec3(-slope.x * .2, 1., -slope.y * .2));
+
+      float thick = 1. - exp(-depth * 7.);
+      // Light carried up through the body in slow billows, and drawn into bright threads on top.
+      float billow = smoothstep(.25, .85, swell.x * .55 + chop.x * .45);
+      vec3 cell = cells(sw * .75 + chop.yz * .18, time * .9);
+      float thread = smoothstep(.16, 0., cell.y) * (.35 + .65 * billow);
+      vec3 shallow = tint * vec3(1.05, .82, .5), deep = accent * vec3(.55, .85, .6);
+      vec3 col = mix(shallow * .42, mix(deep, tint * .5, billow * .75), thick);
+      col += tint * thread * .24 * thick;
+      col *= .5 + .55 * live;
+
+      // Froth: a lip right at the waterline, a broken line behind it, and rafts adrift.
+      float edge = min(depth * 9., off * 1.25);
+      float torn = chop.x * .6 + shiver.x * .4;
+      float froth = smoothstep(.62, .0, edge + torn * .45 - .12)
+        + smoothstep(.16, .0, abs(off - .75 - torn * .8 - .1 * sin(time * 1.5))) * .7 * smoothstep(.35, .6, swell.x);
+      froth = max(froth, smoothstep(.72, .92, swell.x) * smoothstep(.4, .7, torn) * .5);
+      if (froth > .01) {
+        // It is made of bubbles: bright rims, darker middles.
+        vec3 bubble = cells(sw * 5.5, time * .7);
+        float rims = mix(.7, .45 + .75 * smoothstep(.02, .3, bubble.x) * smoothstep(.0, .12, bubble.y + .04), close);
+        froth = min(1., froth) * rims;
+      }
+      // Domes of film that swell up through the skin, catch the light and burst into a thin ring.
+      vec2 spot = sw * 1.35, block = floor(spot);
+      vec2 chance = vec2(hash12(block), hash12(block + 57.));
+      vec2 rel2 = fract(spot) - .5 - (vec2(hash12(block + 13.), hash12(block + 31.)) - .5) * .5;
+      float life = fract(time * (.2 + chance.x * .3) + chance.x * 7.), size = .06 + .17 * smoothstep(0., .75, life) * chance.x;
+      float q = length(rel2) / size, some = step(.5, chance.y);
+      float dome = some * step(life, .82) * smoothstep(1., .93, q);
+      float burst = some * step(.82, life) * smoothstep(.03, 0., abs(length(rel2) - size * .9 - (life - .82) * .5)) * (1. - (life - .82) / .18);
+      col += tint * burst * .55;
+
+      // Wet: the dark canopy and its lamps mirrored in the skin, sharp glints off the chop.
+      vec3 mirror = reflect(-view, normal);
+      float fres = .03 + .97 * pow(1. - max(0., dot(view, normal)), 5.);
+      vec3 canopy = mix(vec3(.05, .03, .012), vec3(.42, .3, .12), smoothstep(.15, .95, mirror.y + slope.x * .05));
+      float lamp = pow(max(0., dot(mirror, normalize(vec3(.32, 1., .24)))), 260.) + .25 * pow(max(0., dot(mirror, normalize(vec3(-.5, .62, -.42)))), 90.);
+      col = mix(col, canopy, min(.75, fres));
+      col += mix(tint, vec3(1.), .55) * lamp * 1.6;
+      if (dome > 0.) {
+        vec3 film = normalize(vec3(rel2.x / size, sqrt(max(.02, 1. - q * q)), rel2.y / size));
+        float skin = pow(1. - max(0., dot(view, film)), 2.5), shine = pow(max(0., dot(reflect(-view, film), normalize(vec3(.32, 1., .24)))), 60.);
+        col = mix(col, col * .8 + tint * skin * .55 + shine * vec3(1.1, 1.1, .85), dome);
+      }
+      vec3 foamy = mix(tint, vec3(1., 1., .82), .42) * (.5 + .45 * live);
+      col = mix(col, foamy, froth * .85);
+
+      float alpha = smoothstep(0., .012, depth) * max(mix(.5, .94, thick), max(froth, fres * .8));
+      gl_FragColor = vec4(col, clamp(inside * alpha, 0., .97));
       ${FINISH}
     }
-  `, { side: THREE.FrontSide });
+  `, { side: THREE.FrontSide, extra });
   addTo(root, pool, surface, 2);
-  // Warning: the basin's rim glows and seeping puddles fizz on the floor before the rise.
+  // The floor round it: while it warns, seeping stains that fizz and a rim that climbs the foot
+  // of every island; then the acid's own light spilled on the ground just above the waterline.
   zoneFloor(root, u, /* glsl */ `
     float r = length(vLocal);
     float inside = 1. - smoothstep(.97, 1., r);
-    float ring = smoothstep(.86, .95, r) * inside;
+    if (inside <= 0.) discard;
+    float ring = smoothstep(.86, .95, r) * inside * step(halfSize.x, 40.);
     float dash = step(.5, fract(atan(vLocal.y, vLocal.x) * 6. / 3.14159 + time * .35));
-    float stain = smoothstep(.55, .8, fbm(vWorld * .45 + 3.)) * inside;
-    float fizz = smoothstep(.85, .95, vnoise(vWorld * 6. + time * 2.)) * stain;
+    float above = vGround - level;
     float pulse = .55 + .45 * sin(time * 7.);
-    col = tint * (ring * (1. + dash) + stain * .5 + fizz * 2.);
-    alpha = ring * (.45 + .45 * dash) * (warn * pulse * 1.8 + live * .25) + (stain * .45 + fizz * .8) * warn + fizz * .3 * live;
-  `, { additive: true, lift: .05 });
+    // Seeping where the ground is lowest, spreading upward as the level nears.
+    float low = smoothstep(.3, .0, above);
+    float stain = smoothstep(.45, .75, fbm(vWorld * .55 + 3.) + low * .3 - .1) * (.35 + .65 * low);
+    // Bubbles seething in the wet patches, until the acid itself is over them.
+    vec3 seethe = cells(vWorld * 5.5, time * 1.6);
+    float big = .06 + .15 * fract(seethe.z * 9.7);
+    float fizz = smoothstep(big, big * .7, seethe.x) * (.35 + .65 * smoothstep(big * .35, big * .75, seethe.x)) * step(.5, seethe.z) * smoothstep(.1, .5, stain) * step(0., above);
+    // Light from the pool on the ground just out of its reach, brightest at the waterline.
+    float spill = exp(-max(above, 0.) * 16.) * step(-.03, above);
+    float off = offIsland(vWorld);
+    float foot = exp(-off * 3.2) * (.6 + .4 * sin(off * 11. - time * 5.));
+    col = tint * (ring * (1. + dash) + stain * .3 + fizz * 1.1 + spill * .55 + foot * .9);
+    alpha = ring * (.45 + .45 * dash) * (warn * pulse * 1.8 + live * .25) + (stain * .4 + fizz * .8) * warn + spill * (.5 * live + .35 * warn)
+      + foot * warn * pulse * .8 + fizz * .25 * live * low;
+    alpha *= inside;
+  `, { additive: true, chamber: true, lift: .012, declare: ISLANDS, extra });
   // Bubbles bursting up through the surface.
   quadField(root, u, 140, /* glsl */ `
     float life = fract(seed.z + time * (.5 + seed.y * .6));
     float a = seed.x * 6.2831853, rr = sqrt(seed.w) * .95;
-    vec2 xz = center + vec2(cos(a), sin(a)) * rr * halfSize;
-    P = vec3(xz.x, max(level, floorH(xz)) + life * life * (.4 + seed.y * .9), xz.y);
-    W = .06 + seed.y * .16 * (1. - life);
-    A = (live * .9 + warn * .3) * (1. - life) * step(floorH(xz), level + .02);
-    C = mix(tint, vec3(1., 1., .7), .5);
-  `);
+    // Gathered round the eye where the pool is as wide as the chamber, or most would never be seen.
+    vec2 span = min(halfSize, vec2(26.));
+    vec2 about = center + clamp(cameraPosition.xz - center, span - halfSize, halfSize - span);
+    vec2 xz = about + vec2(cos(a), sin(a)) * rr * span;
+    float bed = floorH(xz);
+    P = vec3(xz.x, max(level, bed) + life * life * (.3 + seed.y * .7), xz.y);
+    W = (.05 + seed.y * .12) * (1. - life * .5);
+    A = (live * .9 + warn * .5) * (1. - life) * smoothstep(-.02, .04, level - bed);
+    C = mix(tint, vec3(1., 1., .7), .4);
+  `, { fragmentBody: /* glsl */ `
+    // Each a little sphere of film: a bright rim and one glint.
+    float d = length(vUv - .5) * 2.;
+    alpha = vAlpha * (smoothstep(.55, .92, d) * smoothstep(1., .92, d) * .8 + smoothstep(.3, 0., length(vUv - vec2(.36, .64)) * 2.) + .06 * step(d, 1.));
+  ` });
   // Toxic vapour boiling off the surface.
   quadField(root, u, 60, /* glsl */ `
     float life = fract(seed.z + time * (.08 + seed.y * .06));
     float a = seed.x * 6.2831853, rr = sqrt(seed.w) * .85;
-    vec2 xz = center + vec2(cos(a), sin(a)) * rr * halfSize + vec2(sin(time * .3 + seed.w * 9.), cos(time * .4 + seed.x * 7.)) * life * 1.5;
-    P = vec3(xz.x, level + .3 + life * 4.5, xz.y);
-    W = 2. + life * 4.5 + seed.y * 2.;
-    A = .16 * (live + warn * .35) * smoothstep(0., .2, life) * (1. - life);
+    vec2 span = min(halfSize, vec2(40.));
+    vec2 about = center + clamp(cameraPosition.xz - center, span - halfSize, halfSize - span);
+    vec2 xz = about + vec2(cos(a), sin(a)) * rr * span + vec2(sin(time * .3 + seed.w * 9.), cos(time * .4 + seed.x * 7.)) * life * 1.5;
+    P = vec3(xz.x, level + .2 + life * 3.2, xz.y);
+    W = 1.6 + life * 4. + seed.y * 2.;
+    A = .15 * (live + warn * .35) * smoothstep(0., .2, life) * (1. - life) * smoothstep(2.5, 7., distance(P, cameraPosition));
     C = mix(tint, accent, .5);
   `, { additive: false, fragmentBody: /* glsl */ `
     alpha *= smoothstep(.35, .8, fbm(vUv * 2.6 + vSeed.zw * 9. + time * .15)) * 1.8;
@@ -395,51 +516,88 @@ function acid(root, u) {
 }
 
 function contraction(root, u, along) {
-  // A fleshy crest of muscle pressure rolling through the gut.
+  const ahead = along === 'x' ? 'vec2(0., travel)' : 'vec2(travel, 0.)';
+  // A wet roll of ring muscle coming on across the gut, its lip thin enough to glow.
   const crest = pressureCrest(root, u, along, /* glsl */ `
-    float veins = smoothstep(.6, .68, fbm(vWorld * .45 + vec2(0., time * .2)));
-    float skin = fbm(vWorld * 1.3 + time * .4);
-    float throb = .75 + .25 * sin(time * 9. + vLocal.x * 4.);
+    float over = vRoll.x, tall = vRoll.z;
+    if (tall < .015) discard;
     vec3 n = normalize(vNormal);
-    vec3 sun = normalize(vec3(.3, 1., .4));
-    float diffuse = .35 + .65 * max(0., dot(n, sun));
-    float spec = pow(max(0., dot(reflect(-sun, n), vView)), 24.) * .5;
-    float striation = pow(.5 + .5 * sin(vLocal.y * 46. + fbm(vWorld * .6) * 6.), 2.);
-    float wet = smoothstep(.55, .8, fbm(vWorld * 2.2 + time * .3));
-    vec3 flesh = mix(accent * .8, tint * .85, skin * .6 + vHeight * .45) * (.7 + .45 * striation);
-    col = flesh * diffuse + accent * veins * .7 + tint * fres * .4 * throb + mix(tint, vec3(1., .88, .82), .3) * spec * (.3 + wet * .7);
-    alpha = smoothstep(.02, .12, vHeight) * (.88 + .12 * fres) * max(live, warn * .55);
+    float close = smoothstep(30., 6., distance(cameraPosition, vWorld3));
+    // Bundles of fibres run the length of the roll, with finer strands in each.
+    vec3 bundle = noised(vec2(vRoll.y * .22 + sin(over * 4.) * .3, over * 7. + time * .25));
+    vec3 strand = noised(vec2(vRoll.y * .8, over * 26. + bundle.x * 3.));
+    vec3 pore = noised(vWorld3.xz * 5. + vWorld3.y * 3.);
+    vec3 forward = vec3(${along === 'x' ? '0., 0., travel' : 'travel, 0., 0.'});
+    vec3 uphill = normalize(forward - n * dot(forward, n) + vec3(0., 1e-4, 0.));
+    n = normalize(n - uphill * (bundle.z * .5 + strand.z * .34 * close) - vec3(pore.y, 0., pore.z) * .1 * close);
+    float groove = smoothstep(.2, .55, bundle.x) * (.75 + .25 * strand.x);
+    float lip = smoothstep(.55, .95, tall) * smoothstep(-.1, .3, over);
+    float front = smoothstep(.3, .5, over);
+    // Dark where the roll leans over its own foot, lit from above everywhere else.
+    float shade = mix(1., .22 + .78 * smoothstep(.1, .8, tall), front);
+    float key = max(0., dot(n, normalize(vec3(.32, 1., .24)))), fill = .5 + .5 * n.y;
+    vec3 flesh = mix(accent * 1.2, tint * vec3(1.1, .8, .8), groove);
+    float vessel = smoothstep(.05, .0, abs(vnoise(vec2(vRoll.y * .55, over * 3.2) + bundle.yz * .2) - .5)) * (1. - front * .6);
+    flesh = mix(flesh, accent * vec3(1.1, .7, 1.4), vessel * .6);
+    col = flesh * (key * .6 + fill * .22) * shade * (.7 + .5 * strand.x);
+    // Light carried through the thin lip, and the glow of the squeeze in the grooves of its face.
+    col += tint * vec3(1.35, .5, .34) * lip * (.45 + .7 * strand.x) * (.8 + .2 * sin(time * 5. + vRoll.y * .6));
+    col += tint * (1. - groove) * front * live * .3;
+    // Slick with mucus: one broad sheen, sharp glints on the fibres, a pale film along the lip.
+    float rim = pow(1. - max(0., dot(n, view)), 4.);
+    vec3 mirror = reflect(-view, n);
+    float glint = pow(max(0., dot(mirror, normalize(vec3(.32, 1., .24)))), 70.) + .35 * pow(max(0., dot(mirror, normalize(vec3(-.5, .62, -.42)))), 24.);
+    col += mix(tint, vec3(1., .88, .8), .45) * (glint * .85 + rim * .16) * shade;
+    float film = smoothstep(.55, .8, pore.x * .4 + strand.x * .3 + bundle.x * .25 + lip * .12) * lip;
+    col = mix(col, mix(tint, vec3(1., .85, .72), .4) * (.2 + .4 * key), film * .5);
+    alpha = smoothstep(.015, .2, tall) * max(live, warn * .75);
   `);
-  // Floor: shock ripples running ahead of the crest and a glowing compression band under it.
+  // The floor: the skin bunches into ridges that race out ahead of the roll, darkens under it,
+  // and the ground it is about to cross glows in time with the warning.
   zoneFloor(root, u, /* glsl */ `
-    float across = ${along === 'x' ? 'vLocal.y' : 'vLocal.x'};
-    float side = ${along === 'x' ? 'vLocal.x' : 'vLocal.y'};
-    float inside = smoothstep(1., .85, abs(side));
-    float d = abs(across);
-    float band = exp(-d * d * 7.);
-    float rings = pow(.5 + .5 * sin(d * 18. - time * 10.), 6.) * smoothstep(3., .4, d);
-    float crack = smoothstep(.7, .78, fbm(vWorld * .8 + time * .3)) * band;
-    float pulse = .55 + .45 * sin(time * 8.);
-    col = mix(accent, tint, band) * (band * .9 + rings * .7 + crack * 1.2);
-    alpha = inside * (band * (.35 * live + .45 * warn * pulse) + rings * .16 * live + crack * .45 * live);
-  `, { additive: true, reach: along === 'x' ? [1.02, 3] : [3, 1.02] });
-  // Chyme flung forward off the crest, and grit shaken loose ahead of it.
-  quadField(root, u, 220, /* glsl */ `
+    float half1 = ${along === 'x' ? 'halfSize.y' : 'halfSize.x'};
+    float run = dot(vWorld - center, ${ahead}), side = ${along === 'x' ? 'vLocal.x' : 'vLocal.y'};
+    float inside = smoothstep(1., .92, abs(side));
+    float wander = vnoise(vWorld * .5) * 1.4 + vnoise(vWorld * 1.7) * .35;
+    float past = run - half1 * .72 + wander - .8;
+    float ridge = past * 2.6 - time * 9.;
+    float reachOut = smoothstep(-.4, .5, past) * exp(-max(past, 0.) * .34) * smoothstep(half1 * 3., half1 * 2.2, run);
+    // Each ridge is lit on the side that faces the roll and shaded on the other.
+    float lit = pow(max(0., sin(ridge)), 5.), dark = pow(max(0., -sin(ridge + .5)), 2.);
+    float under = smoothstep(half1 * 1.05, half1 * .55, abs(run + half1 * .05)) ;
+    float stripe = smoothstep(half1, half1 - .5, abs(run)) * (1. - smoothstep(half1 - .5, half1 - 1.3, abs(run)));
+    float pulse = .5 + .5 * sin(time * 8.);
+    float glow = 1.7 * lit * reachOut * live + under * warn * (.25 + .5 * pulse) + stripe * warn * (.4 + .6 * pulse);
+    float shadow = min(1., dark * reachOut + under * .9) * live + under * warn * .2;
+    col = tint * vec3(1.2, .85, .75) * glow / max(glow + shadow * .8, .001);
+    alpha = inside * min(.85, glow * .75 + shadow * .62);
+  `, { reach: along === 'x' ? [1, 3] : [3, 1], segments: along === 'x' ? [180, 40] : [40, 180], order: 1, lift: .02 });
+  // Chyme thrown forward off the lip.
+  quadField(root, u, 260, /* glsl */ `
     float life = fract(seed.z + time * (.6 + seed.y * .5));
-    float side = seed.x * 2. - 1.;
-    vec2 dir = ${along === 'x' ? 'vec2(1., 0.)' : 'vec2(0., 1.)'} * sign(seed.w - .5 + 1e-3);
-    vec2 base = center + ${along === 'x' ? 'vec2(0., side * halfSize.y)' : 'vec2(side * halfSize.x, 0.)'};
-    vec3 v = vec3(dir.x * (3. + seed.y * 6.), 4. + seed.w * 5., dir.y * (3. + seed.y * 6.));
+    // Gathered along the stretch of the wave nearest the eye.
+    float length1 = ${along === 'x' ? 'halfSize.x' : 'halfSize.y'}, eye = ${along === 'x' ? 'cameraPosition.x - center.x' : 'cameraPosition.z - center.y'};
+    float stretch = min(length1, 24.), at = clamp(eye, stretch - length1, length1 - stretch) + (seed.x * 2. - 1.) * stretch;
+    vec2 dir = ${ahead};
+    vec2 base = center + ${along === 'x' ? 'vec2(at, 0.)' : 'vec2(0., at)'} + dir * ${along === 'x' ? 'halfSize.y' : 'halfSize.x'} * .55;
+    vec3 v = vec3(dir.x, 0., dir.y) * (2.5 + seed.y * 5.) + vec3(seed.w - .5, 2.2 + seed.w * 3.4, seed.w * 2. - 1.) * vec3(1.);
     float t = life * 1.1;
     vec3 start = vec3(base.x, floorH(base) + crestHeight * .8, base.y);
     P = start + v * t + vec3(0., -9.8, 0.) * t * t * .5;
-    P.y = max(P.y, floorH(P.xz) + .05);
+    float bed = floorH(P.xz) + .03;
+    A = live * (1. - life) * smoothstep(0., .05, life) * smoothstep(-.25, .0, P.y - bed);
+    P.y = max(P.y, bed);
     D = normalize(v + vec3(0., -9.8 * t, 0.));
-    L = .25 + seed.y * .4;
-    W = .05 + seed.y * .06;
-    A = live * (1. - life) * smoothstep(0., .05, life);
-    C = mix(accent, tint, seed.y);
-  `, { order: 5, additive: false });
+    L = .1 + seed.y * seed.y * .34;
+    W = .045 + seed.y * .06;
+    C = mix(accent * 1.6, tint * vec3(1.2, 1., .8), seed.y);
+  `, { order: 5, additive: false, fragmentBody: /* glsl */ `
+    // Round-ended gobs with a wet glint, not dashes.
+    vec2 q = (vUv - .5) * 2.;
+    float gob = 1. - dot(q, q);
+    alpha = vAlpha * smoothstep(0., .3, gob);
+    col = vColor * (.45 + .5 * gob) + vec3(1., .9, .8) * smoothstep(.35, .0, length(q - vec2(-.3, .3))) * .5;
+  ` });
   return { light: [0xffa060, 1.6], height: 2.5, crest };
 }
 
@@ -657,7 +815,7 @@ export function createHazardFX(area, root, floorHeight) {
   const light = new THREE.PointLight(fx.light?.[0] ?? spec.tint, 0, 26, 2);
   group.add(light);
   const circle = CIRCLES.has(area);
-  let lastTime = 0, held = false, visibleBefore = false;
+  let lastTime = 0, held = false, visibleBefore = false, warned = 0, seep = 0;
   group.visible = false;
   return (state, time, reduced, gastric, camera) => {
     const dt = Math.max(0, Math.min(.1, time - lastTime));
@@ -678,6 +836,10 @@ export function createHazardFX(area, root, floorHeight) {
       const width = circle ? state.radius : state.width / 2;
       const depth = circle ? state.radius : state.depth / 2;
       if ([state.x, state.z, width, depth].every(Number.isFinite) && width > 0 && depth > 0) {
+        // Which way a sweeping zone is going: by its last step, or toward the far side before it sets off.
+        const step = (state.x - u.center.value.x) + (state.z - u.center.value.y);
+        if (state.phase === 'warning') u.travel.value = -Math.sign(depth > width ? state.x : state.z) || 1;
+        else if (held && step && Math.abs(step) < 4) u.travel.value = Math.sign(step);
         u.center.value.set(state.x, state.z);
         u.halfSize.value.set(width, depth);
         held = true;
@@ -686,9 +848,16 @@ export function createHazardFX(area, root, floorHeight) {
     if (!held) { group.visible = false; return; }
     u.time.value = reduced ? 0 : time;
     u.swirl.value = draining ? 1 : 0;
+    // A zone as wide as the arena lies on the floor's own mesh.
+    if (SHEET_FLOOR.geometry) for (const mesh of group.userData.chamber ?? []) mesh.geometry = SHEET_FLOOR.geometry;
     if (fx.pool) {
-      // The acid rises from below the floor to cover the basin; draining lowers it.
-      const fill = draining ? Math.min(1, (gastric.level ?? 0) / .68) : u.live.value * .92 + u.warn.value * .08;
+      // The acid wells up from below the floor. While it warns it seeps into the deepest hollows,
+      // then it surges to cover the basin; draining lowers it.
+      if (state?.phase === 'warning' && Number.isFinite(state.remaining)) {
+        warned = Math.max(warned, state.remaining);
+        seep = 1 - state.remaining / Math.max(warned, .01);
+      } else if (u.warn.value < .01) seep = warned = 0;
+      const fill = draining ? Math.min(1, (gastric.level ?? 0) / .68) : u.live.value * .92 + u.warn.value * (.08 + .26 * seep);
       u.level.value = -.32 + .66 * fill;
     }
     u.crestHeight.value = (spec.crest ?? 4.4) * u.live.value + .6 * u.warn.value;
