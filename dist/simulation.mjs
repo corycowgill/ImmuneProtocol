@@ -867,6 +867,11 @@ export class Simulation {
     if (checkpoint.stage === 'airway') {
       this.wave = this.waves;
       this.phase = 'combat';
+      // The last wave is already beaten: its roster and its boss have come and gone, so the mission
+      // can end once the airway and what it sends are dealt with.
+      const { arrivals, species } = this.missions[this.wave - 1];
+      this.spawnIndex = (arrivals ?? species).length;
+      this.bossArrived = true;
       this.startAirwayObjective();
     } else {
       this.wave = checkpoint.wave - 1;
