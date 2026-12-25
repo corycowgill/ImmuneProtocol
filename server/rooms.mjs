@@ -18,6 +18,12 @@ const LOBBY_IDLE_LIMIT = 20 * 60_000;
 const RESULTS_IDLE_LIMIT = 20 * 60_000;
 const MAX_ROOMS = 24;
 const MAX_LOOK = 1200;
+// A client this many snapshots behind (its line is slow, or this host is short of CPU to pack them)
+// is sent no more until it catches up. The events it missed ride along with the next one it gets.
+// Behind for as long as the limit, its line is taken for dead.
+const MAX_UNSENT = 8;
+const STALL_LIMIT_MS = 6000;
+const MAX_HELD_EVENTS = 800;
 const EMPTY_INPUT = Object.freeze({});
 // One-frame presses a slow tick must not drop.
 const TAP_FLAGS = ['jump', 'dash', 'melee', 'grenade', 'stun', 'crouch', 'ping'];
@@ -69,10 +75,10 @@ function readCode(value) {
   return code.length === COOP_CODE_LENGTH && Array.from(code).every(char => COOP_CODE_ALPHABET.includes(char)) ? code : '';
 }
 
-function send(client, message, replacer) {
+function send(client, message, replacer, sent) {
   if (client?.readyState !== WebSocket.OPEN) return;
-  if (client.bufferedAmount > 256_000) client.terminate();
-  else client.send(JSON.stringify(message, replacer));
+  if (client.bufferedAmount > 1_000_000) client.terminate();
+  else client.send(JSON.stringify(message, replacer), sent);
 }
 
 // Positions to the millimetre and timers to the millisecond are finer than anything drawn, and the
@@ -162,7 +168,7 @@ export class CoopRooms {
   }
 
   connect(client) {
-    const connection = { client, room: null, player: null, rateStarted: 0, messages: 0 };
+    const connection = { client, room: null, player: null, rateStarted: 0, messages: 0, unsent: 0, behindSince: 0, held: [] };
     client.alive = true;
     client.on('pong', () => { client.alive = true; });
     client.on('message', (data, isBinary) => {
@@ -289,6 +295,7 @@ export class CoopRooms {
     resetInput(player);
     connection.room = room;
     connection.player = player;
+    connection.held.length = 0;
     // A player rejoining a live match drops straight back into their suit.
     if (room.phase === 'playing') room.events.push(...room.simulation.setLinked(player.id, true));
     room.touchedAt = now;
@@ -511,11 +518,22 @@ export class CoopRooms {
   }
 
   publishState(room, player, events) {
+    const { connection } = player;
+    if (connection.unsent >= MAX_UNSENT && room.phase === 'playing') {
+      connection.held.push(...events);
+      if (connection.held.length > MAX_HELD_EVENTS) connection.held.splice(0, connection.held.length - MAX_HELD_EVENTS);
+      connection.behindSince ||= Date.now();
+      if (Date.now() - connection.behindSince > STALL_LIMIT_MS) connection.client.terminate();
+      return;
+    }
+    connection.behindSince = 0;
     const state = room.simulation.snapshotFor(player.id);
     // Someone who joined at the checkpoint has no suit in the match that just ended.
     if (!state) return;
     delete state.events;
-    send(player.connection.client, { type: 'state', tick: room.tick, ack: player.ack, state, events }, roundedState(state));
+    if (connection.held.length) events = [...connection.held.splice(0), ...events];
+    connection.unsent++;
+    send(connection.client, { type: 'state', tick: room.tick, ack: player.ack, state, events }, roundedState(state), () => { connection.unsent--; });
   }
 
   endRoom(room, code, message) {
