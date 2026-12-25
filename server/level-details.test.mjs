@@ -4,7 +4,7 @@ import * as THREE from '../dist/vendor/three.module.js';
 import { createLevelProps } from '../dist/level-props.mjs';
 import { arenaObstacles, TISSUE_NODES } from '../dist/simulation.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
-import { cullDecor } from '../dist/decor-chunks.mjs';
+import { chunkInstances, cullDecor, TAPER } from '../dist/decor-chunks.mjs';
 import { presets } from '../dist/graphics-presets.mjs';
 import { floorHeight } from '../dist/arena-scene.mjs';
 
@@ -93,7 +93,47 @@ test('small scattered pieces roughen and fade out as they shrink on screen inste
   material.onBeforeCompile(shader);
   assert.match(shader.fragmentShader, /\/\/ own patch/, 'the material keeps its own patch');
   assert.equal((shader.vertexShader.match(/sparklePx =/g) ?? []).length, 1, 'patched once');
-  assert.match(shader.vertexShader, /transformed \*= smoothstep\(\.45, 1\.4, sparklePx\)/);
+  // The shader and cullDecor must agree on the size at which a piece is gone (see TAPER).
+  const [, gone, full] = shader.vertexShader.match(/transformed \*= smoothstep\(([\d.]+), ([\d.]+), sparklePx\)/);
+  assert.deepEqual([+gone, +full], [TAPER.gone, TAPER.full]);
   assert.match(shader.fragmentShader, /material\.clearcoatRoughness = max\(material\.clearcoatRoughness, vSparkle/);
   assert.equal(material.customProgramCacheKey(), 'own|steady-specular');
+});
+
+test('a scattered batch gets coarser and then thinner with distance, and only loses pieces already shrunk to nothing', () => {
+  const shapes = [16, 8, 4].map(segments => new THREE.SphereGeometry(1, segments, 6));
+  const batch = new THREE.InstancedMesh(shapes[0], new THREE.MeshBasicMaterial(), 40);
+  const place = new THREE.Object3D();
+  for (let i = 0; i < 40; i++) {
+    place.position.set(i % 7, 0, i % 5);
+    place.scale.setScalar(.05 + (i * 7 % 40) / 40 * .5);
+    place.updateMatrix();
+    batch.setMatrixAt(i, place.matrix);
+  }
+  const scene = new THREE.Scene();
+  scene.add(batch);
+  const group = chunkInstances(batch, { cell: 100, pad: 0, taper: true, lod: [[shapes[0], 40], [shapes[1], 12], [shapes[2], 0]] });
+  const [patch] = group.children, { sizes } = patch.userData;
+  assert.ok(sizes.every((size, i) => !i || size <= sizes[i - 1]), 'largest pieces first');
+  const camera = new THREE.PerspectiveCamera(75, 16 / 9, .06, 400), seen = new Set();
+  let before = Infinity, level = 0;
+  for (let distance = 2; distance < 900; distance *= 1.03) {
+    camera.position.set(3, 0, 4 + distance);
+    camera.updateMatrixWorld(); scene.updateMatrixWorld();
+    cullDecor(camera, null, 1080);
+    const drawn = patch.visible ? patch.count : 0, now = shapes.indexOf(patch.geometry);
+    assert.ok(drawn <= before && now >= level, 'only ever less, going away');
+    if (drawn < sizes.length) {
+      // The largest piece left out, at the nearest any of them can be, is under the shader's limit.
+      const px = sizes[drawn] * camera.projectionMatrix.elements[5] * 540 / distance;
+      assert.ok(px <= TAPER.gone * 1.001, `a piece ${px} pixels in radius was dropped at ${distance} m`);
+    }
+    before = drawn; level = now; seen.add(now);
+  }
+  assert.equal(seen.size, 3, 'every level is used');
+  assert.equal(before, 0, 'and nothing is drawn once all have shrunk away');
+  group.setFraction(.5);
+  camera.position.set(3, 1, 4);
+  cullDecor(camera, null, 1080);
+  assert.equal(patch.count, 20, 'a quality setting still thins the patch');
 });
