@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Simulation } from '../dist/simulation.mjs';
 import { ABILITIES, THROW_WINDUP, abilityState } from '../dist/abilities.mjs';
+import { BASH_TIME, bashPose } from '../dist/weapon-view.mjs';
 
 const DT = 1 / 60;
 function field() {
@@ -87,6 +88,13 @@ test('a bash tears a latched pathogen off tissue and throws it back', () => {
   assert.ok(Math.hypot(bacillus.x - sim.player.x, bacillus.z - sim.player.z) > from + 3, 'knocked back several metres');
   sim.actSuits(DT, { melee: true });
   assert.ok(abilityState(sim).meleeCooldown > 0);
+});
+
+test('the first-person bash is fully struck out at the moment the hit lands', () => {
+  const at = seconds => bashPose(1 - seconds / BASH_TIME, {}).strike;
+  assert.ok(Math.abs(at(ABILITIES.melee.strike) - 1) < 1e-6);
+  assert.ok(at(ABILITIES.melee.strike * .3) < 1e-6 && at(ABILITIES.melee.strike * .7) < .5, 'it accelerates into the target');
+  assert.equal(at(BASH_TIME), 0);
 });
 
 test('an antibody grenade arcs out, bursts on a pathogen and restocks each wave', () => {

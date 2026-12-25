@@ -375,6 +375,8 @@ function buildShotgun(kit) {
     decal: { position: new THREE.Vector3(-.0406, -.035, .21), width: .22, height: .07 },
     charm: new THREE.Vector3(-.074, 0, -.215),
     adsDepth: -.30,
+    // Held a little lower than on the carbine: this stock is taller, and the thumb came up through it.
+    suitGrip: { position: new THREE.Vector3(.038, -.134, .081), turn: new THREE.Euler() },
   };
 }
 
