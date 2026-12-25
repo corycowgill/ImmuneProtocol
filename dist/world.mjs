@@ -3,7 +3,7 @@ import * as THREE from './vendor/three.module.js';
 import { arsenalSteps, prepareWeaponCosmetics } from './arsenal-models.mjs';
 import { wearSuit } from './first-person-arms.mjs';
 import { ExplosionFX } from './explosions.mjs';
-import { DeathFX, DEATHS, BOSS_GORE } from './death-fx.mjs';
+import { DeathFX, DEATHS, BOSS_GORE, deathRecipe } from './death-fx.mjs';
 import { PostFX } from './post-fx.mjs';
 import { ImpactFX } from './impact-fx.mjs';
 import { bakeShellNoise, groundSteps, patchGround, patchShell, SHELL_TIME } from './ground-fx.mjs';
@@ -65,10 +65,11 @@ import { ENEMY_MODELS, animatePathogen, needEnemyModel, pathogenMotion, setMachi
 // The rim light per arena, on pathogens and on the weapon in hand: a colour neither the arena's lit
 // ground nor its shadow has, so both outlines stand clear of whatever is behind them. Ice in the
 // red and amber organs, lilac in the green colon, candlelight in the blue ones. The number is its
-// strength on pathogens.
+// strength on pathogens; the last, how much of the outline at range is their own colour, where the tissue
+// is as warm, or as cold, as half of them (setPathogenRim).
 const RIM_LIGHTS = {
-  artery: [0xc8e4ff, .72], junction: [0xc8e4ff, .72], heart: [0xc8e4ff, .65], lungs: [0xc8f0ff, .7], stomach: [0xa8e8ff, .75],
-  intestines: [0xa8e8ff, .75], colon: [0xd8c8ff, .75], lymph: [0xffd09c, .65], ear: [0xffd0a0, .75], brain: [0xffdca4, .75],
+  artery: [0xc8e4ff, .72], junction: [0xc8e4ff, .72], heart: [0xc8e4ff, .65], lungs: [0xc8f0ff, .7], stomach: [0xa8e8ff, .85, .2],
+  intestines: [0xa8e8ff, .95, .2], colon: [0xd8c8ff, .75], lymph: [0xffd09c, .85, .25], ear: [0xffd0a0, .9, .25], brain: [0xffdca4, .9, .25],
 };
 import { PHONE_START, phone, plans, presets, qualityFor } from './graphics-presets.mjs';
 import { RenderScale, readPicture, screenRate } from './render-scale.mjs';
@@ -88,7 +89,8 @@ import { BossFX } from './boss-fx.mjs';
 import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 import { roofScale } from './landmarks.mjs';
 import { noteBossEvent, noteNanobotEvent } from './boss-motion.mjs';
-import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf, blockShot, skinPoint, STRIKE_TIME } from './pathogen-views.mjs';
+import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf, blockShot, skinPoint, turnsShot, woundView, STRIKE_TIME } from './pathogen-views.mjs';
+import { setWoundDetail } from './wounds.mjs';
 import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
 import { CasingPool, MuzzleHeat, TracerPool } from './shot-fx.mjs';
 import { spectatePose } from './spectate.mjs';
@@ -770,8 +772,8 @@ export class World {
     this.deaths?.clear();
     this.post?.setArea(this.area);
     this.renderScale?.newScene();
-    const [rimColor, rimStrength] = RIM_LIGHTS[this.area] ?? RIM_LIGHTS.artery;
-    setPathogenRim(rimColor, rimStrength);
+    const [rimColor, rimStrength, rimShare] = RIM_LIGHTS[this.area] ?? RIM_LIGHTS.artery;
+    setPathogenRim(rimColor, rimStrength, backlight, rimShare);
     this.weaponRim.color.setHex(rimColor);
     // Drone grime takes on the arena's own fluid: a darker, more saturated cut of its fog.
     { const fog = this.scene.fog.color, hsl = {}; fog.getHSL(hsl); setMachineGrime(new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 1.4 + .15), .1).getHex()); }
@@ -1191,6 +1193,7 @@ export class World {
     if (this.post) this.screenSamples?.release();
     this.explosions.low = low;
     this.renderer.shadowMap.enabled = !low;
+    setWoundDetail(!low);
     this.weaponKey.castShadow = !low;
     this.weaponKey.shadow.needsUpdate = !low;
     const { cells, cellPath, motes } = this.atmosphere;
@@ -1551,13 +1554,28 @@ export class World {
     return Math.max(groundLevel(x, z, this.groundClock), base + surfaceUnder(this.lowSolids ?? [], x, z, y - base));
   }
 
+  // Where a hit came from: the turret or the blast it followed, the teammate who fired, or the suit
+  // whose eyes these are. (A blast is reported at the middle of each body it reached.)
+  firedFrom(event, blast, turret, playerId) {
+    if (event.source === 'turret' && turret) return turret;
+    const body = blast && this.enemyViews.get(event.id)?.enemy;
+    if (body && Math.hypot(event.x - blast.x, event.y - blast.y, event.z - blast.z) < (blast.radius ?? 5) + 4
+      && Math.hypot(event.x - body.x, event.y - body.y, event.z - body.z) < (body.radius ?? .8) * .4) return blast;
+    const mate = event.playerId != null && event.playerId !== playerId ? this.drawnSuits?.find(suit => suit.id === event.playerId) : null;
+    return mate ?? this.deaths.viewer ?? this.camera.position;
+  }
+
   processEvents(events, dt, reduceMotion, flashStrength, playerId) {
     // A shot fired this frame shows its light, tracer and spray at their full strength once
     // before they start to fade.
     this.shotLight.intensity *= Math.exp(-dt * 28);
     if (events !== this.lastEvents) {
       this.lastEvents = events;
+      // The last blast and the last turret shot: the hits that follow them came from there.
+      let blast = null, turret = null;
       for (const event of events) {
+        if (event.type === 'explosion') blast = event;
+        if (event.type === 'turret' && event.stage === 'fire') turret = event;
         if (event.type === 'enemyAttack' && event.stage === 'impact' && event.target === 'player' &&
           (event.targetPlayerId == null || event.targetPlayerId === playerId)) this.splatVisor(event.enemyType);
         // The Mega Nano Bot: a salvo's missiles fly from its pods to their circles (they burst on
@@ -1623,7 +1641,15 @@ export class World {
             // A Nanonaut flinches away from the shot instead of being shoved.
             if (view.rig) flinchNanonaut(view.rig, this.camera.position, view.model, (event.damage ?? 20) > 40 || event.crit);
           }
-          if (Number.isFinite(event.x)) this.impacts.enemyHit(view, at, this.camera.position, event.damage ?? 20, event.crit, reduceMotion);
+          // What is sealed or shielded throws chips and sparks; only what the shot really hurt is torn
+          // open and bleeds (wounds.mjs).
+          if (Number.isFinite(event.x)) {
+            if (turnsShot(view, event)) this.burst(at.x, at.y, at.z, event.blocked ? 0xbfe4ff : 0xd8b98a, reduceMotion ? 3 : 7, 3);
+            else {
+              if (view) woundView(view, event, at, this.firedFrom(event, blast, turret, playerId), view.enemy ? deathRecipe(view.enemy).gore : null);
+              this.impacts.enemyHit(view, at, this.camera.position, event.damage ?? 20, event.crit, reduceMotion);
+            }
+          }
         }
         if (event.type === 'levelBoss') {
           // Mission bosses: the body's response (boss-motion.mjs) and the world's (boss-fx.mjs).
@@ -1673,7 +1699,7 @@ export class World {
         }
         if (event.type === 'guard' && event.stage === 'block') {
           const guard = this.enemyViews.get(event.id);
-          if (guard) blockShot(guard, event);
+          if (guard) blockShot(guard, event, this.firedFrom(event, blast, turret, playerId));
           // Deflected rounds spark off the shell; kept small so sustained fire doesn't bleach it.
           this.burst(event.x, event.y, event.z, 0xc9a978, 4, 2.4);
         }

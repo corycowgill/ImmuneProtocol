@@ -3,7 +3,8 @@
 // globules in flight. Called through World's methods of the same names.
 import * as THREE from './vendor/three.module.js';
 import { OBJECTIVE } from './simulation.mjs';
-import { addPathogenRim, animatePathogen, cloneEnemyModel, createGuardCarapace, pathogenMotion, reapplyMachineGrime } from './enemy-models.mjs';
+import { addHostileRim, addPathogenRim, animatePathogen, cloneEnemyModel, createGuardCarapace, pathogenMotion, reapplyMachineGrime } from './enemy-models.mjs';
+import { healWounds, settleWounds, woundBody } from './wounds.mjs';
 import { createNanonautRig, updateNanonautView } from './nanonaut-view.mjs';
 import { useLods } from './mesh-lod.mjs';
 import { RIFLE } from './nanonaut.mjs';
@@ -177,9 +178,11 @@ export function reelBody(enemy, view, dt) {
 
 // A round turned by the Shellback's plates: a short, hard shove straight back from where it struck
 // and a jolt of the shield. Not a strike: sustained fire rocks it in place.
-export function blockShot(view, event) {
+export function blockShot(view, event, eye = null) {
   const body = view.model.position, dx = body.x - event.x, dz = body.z - event.z, length = Math.hypot(dx, dz) || 1;
   view.block = .22;
+  // It chips the plate it glanced off, down to the pale chitin, and never opens it.
+  if (eye) woundBody(view.guard?.children[0], { point: event, eye, damage: 0.1, kind: 'plate', wide: .075, blow: 0 });
   if ((view.reel?.velocity.length() ?? 0) < 1) (view.knock ??= new THREE.Vector3()).set(dx / length * .24, 0, dz / length * .24);
 }
 
@@ -370,6 +373,39 @@ function ownPlates(model) {
   return material;
 }
 
+// Each soldier's suit is its own, so what tears one leaves the rest whole.
+function ownSuit(model) {
+  let suit = null;
+  model.traverse(part => { suit ??= part.isSkinnedMesh && !Array.isArray(part.material) ? part : null; });
+  if (!suit) return null;
+  const material = suit.material.clone();
+  material.userData.hostileRim = false;
+  suit.material = addHostileRim(material);
+  return suit;
+}
+
+// ----- Wounds -----
+// A shot that did harm opens the body it hit (wounds.mjs). Drawn from the hit events every client is
+// sent, so a squad sees each other's work; one who joins late finds the bodies whole. `eye`: where it was
+// fired from. Blows without a place on the skin (an arc of current, the body's own defences) leave no hole.
+const MACHINES = new Set(['rogue-bot', 'crawler']);
+const NO_HOLE = new Set(['stun', 'immune']);
+const struck = new THREE.Vector3();
+// A shield, or a boss closed up in its armour, turns a shot: sparks and chips, no hole. (The Mega Nano
+// Bot's hull always lets a tenth through. It is metal, and scorches.)
+export const turnsShot = (view, event) => !!event.blocked
+  || !!view?.enemy?.boss && view.enemy.boss !== 'nanobot' && view.enemy.damageScale < 1;
+export function woundView(view, event, point, eye, fluid) {
+  const { enemy } = view, damage = event.damage ?? 20;
+  if (!view.skin || turnsShot(view, event) || NO_HOLE.has(event.source) || damage < 2) return false;
+  // A turret's rounds are all reported at the middle of the body: they land about it.
+  const stray = event.source === 'turret' ? (enemy?.radius ?? .8) * .7 : 0;
+  point = struck.set(point.x + (Math.random() - .5) * stray, point.y + (Math.random() - .5) * stray, point.z + (Math.random() - .5) * stray);
+  const boss = enemy?.boss || enemy?.nest || enemy?.segmentOf, machine = MACHINES.has(view.type) || enemy?.boss === 'nanobot';
+  return woundBody(view.skin, { point, eye, damage: Math.min(damage, 90), kind: machine ? 'machine' : view.rig ? 'suit' : boss ? 'boss' : 'flesh',
+    fluid, wide: boss ? .24 : view.rig ? .036 : machine ? .07 : .145, blow: boss ? .35 : view.rig ? 0 : 1 });
+}
+
 // The Shellback's armoured front is a gameplay tell, so the scanned capsid wears plates on the side
 // that blocks shots.
 export function dressGuardModel(world) {
@@ -524,6 +560,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
         view.bossMotion = null;
         view.lastPosition = view.facing = view.body = view.reel = view.shell = null;
         view.block = view.heat = view.bank = 0;
+        healWounds(view.skin?.material); healWounds(view.plates);
         view.room = view.hold = null;
         view.model.scale.setScalar(1);
         view.knock?.set(0, 0, 0);
@@ -541,7 +578,8 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       const shadow = new THREE.Mesh(world.shadowGeometry, world.shadowMaterial.clone());
       shadow.rotation.x = -Math.PI / 2;
       world.scene.add(shadow);
-      view = { model, shadow, type: enemy.type, present: true, hit: 0, strike: 0, phase: world.random() * TAU, rig: createNanonautRig(model), clench: 0, sacs: [] };
+      const suit = ownSuit(model);
+      view = { model, shadow, type: enemy.type, present: true, hit: 0, strike: 0, phase: world.random() * TAU, rig: createNanonautRig(model), clench: 0, sacs: [], skin: suit, clonedMembrane: suit?.material };
       world.enemyViews.set(enemy.id, view);
     }
     if (!view) {
@@ -560,6 +598,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       view = {
         model, shadow, type: enemy.type, present: true, hit: 0, strike: 0, phase: world.random() * TAU,
         attackMembrane: membrane?.material,
+        skin: membrane,
         clonedMembrane,
         membraneGlow: membrane?.material.emissive.clone(),
         membraneColor: membrane?.material.color.clone(),
@@ -576,6 +615,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     }
     view.present = true;
     view.enemy = enemy;
+    settleWounds(view.skin?.material, frameDt, reduceMotion);
     view.shadow.visible = true;
     if (view.tethers) for (const tether of view.tethers) tether.visible = !!enemy.latched;
     view.model.position.set(enemy.x, enemy.y, enemy.z);
