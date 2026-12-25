@@ -199,7 +199,9 @@ function layout(ui, model, view) {
 
   // ---- the supply choice between waves, or the centre announcement. Never both.
   const choiceAt = { portrait, area, y: portrait ? midY : stackBottom + 2, end: controls && !portrait ? controls.x - 8 : w - right, block };
-  if (d.supply?.length && d.boost) boostPanel(ui, d, view, { ...choiceAt, y: Math.max(choiceAt.y, compact && squad.length ? leftY : 0) });
+  // The boosts stand between the panels at the sides; a phone has no room beside them, so there they go under.
+  if (d.supply?.length && d.boost) boostPanel(ui, d, view, { ...choiceAt, y: Math.max(choiceAt.y, compact && squad.length ? leftY : 0),
+    ...!compact && { from: leftY > choiceAt.y ? x + nodeW + 8 : x, end: radar ? radar.x - 8 : choiceAt.end } });
   else if (d.supply?.length) supplyPanel(ui, d, view, choiceAt);
   else {
     const outro = d.outro, say = outro ?? d.banner;
@@ -439,10 +441,11 @@ function supplyPanel(ui, d, { compact, w }, { portrait, area, y, end, block }) {
 
 // The boosts on offer: three cards, each with its key, its mark, its name and what it does. Side by
 // side, or one under another on an upright phone. It always ends above the crosshair: on a small screen
-// the heading goes first, then the words get smaller.
-function boostPanel(ui, d, { compact, w, h }, { portrait, area, y, end, block }) {
-  const { measure } = ui, slim = compact && !portrait, pad = compact ? 8 : 14, gap = compact ? 5 : 8;
-  const width = portrait ? area.w : Math.min(compact ? 520 : 640, end - area.x), inner = width - pad * 2;
+// the heading goes first, then the words get smaller. A low window is set as tightly as a phone.
+function boostPanel(ui, d, { compact: phone, w, h }, { portrait, area, y, end, block, from = area.x }) {
+  const compact = phone || h < 660;
+  const { measure } = ui, slim = compact && !portrait, pad = slim ? 6 : compact ? 8 : 14, gap = compact ? 5 : 8;
+  const width = portrait ? area.w : Math.min(phone ? 520 : 640, end - from), inner = width - pad * 2;
   const across = portrait ? 1 : d.supply.length, cell = (inner - gap * (across - 1)) / across, rows = Math.ceil(d.supply.length / across);
   const inset = compact ? 9 : 12, mark = compact ? 18 : 24, side = portrait ? 34 : 0, wordsW = cell - inset * 2 - side;
   const plan = (heading, detailSize) => {
@@ -456,7 +459,7 @@ function boostPanel(ui, d, { compact, w, h }, { portrait, area, y, end, block })
   };
   const room = h / 2 - (compact ? 16 : 40) - y, sizes = compact ? [11.5, 11, 10.5, 10, 9.5, 9] : [13, 12.5, 12, 11];
   const tries = [plan(true, sizes[0]), ...sizes.map(size => plan(false, size))], fit = tries.find(item => item.h <= room) ?? tries.at(-1);
-  const r = { x: Math.min((w - width) / 2, end - width), y, w: width, h: fit.h }, x = r.x + pad;
+  const r = { x: portrait ? area.x : clamp((w - width) / 2, from, end - width), y, w: width, h: fit.h }, x = r.x + pad;
   ui.add(panel(T.green), block(r));
   if (fit.heading) {
     const size = compact ? 10 : 11, heading = upper('Choose a boost'), headingW = measure(heading, size, 700) + heading.length * 1.4 + 20;

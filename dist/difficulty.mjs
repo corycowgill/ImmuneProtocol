@@ -53,13 +53,12 @@ export const MISSION_TUNING = Object.freeze({
     // The longest final wave in the campaign, three nodes far apart, and the Biofilm Colossus at
     // the end of it: the campaign's spike, eased to sit below the last missions.
     // Its nodes took six times the tissue damage of the cortex's, so its waves are also thinned.
-    // Eased a little less since suits carry boosts into it.
-    colon: Object.freeze({ cadence: 1.4, tissueDamage: .62, suitDamage: .85, drop: 5 }),
+    colon: Object.freeze({ cadence: 1.5, tissueDamage: .55, suitDamage: .85, drop: 5 }),
     // Pressure waves sweep the bend while the five-fold waves pile onto its nodes.
     intestines: Object.freeze({ cadence: 1.3, tissueDamage: .62, drop: 6 }),
     // Two nodes far apart. Faster swarmers and scenery that stops shots cost both arenas a suit's
-    // margin. The fork has it back with the boosts, and sends a few more; the chamber keeps its relief.
-    lungs: Object.freeze({ extra: 9 }),
+    // margin, so what reaches the tissue tears it a little less.
+    lungs: Object.freeze({ tissueDamage: .85 }),
     stomach: Object.freeze({ tissueDamage: .8 }),
     // The Screamer's pulses land now that it fights in the open; the rest of the ear eases for it.
     ear: Object.freeze({ tissueDamage: .9, suitDamage: .85 }),

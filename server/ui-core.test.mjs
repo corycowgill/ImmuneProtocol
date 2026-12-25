@@ -313,12 +313,12 @@ test('the boost cards fit every screen in every language, clear of the crosshair
   const marks = SPECIAL_BOOSTS.map(id => ({ name: BOOSTS[id].name, icon: BOOSTS[id].icon, color: BOOSTS[id].color, rank: 1, pulse: 0 }));
   for (const language of ['en', 'es', 'de', 'fr', 'zh', 'zh-TW', 'hi']) {
     const words = language === 'en' ? {} : JSON.parse(readFileSync(new URL('../dist/locales/' + language + '.json', import.meta.url))).strings, say = text => words[text] ?? text;
-    for (const [size, touch] of [[{ w: 844, h: 390 }, true], [{ w: 390, h: 844 }, true], [{ w: 667, h: 375 }, true], [{ w: 360, h: 740 }, true], [{ w: 1280, h: 720 }, false], [{ w: 1920, h: 1080 }, false]])
-      for (const offer of offers) for (const squad of [undefined, [mate('Bo'), mate('Commander Ada')]]) {
+    for (const [size, touch] of [[{ w: 844, h: 390 }, true], [{ w: 390, h: 844 }, true], [{ w: 667, h: 375 }, true], [{ w: 360, h: 740 }, true], [{ w: 960, h: 540 }, false], [{ w: 1280, h: 720 }, false], [{ w: 1920, h: 1080 }, false]])
+      for (const lanes of size.w >= 960 ? [[], [{ text: 'AMBER 0' }, { text: 'TEAL 0' }]] : [[]]) for (const offer of offers) for (const squad of [undefined, [mate('Bo'), mate('Commander Ada')]]) {
         const cards = offer.map(id => ({ id, detail: say(BOOSTS[id].detail), icon: BOOSTS[id].icon, color: BOOSTS[id].color }));
         const supply = offer.map((id, i) => btn('supply:' + id, { text: say(BOOSTS[id].name), key: touch ? '' : String(i + 1) }));
-        const scene = buildUiScreen(combat(size, touch, { supply, boost: { cards, taken: null, left: .8 }, boosts: marks, supplyNote: say('Lasts until the mission ends.'), squad,
-          banner: { title: 'Wave contained', duration: 4 }, announcement: 2 }), size, safe, state(), wide), where = [language, JSON.stringify(size), offer, !!squad].join(' ');
+        const scene = buildUiScreen(combat(size, touch, { supply, boost: { cards, taken: null, left: .8 }, boosts: marks, supplyNote: say('Lasts until the mission ends.'), squad, lanes,
+          banner: { title: 'Wave contained', duration: 4 }, announcement: 2 }), size, safe, state(), wide), where = [language, JSON.stringify(size), offer, !!squad, lanes.length].join(' ');
         const shown = scene.hits.filter(hit => hit.variant === 'boost');
         assert.equal(shown.length, 3, where);
         assert.deepEqual(shown.map(hit => hit.id), supply.map(option => option.id));
@@ -327,6 +327,8 @@ test('the boost cards fit every screen in every language, clear of the crosshair
           assert.ok(r.y + r.h < size.h / 2 - 8, 'above the crosshair: ' + where + ' ' + JSON.stringify(r));
           assert.ok(wide(card.text, card.nameSize, 800) <= r.w - 18, 'the name fits: ' + where + ' ' + card.text);
         }
+        const frame = scene.draw.filter(item => item.kind === 'panel' && shown.every(hit => intersect(hit.rect, item.rect).h > 40));
+        assert.ok(frame.length && frame.every(({ rect: r }) => r.y + r.h < size.h / 2 - 12), 'the panel ends above the crosshair: ' + where + ' ' + JSON.stringify(frame.map(item => item.rect)));
         const others = parts(scene).filter(part => part.variant !== 'boost' && !(part.kind === 'panel' && shown.some(hit => intersect(hit.rect, part.rect).w > 1 && intersect(hit.rect, part.rect).h > 1 && part.rect.w > hit.rect.w * 1.02 && part.rect.x < hit.rect.x && part.rect.y < hit.rect.y)));
         for (const part of others) for (const hit of shown) { const o = intersect(part.rect, hit.rect); assert.ok(o.w <= 1 || o.h <= 1, where + ' covers ' + (part.id ?? part.text ?? part.kind)); }
       }
