@@ -195,8 +195,9 @@ function tellSprite(world, view) {
 }
 
 // A soldier's tell: its sight glints as it settles its aim on a suit, brightest as the burst is due.
-// The rifle is a hand's breadth across at 20 m; the glint is drawn no smaller than the eye can find.
-const GLINT = new THREE.Color(0xffd68a);
+// The rifle is a hand's breadth across at 20 m; the glint grows with distance so the eye finds
+// it, and stays small up close, where it would cover the face behind it.
+const GLINT = new THREE.Color(0xffd68a).multiplyScalar(2.4);
 const FIRES_FROM = new Set(['strafe', 'peek', 'push', 'backoff', 'search', 'advance']);
 export function aimGlint(soldier) {
   if (!soldier || soldier.targetId == null || soldier.burst > 0 || soldier.rest > .35 || !FIRES_FROM.has(soldier.state)) return 0;
@@ -213,7 +214,7 @@ function showGlint(world, enemy, view, reduceMotion) {
   const distance = away.length() || 1;
   view.tell.position.addScaledVector(away, .1 / distance);
   const flicker = reduceMotion ? 1 : .85 + .15 * Math.sin(world.clock * 31 + view.phase);
-  view.tell.scale.setScalar((.16 + .022 * distance) * (.5 + .5 * strength) * flicker);
+  view.tell.scale.setScalar((.13 + lerp(.014, .042, smoothstep(distance, 6, 18)) * distance) * (.5 + .5 * strength) * flicker);
   view.tell.material.color.copy(GLINT);
   view.tell.material.opacity = strength;
 }
