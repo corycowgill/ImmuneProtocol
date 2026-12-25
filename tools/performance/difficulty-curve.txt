@@ -49,3 +49,32 @@ turns and warn first, and the bot hides from the Screamer's pulse, which it did 
 Neural Cortex was recorded again the same day, after its finale: 14/50 on Medium with the suit
 arriving at the Mega Nano Bot as the waves had left it, 13/16 with the antibody cache the Mega Virus
 now leaves. The other nine arenas, five runs per strategy on the merged code: 64/90 on Medium.
+
+Closing measurement, 2026-12-25, 12 runs per strategy on the finished build, beside the game as it was
+before the graphics sprint of that day (25ceca7), both played by the bot of the finished build. That
+bot hunts the nearest pathogen after 15 s without damage and hides from the Screamer's pulse.
+
+Medium: 83/240 before, 193/240 now
+              before: anchor    rover           now: anchor       rover
+artery         6/12  11%        10/12  82%      12/12  18%        12/12  83%
+junction      12/12  54%         1/12  92%      12/12  52%        12/12  85%
+heart         12/12  28%         1/12   0%      12/12  28%         2/12   1%
+lungs          3/12  18%         6/12  66%       4/12   9%        12/12  67%
+stomach        0/12   2%         1/12  41%       6/12   7%        12/12  35%
+intestines     3/12  15%         5/12  56%       5/12   4%        12/12  37%
+colon          2/12  17%         5/12  43%       9/12   6%        11/12  27%
+lymph          6/12  25%         7/12  42%      12/12  31%        12/12  33%
+ear            1/12  23%         0/12  72%      11/12  19%         9/12  29%
+brain          1/12   2%         1/12  47%       5/12  19%        11/12  68%
+
+Hard: 0/144 before, 35/144 now (these six arenas only)
+              before: anchor    rover           now: anchor       rover
+colon          0/12   7%         0/12  38%       0/12   4%         1/12  11%
+intestines     0/12  21%         0/12  50%       0/12   4%         6/12  19%
+ear            0/12  39%         0/12  59%       5/12  15%         6/12  12%
+brain          0/12   0%         0/12   4%       2/12   4%         2/12  65%
+lungs          0/12   5%         0/12  77%       0/12   0%         7/12  53%
+stomach        0/12   0%         0/12  34%       0/12   0%         6/12  14%
+
+Colonic Reservoir on Hard is the one place left where the bot hardly ever wins. The rover mostly loses the
+Heart Valve on Medium (6/40 in a longer run, the same as before the last fixes) because it leaves its wounds.
