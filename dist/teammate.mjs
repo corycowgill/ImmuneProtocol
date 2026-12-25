@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.js';
-import { createArsenalView } from './arsenal-models.mjs';
+import { arsenalSteps } from './arsenal-models.mjs';
+import { allAtOnce } from './background-work.mjs';
 import { riggedSuit, suitModelVersion } from './suits.mjs';
 import { cloneSkinned, createNanonautRig, fireNanonaut, flinchNanonaut, poseNanonaut } from './nanonaut-view.mjs';
 import { createRepairTool } from './repair-tool.mjs';
@@ -8,7 +9,8 @@ import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 const DOWN = new THREE.Vector3(0, -1, 0);
 const { clamp, damp, lerp } = THREE.MathUtils;
 
-export function createTeammate(softMask, { hd = false } = {}) {
+export const createTeammate = (softMask, options) => allAtOnce(teammateSteps(softMask, options));
+export function* teammateSteps(softMask, { hd = false, later = false } = {}) {
   const root = new THREE.Group();
   root.name = 'Co-op teammate';
   root.visible = false;
@@ -100,7 +102,7 @@ export function createTeammate(softMask, { hd = false } = {}) {
   flash.rotation.x = -Math.PI / 2;
   // The teammate holds the same weapon model, parts, stickers and charm as their first-person view,
   // scaled down to the rig.
-  const arsenal = createArsenalView({ showHands: false });
+  const arsenal = yield* arsenalSteps({ showHands: false, later });
   const ARSENAL_SCALE = .68;
   arsenal.model.scale.setScalar(ARSENAL_SCALE);
   arsenal.model.position.set(0, .017, 0);

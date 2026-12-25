@@ -1,3 +1,6 @@
+import { download } from './asset-loading.mjs';
+import { rest } from './background-work.mjs';
+
 const MUSIC_CUES = [
   { mode: 'drift', file: 'arterial-drift.mp3', volume: 0.36 },
   { mode: 'combat', file: 'immune-response.mp3', volume: 0.43 },
@@ -349,27 +352,36 @@ export class GameAudio {
     const OfflineAudio = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
     const decoder = OfflineAudio ? new OfflineAudio(1, 1, 44100) : this.context;
     if (!decoder) return Promise.resolve([]);
+    let missing = false;
     const decode = async path => {
       try {
-        const response = await fetch(new URL(path, import.meta.url));
-        return response.ok ? await decoder.decodeAudioData(await response.arrayBuffer()) : null;
+        return await decoder.decodeAudioData(await download(new URL(path, import.meta.url).href));
       } catch {
+        missing = true;
         return null;
       }
     };
-    for (const [name, [duration, voice]] of Object.entries(SYNTHESIZED)) {
-      try {
-        this.samples.set(name, synthesize(decoder, duration, voice));
-      } catch {
-        // Missing cues fall back to silence.
+    // Worked out sample by sample here, about half a second in all: one at a time.
+    const cues = (async () => {
+      for (const [name, [duration, voice]] of Object.entries(SYNTHESIZED)) {
+        await rest();
+        try {
+          this.samples.set(name, synthesize(decoder, duration, voice));
+        } catch {
+          // Missing cues fall back to silence.
+        }
       }
-    }
-    const effects = Promise.all(EFFECTS.filter(name => !Object.hasOwn(SYNTHESIZED, name)).map(async name => {
+    })();
+    const effects = Promise.all(EFFECTS.filter(name => !Object.hasOwn(SYNTHESIZED, name) && !this.samples.has(name)).map(async name => {
       const buffer = await decode(`./assets/sfx/${name}.wav`);
       if (buffer) this.samples.set(name, buffer);
     }));
     const tracks = Promise.all(MUSIC_CUES.map(({ file }) => decode(`./assets/music/${file}`)));
-    this.assetsReady = Promise.all([effects, tracks]).then(([, buffers]) => buffers);
+    this.assetsReady = Promise.all([effects, tracks, cues]).then(([, buffers]) => {
+      // The game plays on without a sound it could not fetch; the next mission asks for it again.
+      if (missing) this.assetsReady = null;
+      return buffers;
+    });
     return this.assetsReady;
   }
 

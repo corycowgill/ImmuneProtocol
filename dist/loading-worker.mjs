@@ -1,0 +1,25 @@
+// The other side of off-thread.mjs.
+import { lodsReady, simplified } from './mesh-lod.mjs';
+import { allAtOnce } from './background-work.mjs';
+import { paintTissue } from './bio-textures.mjs';
+
+const TASKS = {
+  async simplify(given) {
+    if (!await lodsReady) throw new Error('No simplifier');
+    const made = allAtOnce(simplified(given));
+    return { made, give: made ? [made.joined.buffer] : [] };
+  },
+  tissue(name) {
+    const made = paintTissue(name);
+    return { made, give: [made.albedo.buffer, made.normal.buffer] };
+  },
+};
+
+addEventListener('message', async ({ data: { id, task, given } }) => {
+  try {
+    const { made, give } = await TASKS[task](given);
+    postMessage({ id, made }, give);
+  } catch (error) {
+    postMessage({ id, error: String(error?.message ?? error) });
+  }
+});

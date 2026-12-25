@@ -21,6 +21,7 @@
 //   - a fine detail normal that fades in only within a few metres of the camera;
 //   - the floor caustics (surface-fx.mjs) and, in the brain and inner ear, faintly glowing veins.
 import * as THREE from './vendor/three.module.js';
+import { allAtOnce } from './background-work.mjs';
 import { CAUSTIC_GLSL, causticTerm, causticUniforms } from './surface-fx.mjs';
 import { floorHeight, baseFloorHeight, VESSEL_BEAT } from './arena-scene.mjs';
 import { edgeDistance, terrainFootprints } from './terrain.mjs';
@@ -56,7 +57,9 @@ function seeded(seed) {
 }
 
 // Paints an arena's macro and mask textures. Returns null where there is no canvas (tests).
-export function paintGround(area, { nodes = [], obstacles = [], pieces = [], size = 2048 } = {}) {
+export const paintGround = (area, options) => allAtOnce(groundSteps(area, options));
+// (In pieces: background-work.mjs.)
+export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], size = 2048 } = {}) {
   if (typeof document === 'undefined') return null;
   const palette = GROUND[area] ?? GROUND.artery;
   const random = seeded([...area].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 101) >>> 0);
@@ -142,6 +145,7 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
       color.stroke();
     }
   }
+  yield;
   // The ways between the mission's start and its nodes, trodden smooth and a little paler, between
   // the larger forms that grow beside them.
   const layout = floorLayout(area, { nodes, obstacles, keepOff: terrainFootprints(pieces) });
@@ -155,6 +159,7 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
     }
   }
   for (const site of layout.sites) halo(color, size, site.x, site.z, site.r, palette.stain, .34);
+  yield;
   // Vein networks: branching vessels, densest around the nodes.
   const [veinCanvas, veinMask] = canvas(size / 2);
   veinMask.fillStyle = '#000';
@@ -188,12 +193,15 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
     for (let i = 0; i < 7; i++) {
       const a = i / 7 * TAU + random() * .5;
       vein(node.x + Math.cos(a) * 3.5, node.z + Math.sin(a) * 3.5, a, .32, 9 + random() * 6, 4);
+      yield;
     }
   }
   for (let i = 0; i < palette.veins; i++) {
     const [x, z] = inFloor();
     vein(x, z, random() * TAU, .12 + random() * .2, 4 + random() * 8, 3);
+    if (i % 20 === 19) yield;
   }
+  yield;
   // Healed scars along the wall base.
   for (let i = 0; i < 40; i++) {
     const a = random() * TAU, r = .9 + random() * .08;
@@ -224,6 +232,7 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
     color.drawImage(poolCanvas, 0, 0, size, size);
   }
 
+  yield;
   // ---- Masks (half resolution) ----
   const half = size / 2;
   const [aoCanvas, ao] = canvas(half);
@@ -253,11 +262,15 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
   }
   for (const node of nodes) blob(wet, half, node.x, node.z, 6, 'rgba(255,255,255,.45)');
 
+  yield;
   // Combine the masks, adding the wall's contact shadow and wetness that pools in low ground.
   const read = c => c.getContext('2d').getImageData(0, 0, half, half).data;
-  const [aoData, blendData, wetData, veinData] = [read(aoCanvas), read(blendCanvas), read(wetCanvas), read(veinCanvas)];
+  const aoData = read(aoCanvas), blendData = read(blendCanvas);
+  yield;
+  const wetData = read(wetCanvas), veinData = read(veinCanvas);
   const data = new Uint8Array(half * half * 4);
   for (let j = 0; j < half; j++) {
+    if (j % 128 === 0) yield;
     const z = (j + .5) / half * 2 * hz - hz;
     for (let i = 0; i < half; i++) {
       const x = (i + .5) / half * 2 * hx - hx;
@@ -274,6 +287,7 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
       data[o + 3] = veinData[o];
     }
   }
+  yield;
   // Where a shelf or ridge grows out of the floor: a dark crease round its foot, with fluid lying in
   // it. The raised ground wears this same material, so the crease runs up onto its flared side.
   for (const piece of pieces) {

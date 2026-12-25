@@ -419,7 +419,7 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
     }
     if (!slots[state.part]) state.part = Object.keys(slots)[0];
     const slot = state.part;
-    const cards = !carriedEditing() ? {} : art.thumbnailsFor?.(current.weapon) ?? art.thumbnails;
+    const cards = !carriedEditing() ? {} : art.thumbnailsFor(current.weapon);
     setText(panelTitle, slots[slot].name);
     setText(panelNote, Object.keys(slots[slot].options).length + ' options');
     subtabs.replaceChildren(...Object.entries(slots).map(([id, { name }]) => {

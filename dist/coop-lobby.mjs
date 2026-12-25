@@ -1,7 +1,6 @@
 import { COOP_SUITS, SUITS, loadSuitModels, normalizeSuit, saveSuit, savedSuit, suitModelVersion } from './suits.mjs';
 import { createLobbyBay } from './coop-lobby-bay.mjs';
 import { COOP_MAX_PLAYERS, COOP_MIN_PLAYERS, COOP_MODES, DEFAULT_COOP_SETTINGS } from './coop-protocol.mjs';
-import { LOW_MEMORY } from './asset-loading.mjs';
 import { DIFFICULTIES } from './difficulty.mjs';
 import { ENDLESS_AREAS } from './endless.mjs';
 import { missionName } from './mission-text.mjs';
@@ -222,7 +221,6 @@ export function attachLobby(client) {
   }
   return {
     prepare() {
-      if (!LOW_MEMORY) return prepareResources();
       preparation ??= prepareResources().catch(error => { preparation = null; throw error; });
       return preparation;
     },

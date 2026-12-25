@@ -3,15 +3,16 @@
 // skins, side decals, receiver stickers and hanging charms. The carbine's slot parts and the
 // gloves come from carbine.mjs.
 import * as THREE from './vendor/three.module.js';
-import { ACCENT_GLOW, accentPalette, createCarbine, finishPalette, finishTexture, joinParts, kitMaterials, scopeLens, scopeParts, sightFrame, sightPane } from './carbine.mjs';
+import { ACCENT_GLOW, accentPalette, createCarbine, finishPalette, finishTexture, joinParts, kitMaterials, kitSurfaceSteps, scopeLens, scopeParts, sightFrame, sightPane } from './carbine.mjs';
 import { createHoloReticle } from './shot-fx.mjs';
 import {
   DEFAULT_WEAPON_LOADOUT, WEAPON_CHARMS, WEAPON_DECALS, WEAPON_STICKERS, WEAPON_SKINS, normalizeWeaponLoadout,
 } from './weapon-mods.mjs';
 import { loadModel, loadTexture } from './asset-loading.mjs';
+import { allAtOnce, bitByBit } from './background-work.mjs';
 import { versionQuery } from './asset-versions.mjs';
 import {
-  skinTexture, decalTexture, dressShell, ensureWeathering, makeSkinnable, makeWeathered, setWeatheringAtlas,
+  skinTexture, decalTexture, dressShell, ensureWeathering, grimeTexture, makeSkinnable, makeWeathered, setWeatheringAtlas,
 } from './weapon-skins.mjs';
 
 // Weapon bodies are Blender models (tools/weapons/build_weapons.py), added once loaded; the
@@ -20,28 +21,60 @@ import {
 // into the weapon's baked occlusion and edge-wear atlas.
 const MODELLED = ['carbine', 'sniper', 'shotgun', 'launcher', 'pistol'];
 let weaponModels = new Map();
-export const weaponModelsReady = typeof document === 'undefined' ? Promise.resolve(weaponModels)
-  : Promise.all(MODELLED.map(kind => loadModel(new URL('./assets/weapons/' + kind + '.glb' + versionQuery('weapons'), import.meta.url).href)
-    .then(async gltf => {
-      const atlas = await loadTexture(new URL('./assets/weapons/' + kind + '-weathering.webp' + versionQuery('weapons'), import.meta.url).href);
-      if (atlas) {
+const weaponLoads = new Map();
+function loadWeapon(kind) {
+  if (!weaponLoads.has(kind)) {
+    weaponLoads.set(kind, loadModel(new URL('./assets/weapons/' + kind + '.glb' + versionQuery('weapons'), import.meta.url).href)
+      .then(async gltf => {
+        const atlas = await loadTexture(new URL('./assets/weapons/' + kind + '-weathering.webp' + versionQuery('weapons'), import.meta.url).href);
         // Blender's atlas is stored bottom-up; glTF UVs already count from the top.
         atlas.flipY = false;
         atlas.colorSpace = THREE.NoColorSpace;
         atlas.anisotropy = 4;
-      }
-      gltf.scene.userData.weatheringAtlas = atlas;
-      return [kind, gltf.scene];
-    }, error => {
-      console.warn('Could not load the ' + kind + ' model; showing its parts only', error);
-      return [kind, null];
-    })))
-    .then(entries => (weaponModels = new Map(entries.filter(([, scene]) => scene))));
+        gltf.scene.userData.weatheringAtlas = atlas;
+        return gltf.scene;
+      })
+      // Forgotten, so asking again fetches it again.
+      .catch(error => { weaponLoads.delete(kind); throw error; }));
+  }
+  return weaponLoads.get(kind);
+}
 
-export function prepareWeaponCosmetics(renderer) {
-  for (const id of Object.keys(WEAPON_SKINS)) renderer.initTexture(skinTexture(id));
-  for (const id of Object.keys(WEAPON_DECALS)) renderer.initTexture(decalTexture(id));
-  for (const id of Object.keys(WEAPON_STICKERS)) renderer.initTexture(stickerTexture(id));
+// The files a weapon in hand comes from, for the loading bar.
+export const weaponFiles = () => MODELLED.flatMap(kind => ['.glb', '-weathering.webp']
+  .map(end => new URL('./assets/weapons/' + kind + end + versionQuery('weapons'), import.meta.url).href));
+
+// Weapons built before the models came in, waiting to be given them.
+const undressed = new Set();
+let dressing = null, weaponsIn;
+export const weaponModelsReady = typeof document === 'undefined' ? Promise.resolve(weaponModels)
+  : new Promise(resolve => { weaponsIn = resolve; });
+
+// Loads every weapon body and fits it to the weapons already built, piece by piece. Throws
+// MissingAsset when a file cannot be fetched; calling again tries only what is missing.
+export async function loadWeaponModels() {
+  if (typeof document === 'undefined') return weaponModels;
+  const scenes = await Promise.all(MODELLED.map(loadWeapon));
+  if (!weaponModels.size) weaponModels = new Map(MODELLED.map((kind, index) => [kind, scenes[index]]));
+  dressing ??= (async () => {
+    for (const useModels of undressed) {
+      undressed.delete(useModels);
+      await bitByBit(useModels(weaponModels));
+    }
+    weaponsIn(weaponModels);
+  })().finally(() => { dressing = null; });
+  await dressing;
+  // One built while the last was being fitted.
+  if (undressed.size) return loadWeaponModels();
+  return weaponModels;
+}
+if (typeof document !== 'undefined') loadWeaponModels().catch(error => console.warn('The weapon models did not load', error));
+
+// Paints every skin, decal and sticker ahead of the armory's asking, one at a time.
+export function* prepareWeaponCosmetics(renderer) {
+  for (const [ids, texture] of [[WEAPON_SKINS, skinTexture], [WEAPON_DECALS, decalTexture], [WEAPON_STICKERS, stickerTexture]]) {
+    for (const id of Object.keys(ids)) { renderer.initTexture(texture(id)); yield; }
+  }
 }
 
 // A copy of one node of a weapon model, drawn with the given kit materials.
@@ -918,12 +951,54 @@ function wrappedDecal({ width, height, curve, angle = 0 }) {
   return geometry;
 }
 
+// Rays across a weapon's body that all lie in one plane (axis = at, in the space of `model`). Only the
+// faces that cross the plane can be hit, so they are picked out once: a body has tens of thousands,
+// and measuring where the hands go casts hundreds of rays. Returns cast(origin, direction), the
+// nearest front face hit, or null.
+export function slice(model, object, axis, at) {
+  model.updateMatrixWorld(true);
+  const toModel = new THREE.Matrix4(), inverse = model.matrixWorld.clone().invert(), faces = [], point = new THREE.Vector3();
+  object.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    const { index, attributes: { position } } = mesh.geometry, { side } = mesh.material;
+    toModel.multiplyMatrices(inverse, mesh.matrixWorld);
+    const turned = toModel.determinant() < 0 !== (side === THREE.BackSide);
+    const points = new Float32Array(position.count * 3), along = { x: 0, y: 1, z: 2 }[axis];
+    for (let i = 0; i < position.count; i++) point.fromBufferAttribute(position, i).applyMatrix4(toModel).toArray(points, i * 3);
+    const corner = i => new THREE.Vector3().fromArray(points, i * 3);
+    for (let i = 0, count = index ? index.count : position.count; i < count; i += 3) {
+      const a = index ? index.getX(i) : i, b = index ? index.getX(i + 1) : i + 1, c = index ? index.getX(i + 2) : i + 2;
+      const p = points[a * 3 + along] - at, q = points[b * 3 + along] - at, r = points[c * 3 + along] - at;
+      if (p > 1e-6 && q > 1e-6 && r > 1e-6 || p < -1e-6 && q < -1e-6 && r < -1e-6) continue;
+      const face = turned ? [corner(c), corner(b), corner(a)] : [corner(a), corner(b), corner(c)];
+      faces.push({ face, cull: side !== THREE.DoubleSide });
+    }
+  });
+  const ray = new THREE.Ray(), hit = new THREE.Vector3();
+  return (x, y, z, dx, dy, dz) => {
+    ray.set(point.set(x, y, z), hit.set(dx, dy, dz));
+    let nearest = null, least = Infinity;
+    for (const { face, cull } of faces) {
+      if (!ray.intersectTriangle(face[0], face[1], face[2], cull, hit)) continue;
+      const away = hit.distanceToSquared(ray.origin);
+      if (away < least) { least = away; (nearest ??= new THREE.Vector3()).copy(hit); }
+    }
+    return nearest;
+  };
+}
+
 // The first-person view: the carbine (with gloves) plus every other weapon, swapped by loadout.
-export function createArsenalView({ showHands = true } = {}) {
+// `later`: the modelled bodies are fitted by the next loadWeaponModels(), even if they are in already.
+export const createArsenalView = options => allAtOnce(arsenalSteps(options));
+export function* arsenalSteps({ showHands = true, later = false } = {}) {
+  yield* kitSurfaceSteps();
+  grimeTexture();
+  yield;
   const carbine = createCarbine({ showHands });
   const { model } = carbine;
   const bodies = {};
   for (const [kind, build] of Object.entries(BUILDERS)) {
+    yield;
     const kit = createKit();
     const body = build(kit);
     body.kit = kit;
@@ -953,7 +1028,7 @@ export function createArsenalView({ showHands = true } = {}) {
   const carbinePolymer = carbine.shell.map;
   // Adds the modelled bodies around the slot parts and mounts.
   let modelled = false, carbineNode = null;
-  const useModels = models => {
+  const useModels = function* (models) {
     if (modelled || !models.size) return;
     modelled = true;
     const carbineModel = models.get('carbine');
@@ -963,6 +1038,7 @@ export function createArsenalView({ showHands = true } = {}) {
       carbineNode = bodyNode;
     }
     for (const [kind, body] of Object.entries(bodies)) {
+      yield;
       const scene = models.get(kind);
       const bodyNode = scene && modelledNode(scene, 'body', body.kit, kind);
       if (!bodyNode) continue;
@@ -975,7 +1051,7 @@ export function createArsenalView({ showHands = true } = {}) {
         body.bolt.add(boltNode);
       }
     }
-    fitSupportHands();
+    yield* fitSupportHands();
     // A loadout applied before the swap re-shows the carbine body; apply it again.
     setLoadout(current);
   };
@@ -983,69 +1059,55 @@ export function createArsenalView({ showHands = true } = {}) {
   // forend's cross-section is measured at the hand (rays from the left and from below) and the
   // glove is placed at the same offset from it, so the fingers close on the real model instead of
   // floating where a placeholder body used to be. The pistol's glove only moves in to the grip.
-  const sweep = new THREE.Raycaster(), origin = new THREE.Vector3(), aim = new THREE.Vector3();
   function section(object, z) {
-    model.updateMatrixWorld(true);
-    const cast = (x, y, dx, dy) => {
-      origin.set(x, y, z);
-      model.localToWorld(origin);
-      aim.set(dx, dy, 0).transformDirection(model.matrixWorld);
-      sweep.set(origin, aim);
-      const hit = sweep.intersectObject(object, true)[0];
-      return hit ? model.worldToLocal(hit.point.clone()) : null;
-    };
+    const cast = slice(model, object, 'z', z);
     let minX = Infinity, minY = Infinity;
-    for (let y = -.2; y <= .15; y += .004) { const hit = cast(-1, y, 1, 0); if (hit) minX = Math.min(minX, hit.x); }
-    for (let x = -.1; x <= .1; x += .004) { const hit = cast(x, -1, 0, 1); if (hit) minY = Math.min(minY, hit.y); }
+    for (let y = -.2; y <= .15; y += .004) { const hit = cast(-1, y, z, 1, 0, 0); if (hit) minX = Math.min(minX, hit.x); }
+    for (let x = -.1; x <= .1; x += .004) { const hit = cast(x, -1, z, 0, 1, 0); if (hit) minY = Math.min(minY, hit.y); }
     return Number.isFinite(minX) && Number.isFinite(minY) ? { x: minX, y: minY } : null;
   }
-  function fitSupportHands() {
+  function* fitSupportHands() {
     if (!showHands || !carbineNode) return;
     const reference = section(carbineNode, carbineSupport.z);
     if (!reference) return;
     const dx = carbineSupport.x - reference.x, dy = carbineSupport.y - reference.y;
     for (const [kind, body] of Object.entries(bodies)) {
       if (!body.modelNode) continue;
+      yield;
       const cut = section(body.modelNode, body.supportRest.z);
       if (!cut) continue;
       body.supportRest.x = cut.x + dx;
       if (kind !== 'pistol') body.supportRest.y = cut.y + dy;
     }
-    fitPistolGrip();
+    yield;
+    yield* fitPistolGrip();
   }
   // The pistol is held two-handed: the trigger hand high on its grip (fitted the way it holds the
   // carbine's grip, measured from the right and from behind), and the support hand cupping it from
   // the left with its fingers wrapped over the front.
   function gripSection(object, y) {
-    model.updateMatrixWorld(true);
-    const cast = (x, z, dx, dz) => {
-      origin.set(x, y, z);
-      model.localToWorld(origin);
-      aim.set(dx, 0, dz).transformDirection(model.matrixWorld);
-      sweep.set(origin, aim);
-      const hit = sweep.intersectObject(object, true)[0];
-      return hit ? model.worldToLocal(hit.point.clone()) : null;
-    };
+    const cast = slice(model, object, 'y', y);
     let right = -Infinity, left = Infinity, rear = -Infinity, front = Infinity;
     for (let z = -.15; z <= .3; z += .004) {
-      const r = cast(1, z, -1, 0), l = cast(-1, z, 1, 0);
+      const r = cast(1, y, z, -1, 0, 0), l = cast(-1, y, z, 1, 0, 0);
       if (r) right = Math.max(right, r.x);
       if (l) left = Math.min(left, l.x);
     }
     for (let x = -.03; x <= .03; x += .003) {
-      const b = cast(x, 1, 0, -1), f = cast(x, -1, 0, 1);
+      const b = cast(x, y, 1, 0, 0, -1), f = cast(x, y, -1, 0, 0, 1);
       if (b) rear = Math.max(rear, b.z);
       if (f) front = Math.min(front, f.z);
     }
     return [right, left, rear, front].every(Number.isFinite) ? { right, left, rear, front } : null;
   }
-  function fitPistolGrip() {
+  function* fitPistolGrip() {
     const pistol = bodies.pistol;
     if (!pistol?.modelNode) return;
     const hand = carbineGripRest;
     const reference = gripSection(carbineNode, hand.y);
     // High on the grip, just under the slide, where a pistol is really held.
     const height = -.012;
+    yield;
     const grip = gripSection(pistol.modelNode, height);
     if (!reference || !grip) return;
     pistol.gripRest = new THREE.Vector3(grip.right + hand.x - reference.right, height, grip.rear + hand.z - reference.rear);
@@ -1182,8 +1244,8 @@ export function createArsenalView({ showHands = true } = {}) {
   }
 
   ensureWeathering(model);
-  if (weaponModels.size) useModels(weaponModels);
-  else weaponModelsReady.then(useModels);
+  if (weaponModels.size && !later) yield* useModels(weaponModels);
+  else undressed.add(useModels);
 
   return {
     model,

@@ -377,7 +377,7 @@ kbd{font:500 11px var(--mono);border:1px solid #9c8b7773;color:#e4decf;backgroun
 .campaign-total { margin-top: 9px; }
 .campaign-total strong { font-size: 31px; }
 .game{position:fixed;inset:0;background:#260c0c;overflow:hidden;touch-action:none;user-select:none}
-#world,.hud{position:absolute;inset:0;width:100%;height:100%}
+#world,#world-still,.hud{position:absolute;inset:0;width:100%;height:100%}
 #world{display:block;touch-action:none}
 .hud{pointer-events:none;font:500 11px/1.35 var(--mono);letter-spacing:.1em;text-shadow:0 2px 5px #080404d9;color:#fcf2df}
 .ammo-panel{position:absolute;min-width:177px;padding:11px 13px 12px;background:linear-gradient(115deg,#1a100fed,#1c1312dc);border-top:1px solid #d7c5ab62;border-left:1px solid #d7c5ab42}

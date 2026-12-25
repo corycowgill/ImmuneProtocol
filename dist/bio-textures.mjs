@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.js';
+import { offThread } from './off-thread.mjs';
 
 // Tileable, photographic-style tissue surfaces generated at load time: red blood cell membrane,
 // intestinal mucosa, bacterial biofilm, neural tissue and leukocyte membrane. Each returns an sRGB
@@ -218,7 +219,8 @@ function dataTexture(data, srgb) {
   return texture;
 }
 
-function build(name) {
+// The pixels of one: { albedo, normal }.
+export function paintTissue(name) {
   const random = seeded([...name].reduce((sum, char) => sum * 33 + char.charCodeAt(0), 5381) >>> 0);
   const color = new Float32Array(SIZE * SIZE * 4);
   const { height, strength } = RECIPES[name](random, color);
@@ -245,9 +247,17 @@ function build(name) {
   return { albedo, normal };
 }
 
+// Paints them all ahead in a worker (off-thread.mjs): one takes about a tenth of a second here.
+export function prepareBioTextures() {
+  return Promise.all(Object.keys(RECIPES).map(async name => {
+    const made = cache.has(name) ? null : await offThread('tissue', name).catch(() => null);
+    if (made && !cache.has(name)) cache.set(name, made);
+  }));
+}
+
 // Returns a texture for `name` (or its normal map) with its own repeat; pixel data is shared.
 export function bioTexture(name, repeat = [1, 1], isNormal = false) {
-  if (!cache.has(name)) cache.set(name, build(name));
+  if (!cache.has(name)) cache.set(name, paintTissue(name));
   const key = name + (isNormal ? ':normal:' : ':albedo:') + repeat.join('x');
   if (!cache.has(key)) {
     const pixels = cache.get(name);

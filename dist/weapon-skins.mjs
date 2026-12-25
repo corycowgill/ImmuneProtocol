@@ -672,7 +672,7 @@ export function fractalNoise(seed, cells, octaves = 3) {
 // Tiling noise for grime patches and roughness breakup, sampled triplanar in object space:
 // R broad patches, G mid-scale smudges, B fine grain.
 let grimeNoise = null;
-function grimeTexture() {
+export function grimeTexture() {
   if (grimeNoise) return grimeNoise;
   const size = 256;
   const fields = [fractalNoise(811, 4, 3), fractalNoise(353, 8, 3), fractalNoise(97, 64, 2)];

@@ -887,7 +887,7 @@ const FORMS = {
 // The floor is composed from large to small: the large forms and their buds stand where
 // floor-layout.mjs puts them, beside the paths; nodules and tufts crowd round their feet and
 // thicken into beds between them; granules lie everywhere. The paths keep to the small things.
-function groundCover(root, random, place, area) {
+function* groundCover(root, random, place, area) {
   const look = COVER[area] ?? COVER.artery, { sites, pathDistance } = place.layout;
   const nodules = [], tufts = [], grit = [];
   const nodule = (x, z, s, tall = 1) => nodules.push({ ...seat(place, x, z, s), ry: random() * TAU,
@@ -909,7 +909,9 @@ function groundCover(root, random, place, area) {
   const covered = (x, z, spare) => sites.some(site => Math.abs(site.x - x) < site.r + spare && Math.abs(site.z - z) < site.r + spare && Math.hypot(site.x - x, site.z - z) < site.r * .85 + spare);
   // Between them, laid on a jittered grid, so even the clear stretches are never quite bare.
   const step = 1.6;
+  let column = 0;
   for (let gx = -FLOOR_X; gx <= FLOOR_X; gx += step) {
+    if (++column % 12 === 0) yield;
     for (let gz = -FLOOR_Z; gz <= FLOOR_Z; gz += step) {
       const x = gx + (random() - .5) * step, z = gz + (random() - .5) * step;
       if ((x / FLOOR_X) ** 2 + (z / FLOOR_Z) ** 2 > .94 || !place.clear(x, z, .2)) continue;
@@ -948,6 +950,7 @@ function groundCover(root, random, place, area) {
   const [large, small] = FORMS[area] ?? FORMS.artery;
   const form = big => sites.filter(site => site.big === big).map(site => ({ x: site.x, y: place.floorHeight(site.x, site.z), z: site.z, ry: site.turn,
     sx: site.r * 1.08, sy: site.height, sz: site.r * (.86 + random() * .22), color: tint(random, 1.1, .3) }));
+  yield;
   const forms = [
     instanced(root, morphing([[colony(large, 14, 1.7), 130], [colony(large, 7, 1.7), 44], [colony(large, 4, 1.7), 18], [colony(large, 2, 1.7), 0]]), formSkin, form(true),
       { name: 'ground-forms', cell: 40, pad: .4 }),
@@ -955,11 +958,14 @@ function groundCover(root, random, place, area) {
   ];
   // These static pieces only shrink toward their origin in the vertex shader.
   // The larger patches for sub-decimetre granules and fluid save draw calls.
+  yield;
   const noduleMesh = instanced(root, swells({ seed: 3.1 }), rooted(bioMaterial(texture, [1, 1], skin), { own: .24, lift: 1.7, shade: .8 }),
     nodules, { name: 'ground-nodules', pad: 0, cell: 18 });
+  yield;
   const tuftMesh = instanced(root, morphing([[papillae({ count: 8, sides: 8, rows: 6 }), 84], [papillae({ count: 8, sides: 4, rows: 3 }), 26], [papillae({ count: 6, of: 8, sides: 3, rows: 2, mound: 0 }), 0]]),
     rooted(new THREE.MeshPhysicalMaterial({ color: look.tuft, roughness: .36, clearcoat: .5, clearcoatRoughness: .22 }), { own: .42, lift: 1.4, sway: .16, time: place.time }),
     tufts, { name: 'papilla-tufts', cell: 20 });
+  yield;
   const gritMesh = instanced(root, [[swell(2, { seed: 7.7, lumps: .22 }), 6], [swell(1, { seed: 7.7, lumps: .22, skirt: .2 }), 0]],
     rooted(new THREE.MeshStandardMaterial({ color: look.grit, roughness: .34 }), { own: .35, lift: 1.5 }), grit, { name: 'floor-grit', pad: 0, cell: 28 });
   return { setFraction: f => {
@@ -986,7 +992,7 @@ const drop = rings => withRoot(swell(rings, { lumps: 0, skirt: .12, dip: .3 }),
 
 // The small things that read up close under the helmet lamp: beads of fluid clustered on the
 // ground (each throws back a hard glint), and hair-fine filaments lying across it in loose loops.
-function minutiae(root, random, place, area, time) {
+function* minutiae(root, random, place, area, time) {
   const look = MINUTIAE[area] ?? MINUTIAE.artery;
   const drops = [], wetSpots = [];
   for (let cluster = 0; cluster < 520; cluster++) {
@@ -1005,10 +1011,13 @@ function minutiae(root, random, place, area, time) {
   const bead = rooted(new THREE.MeshPhysicalMaterial({ color: look.fluid, roughness: .04, metalness: 0, clearcoat: 1, clearcoatRoughness: .02, ior: 1.36, specularIntensity: 1 }),
     { own: .35, lift: 1.05 });
   bead.userData.noScatter = true;
+  yield;
   const dropMesh = instanced(root, morphing([[drop(4), 22], [drop(2), 6], [drop(1), 0]]), bead, drops, { name: 'droplets', pad: 0, cell: 28 });
 
+  yield;
   const parts = [];
   for (let i = 0; i < 400; i++) {
+    if (i % 100 === 99) yield;
     const spot = place.inside(.3);
     if (!spot) continue;
     let [x, z] = spot, heading = random() * TAU;
@@ -1040,8 +1049,10 @@ function minutiae(root, random, place, area, time) {
   };
   hair.customProgramCacheKey = () => 'floor-hair';
   // Hair-fine, so only the stretches within a few strides are drawn.
+  yield;
   const strands = chunkParts(root, parts, near => mergeGeometries(near.map(part => part.geometry)), hair, { cell: 36, far: 24, name: 'filaments' });
   // Tiny bubbles clinging in the fluid along the foot of the walls and around obstacles.
+  yield;
   const bubbles = [];
   const bubbleAt = (x, z) => {
     const radius = .008 + Math.pow(random(), 2.5) * .045;
@@ -1345,8 +1356,8 @@ const FLAVOUR = {
 
 const DETAILS = { artery: bloodstream, junction: bloodstream, lungs, stomach, ear, lymph, brain, intestines, colon };
 
-// Adds an arena's dressing to `root`. Returns a setQuality(high, fraction) function.
-export function addLevelDetails(area, root, { time, nodes = [], obstacles = [], keepOff = [], floorHeight = () => 0 }) {
+// Adds an arena's dressing to `root`, in pieces (background-work.mjs). Returns a setQuality(high, fraction) function.
+export function* levelDetailSteps(area, root, { time, nodes = [], obstacles = [], keepOff = [], floorHeight = () => 0 }) {
   if (!DECALS[area]) return () => {};
   const group = new THREE.Group();
   group.name = 'level-details-' + area;
@@ -1356,12 +1367,19 @@ export function addLevelDetails(area, root, { time, nodes = [], obstacles = [], 
   const place = { ...placement(random, nodes, obstacles, floorHeight, keepOff), time, layout: floorLayout(area, { nodes, obstacles, keepOff }) };
   keepClear = (x, z) => place.clear(x, z, -.5);
   const quality = DETAILS[area]?.(group, random, place, time);
+  yield;
   groundDecals(group, random, place, area);
+  yield;
   const debris = edgeDebris(group, random, place, area);
-  const small = minutiae(group, random, place, area, time);
+  yield;
+  const small = yield* minutiae(group, random, place, area, time);
+  yield;
   const creeping = crawlers(group, random, place, area, time);
+  yield;
   const flavour = FLAVOUR[area]?.(group, random, place);
-  const cover = groundCover(group, random, place, area);
+  yield;
+  const cover = yield* groundCover(group, random, place, area);
+  yield;
   keepClear = () => true;
   group.traverse(piece => { if (piece.material?.userData.rooted) piece.renderOrder = ROOTED_ORDER; });
   return (high, fraction = 1) => {

@@ -127,19 +127,21 @@ function colorGeometry(geometry, paint) {
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
-function floorGeometry() {
+function* floorGeometry() {
   const geometry = new THREE.PlaneGeometry(2 * CHAMBER_WIDTH + 8, 2 * CHAMBER_DEPTH + 8, 190, 240);
   geometry.rotateX(-Math.PI / 2);
   const vertices = geometry.attributes.position;
   const uv = geometry.attributes.uv;
   for (let i = 0; i < vertices.count; i++) uv.setXY(i, vertices.getX(i) / 4.6, vertices.getZ(i) / 4.6);
-  shapeFloor(geometry);
+  yield* floorSteps(geometry);
+  yield;
   return geometry;
 }
 
 // Lifts the shared floor to the current arena's ground (see setTerrainArea) and tints raised
 // plaque a fatty yellow so the rises read from across the chamber.
-export function shapeFloor(geometry) {
+export const shapeFloor = geometry => { for (const _ of floorSteps(geometry)); };
+export function* floorSteps(geometry) {
   const vertices = geometry.attributes.position;
   for (let i = 0; i < vertices.count; i++) {
     const x = vertices.getX(i);
@@ -148,8 +150,10 @@ export function shapeFloor(geometry) {
     vertices.setY(i, floorHeight(x, z) + edge * edge * 5);
   }
   vertices.needsUpdate = true;
+  yield;
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
+  yield;
   colorGeometry(geometry, (color, x, y, z) => floorTint(color, x, z));
 }
 const PLAQUE = new THREE.Color();
@@ -618,7 +622,8 @@ function makeHeartChamber(scene, skin, glow, random) {
   return chamber;
 }
 
-export function makeRoom(scene, tile, normal, glow, random) {
+// (In pieces: background-work.mjs.)
+export function* roomSteps(scene, tile, normal, glow, random) {
   const arteryDetails = new THREE.Group();
   scene.add(arteryDetails);
   const skin = options => new THREE.MeshPhysicalMaterial({
@@ -633,17 +638,21 @@ export function makeRoom(scene, tile, normal, glow, random) {
   });
 
   // A rougher coat on the floor breaks the bulb's reflection into wet sheen instead of a white pool.
-  const floor = addMesh(scene, floorGeometry(), skin({ vertexColors: true, roughness: .56, clearcoatRoughness: .52 }));
+  const floor = addMesh(scene, yield* floorGeometry(), skin({ vertexColors: true, roughness: .56, clearcoatRoughness: .52 }));
+  yield;
   const wall = addMesh(scene, wallGeometry(), skin({ vertexColors: true, side: THREE.DoubleSide, roughness: .56 }));
 
+  yield;
   const canopy = addMesh(scene, roofGeometry(), skin({ color: 0x9e6768, vertexColors: true, side: THREE.DoubleSide, roughness: .66 }));
 
+  yield;
   const vesselMaterial = addVesselRim(skin({ color: 0xdb7f82, roughness: .4, clearcoat: .78, clearcoatRoughness: .45 }));
   const tinyVesselMaterial = addVesselRim(skin({ color: 0xc8565c, emissive: 0x5c0c10, roughness: .32, clearcoat: .8, clearcoatRoughness: .22 }));
   // The great vessels (artery-vessels.mjs, shared with the simulation, which makes the stretches
   // that come down to the floor solid).
   addMesh(arteryDetails, joinTubes(ARTERY_VESSELS.map(greatVessel)), vesselMaterial);
 
+  yield;
   const tinyVesselMesh = addMesh(scene, wallVessels(), tinyVesselMaterial);
   // (The wall's vessels used to draw this many numbers: what follows keeps its places.)
   for (let i = 0; i < 1330; i++) random();
@@ -660,7 +669,9 @@ export function makeRoom(scene, tile, normal, glow, random) {
   arteryDetails.add(filament);
   arteryDetails.scale.set(...ARTERY_VESSEL_SCALE);
 
+  yield;
   const junctionDetails = makeJunction(scene, skin, glow);
+  yield;
   const heartDetails = makeHeartChamber(scene, skin, glow, random);
   return { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy,
     tinyVessels: tinyVesselMesh };

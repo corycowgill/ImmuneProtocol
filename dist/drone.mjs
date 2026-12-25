@@ -22,24 +22,23 @@ const MOUNTS = {
 };
 const ROTORS = ['rotor-0', 'rotor-1', 'rotor-2', 'rotor-3'];
 
-export const droneModelReady = typeof document === 'undefined' ? Promise.resolve(null)
-  : loadModel(new URL('./assets/companions/drone.glb', import.meta.url).href).then(async gltf => {
-    const atlas = await loadTexture(new URL('./assets/companions/drone-weathering.webp', import.meta.url).href);
-    if (atlas) {
-      // Blender's atlas is stored bottom-up; glTF UVs already count from the top.
-      atlas.flipY = false;
-      atlas.colorSpace = THREE.NoColorSpace;
-      atlas.anisotropy = 4;
-    }
+let droneScene = null, droneLoad = null;
+export const droneFiles = () => ['drone.glb', 'drone-weathering.webp'].map(name => new URL('./assets/companions/' + name, import.meta.url).href);
+// Throws when a file cannot be fetched, and tries afresh the next time it is asked.
+export function loadDroneModel() {
+  if (typeof document === 'undefined') return Promise.resolve(null);
+  const [model, weathering] = droneFiles();
+  droneLoad ??= loadModel(model).then(async gltf => {
+    const atlas = await loadTexture(weathering);
+    // Blender's atlas is stored bottom-up; glTF UVs already count from the top.
+    atlas.flipY = false;
+    atlas.colorSpace = THREE.NoColorSpace;
+    atlas.anisotropy = 4;
     gltf.scene.userData.weatheringAtlas = atlas;
-    return gltf.scene;
-  }, error => {
-    console.warn('Could not load the medic drone model', error);
-    return null;
-  });
-
-let droneScene = null;
-droneModelReady.then(scene => { droneScene = scene; });
+    return (droneScene = gltf.scene);
+  }).catch(error => { droneLoad = null; throw error; });
+  return droneLoad;
+}
 
 export function setDroneMounts(mounts) {
   Object.assign(MOUNTS, mounts);

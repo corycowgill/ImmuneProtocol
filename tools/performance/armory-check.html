@@ -10,7 +10,7 @@ const note = text => { problems.push(text); report.textContent += text + '\n'; }
 try {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  const art = await prepareArmoryArt(renderer);
+  const art = await prepareArmoryArt({ renderer });
   // ?weapons=turret renders the auto-turret with each part and a few dressed builds.
   if (query.get('weapons') === 'turret') {
     const builds = [['stock', {}]];
@@ -59,7 +59,7 @@ try {
     // Players see a rotated Loadout preview before opening Gunsmith. Exercise
     // that transform even when the fixture tests only one weapon.
     art.render(loadoutInSlot(base, 'primary'), { yaw: 1.2, pitch: .2 });
-    const cards = art.thumbnailsFor(weapon);
+    const cards = await art.prepareThumbnails(weapon);
     for (const [index, [label, loadout]] of builds.entries()) {
       const edited = loadoutInSlot(loadout, 'primary');
       const turned = sample(art.render(edited, { yaw: 1.2, pitch: .2 }));

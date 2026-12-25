@@ -57,7 +57,17 @@ function texture(element, color = true, repeat = true) {
 
 // Raw tissue, near white so each chunk is tinted by its species' gore colour: lumpy cells,
 // dark branching vessels and pale fat flecks. Tiles seamlessly.
-export function fleshTextures(size = 256) {
+let flesh = null, splat = null;
+export const fleshTextures = () => flesh ??= paintFlesh();
+export const splatTextures = () => splat ??= paintSplat();
+// Paints both ahead of the first use, one at a time.
+export function* prepareDebris() {
+  fleshTextures();
+  yield;
+  splatTextures();
+  yield;
+}
+function paintFlesh(size = 256) {
   const element = canvas(size);
   const context = element.getContext('2d');
   const random = seeded(90211);
@@ -110,7 +120,7 @@ export function fleshTextures(size = 256) {
 // A wet puddle: irregular body, satellite droplets, a streak or two, mottled clots inside and a
 // darker dried rim. White and grey only, so each puddle is tinted by its gore. Its normal map
 // gives the pool a raised, glistening edge.
-export function splatTextures(size = 256) {
+function paintSplat(size = 256) {
   const element = canvas(size);
   const context = element.getContext('2d');
   const random = seeded(4711);

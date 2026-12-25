@@ -1,6 +1,7 @@
 import { arteryClotHeight } from './solids.mjs';
 import { ARTERY_VALVE } from './artery-vessels.mjs';
 import * as THREE from './vendor/three.module.js';
+import { allAtOnce } from './background-work.mjs';
 import { chunkInstances, chunkParts, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
 import { floorLayout } from './floor-layout.mjs';
 import { ARENA_GROWTH, beyondRim } from './arena-scale.mjs';
@@ -9,9 +10,9 @@ import { ARENA_GROWTH, beyondRim } from './arena-scale.mjs';
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
 import { bioTexture } from './bio-textures.mjs';
-import { addLevelDetails, placement } from './level-details.mjs';
+import { levelDetailSteps, placement } from './level-details.mjs';
 import { morphing, turned } from './ground-growth.mjs';
-import { addLandmarks, crystalBurst, crystalStone, glassy, landmarkSeed, roofHeight, roofScale } from './landmarks.mjs';
+import { landmarkSteps, crystalBurst, crystalStone, glassy, landmarkSeed, roofHeight, roofScale } from './landmarks.mjs';
 
 // Large-scale set dressing and ambient VFX for every arena: blood-cell rivers and a pumping valve
 // gate in the bloodstream, patrolling white blood cells, the villus forest of the small intestine,
@@ -1593,7 +1594,10 @@ const SHAFT_COLORS = {
   colon: 0xe8d890, lymph: 0xcfe8ff, ear: 0xc8e0ff, brain: 0xc8a8ff,
 };
 
-export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacles = [], keepOff = [] }) {
+export const createLevelProps = (area, options) => allAtOnce(levelPropSteps(area, options));
+
+// The same, in pieces (background-work.mjs).
+export function* levelPropSteps(area, { glow, floorHeight, nodes = [], obstacles = [], keepOff = [] }) {
   const root = new THREE.Group();
   root.name = 'level-props-' + area;
   const random = seeded([...area].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 7) >>> 0);
@@ -1602,7 +1606,9 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
   let quality = true;
   const shaftColor = SHAFT_COLORS[area] ?? 0xffffff;
   const shafts = lightShafts(root, shaftColor, area === 'brain' ? 4 : 7, random, roofScale(area));
-  const detailQuality = addLevelDetails(area, root, { time, nodes, obstacles, keepOff, floorHeight });
+  yield;
+  const detailQuality = yield* levelDetailSteps(area, root, { time, nodes, obstacles, keepOff, floorHeight });
+  yield;
   const heartbeat = () => {
     const phase = (time.value / 1.15) % 1;
     return phase < .38 ? Math.sin(phase / .38 * Math.PI) : 0;
@@ -1619,6 +1625,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
       // out of one wall and into the other.
       rivers.push(river([[-60, 8.2, 63.5], [-44, 9.5, 46], [-20, 10.8, 22], [0, 11.2, 0], [20, 10.8, -22], [44, 9.5, -46], [60, 8.2, -63.5]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), 3, 16, .5, 2));
     }
+    yield;
     for (const flow of rivers) vesselSheath(root, flow, 0xffc2bc);
     // Ground-level torrents race along both walls just outside the playable floor. The heart's
     // valve sleeves sit there instead. They have no sheath of their own: the chamber's wall is their
@@ -1628,8 +1635,11 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
       rivers.push(river(spread([[44, 2, 62], [49, 2.4, 30], [50, 2.6, 0], [49, 2.4, -30], [46, 2, -62]]), 2.6, 18, .45, 2.2));
     }
     const total = 820;
+    yield;
     const cells = bloodRiver(root, rivers, total, time, random);
+    yield;
     const plasma = rivers.map(flow => plasmaHaze(root, flow, glow, 0xff9a8a, 90, random));
+    yield;
     const gate = area === 'artery' ? valveGate(root, glow, [ARTERY_VALVE.x, ARTERY_VALVE.y, ARTERY_VALVE.z], ARTERY_VALVE.radius, 0) : null;
     updates.push((dt, sim, reduced) => {
       const beat = reduced ? .3 : heartbeat();
@@ -1638,50 +1648,64 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
       cells(dt, pulse, quality ? total : 320);
       for (const update of plasma) update(dt, pulse);
     });
+    yield;
     const patrol = immunePatrol(root, glow, time, area === 'artery' ? 2 : 1, random, [.82, .96]);
     updates.push(dt => patrol(dt, floorHeight));
+    yield;
     if (area === 'artery') organPillars(root, area, obstacles, random);
   }
 
   if (area === 'intestines') {
+    yield;
     const setGrass = villusForest(root, time, random, nodes, obstacles, keepOff, floorLayout(area, { nodes, obstacles, keepOff }));
+    yield;
     const drift = nutrientDrift(root, glow, 500, random, 0xffe2a0);
     updates.push((dt, sim) => drift(dt, time.value, sim?.organ?.phase === 'active' ? 2 : 0));
     updates.quality = setGrass;
   }
 
   if (area === 'colon') {
+    yield;
     const biome = microbiome(root, time, random, nodes, obstacles, glow, keepOff);
     updates.push((dt, sim) => {
       const phase = sim?.organ?.phase;
       biome(dt, time.value, phase === 'active' ? 1 : phase === 'warning' ? .5 : 0);
     });
+    yield;
     const patrol = immunePatrol(root, glow, time, 1, random, [.85, .97]);
     updates.push(dt => patrol(dt, floorHeight));
   }
 
   if (area === 'lymph') {
+    yield;
     const cell = macrophage(root, glow, time);
     updates.push((dt, sim, reduced) => cell(dt, sim?.organ, floorHeight, reduced));
+    yield;
     const patrol = immunePatrol(root, glow, time, 3, random, [.8, .96]);
     updates.push(dt => patrol(dt, floorHeight));
+    yield;
     organPillars(root, area, obstacles, random);
+    yield;
     const drift = nutrientDrift(root, glow, 360, random, 0xcfe8ff);
     updates.push(dt => drift(dt, time.value));
   }
 
   if (area === 'brain') {
+    yield;
     const web = neuralWeb(root, glow, time, random, nodes, obstacles);
     updates.push((dt, sim, reduced) => web(dt, sim?.organ?.phase === 'active' || sim?.boss?.state === 'exposed', reduced));
   }
 
   if (area === 'lungs' || area === 'stomach' || area === 'ear') {
+    yield;
     organPillars(root, area, obstacles, random);
+    yield;
     const drift = nutrientDrift(root, glow, 380, random, area === 'stomach' ? 0xe8f08a : area === 'ear' ? 0xb8e8ff : 0xffffff);
     updates.push((dt, sim) => drift(dt, time.value, area === 'lungs' && sim?.organ?.phase === 'active' ? -3 : 0));
   }
 
-  const landmarks = addLandmarks(area, root, {
+  yield;
+  const landmarks = yield* landmarkSteps(area, root, {
     random: seeded(landmarkSeed(area)), time,
     place: placement(seeded(91), nodes, obstacles, floorHeight, keepOff), light: { color: shaftColor, landings: shafts.landings },
   });

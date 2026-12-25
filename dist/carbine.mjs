@@ -277,6 +277,16 @@ export function kitMaterials() {
   };
 }
 
+// Paints the shared surfaces above one at a time, ahead of the first weapon (arsenal-models.mjs).
+export function* kitSurfaceSteps() {
+  for (const kind of ['steel', 'polymer', 'fabric']) {
+    finishTexture(kind);
+    yield;
+    if (kind !== 'fabric') surfaceTexture(kind);
+    yield;
+  }
+}
+
 export function createCarbine({ showHands = true } = {}) {
   const model = new THREE.Group();
   const molded = finishTexture('polymer');

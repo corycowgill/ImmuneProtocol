@@ -93,34 +93,36 @@ export function loadHdSuit(id) {
       hdModels.set(id, prepareRigged(id, gltf, 'rigged, 4K'));
       modelVersion++;
       return hdModels.get(id);
-    }).catch(() => null));
+    }).catch(() => { hdLoads.delete(id); return null; }));
   }
   return hdLoads.get(id);
 }
 
-export function loadRiggedSuit(id) {
-  if (!COOP_SUITS.includes(id)) return Promise.resolve(null);
+export const suitFile = id => versioned('./assets/suits/rigged/' + id + '.glb');
+
+// Throws when the file cannot be fetched, and tries afresh the next time it is asked.
+export function needRiggedSuit(id) {
   if (!riggedLoads.has(id)) {
-    const url = versioned('./assets/suits/rigged/' + id + '.glb');
-    riggedLoads.set(id, loadModel(url).then(gltf => {
+    riggedLoads.set(id, loadModel(suitFile(id)).then(gltf => {
       const root = prepareRigged(id, gltf, 'rigged');
       riggedModels.set(id, root);
       modelVersion++;
       return root;
-    }).catch(() => null));
+    }).catch(error => { riggedLoads.delete(id); throw error; }));
   }
   return riggedLoads.get(id);
 }
 
+// The same, or null when there is no such suit or its file is unavailable.
+export function loadRiggedSuit(id) {
+  return COOP_SUITS.includes(id) ? needRiggedSuit(id).catch(() => null) : Promise.resolve(null);
+}
+
 // The rigged template for a suit, or null while it loads (or where it does not exist). `hd` asks
-// for the 4K copy, starting its download, and gives the standard one until it is in.
-export const riggedSuit = (id, hd = false) => {
-  if (hd && hdSuitsAllowed()) {
-    if (hdModels.has(id)) return hdModels.get(id);
-    loadHdSuit(id);
-  }
-  return riggedModels.get(id) ?? null;
-};
+// for the 4K copy and gives the standard one until that is in; game-loading.mjs fetches it, last of
+// all and never during a mission.
+export const riggedSuit = (id, hd = false) =>
+  (hd && hdSuitsAllowed() ? hdModels.get(id) : null) ?? riggedModels.get(id) ?? null;
 
 // Loads every suit's rigged model (startup, the lobby's portraits). Resolves to the templates.
 export const loadSuitModels = () => Promise.all(COOP_SUITS.map(id => loadRiggedSuit(id)));

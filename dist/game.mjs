@@ -10,13 +10,15 @@ import {
   WEAPON_ACCENTS, WEAPON_FINISHES, WEAPON_TYPES, legacyWeaponLoadout, loadoutWithBuild,
   normalizeWeaponBuild, normalizeWeaponLoadout,
 } from './weapon-mods.mjs';
-import { FIELD_UPGRADE_ART, prepareArmoryArt } from './armory-art.mjs';
-import { World } from './world.mjs';
+import { FIELD_UPGRADE_ART } from './armory-art.mjs';
+import { GameLoading } from './game-loading.mjs';
+import { playIs } from './background-work.mjs';
 import { loadingScreen, paintLoading } from './loading-screen.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { PerfOverlay, perfRequested } from './perf-overlay.mjs';
-import { LOW_MEMORY } from './asset-loading.mjs';
+import { LOW_MEMORY, MissingAsset } from './asset-loading.mjs';
 import { loadLab } from './coop-lobby-bay.mjs';
+import { SUIT_EVENT, loadSuitModels } from './suits.mjs';
 import { ENEMY_MODELS } from './enemy-models.mjs';
 import { GameAudio } from './audio.mjs';
 import { CoopClient, findCoopServer, savedCoopSession } from './coop-client.mjs';
@@ -54,7 +56,7 @@ import {
 import { Haptics } from './haptics.mjs';
 import { achievements, refreshAchievementMenu } from './achievement-system.mjs';
 import { promptOperatorAtStartup } from './profile-system.mjs';
-import { armoryDialog, armoryEvents, armoryOpen, openArmory, setupArmory } from './armory-menu.mjs';
+import { armoryDialog, armoryEvents, armoryOpen, openArmory } from './armory-menu.mjs';
 
 const menu = byId('menu');
 const aiDebug = new AIDebugSystem(document);
@@ -137,6 +139,7 @@ const sensitivityValue = byId('look-sensitivity-value');
 const qualityControl = byId('graphics-quality');
 const campaignEquipped = byId('campaign-equipped');
 session.audio = new GameAudio();
+playIs(() => session.running);
 
 
 // Menu, co-op and campaign state; what is shared with other modules is on `session`.
@@ -215,8 +218,16 @@ function applyOptions(values, changed) {
   perf.setEnabled(values['perf-overlay'] || perfForced);
   fpsFrames = fpsSince = 0;
   session.audio.setLevels(values['master-volume'], values['ambience-volume']);
-  session.world?.applyOptions(values);
-  if (session.paused && session.world) session.world.render(session.sim, 0, input, session.reduceMotion);
+  redraw();
+}
+// How the world is drawn has changed. The change waits its turn behind whatever is being prepared; a
+// paused mission shows it at once. (A World still being built takes the settings as they are then.)
+function redraw() {
+  if (!session.world) return;
+  loader.settle().then(() => {
+    if (session.running && session.paused) session.world.render(session.sim, 0, input, session.reduceMotion);
+  });
+  planAhead();
 }
 // Outside play no frame runs, so the settings preview drives its own short rumble loop.
 let rumblePreview = 0;
@@ -440,59 +451,44 @@ function setupLoadouts() {
   updatePracticeLoadout();
 }
 
+// The menu comes first: it needs its own pictures and nothing of the 3D. Everything else follows
+// behind it (game-loading.mjs), and whatever a player asks for waits only for its own part.
+const picture = async src => {
+  const image = new Image();
+  image.src = src;
+  await image.decode();
+};
+
 async function prepareGame() {
   await paintLoading();
   try {
-    if (!session.world) session.world = new World(canvas);
-    session.world.setQuality(graphicsQuality);
-    session.world.applyOptions(session.options);
-    const upgradeArt = new Image();
-    upgradeArt.src = FIELD_UPGRADE_ART;
-    const titleArt = new Image();
-    titleArt.src = './assets/hero.webp';
+    const world = loader.start();
+    world.then(made => { session.world = made; }, () => {});
     await Promise.all([
-      // Only the insertion site: each other arena is prepared by its own deployment loading
-      // screen, which rehearses it anyway. Preparing all ten here took minutes on desktop.
-      session.world.prepareAll([session.world.area], (done, total, label) => {
-        loadingScreen.progress(4 + 76 * done / total, label || 'Preparing arenas and effects');
-      }),
-      session.audio.prepare(),
-      ...Object.keys(ENEMY_MODELS).map(type => {
-        const portrait = new Image();
-        portrait.src = new URL('./assets/enemies/portraits/' + type + '.webp' + versionQuery(type), import.meta.url).href;
-        return portrait.decode();
-      }),
-      LOW_MEMORY ? Promise.resolve() : loadLab().then(lab => { if (!lab) throw new Error('The miniaturization lab could not load'); }),
-      upgradeArt.decode(), titleArt.decode(),
+      picture('./assets/hero.webp'), picture(FIELD_UPGRADE_ART),
       ...missionThumbnails.map(image => image.decode().catch(() => { image.hidden = true; })),
       document.fonts.ready,
+      // A browser that has no WebGL 2 says so here, not at the first deployment.
+      Promise.race([world, paintLoading()]),
     ]);
-    loadingScreen.progress(81, 'Photographing the arsenal');
-    await paintLoading();
-    session.armoryArt = await prepareArmoryArt(session.world.renderer);
-    // Desktop prepares all cards now; mobile uses the armory's existing first-visit cache.
-    for (const [i, weapon] of (LOW_MEMORY ? [] : Object.keys(WEAPON_TYPES)).entries()) {
-      await session.armoryArt.prepareThumbnails(weapon);
-      loadingScreen.progress(84 + 2 * i, 'Preparing ' + weaponName(weapon) + ' part cards');
-      await paintLoading();
-    }
-    setupArmory();
-    loadingScreen.progress(95, LOW_MEMORY ? 'Checking the insertion site' : 'Preparing the miniaturization lab and suit portraits');
-    await paintLoading();
-    if (!LOW_MEMORY) await getCoopClient().lobby.prepare();
-    loadingScreen.progress(97, 'Checking your carried weapons');
-    await session.world.prepareMission(new Simulation('artery', { weaponLoadout: session.weaponLoadout }), () => {});
     session.ready = true;
     displayMissionAccess();
     await loadingScreen.finish();
     if (new URL(location.href).searchParams.has('debug')) {
-      window.__immune = { launch: area => { if (session.running) mainMenu(); return launch(area, null, { upgrade: null }); }, sim: () => session.sim, world: session.world, resume };
+      window.__immune = { launch: area => { if (session.running) mainMenu(); return launch(area, null, { upgrade: null }); },
+        sim: () => session.sim, get world() { return session.world; }, resume, loader };
     }
     if (roomCode(new URL(location.href).searchParams.get('room'))) {
       const intro = byId('studio-intro');
       if (intro.open) intro.addEventListener('close', openCoop, { once: true });
       else openCoop();
     } else promptOperatorAtStartup(byId('studio-intro'));
+    loader.everythingElse(likelyMission, [
+      // The co-op lab, the other suits and the pathogens of later missions.
+      async () => { await Promise.all([loadLab(), loadSuitModels()]); },
+      () => loader.everySpecies(campaignAreas),
+      async () => { for (const type of Object.keys(ENEMY_MODELS)) await picture(new URL('./assets/enemies/portraits/' + type + '.webp' + versionQuery(type), import.meta.url).href); },
+    ]);
   } catch (error) {
     console.error('Could not prepare Immune Protocol', error);
     loadingScreen.fail(LOW_MEMORY
@@ -500,6 +496,83 @@ async function prepareGame() {
       : 'The lab could not finish preparation. Check your connection and WebGL 2, then retry.');
   }
 }
+
+const loader = new GameLoading({
+  canvas, audio: session.audio,
+  // Nobody is waiting: the menus are up, and the armory is not turning a weapon on its bench.
+  idle: () => !loading && !session.running && !armoryDialog.open,
+  current: () => ({ quality: graphicsQuality, options: session.options }),
+  onCards: () => { if (armoryDialog.open) session.armoryScreen?.draw(); },
+});
+
+// The mission the player is likeliest to start next: the one a report leads to, or the campaign's.
+let nextArea = null;
+function likelyMission() {
+  return missionFor(nextArea ?? campaignAreas[campaignCheckpoint?.results.length ?? 0]);
+}
+function missionFor(area, { bossPractice = false, online = false, weaponLoadout = session.weaponLoadout } = {}) {
+  return { area, bossPractice, online, weaponLoadout: weaponLoadout ?? session.weaponLoadout };
+}
+
+// Gets that mission ready behind the menus, or another the player has shown interest in. A player
+// who is still choosing moves on before anything has started.
+let planned = 0;
+function planAhead(mission = likelyMission, wait = 900) {
+  clearTimeout(planned);
+  // A phone holds one mission at a time and works on it during its briefing, not before.
+  if (LOW_MEMORY || !session.ready || navigator.connection?.saveData) return;
+  planned = setTimeout(() => {
+    if (!session.running && !loading) prepareAhead(typeof mission === 'function' ? mission() : mission);
+  }, wait);
+}
+function prepareAhead(mission) {
+  clearTimeout(planned);
+  loader.ahead(mission).catch(error => console.info('Not ready ahead of time:', error.message));
+}
+
+// Loads something the player is waiting for. A file that cannot be fetched is asked for again when
+// the player says so; if that fails too, the page starts over.
+async function untilLoaded(load) {
+  for (let failures = 0; ; failures++) {
+    try {
+      return await load();
+    } catch (error) {
+      if (!(error instanceof MissingAsset)) throw error;
+      console.error('Loading was interrupted', error);
+      releaseMouse();
+      await loadingScreen.askRetry('The lab lost its connection. Check your connection and retry loading.');
+      if (failures) {
+        location.reload();
+        await new Promise(() => {});
+      }
+    }
+  }
+}
+
+// The armory's bench is photographed in the background; opened before that, it is waited for here.
+armoryEvents.prepare = async () => {
+  if (loading) return false;
+  if (!loader.art) {
+    const previousControl = document.activeElement;
+    loading = true;
+    displayMissionAccess();
+    try {
+      loadingScreen.begin('Armory', 'Preparing your microscopic arsenal and the world inside the host.', 'ARMORY');
+      await untilLoaded(() => loader.armoryNow((value, label) => loadingScreen.progress(value, label)));
+      await loadingScreen.finish();
+    } catch (error) {
+      console.error('Could not open the armory', error);
+      loadingScreen.fail('The lab could not finish preparation. Check your connection and WebGL 2, then retry.');
+      return false;
+    } finally {
+      loading = false;
+      displayMissionAccess();
+    }
+    previousControl?.focus?.({ preventScroll: true });
+  }
+  session.armoryArt = loader.art;
+  return true;
+};
 
 function roomCode(value) {
   const code = String(value ?? '').trim().toUpperCase();
@@ -586,6 +659,10 @@ function syncCoopRoom() {
   }
   if (session.onlineRun && resultDialog.open) syncCoopCheckpoint();
   syncCoopIndicators();
+  // The arena is made ready while the squad picks its suits.
+  if (!session.running && room.phase === 'lobby') {
+    planAhead(missionFor(room.settings?.mode === 'endless' ? room.settings.arena : campaignAreas[0], { online: true }));
+  }
 }
 
 function clearCoopRoom(notifyServer) {
@@ -681,16 +758,14 @@ async function openCoop() {
   if (code) coopCode.value = code;
   coopName.value = readSetting(coopNameKey) ?? profiles.active?.name ?? '';
   const client = getCoopClient();
-  if (LOW_MEMORY) {
-    setCoopStatus('Preparing the miniaturization lab…');
-    try { await client.lobby.prepare(); }
-    catch (error) {
-      console.error('Could not prepare the co-op lab', error);
-      setCoopStatus('The lab could not finish loading. Close and reopen online co-op to retry.');
-      return;
-    }
-    if (!coopDialog.open) return;
+  setCoopStatus('Preparing the miniaturization lab…');
+  try { await client.lobby.prepare(); }
+  catch (error) {
+    console.error('Could not prepare the co-op lab', error);
+    setCoopStatus('The lab could not finish loading. Close and reopen online co-op to retry.');
+    return;
   }
+  if (!coopDialog.open) return;
   const saved = code && savedCoopSession(code);
   setCoopStatus(code ? 'You’ve been invited to room ' + code + '.' : '');
   if (saved && !client.session) client.connect({ type: 'resume', code, token: saved.token });
@@ -725,6 +800,8 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
   if (drill?.bossPractice && (area !== 'brain' || !megaVirusReached)) return;
   if (briefingPlaying()) return;
   if (run && !drill && !onlineState && !checkpoint) {
+    // The mission is made ready behind its briefing, so what is left to wait for afterwards is short.
+    prepareAhead(missionFor(area));
     await playMissionBriefing(area);
     if (!session.ready || loading || session.running) return;
   }
@@ -752,8 +829,6 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
   const unlocked = Promise.resolve(session.audio.unlock()).catch(() => {});
   const levelMusic = session.audio.setLevel(area);
   try {
-    session.world.setArea(area);
-    session.world.setQuality(graphicsQuality);
     const upgrade = run?.upgrade ?? drill?.upgrade;
     const nextSim = onlineState ?? new Simulation(area, {
       tutorial: area === 'artery' && !session.trainingComplete && !drill && !checkpoint,
@@ -767,7 +842,11 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     loadingScreen.begin(missionName(area), 'Preparing the arena, your loadout and combat effects before insertion.', endlessRun
       ? 'ENDLESS' : 'MISSION ' + String(index + 1).padStart(2, '0') + ' / ' + campaignAreas.length);
     await paintLoading();
-    await session.world.prepareMission(nextSim, (value, label) => loadingScreen.progress(value, label));
+    const mission = missionFor(area, { bossPractice: !!drill?.bossPractice, online: Boolean(onlineState),
+      weaponLoadout: onlineState ? nextSim.weaponLoadout : session.weaponLoadout });
+    session.world = await untilLoaded(() => loader.mission(mission, (value, label) => loadingScreen.progress(value, label)));
+    await loader.firstFrame(nextSim);
+    loadingScreen.progress(99, 'Insertion site ready');
     // Give the level's theme a moment to finish decoding; a slow connection falls back
     // to the shared combat cue rather than holding the player on the loading screen.
     await Promise.race([levelMusic, new Promise(resolve => setTimeout(resolve, 4000))]);
@@ -795,6 +874,8 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     session.guardHintUntil = 0;
     session.running = true;
     session.paused = false;
+    nextArea = null;
+    backdrop.hidden = true;
     profiles.touch();
     achievements.missionStart({
       area, checkpoint: !!checkpoint, upgrade, online: session.onlineRun, bossPractice: !!drill?.bossPractice,
@@ -802,9 +883,9 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     });
     session.audio.setActive(true);
     syncMusic();
-    const mission = session.sim;
+    const played = session.sim;
     Promise.resolve(unlocked).then(() => {
-      if (session.running && !session.paused && session.sim === mission && session.sim.clock < 1.25) session.audio.play({ type: 'deploy' });
+      if (session.running && !session.paused && session.sim === played && session.sim.clock < 1.25) session.audio.play({ type: 'deploy' });
     }).catch(() => {});
     if (checkpoint) announce(checkpointName(checkpoint).toUpperCase(), 'RESUMED FROM CHECKPOINT', 3.2);
     else if (session.onlineRun && endlessRun) announce('CO-OP ENDLESS · ' + missionName(area).toUpperCase(), 'THE WAVES NEVER STOP · EACH ONE HITS HARDER', 3.2);
@@ -824,6 +905,7 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     animation = requestAnimationFrame(frame);
     if (session.onlineRun) syncCoopRoom();
   } catch (error) {
+    loader.giveUp();
     await loadingScreen.finish();
     console.error('Could not start Immune Protocol', error);
     if (missionOutro) endMissionOutro();
@@ -956,6 +1038,8 @@ function chooseExtraction(choice) {
 
 function mainMenu(keepRoom = false) {
   if (missionOutro) endMissionOutro();
+  nextArea = null;
+  backdrop.hidden = true;
   session.running = false;
   aiDebug.update(session.sim, performance.now(), false);
   session.paused = false;
@@ -981,6 +1065,7 @@ function mainMenu(keepRoom = false) {
   syncMusic();
   displayBest();
   displayMissionAccess();
+  planAhead();
   (campaignCheckpoint ? resumeCampaignButton : deploy).focus();
 }
 
@@ -1091,6 +1176,7 @@ function selectPracticeMission(entry) {
   practiceDeploy.setAttribute('aria-label', 'Deploy to ' + name);
   missionError.hidden = true;
   entry.button.focus();
+  planAhead(missionFor(entry.area, { bossPractice: entry.bossPractice }));
 }
 
 function returnFromResult() {
@@ -1218,8 +1304,29 @@ function endMissionOutro() {
   game.classList.remove('outro');
 }
 
+// The arena shows through the mission report. It is kept there as a picture, because the renderer
+// goes on to the next mission behind it.
+const backdrop = document.createElement('canvas');
+backdrop.id = 'world-still';
+backdrop.hidden = true;
+backdrop.setAttribute('aria-hidden', 'true');
+canvas.after(backdrop);
+function keepBackdrop() {
+  if (LOW_MEMORY || !session.running || !session.world) return;
+  try {
+    session.world.drawFrame(session.reduceMotion);
+    backdrop.width = canvas.width;
+    backdrop.height = canvas.height;
+    backdrop.getContext('2d').drawImage(canvas, 0, 0);
+    backdrop.hidden = false;
+  } catch (error) {
+    console.warn('Could not keep the arena behind the report', error);
+  }
+}
+
 function finish() {
   if (missionOutro) endMissionOutro();
+  keepBackdrop();
   session.running = false;
   session.haptics.stop();
   clearAbilityHints();
@@ -1247,6 +1354,12 @@ function finish() {
   const resume = won ? null : waveCheckpoint();
   const next = won ? (session.onlineRun ? coopClient.room?.nextArea : campaign ? nextMission(session.sim.area) : null) : null;
   const reward = Boolean(campaign && next);
+  // The next mission is made ready while its report is read; a lost one is ready as it is.
+  nextArea = next ?? session.sim.area;
+  if (next) {
+    planAhead(missionFor(next, { online: session.onlineRun }), 0);
+    if (!LOW_MEMORY) session.audio.setLevel(next);
+  }
   const complete = Boolean((campaign || session.onlineRun) && won && !next);
   if (campaign && next && campaignAreas.indexOf(next) > unlockedMission) {
     unlockedMission = campaignAreas.indexOf(next);
@@ -1568,9 +1681,7 @@ syncMix();
 qualityControl.addEventListener('change', () => {
   graphicsQuality = qualityControl.value;
   writeSetting(qualityKey, graphicsQuality);
-  if (!session.world) return;
-  session.world.setQuality(graphicsQuality);
-  if (session.paused) session.world.render(session.sim, 0, input, session.reduceMotion);
+  redraw();
 });
 menu.addEventListener('click', () => {
   if (!loading) session.audio.unlock().catch(() => {});
@@ -1779,6 +1890,7 @@ function reloadProfileState() {
 addEventListener('immune-protocol:profile', reloadProfileState);
 
 armoryEvents.changed = loadout => {
+  planAhead();
   if (coopClient?.localPlayer?.ready && ['lobby', 'finished'].includes(coopClient.room?.phase)) coopClient.setReady(false, loadout);
 };
 setMuted(session.muted);
@@ -1787,5 +1899,7 @@ syncMusic();
 displayBest();
 setupLoadouts();
 displayMissionAccess();
+// Another suit, or another operator with a kit of their own.
+for (const event of [SUIT_EVENT, 'immune-protocol:profile']) addEventListener(event, () => planAhead());
 prepareGame();
 if (typeof navigator.getGamepads === 'function') requestAnimationFrame(controllerFrame);

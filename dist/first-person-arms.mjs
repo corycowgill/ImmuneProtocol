@@ -5,7 +5,8 @@
 // they are dressed in patches of the suit's textures (dressGloves) and the cut arm segments
 // (createSuitArm) where those are available.
 import * as THREE from './vendor/three.module.js';
-import { hdSuitsAllowed, loadHdSuit, loadRiggedSuit, normalizeSuit, riggedSuit, savedSuit, SUIT_EVENT } from './suits.mjs';
+import { allAtOnce, bitByBit, rest } from './background-work.mjs';
+import { loadRiggedSuit, normalizeSuit, riggedSuit, savedSuit, SUIT_EVENT } from './suits.mjs';
 import { skinOf } from './death-debris.mjs';
 
 const arms = new Set();
@@ -193,7 +194,8 @@ export function createSuitArm(parent, side, { bend = new THREE.Vector3(side === 
 // person body does. Returns a part map with a `rig` of joint heights, as suitParts does.
 const ARM_BONES = { bicep: 'Arm', forearm: 'ForeArm', glove: 'Hand' };
 const cutCache = new WeakMap();
-export function armPartsFromRigged(template) {
+export const armPartsFromRigged = template => allAtOnce(armPartSteps(template));
+function* armPartSteps(template) {
   if (!template) return null;
   if (cutCache.has(template)) return cutCache.get(template);
   let skinned = null;
@@ -219,6 +221,7 @@ export function armPartsFromRigged(template) {
     }
     strongest[v] = best;
   }
+  yield;
   const parts = new Map(), rig = {};
   const p = new THREE.Vector3(), n = new THREE.Vector3();
   for (const side of ['Left', 'Right']) {
@@ -236,6 +239,7 @@ export function armPartsFromRigged(template) {
       glove: { bones: fingers, top: wrist, bottom: wrist.clone().add(wrist.clone().sub(elbow).setLength(.18)), unit: false },
     };
     for (const [name, segment] of Object.entries(segments)) {
+      yield;
       const axis = segment.bottom.clone().sub(segment.top);
       const length = axis.length();
       const down = axis.normalize();
@@ -291,33 +295,43 @@ export function armPartsFromRigged(template) {
 // are cut from the rigged suit (on the High tier, its 4K copy); the jointed suit stands in where
 // the rigged one is unavailable (low-memory devices skip it). Resolves once the hands are on, which
 // the loading screen waits for: a mission must not open on the stand-in gloves and swap them in view.
-export async function wearSuit(id = savedSuit()) {
+let dressing = Promise.resolve();
+export function wearSuit(id = savedSuit()) {
+  dressing = dressArms(id);
+  return dressing;
+}
+// Resolves once the arms wear what was last asked for (the operator can change while it loads).
+export async function armsReady() {
+  for (let seen = null; seen !== dressing;) await (seen = dressing);
+}
+
+async function dressArms(id) {
   const suit = normalizeSuit(id);
   const ticket = ++request;
   let parts = null;
-  const rigged = riggedSuit(suit) ?? await loadRiggedSuit(suit);
+  let rigged = riggedSuit(suit) ?? await loadRiggedSuit(suit);
   if (ticket !== request) return;
-  try { parts = armPartsFromRigged(rigged); } catch (error) { console.warn('Could not cut the first-person arms from the rigged suit', error); }
-  if (parts?.cut && hdSuitsAllowed()) {
-    // The 4K copy replaces it once it has streamed in.
-    loadHdSuit(suit).then(hd => {
-      if (!hd || ticket !== request) return;
-      const sharp = armPartsFromRigged(hd);
-      if (!sharp) return;
-      wornParts = sharp;
-      wornTemplate = hd;
-      for (const set of handSets) dressHands(set, hd);
-      for (const set of gloveSets) dressGloves(set);
-      for (const arm of arms) arm.wear(sharp);
-    });
+  try { parts = await bitByBit(armPartSteps(rigged)); } catch (error) { console.warn('Could not cut the first-person arms from the rigged suit', error); }
+  // The 4K copy, if it is in (game-loading.mjs dresses again once it has fetched one).
+  const sharp = parts?.cut ? riggedSuit(suit, true) : rigged;
+  if (sharp !== rigged) {
+    await rest();
+    const cut = await bitByBit(armPartSteps(sharp));
+    if (cut) { parts = cut; rigged = sharp; }
   }
+  await rest();
+  if (ticket !== request) return;
   wornSuit = parts ? suit : null;
   wornParts = parts;
   wornTemplate = rigged ?? null;
   for (const set of gloveSets) dressGloves(set);
   for (const arm of arms) arm.wear(parts);
   if (!wornTemplate) for (const set of handSets) set.useModelHands(false);
-  else await Promise.all([...handSets].map(set => dressHands(set, wornTemplate)));
+  else for (const set of handSets) {
+    await rest();
+    if (ticket !== request) return;
+    await dressHands(set, wornTemplate);
+  }
 }
 
 export const wornFirstPersonSuit = () => wornSuit;

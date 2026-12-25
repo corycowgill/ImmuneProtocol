@@ -10,6 +10,8 @@
 // it stands; anything else that shows the model (the guide, the briefing) draws all of it.
 import * as THREE from './vendor/three.module.js';
 import { MeshoptSimplifier } from './vendor/meshopt_simplifier.mjs';
+import { allAtOnce, bitByBit } from './background-work.mjs';
+import { offThread } from './off-thread.mjs';
 
 // Share of the triangles kept, and the size on screen (radius in pixels) a version may be drawn
 // up to however small its error: the outline is not all there is to see close to.
@@ -31,34 +33,74 @@ export const lodsReady = MeshoptSimplifier.supported
   ? MeshoptSimplifier.ready.then(() => true, () => false) : Promise.resolve(false);
 
 // Gives a geometry its coarser versions. Call after lodsReady, before it is first drawn.
-export function buildLods(geometry) {
-  const { index } = geometry, { position } = geometry.attributes;
-  if (geometry.userData.lods || !index || index.count < WORTH_IT * 3 || !MeshoptSimplifier.supported) return;
+export function buildLods(geometry) { allAtOnce(lodSteps(geometry)); }
+
+// The same without holding the page up: a scan takes up to a fifth of a second. In a worker, or here
+// with a `pause` between the levels.
+export async function buildLodsGently(geometry, pause) {
+  const given = shapeOf(geometry);
+  if (!given) return;
+  wear(geometry, await offThread('simplify', given).catch(() => bitByBit(simplified(given), pause)));
+}
+
+export function* lodSteps(geometry) {
+  const given = shapeOf(geometry);
+  if (given) wear(geometry, yield* simplified(given));
+}
+
+// What the simplifier needs of a geometry, as plain numbers; null for one it has nothing to do for.
+function shapeOf(geometry) {
+  const { index } = geometry, { position, uv } = geometry.attributes;
+  if (geometry.userData.lods || !index || index.count < WORTH_IT * 3 || !MeshoptSimplifier.supported) return null;
   const points = new Float32Array(position.count * 3);
   for (let i = 0; i < position.count; i++) {
     points[i * 3] = position.getX(i);
     points[i * 3 + 1] = position.getY(i);
     points[i * 3 + 2] = position.getZ(i);
   }
-  const full = Uint32Array.from(index.array);
+  let us = null, vs = null;
+  if (uv) {
+    us = new Float32Array(uv.count); vs = new Float32Array(uv.count);
+    for (let i = 0; i < uv.count; i++) { us[i] = uv.getX(i); vs[i] = uv.getY(i); }
+  }
   if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  return { full: Uint32Array.from(index.array), points, us, vs, radius: geometry.boundingSphere.radius };
+}
+
+function wear(geometry, made) {
+  const { index } = geometry;
+  if (!made) {
+    if (index.count > HEAVY * 3) console.warn(`${geometry.name || 'A model'} of ${index.count / 3} triangles has no coarser version: it is drawn whole at any distance`);
+    return;
+  }
+  const { joined, lods } = made, { constructor } = index.array;
+  geometry.setIndex(new THREE.BufferAttribute(joined instanceof constructor ? joined : constructor.from(joined), 1));
+  geometry.setDrawRange(0, lods[0].count);
+  geometry.userData.lods = lods;
+}
+
+// The coarser versions: every level's faces one after another, and where each starts. null if none helps.
+export function* simplified({ full, points, us, vs, radius }) {
   // The simplifier measures error as a share of the model's size.
-  const reach = MeshoptSimplifier.getScale(points, 3) / geometry.boundingSphere.radius;
+  const reach = MeshoptSimplifier.getScale(points, 3) / radius, vertices = points.length / 3;
   const lods = [{ start: 0, count: full.length, error: 0, below: Infinity }], versions = [full];
-  const seamless = geometry.attributes.uv ? (full.length > HUGE * 3 ? Infinity : SEAMLESS_BELOW) : 0;
+  const seamless = us ? (full.length > HUGE * 3 ? Infinity : SEAMLESS_BELOW) : 0;
   let total = full.length, whole = null;
   for (const { keep, below } of LEVELS) {
     const target = Math.floor(full.length * keep / 3) * 3;
     // Once it has stalled it would stall at every coarser level too, and a model with a seam on
     // nearly every edge has half again as many vertices as triangles: then it is not even tried.
-    const stalls = whole || position.count * 3 > full.length * 1.5;
+    const stalls = whole || vertices * 3 > full.length * 1.5;
+    yield;
     let [version, error] = stalls ? [full, 0] : MeshoptSimplifier.simplify(full, points, 3, target, .06);
     if (version.length > target * 1.5 && below <= seamless) {
+      yield;
       // It starts from the last level that worked, and each level from the one before: quicker, and out
       // by the sum of what they are.
       whole ??= { ...weld(versions.at(-1), points), off: lods.at(-1).error / reach };
+      yield;
       const [faces, off] = MeshoptSimplifier.simplify(whole.faces, whole.points, 3, target, .06);
-      if (faces.length < version.length * HELPS) [version, error] = [texture(faces, whole.places, geometry.attributes.uv), whole.off + off];
+      if (faces.length < version.length * HELPS) [version, error] = [texture(faces, whole.places, us, vs), whole.off + off];
       whole.faces = faces;
       whole.off += off;
     }
@@ -67,15 +109,10 @@ export function buildLods(geometry) {
     versions.push(version);
     total += version.length;
   }
-  if (lods.length < 2) {
-    if (full.length > HEAVY * 3) console.warn(`${geometry.name || 'A model'} of ${full.length / 3} triangles has no coarser version: it is drawn whole at any distance`);
-    return;
-  }
-  const joined = new index.array.constructor(total);
+  if (lods.length < 2) return null;
+  const joined = new Uint32Array(total);
   versions.reduce((offset, version) => { joined.set(version, offset); return offset + version.length; }, 0);
-  geometry.setIndex(new THREE.BufferAttribute(joined, 1));
-  geometry.setDrawRange(0, full.length);
-  geometry.userData.lods = lods;
+  return { joined, lods };
 }
 
 // The faces of a model with the vertices at one point made one. `places` has the model's vertices at
@@ -109,9 +146,8 @@ function weld(index, points) {
 // Gives each corner of welded faces back a vertex of the model: of those at its point, the three
 // that lie closest together on the texture.
 const CLOSE = 1e-4; // (a hundredth of the texture) squared: on one island
-function texture(faces, places, uv) {
-  const out = new Uint32Array(faces.length), us = new Float32Array(uv.count), vs = new Float32Array(uv.count);
-  for (let i = 0; i < uv.count; i++) { us[i] = uv.getX(i); vs[i] = uv.getY(i); }
+function texture(faces, places, us, vs) {
+  const out = new Uint32Array(faces.length);
   let least = 0;
   const nearest = (vertex, others) => {
     let best = others[0];
@@ -176,7 +212,8 @@ export function useLods(model) {
 // `root`, bakes where it stands into its vertices and returns the fused meshes, in root's own space;
 // `leave(object)` keeps a branch out of it (whatever moves, blinks or is switched on its own).
 const place = new THREE.Matrix4(), toRoot = new THREE.Matrix4(), turn = new THREE.Matrix3(), point = new THREE.Vector3();
-export function fuse(root, leave = () => false) {
+export const fuse = (root, leave) => allAtOnce(fuseSteps(root, leave));
+export function* fuseSteps(root, leave = () => false) {
   root.updateWorldMatrix(true, true);
   toRoot.copy(root.matrixWorld).invert();
   const batches = new Map();
@@ -188,7 +225,9 @@ export function fuse(root, leave = () => false) {
     }
     object.children.forEach(gather);
   })(root);
-  return [...batches].map(([material, parts]) => {
+  const fused = [];
+  for (const [material, parts] of batches) {
+    yield;
     // Every attribute any part has: one without it reads zeroes.
     const sizes = new Map();
     let vertices = 0, indices = 0;
@@ -232,6 +271,7 @@ export function fuse(root, leave = () => false) {
     mesh.castShadow = parts.some(part => part.castShadow);
     mesh.receiveShadow = parts.some(part => part.receiveShadow);
     mesh.renderOrder = parts[0].renderOrder;
-    return mesh;
-  });
+    fused.push(mesh);
+  }
+  return fused;
 }

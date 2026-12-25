@@ -19,6 +19,8 @@ import { achievements } from './achievement-system.mjs';
 // What the rest of the game hears about armory changes; game.mjs fills it in.
 export const armoryEvents = {
   changed() {},
+  // Has session.armoryArt ready, waiting for it if need be; false when that failed.
+  async prepare() { return !!session.armoryArt; },
 };
 
 const coopArmoryStatus = byId('coop-armory-status');
@@ -59,7 +61,7 @@ function paintPreview() {
   if (armoryPreview.firstElementChild !== preview) armoryPreview.replaceChildren(preview);
 }
 
-export function setupArmory() {
+function setupArmory() {
   session.armoryScreen ??= createArmoryScreen({
     document, dialog: armoryDialog, art: session.armoryArt, cosmetics: armoryCosmetics, cosmeticArt,
     renderPreview, getLoadout: () => session.weaponLoadout, equip: equipWeaponLoadout, baseCapacity: () => RULES.magazine,
@@ -75,8 +77,12 @@ function equipWeaponLoadout(loadout) {
 }
 
 // The armory opens from the menus only: before deployment and between missions, never mid-mission.
-export function openArmory() {
+export async function openArmory() {
   if (!session.ready || session.running || armoryDialog.open) return;
+  if (!session.armoryScreen) {
+    if (!await armoryEvents.prepare() || session.running || armoryDialog.open) return;
+    setupArmory();
+  }
   setText(armoryContext, 'Pick two weapons and a nano companion, fit their parts, then finish them and your sealer your way.');
   armoryDone.disabled = false;
   coopArmoryStatus.hidden = true;

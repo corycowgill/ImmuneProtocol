@@ -1,12 +1,14 @@
 import * as THREE from './vendor/three.module.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
-import { createArsenalView, weaponModelsReady } from './arsenal-models.mjs';
+import { arsenalSteps, loadWeaponModels } from './arsenal-models.mjs';
+import { bitByBit, rest } from './background-work.mjs';
 import { DEFAULT_WEAPON_LOADOUT, WEAPON_SLOTS, loadoutWithWeapon } from './weapon-mods.mjs';
 import { LOW_MEMORY, loadTexture } from './asset-loading.mjs';
+import { compileOnto } from './world-preparation.mjs';
 import { gpuIdle } from './gpu-idle.mjs';
 import { createTurret } from './turret.mjs';
 import { createRepairTool } from './repair-tool.mjs';
-import { createDroneView, droneModelReady } from './drone.mjs';
+import { createDroneView, loadDroneModel } from './drone.mjs';
 
 // A soft round sprite for the turret's muzzle flash and contact shade (neither shows on the bench).
 function glowTexture() {
@@ -93,7 +95,7 @@ function createCapture(renderer, width, height) {
     return canvas;
   }
 
-  return { canvas, draw, dispose: () => target.dispose() };
+  return { canvas, target, draw, dispose: () => target.dispose() };
 }
 
 // WebP encoding through toBlob runs off the main thread; toDataURL blocks it for every card.
@@ -106,17 +108,24 @@ async function cardImage(canvas) {
 }
 const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
 
-export async function prepareArmoryArt(renderer) {
+// `world`: the World, or just { renderer }. `turn` hands the main thread back (background-work.mjs).
+export async function prepareArmoryArt(world, turn = rest) {
+  const { renderer } = world;
   const { width, height } = LOW_MEMORY ? { width: 640, height: 400 } : ARMORY_ART_SIZE;
-  const [bench] = await Promise.all([loadBench(), weaponModelsReady]);
+  const [bench] = await Promise.all([loadBench(), loadWeaponModels(), loadDroneModel()]);
   const photography = new THREE.Scene();
   photography.background = new THREE.Color(0x201917);
-  // A studio environment gives the metal and lacquer real reflections.
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  photography.environment = pmrem.fromScene(new RoomEnvironment(), .04).texture;
+  // A studio environment gives the metal and lacquer real reflections. It is filtered by the World's
+  // own generator, at the size the arenas' are, so it needs no shaders of its own.
+  const room = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+  new THREE.CubeCamera(.1, 100, room).update(renderer, new RoomEnvironment());
+  await turn();
+  const pmrem = world.pmrem ?? new THREE.PMREMGenerator(renderer);
+  photography.environment = pmrem.fromCubemap(room.texture).texture;
   photography.environmentIntensity = 1.05;
-  pmrem.dispose();
-  const carbine = createArsenalView({ showHands: false });
+  room.dispose();
+  if (!world.pmrem) pmrem.dispose();
+  const carbine = await bitByBit(arsenalSteps({ showHands: false }), turn);
   // The weapon turns on a pivot at its own centre; the camera and the bench stay put.
   const turntable = new THREE.Group();
   turntable.add(carbine.model);
@@ -135,7 +144,7 @@ export async function prepareArmoryArt(renderer) {
   const sealerPose = new THREE.Group();
   sealerPose.add(sealer.model);
   turntable.add(sealerPose);
-  await droneModelReady;
+  await turn();
   const drone = createDroneView(glowTexture(), { beam: false });
   drone.model.visible = false;
   const dronePose = new THREE.Group();
@@ -164,11 +173,8 @@ export async function prepareArmoryArt(renderer) {
   camera.position.set(-1.31, .42, -.89);
   camera.lookAt(0, -.015, -.245);
   const preview = createCapture(renderer, width, height);
-  const cards = createCapture(renderer, CARD_SIZE.width, CARD_SIZE.height);
-  const cardMasks = createCapture(renderer, CARD_SIZE.width, CARD_SIZE.height);
   const cardCamera = camera.clone();
   cardCamera.aspect = CARD_SIZE.width / CARD_SIZE.height;
-  const thumbnails = {};
 
   // Part cards show the part itself: lit on a lighter slate backdrop, framed on the part, drawn
   // whole over a flat ghost silhouette of the weapon for context, with a lime halo around it.
@@ -259,45 +265,14 @@ export async function prepareArmoryArt(renderer) {
     return picture;
   }
 
-  // The complete preview and every thumbnail share one prebuilt weapon model.
-  // Exercising each slot uploads its geometry and warms its material programs.
-  try {
-    for (const [slot, { options }] of Object.entries(WEAPON_SLOTS)) {
-      const view = CARD_VIEWS[slot];
-      cardCamera.position.set(...view.position);
-      cardCamera.lookAt(...view.focus);
-      cardCamera.fov = view.fov;
-      cardCamera.updateProjectionMatrix();
+  // Every shader first, a few at a time; then the full-size preview is drawn once, before the first visit.
+  await compileOnto(world, photography, camera, preview.target, turn);
+  carbine.setLoadout(DEFAULT_WEAPON_LOADOUT);
+  await gpuIdle(renderer, nextTask);
+  preview.draw(photography, camera);
 
-      thumbnails[slot] = {};
-      const parts = slotParts(DEFAULT_WEAPON_LOADOUT, slot);
-      for (const option of Object.keys(options)) {
-        carbine.setLoadout({ ...DEFAULT_WEAPON_LOADOUT, [slot]: option });
-        cardCamera.position.set(...view.position);
-        cardCamera.lookAt(...view.focus);
-        frameOnPart(cardCamera, parts[option]);
-        // readPixels is synchronous: let earlier uploads and compiles finish first.
-        await renderer.compileAsync(photography, cardCamera);
-        await gpuIdle(renderer, nextTask);
-        const canvas = photographCard(cards, cardMasks, cardCamera, parts[option]);
-        thumbnails[slot][option] = await cardImage(canvas);
-        await nextTask();
-      }
-    }
-    // Allocate the full-size target before the first visit to the armory.
-    carbine.setLoadout(DEFAULT_WEAPON_LOADOUT);
-    await gpuIdle(renderer, nextTask);
-    preview.draw(photography, camera);
-  } catch (error) {
-    preview.dispose();
-    throw error;
-  } finally {
-    cards.dispose();
-    cardMasks.dispose();
-  }
-
-  // Other weapons get their part cards the first time the armory shows them.
-  const weaponThumbnails = { carbine: thumbnails };
+  // Part cards are photographed weapon by weapon, in the background or when the armory first shows one.
+  const weaponThumbnails = {};
   const cardCapture = createCapture(renderer, CARD_SIZE.width, CARD_SIZE.height);
   const cardMaskCapture = createCapture(renderer, CARD_SIZE.width, CARD_SIZE.height);
   const previewCamera = camera.clone();
@@ -364,59 +339,66 @@ export async function prepareArmoryArt(renderer) {
     orbitCamera.lookAt(focus);
     return orbitCamera;
   }
-  // Photographs each part card for a weapon, one at a time.
-  function* photographCards(weapon) {
-    const shownProps = Object.values(props).map(({ view }) => view.model.visible);
-    carbine.model.visible = true;
-    for (const { view } of Object.values(props)) view.model.visible = false;
-    // Part cards are framed with the weapon square at the origin.
-    turntable.position.set(0, 0, 0);
-    turntable.rotation.set(0, 0, 0);
-    carbine.model.position.set(0, 0, 0);
+  // Photographs a weapon's part cards one at a time, leaving out those there are.
+  function* photographCards(weapon, done) {
     const base = loadoutWithWeapon(DEFAULT_WEAPON_LOADOUT, 'primary', weapon);
-    try {
-      for (const [slot, { options }] of Object.entries(WEAPON_SLOTS)) {
-        const parts = slotParts({ ...base, weapon }, slot);
-        for (const option of Object.keys(options)) {
+    for (const [slot, { options }] of Object.entries(WEAPON_SLOTS)) {
+      let parts = null;
+      for (const option of Object.keys(options)) {
+        if (done[slot]?.[option]) continue;
+        // The armory may be open and turning a weapon on the same bench: it is lent for one picture.
+        const shownProps = Object.values(props).map(({ view }) => view.model.visible);
+        carbine.model.visible = true;
+        for (const { view } of Object.values(props)) view.model.visible = false;
+        // Part cards are framed with the weapon square at the origin.
+        turntable.position.set(0, 0, 0);
+        turntable.rotation.set(0, 0, 0);
+        carbine.model.position.set(0, 0, 0);
+        let picture;
+        try {
+          parts ??= slotParts({ ...base, weapon }, slot);
           carbine.setLoadout({ ...base, weapon, [slot]: option });
-          const focus = carbine.anchors()[slot];
-          const reach = weapon === 'pistol' ? .32 : weapon === 'launcher' ? .62 : .5;
-          cardCamera.position.set(focus.x - reach, focus.y + reach * .35, focus.z - reach * .45);
-          cardCamera.lookAt(focus);
-          cardCamera.fov = 36;
+          if (weapon === 'carbine') {
+            const view = CARD_VIEWS[slot];
+            cardCamera.position.set(...view.position);
+            cardCamera.lookAt(...view.focus);
+            cardCamera.fov = view.fov;
+          } else {
+            const focus = carbine.anchors()[slot];
+            const reach = weapon === 'pistol' ? .32 : weapon === 'launcher' ? .62 : .5;
+            cardCamera.position.set(focus.x - reach, focus.y + reach * .35, focus.z - reach * .45);
+            cardCamera.lookAt(focus);
+            cardCamera.fov = 36;
+          }
           cardCamera.updateProjectionMatrix();
           frameOnPart(cardCamera, parts[option]);
-          // The capture canvas is reused: the caller encodes it before asking for the next card.
-          yield [slot, option, photographCard(cardCapture, cardMaskCapture, cardCamera, parts[option])];
+          picture = photographCard(cardCapture, cardMaskCapture, cardCamera, parts[option]);
+        } finally {
+          carbine.model.visible = !shownProps.some(Boolean);
+          Object.values(props).forEach(({ view }, index) => { view.model.visible = shownProps[index]; });
         }
+        // The capture canvas is reused: the caller encodes it before asking for the next card.
+        yield [slot, option, picture];
       }
-    } finally {
-      carbine.model.visible = !shownProps.some(Boolean);
-      Object.values(props).forEach(({ view }, index) => { view.model.visible = shownProps[index]; });
     }
   }
   return {
-    thumbnails,
-    // Startup builds the cards a few at a time, yielding between them; thumbnailsFor stays
-    // synchronous for the armory's on-demand path (mobile first visit).
-    async prepareThumbnails(weapon) {
-      if (weaponThumbnails[weapon]) return weaponThumbnails[weapon];
-      const cards = {};
-      for (const [slot, option, canvas] of photographCards(weapon)) {
+    // Set by the owner: asks for the part cards of a weapon the armory shows and has none of.
+    wanted() {},
+    async prepareThumbnails(weapon, turn = rest) {
+      const cards = weaponThumbnails[weapon] ??= {};
+      for (const [slot, option, canvas] of photographCards(weapon, cards)) {
         (cards[slot] ??= {})[option] = await cardImage(canvas);
         await gpuIdle(renderer, nextTask);
+        await turn();
       }
-      return (weaponThumbnails[weapon] ??= cards);
+      cards.complete = true;
+      return cards;
     },
+    // The cards there are so far.
     thumbnailsFor(weapon) {
-      if (weaponThumbnails[weapon]) return weaponThumbnails[weapon];
-      const cards = {};
-      for (const [slot, option, canvas] of photographCards(weapon)) {
-        const image = new Image(canvas.width, canvas.height);
-        image.src = canvas.toDataURL('image/webp', .84);
-        (cards[slot] ??= {})[option] = image;
-      }
-      return (weaponThumbnails[weapon] = cards);
+      if (!weaponThumbnails[weapon]?.complete) this.wanted(weapon);
+      return weaponThumbnails[weapon] ?? {};
     },
     // `view` turns the camera around the weapon ({ yaw, pitch } in radians). The interface sets
     // frameAspect on the canvas to the shape of the frame it shows the picture in. The canvas keeps

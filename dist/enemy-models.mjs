@@ -2,7 +2,8 @@ import * as THREE from './vendor/three.module.js';
 import { versionQuery } from './asset-versions.mjs';
 import { loadModel } from './asset-loading.mjs';
 import { cloneSkinned, createNanonautDisplay } from './nanonaut-view.mjs';
-import { buildLods, lodsReady } from './mesh-lod.mjs';
+import { buildLodsGently, lodsReady } from './mesh-lod.mjs';
+import { rest } from './background-work.mjs';
 
 // Photoreal pathogen models. Each one is a 3D scan that tools/enemies/process.py
 // refines, retopologises, texture-bakes and animates in Blender
@@ -327,31 +328,32 @@ function prepare(type, gltf) {
   return root;
 }
 
-// Resolves to a template Group, or null when the file is unavailable.
-export function loadEnemyModel(type) {
-  if (!Object.hasOwn(ENEMY_MODELS, type)) return Promise.resolve(null);
+// A rebuilt model's version makes it a new file to the offline cache (asset-versions.mjs).
+export const enemyModelFile = type =>
+  new URL('./assets/enemies/' + (ENEMY_MODELS[type].file ?? type) + '.glb' + versionQuery(type), import.meta.url).href;
+
+// Resolves to a species' template Group. Throws when its file cannot be fetched, and tries afresh
+// the next time it is asked.
+export function needEnemyModel(type) {
   if (!loads.has(type)) {
-    // A rebuilt model's version makes it a new file to the offline cache (asset-versions.mjs).
-    const url = new URL('./assets/enemies/' + (ENEMY_MODELS[type].file ?? type) + '.glb' + versionQuery(type), import.meta.url).href;
-    loads.set(type, loadModel(url)
-      .then(async gltf => {
-        await lodsReady;
-        gltf.scene.traverse(part => { if (part.isMesh) buildLods(part.geometry); });
-        return prepare(type, gltf);
-      })
-      .catch(error => {
-        console.warn('Could not load the ' + type + ' model; showing a placeholder', error);
-        return null;
-      }));
+    loads.set(type, loadModel(enemyModelFile(type)).then(async gltf => {
+      await lodsReady;
+      const parts = [];
+      gltf.scene.traverse(part => { if (part.isMesh) parts.push(part); });
+      for (const part of parts) await buildLodsGently(part.geometry, rest);
+      return prepare(type, gltf);
+    }).catch(error => { loads.delete(type); throw error; }));
   }
   return loads.get(type);
 }
 
-// Resolves to a Map of species -> template for every model that loaded.
-export async function loadEnemyModels() {
-  const types = Object.keys(ENEMY_MODELS);
-  const models = await Promise.all(types.map(loadEnemyModel));
-  return new Map(types.map((type, index) => [type, models[index]]).filter(([, model]) => model));
+// The same, or null when the file is unavailable.
+export function loadEnemyModel(type) {
+  if (!Object.hasOwn(ENEMY_MODELS, type)) return Promise.resolve(null);
+  return needEnemyModel(type).catch(error => {
+    console.warn('Could not load the ' + type + ' model', error);
+    return null;
+  });
 }
 
 // Starts the looping idle animation on one placed copy of a template, at a random

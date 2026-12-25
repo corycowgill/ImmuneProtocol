@@ -1,197 +1,211 @@
-// Getting the renderer ready before play: the game's startup prepares the insertion site's arena
-// (mobile also defers the co-op lab). Both upload textures and compile shaders,
-// and each deployment rehearses its own arena, hazards, effects and both carried
-// weapons on a throwaway fixture, then waits for the GPU (prepareMission), so nothing stalls
-// once the mission starts. Called through World's methods of the same names.
-import { weaponModelsReady, prepareWeaponCosmetics } from './arsenal-models.mjs';
-import { COOP_SUITS, loadSuitModels } from './suits.mjs';
+// Getting the renderer ready before play. A mission needs its species' models (areaModels), its
+// arena built, and every shader and texture it can show on the graphics card, so that nothing stalls
+// once it starts: rehearseMission puts the arena, its hazards, effects, bosses and the carried
+// weapons on a throwaway fixture, draws them, and waits for the GPU; prepareMission adds the first
+// frame at the display's resolution. game-loading.mjs decides when each is done: in the background
+// from the menu, behind a briefing, or behind a loading screen. Called through World's methods.
+import { loadWeaponModels, prepareWeaponCosmetics } from './arsenal-models.mjs';
+import { COOP_SUITS, loadSuitModels, needRiggedSuit, savedSuit } from './suits.mjs';
 import { COOP_MAX_PLAYERS } from './coop-protocol.mjs';
 import { DEFAULT_WEAPON_LOADOUT, WEAPON_ORDER, WEAPON_SLOTS, loadoutWithWeapon } from './weapon-mods.mjs';
-import { Simulation, JUNCTION_GASH_SITES, SPECIES } from './simulation.mjs';
-import { ENEMY_MODELS } from './enemy-models.mjs';
+import { Simulation, JUNCTION_GASH_SITES, SPECIES, speciesHabitats } from './simulation.mjs';
 import { NEST } from './field-objectives.mjs';
 import { LEVEL_BOSSES, spawnLevelBoss } from './level-bosses.mjs';
 import { NANOBOT } from './nanobot-boss.mjs';
-import { droneModelReady } from './drone.mjs';
 import { floorHeight } from './arena-scene.mjs';
 import { LOW_MEMORY } from './asset-loading.mjs';
+import { bitByBit, rest } from './background-work.mjs';
 import { gpuIdle } from './gpu-idle.mjs';
 
 const PRELOAD_INPUT = Object.freeze({ moveX: 0, moveZ: 0, lookX: 0, lookY: 0 });
 
-// Preparation hands the main thread back between pieces of GPU work, so the loading screen,
-// the intro and the browser itself keep responding. A task should stay near one frame.
-const SLICE_MS = 12;
-const yieldTask = () => new Promise(resolve => setTimeout(resolve, 0));
-let sliceStart = performance.now();
-let gpu = null;
-// `force` also lets the GPU drain queued uploads, compiles and draws before the next sync call.
-async function breathe(force = false) {
-  if (!force && performance.now() - sliceStart < SLICE_MS) return;
-  if (force && gpu) await gpuIdle(gpu, yieldTask);
-  else await yieldTask();
-  sliceStart = performance.now();
+// The models a mission in this arena can put on screen: the species of its waves, overtime,
+// counterattacks and patrols (simulation.mjs keeps the list for the disease guide), its boss, the
+// nests, and the viruses a Burster, a dying elite or a nest lets loose. (server/mission-models.test.mjs
+// plays whole missions to prove that nothing else turns up.)
+export function areaModels(area) {
+  const habitats = speciesHabitats();
+  return [...new Set([
+    ...Object.keys(habitats).filter(type => habitats[type].includes(area)), 'virus', NEST.model,
+    LEVEL_BOSSES[area]?.model, area === 'brain' && NANOBOT.model,
+  ].filter(Boolean))];
+}
+
+// The main thread is handed back between pieces (background-work.mjs). `turn` is how: it throws when
+// something more urgent wants the renderer, so nothing here may be left half done across one.
+let turn = rest;
+const settled = world => gpuIdle(world.renderer, async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+// Before a call that has to wait for the graphics card: let it finish what it already has.
+async function breathe(world) {
+  await settled(world);
+  await turn();
 }
 
 // Texture uploads (texImage2D) are synchronous. Waiting for the GPU once before the batch keeps
-// them from stalling on earlier work; between uploads, yielding once per slice keeps the page
-// responsive. (A GPU wait per texture cost about 50 ms each, far more than the uploads.)
-async function uploadTextures(world, textures, scene) {
-  const pending = [];
+// them from stalling on earlier work. (A GPU wait per texture cost about 50 ms each, far more than
+// the uploads.) Each is sent once.
+export async function warmTextures(world, scene) {
+  const sent = world.sentTextures ??= new WeakSet(), pending = new Set();
   scene.traverse(object => {
-    if (!object.material) return;
-    const materials = Array.isArray(object.material) ? object.material : [object.material];
-    for (const material of materials) {
-      for (const texture of Object.values(material)) {
-        if (!texture?.isTexture || textures.has(texture)) continue;
-        textures.add(texture);
-        pending.push(texture);
-      }
+    for (const material of object.material ? [object.material].flat() : []) {
+      for (const texture of Object.values(material)) if (texture?.isTexture && !sent.has(texture)) pending.add(texture);
     }
   });
-  gpu = world.renderer;
-  if (!pending.length) return;
-  await breathe(true);
+  if (!pending.size) return;
+  await breathe(world);
   for (const texture of pending) {
-    await breathe();
     world.renderer.initTexture(texture);
+    sent.add(texture);
+    await turn();
   }
-}
-
-// Updates a frame without drawing it, compiles its programs with compileAsync (which links them
-// off the main thread where KHR_parallel_shader_compile is available), then draws it. Drawing
-// first would make the renderer compile and link every new program synchronously.
-async function rehearse(world, sim, dt, extras = []) {
-  world.render(sim, dt, PRELOAD_INPUT, false, false, false);
-  for (const object of extras) object.visible = true;
-  await world.warmTextures(world.scene);
-  await world.warmTextures(world.weaponScene);
-  await compileFor(world, world.scene, world.camera, 'scene');
-  await compileFor(world, world.weaponScene, world.weaponCamera, 'weapon');
-  // Compiled only: drawn, they would end up in the arena's reflection capture.
-  for (const object of extras) object.visible = false;
-  await breathe(true);
-  world.drawFrame(false);
-  await breathe(true);
 }
 
 // Shaders bake in whether they draw to the screen (tone mapped there) or into an HDR target, so
 // they are compiled against the target the game will actually draw into: the post-processing
 // pipeline's on High quality, the screen on Low.
-// kind 'screen' compiles for the screen whatever the quality (Low draws there).
-async function compileFor(world, scene, camera, kind) {
-  const post = world.post && world.quality !== 'low' && kind !== 'screen' ? world.post : null;
+// kind 'screen' compiles for the screen whatever the quality (Low draws there), a target for that target.
+function into(world, kind, work) {
+  const post = world.post && world.quality !== 'low' && kind !== 'screen' && !kind.isRenderTarget ? world.post : null;
   if (post && post.width < 2) post.setSize(160, 90);
   const previous = world.renderer.getRenderTarget();
-  world.renderer.setRenderTarget(post ? (kind === 'weapon' ? post.weaponTarget : post.sceneTarget) : null);
+  world.renderer.setRenderTarget(kind.isRenderTarget ? kind : post ? (kind === 'weapon' ? post.weaponTarget : post.sceneTarget) : null);
   try {
-    await world.renderer.compileAsync(scene, camera);
+    return work();
   } finally {
     world.renderer.setRenderTarget(previous);
   }
+}
+
+// Compiles every shader a scene needs, hidden objects' included, a few objects at a time: the source
+// of each is put together on this thread. Then the driver is left to finish, and only then is each
+// program asked for its uniforms, which is where the page would otherwise stand still.
+const BATCH = 12, linked = new WeakSet();
+async function compileFor(world, scene, camera, kind) {
+  const { renderer } = world, drawn = [];
+  scene.traverse(object => { if (object.material && (object.isMesh || object.isPoints || object.isLine || object.isSprite)) drawn.push(object); });
+  // What renderer.compile() asks of an object: the lights come from the scene itself.
+  const some = objects => ({ traverse: visit => objects.forEach(visit), traverseVisible() {} });
+  for (let i = 0; i < drawn.length; i += BATCH) {
+    into(world, kind, () => renderer.compile(some(drawn.slice(i, i + BATCH)), camera, scene));
+    await turn();
+  }
+  await breathe(world);
+  for (const program of [...renderer.info?.programs ?? []]) {
+    if (linked.has(program)) continue;
+    while (!program.isReady()) await new Promise(resolve => setTimeout(resolve, 4));
+    program.getUniforms();
+    linked.add(program);
+    await turn();
+  }
+}
+
+// The same for a picture taken into a target of its own (the armory's).
+export async function compileOnto(world, scene, camera, target, pause = rest) {
+  turn = pause;
+  try { await compileFor(world, scene, camera, target); } finally { turn = rest; }
 }
 
 // Draws into that same target. Drawing to the screen instead would build a second, unused set
 // of shaders (tone mapped, sRGB output) for every material on High quality.
-function drawFor(world, scene, camera, kind) {
-  const post = world.post && world.quality !== 'low' && kind !== 'screen' ? world.post : null;
-  if (post && post.width < 2) post.setSize(160, 90);
-  const previous = world.renderer.getRenderTarget();
-  world.renderer.setRenderTarget(post ? (kind === 'weapon' ? post.weaponTarget : post.sceneTarget) : null);
+const drawFor = (world, scene, camera, kind) => into(world, kind, () => world.renderer.render(scene, camera));
+
+// Updates a frame without drawing it, compiles its programs, then draws it. Drawing first would make
+// the renderer compile and link every new program at once.
+async function rehearse(world, sim, dt, extras = []) {
+  await introduce(world, sim);
+  world.render(sim, dt, PRELOAD_INPUT, false, false, false);
+  for (const object of extras) object.visible = true;
   try {
-    world.renderer.render(scene, camera);
+    await turn();
+    await warmTextures(world, world.scene);
+    await warmTextures(world, world.weaponScene);
+    await compileFor(world, world.scene, world.camera, 'scene');
+    await compileFor(world, world.weaponScene, world.weaponCamera, 'weapon');
   } finally {
-    world.renderer.setRenderTarget(previous);
+    // Compiled only: drawn, they would end up in the arena's reflection capture.
+    for (const object of extras) object.visible = false;
+  }
+  await breathe(world);
+  if (world.captureReflections) await bitByBit(world.captureReflections(), rest);
+  world.drawFrame(false);
+  await breathe(world);
+}
+
+// A body is put together the first time its pathogen is shown: one species at a time.
+async function introduce(world, sim) {
+  for (let count = 1; world.updateEnemies && count < sim.enemies.length; count++) {
+    if (world.enemyViews.has(sim.enemies[count - 1].id)) continue;
+    world.updateEnemies(sim.enemies.slice(0, count), 0, false);
+    await turn();
   }
 }
 
-export function prepareAll(world, areas, onProgress = () => {}) {
-  if (!world.preparation) {
-    world.preparation = world.prepareScenes(areas, onProgress).catch(error => {
-      world.preparation = null;
-      throw error;
-    });
-  }
+// Laying out an arena runs to its end: half an arena is no use to whatever comes next.
+async function layOut(world, area) {
+  if (world.layArea) await bitByBit(world.layArea(area), rest);
+  else world.setArea(area);
+}
+
+// Loads everything there is and rehearses these arenas, for the pages in tools/ that look at all of it.
+export function prepareAll(world, areas = [world.area], onProgress = () => {}) {
+  world.preparation ??= prepareScenes(world, areas, onProgress).catch(error => {
+    world.preparation = null;
+    throw error;
+  });
   return world.preparation;
 }
 
-export async function prepareScenes(world, areas, onProgress) {
-  const startArea = world.area;
-  // Mobile prepares the insertion site, then other arenas at their deployment gate.
-  if (LOW_MEMORY) areas = [startArea];
-  const shadows = world.renderer.shadowMap.enabled;
-  const total = areas.length + 2;
-  const textures = new Set();
-  const nextTask = yieldTask;
-  const warmTextures = scene => uploadTextures(world, textures, scene);
-
-  onProgress(0, total, LOW_MEMORY ? 'Loading compact weapons, pathogens and sound' : 'Downloading and decoding weapons, pathogens, suits and sound');
-  world.warmTextures = warmTextures;
-  const [, , weapons, suits, drone] = await Promise.all([world.textureReady, world.enemyModelsReady, weaponModelsReady,
-    LOW_MEMORY ? Promise.resolve([]) : loadSuitModels(), droneModelReady, world.armsReady]);
-  if (weapons.size !== WEAPON_ORDER.length || world.enemyModels.size !== Object.keys(ENEMY_MODELS).length || suits.some(suit => !suit) || !drone) {
-    throw new Error('Required weapon, pathogen, suit or drone models are missing');
-  }
-  world.ensureDroneViews();
-  if (!LOW_MEMORY) prepareWeaponCosmetics(world.renderer);
+async function prepareScenes(world, areas, onProgress) {
+  const startArea = world.area, total = areas.length + 2;
+  onProgress(0, total, 'Downloading and decoding weapons, pathogens, suits and sound');
+  await Promise.all([world.textureReady, world.enemyModelsReady, loadWeaponModels(), loadSuitModels(), world.droneModelReady, world.armsReady]);
   onProgress(1, total, 'Uploading textures and preparing weapon shaders');
-  // Prime GPU programs and texture uploads on the actual renderer using a small frame.
+  if (!LOW_MEMORY) for (const _ of prepareWeaponCosmetics(world.renderer)) await rest();
+  // Every part of every weapon, a set at a time.
+  const slots = Object.entries(WEAPON_SLOTS).map(([slot, { options }]) => [slot, Object.keys(options)]);
+  const builds = WEAPON_ORDER.flatMap(weapon => Array.from({ length: Math.max(...slots.map(([, options]) => options.length)) }, (_, index) => ({
+    ...loadoutWithWeapon(DEFAULT_WEAPON_LOADOUT, 'primary', weapon), weapon,
+    ...Object.fromEntries(slots.map(([slot, options]) => [slot, options[index] ?? 'standard'])),
+  })));
   world.renderer.setPixelRatio(1);
   world.renderer.setSize(160, 90, false);
-  world.renderer.initTexture(world.scene.environment);
   try {
-    // The arena scene is compiled per arena below (shaders depend on its light count), tracers
-    // and spray included; compiling it here as well would build a set no arena uses.
-    await warmTextures(world.weaponScene);
-    const armory = new Simulation('artery');
-    armory.start();
-    world.updateWeapon(armory, 0, PRELOAD_INPUT, false, true);
-    // Cycle slots together to upload each component without rendering every possible build.
-    const slotVariants = Object.entries(WEAPON_SLOTS).map(([slot, { options }]) => [slot, Object.keys(options)]);
-    const variantCount = Math.max(...slotVariants.map(([, options]) => options.length));
-    const warmupBuilds = WEAPON_ORDER.flatMap(weapon => Array.from({ length: variantCount }, (_, index) => ({
-      ...loadoutWithWeapon(DEFAULT_WEAPON_LOADOUT, 'primary', weapon),
-      weapon,
-      ...Object.fromEntries(slotVariants.map(([slot, options]) => [slot, options[index] ?? 'standard'])),
-    })));
-    world.carbine.flash.visible = true;
-    // Prime both weapon shadow variants before preparing the arena scenes: the current quality's,
-    // and the other quality's (Low has no shadows and draws to the screen) for a switch mid-game.
-    for (const enabled of LOW_MEMORY ? [shadows] : [!shadows, shadows]) {
-      world.renderer.shadowMap.enabled = enabled;
-      world.weaponKey.castShadow = enabled;
-      const kind = enabled ? 'weapon' : 'screen';
-      for (const loadout of LOW_MEMORY ? [DEFAULT_WEAPON_LOADOUT] : warmupBuilds) {
-        world.setWeaponLoadout(loadout);
-        await warmTextures(world.weaponScene);
-        await compileFor(world, world.weaponScene, world.weaponCamera, kind);
-        await breathe(true);
-        drawFor(world, world.weaponScene, world.weaponCamera, kind);
-        await breathe(true);
-      }
-    }
-    world.carbine.flash.visible = false;
+    await rehearseWeapons(world, LOW_MEMORY ? [DEFAULT_WEAPON_LOADOUT] : builds);
     onProgress(2, total, 'Building the arenas and combat effects');
-    for (let index = 0; index < areas.length; index++) {
-      await nextTask();
-      const area = areas[index];
-      world.setArea(area);
-      await nextTask();
-      const fixtures = [() => {
-        const fixture = new Simulation(area);
-        fixture.start();
-        return fixture;
-      }];
-      if (area === 'brain') fixtures.push(() => brainFinale());
-      await world.prepareArea(fixtures, warmTextures);
+    for (const [index, area] of areas.entries()) {
+      await rehearseMission(world, { area, online: !LOW_MEMORY });
       onProgress(index + 3, total, 'Arena ready: ' + area.replaceAll('-', ' '));
     }
   } finally {
-    world.renderer.shadowMap.enabled = world.weaponKey.castShadow = shadows;
-    world.carbine.flash.visible = false;
     world.setWeaponLoadout(DEFAULT_WEAPON_LOADOUT);
     world.setArea(startArea);
     world.resize(true);
+  }
+}
+
+// Draws each of these builds. `otherQuality`: also as the other quality draws them (Low has no
+// shadows and draws to the screen), for a switch in the middle of a mission.
+export async function rehearseWeapons(world, loadouts, { otherQuality = !LOW_MEMORY, pause = turn } = {}) {
+  const { shadowMap } = world.renderer, shadows = shadowMap?.enabled;
+  const light = on => { if (otherQuality) shadowMap.enabled = world.weaponKey.castShadow = on; };
+  turn = pause;
+  world.carbine.flash.visible = true;
+  try {
+    for (const enabled of otherQuality ? [!shadows, shadows] : [shadows]) {
+      light(enabled);
+      const kind = enabled || !otherQuality ? 'weapon' : 'screen';
+      for (const loadout of loadouts) {
+        world.setWeaponLoadout(loadout);
+        await warmTextures(world, world.weaponScene);
+        await compileFor(world, world.weaponScene, world.weaponCamera, kind);
+        drawFor(world, world.weaponScene, world.weaponCamera, kind);
+        await breathe(world);
+      }
+    }
+  } finally {
+    turn = rest;
+    light(shadows);
+    world.carbine.flash.visible = false;
   }
 }
 
@@ -211,11 +225,13 @@ function brainFinale(options = {}) {
 // can light (a hazard's glow, an explosion's flash, a boss's lamps) has joined its light set; then
 // each is rehearsed for real. Shaders are built for an exact light count, so compiling before the
 // set is complete would build every material's shaders twice.
-export async function prepareArea(world, fixtures, warmTextures) {
+export async function prepareArea(world, fixtures, online = false) {
   fixtures = [].concat(fixtures);
   for (const makeFixture of fixtures) {
-    await stageArea(world, makeFixture(), async (sim, dt) => {
+    await stageArea(world, makeFixture(), online, async (sim, dt) => {
+      await introduce(world, sim);
       world.render(sim, dt, PRELOAD_INPUT, false, false, false);
+      await turn();
     });
   }
   world.deaths?.warm(true, { x: 0, y: 0, z: 0 });
@@ -226,46 +242,56 @@ export async function prepareArea(world, fixtures, warmTextures) {
   world.impacts?.warm(false);
   world.abilityFx?.warm(false);
   world.explosions.clear();
-  for (const _ of world.deaths?.skins() ?? []) await breathe();
+  for (const _ of world.deaths?.skins() ?? []) await turn();
   let first = true;
-  for (const makeFixture of fixtures) await rehearseArea(world, makeFixture(), warmTextures, () => {
+  for (const makeFixture of fixtures) await rehearseArea(world, makeFixture(), online, () => {
     const extras = first ? [...world.tracers.meshes, ...world.sprays.meshes] : [];
     first = false;
     return extras;
   });
 }
 
-async function rehearseArea(world, sim, warmTextures, takeExtras) {
-  await stageArea(world, sim, async (fixture, dt) => {
+async function rehearseArea(world, sim, online, takeExtras) {
+  await stageArea(world, sim, online, async (fixture, dt) => {
     // Tracers and spray are compiled along with the arena's first rehearsal.
     await rehearse(world, fixture, dt, takeExtras());
   });
   const start = sim.player;
-  world.deaths?.warm(true, { x: start.x, y: 0, z: start.z - 6 });
-  world.impacts?.warm(true, { x: start.x, y: 0, z: start.z - 5 });
-  world.abilityFx?.warm(true, { x: start.x, y: 1, z: start.z - 4 });
-  for (const suit of LOW_MEMORY ? [null] : COOP_SUITS) {
-    for (const teammate of sim.players.slice(1)) teammate.suit = suit;
-    world.teammateView.update(sim.players, start.id, floorHeight, 0, false);
-    await warmTextures(world.scene);
-    world.syncLights();
-    await compileFor(world, world.scene, world.camera, 'scene');
-    await breathe(true);
-    drawFor(world, world.scene, world.camera, 'scene');
-    await breathe(true);
+  // The effects, and the player's own body: it is seen in third person and in a lost mission's
+  // closing shot. Online, the teammates in every suit they may turn up in.
+  const show = () => {
+    world.deaths?.warm(true, { x: start.x, y: 0, z: start.z - 6 });
+    world.impacts?.warm(true, { x: start.x, y: 0, z: start.z - 5 });
+    world.abilityFx?.warm(true, { x: start.x, y: 1, z: start.z - 4 });
+    world.showOwnBody?.(sim, { x: start.x + 1, z: start.z - 6 });
+  };
+  try {
+    for (const suit of online ? COOP_SUITS : [null]) {
+      show();
+      for (const teammate of sim.players.slice(1)) teammate.suit = suit;
+      world.teammateView.update(sim.players, start.id, floorHeight, 0, false);
+      await turn();
+      await warmTextures(world, world.scene);
+      world.syncLights();
+      await compileFor(world, world.scene, world.camera, 'scene');
+      drawFor(world, world.scene, world.camera, 'scene');
+      await breathe(world);
+    }
+  } finally {
+    world.showOwnBody?.(null);
+    world.deaths?.warm(false);
+    world.impacts?.warm(false);
+    world.abilityFx?.warm(false);
+    world.explosions.clear();
   }
-  world.deaths?.warm(false);
-  world.impacts?.warm(false);
-  world.abilityFx?.warm(false);
-  world.explosions.clear();
 }
 
 // Puts the fixture through every state the mission can show, calling `step(sim, dt)` at each.
-async function stageArea(world, sim, step) {
+async function stageArea(world, sim, online, step) {
   const start = sim.player;
   let offset = -5;
-  for (const type of Object.keys(SPECIES)) {
-    if (type === 'colony') continue;
+  for (const type of areaModels(sim.area)) {
+    if (type === 'colony' || !SPECIES[type]) continue;
     const enemy = sim.createEnemy(type, start.x + offset, start.z - 11);
     if (enemy.behavior === 'bacillus') enemy.latched = true;
     sim.enemies.push(enemy);
@@ -300,7 +326,7 @@ async function stageArea(world, sim, step) {
   const fire = { type: 'turret', stage: 'fire', x: sim.turret.x, y: 1, z: sim.turret.z,
     impact: { x: start.x - 2, y: 1, z: start.z - 13 } };
   start.id = 'warmup-local';
-  sim.players = [start, ...Array.from({ length: LOW_MEMORY ? 0 : COOP_MAX_PLAYERS - 1 }, (_, index) => ({
+  sim.players = [start, ...Array.from({ length: online ? COOP_MAX_PLAYERS - 1 : 0 }, (_, index) => ({
     ...start, id: 'warmup-teammate-' + index, name: 'Teammate ' + (index + 1),
     x: start.x + (index ? 2.2 : -2.2), z: start.z - 9,
   }))];
@@ -328,45 +354,55 @@ async function stageArea(world, sim, step) {
   await step(sim, .24);
 }
 
-export async function prepareMission(world, sim, onProgress = () => {}) {
-  const nextTask = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
-  onProgress(5, 'Setting up the insertion site');
-  await nextTask();
-  world.setArea(sim.area);
-  // The pathogens' routes, worked out here rather than when the first soldier or crawler moves.
-  // (In co-op the server moves them, and `sim` is only a snapshot.)
-  sim.prepareRoutes?.();
-  // Exercise mission-specific hazards and effects without advancing the live simulation.
-  const makeFixture = () => {
-    const fixture = new Simulation(sim.area, { weaponLoadout: sim.weaponLoadout, bossPractice: !!sim.boss });
-    fixture.start();
-    return fixture;
-  };
+// What a mission will show, on a fixture: its arena, its species, its bosses, and both carried
+// weapons. `online`: other suits can join it. Leaves the arena laid out.
+export async function rehearseMission(world, { area, weaponLoadout = DEFAULT_WEAPON_LOADOUT, bossPractice = false, online = false },
+  onProgress = () => {}, pause = rest) {
+  turn = pause;
   world.renderer.setPixelRatio(1);
   world.renderer.setSize(160, 90, false);
   try {
-    onProgress(20, 'Preparing pathogens, props, hazards and explosions');
-    await nextTask();
-    // Startup prepares only the insertion site, so a brain deployment also rehearses its finale:
-    // the lamps of the opened Mega Virus join the light set, and both bosses' shaders are ready.
-    const fixtures = sim.area === 'brain'
-      ? [makeFixture, () => brainFinale({ weaponLoadout: sim.weaponLoadout })] : makeFixture;
-    await world.prepareArea(fixtures, world.warmTextures);
-    onProgress(65, 'Checking primary and secondary weapons');
-    for (const slot of ['primary', 'secondary']) {
-      world.setWeaponLoadout({ ...sim.weaponLoadout, slot });
-      world.carbine.flash.visible = true;
-      await world.warmTextures(world.weaponScene);
-      await compileFor(world, world.weaponScene, world.weaponCamera, 'weapon');
-      drawFor(world, world.weaponScene, world.weaponCamera, 'weapon');
-      await nextTask();
+    onProgress(5, 'Setting up the insertion site');
+    if (world.scene.environment) world.renderer.initTexture(world.scene.environment);
+    world.ensureDroneViews?.();
+    if (online && world.teammateView.muster) {
+      await bitByBit(world.teammateView.muster(), rest);
+      await loadWeaponModels();
     }
+    await layOut(world, area);
+    onProgress(20, 'Preparing pathogens, props, hazards and explosions');
+    await turn();
+    // Exercise mission-specific hazards and effects without advancing the live simulation.
+    const makeFixture = () => {
+      const fixture = new Simulation(area, { weaponLoadout, bossPractice });
+      fixture.start();
+      return fixture;
+    };
+    // The brain also rehearses its finale: the lamps of the opened Mega Virus join the light set,
+    // and both bosses' shaders are ready.
+    await prepareArea(world, area === 'brain' ? [makeFixture, () => brainFinale({ weaponLoadout })] : makeFixture, online);
+    onProgress(65, 'Checking primary and secondary weapons');
+    // Training starts with the standard rifle and hands the player's own weapons over later.
+    const training = { ...DEFAULT_WEAPON_LOADOUT, finish: weaponLoadout.finish, accent: weaponLoadout.accent };
+    await rehearseWeapons(world, [{ ...weaponLoadout, slot: 'primary' }, { ...weaponLoadout, slot: 'secondary' },
+      ...area === 'artery' ? [training] : []], { otherQuality: false, pause });
     onProgress(90, 'Preparing the first frame at your display resolution');
   } finally {
-    world.carbine.flash.visible = false;
-    world.setArea(sim.area);
+    turn = rest;
+    world.setArea(area);
     world.resize(true);
   }
+}
+
+// The mission's own first frame, drawn at the display's resolution behind the loading screen.
+export async function firstFrame(world, sim) {
+  const nextTask = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  await layOut(world, sim.area);
+  world.resize(true);
+  // The pathogens' routes, worked out here rather than when the first soldier or crawler moves.
+  // (In co-op the server moves them, and `sim` is only a snapshot.)
+  sim.prepareRoutes?.();
+  await nextTask();
   world.render(sim, 0, PRELOAD_INPUT, false, true, false);
   await compileFor(world, world.scene, world.camera, 'scene');
   await compileFor(world, world.weaponScene, world.weaponCamera, 'weapon');
@@ -374,5 +410,11 @@ export async function prepareMission(world, sim, onProgress = () => {}) {
   world.drawFrame(false);
   // Wait for the pre-rendered frame and uploads to actually finish on the GPU.
   await gpuIdle(world.renderer, nextTask);
+}
+
+// Both, for a mission whose models are in.
+export async function prepareMission(world, sim, onProgress = () => {}) {
+  await rehearseMission(world, { area: sim.area, weaponLoadout: sim.weaponLoadout, bossPractice: !!sim.boss, online: (sim.players?.length ?? 0) > 1 }, onProgress);
+  await firstFrame(world, sim);
   onProgress(100, 'Insertion site ready');
 }
