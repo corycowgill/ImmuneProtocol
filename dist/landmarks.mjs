@@ -1099,6 +1099,8 @@ function bloodstream(root, random, time, place, area) {
     // The pacemaker: a knot of wound fibres at the top of the roof that lights up with every beat,
     // hottest in the middle and along its strands, dark again in between.
     const node = lumpySphere(2, .24, 7);
+    // Turned so its texture's mirrored pole looks along the roof and not down at the player.
+    node.rotateX(Math.PI / 2);
     node.scale(3.6, 2, 3.6);
     node.translate(PACEMAKER[0], roofHeight(...PACEMAKER) - 1.4, PACEMAKER[1]);
     // It shines through the haze like the light it is.

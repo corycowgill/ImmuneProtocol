@@ -344,3 +344,11 @@ test('no crystal at the wall hangs where a suit can walk its eye into it, nor ov
     }
   }
 });
+
+test('the heart\'s pacemaker shows the player no pole of its texture, where it is mirrored four ways', () => {
+  const { root } = createLevelProps('heart', { glow: null, floorHeight });
+  let node = null;
+  root.traverse(object => { if (object.isMesh && object.material.customProgramCacheKey() === 'landmark-pacemaker') node = object; });
+  const { normal, uv } = node.geometry.attributes;
+  for (let i = 0; i < normal.count; i++) if (normal.getY(i) < -.9) assert.ok(uv.getY(i) > .12 && uv.getY(i) < .88);
+});
