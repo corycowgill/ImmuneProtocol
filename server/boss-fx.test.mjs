@@ -237,6 +237,13 @@ test('a warning lies on what stands on the floor, and is left out where it would
   const charge = boss({ id: 2, telegraph: { kind: 'charge', x: 0, z: 0, radius: 3, duration: 1, remaining: .5, toX: 20, toZ: 0, length: 20 } });
   fx.update({ enemies: [charge] }, 1 / 30, false);
   const lane = fx.zones.find(item => item.tell === charge.telegraph).lane.geometry;
+  // It is laid again only while it is still being aimed: that is hundreds of questions about the ground.
+  const before = asked.length;
+  fx.update({ enemies: [charge] }, 1 / 30, false);
+  assert.equal(asked.length, before);
+  charge.telegraph.toZ = 4;
+  fx.update({ enemies: [charge] }, 1 / 30, false);
+  assert.ok(asked.length > before);
   lane.computeBoundingBox();
   assert.ok(lane.boundingBox.max.y > 2 && lane.boundingBox.min.y < .5);
 });
@@ -255,4 +262,22 @@ test('a boss open to fire pours heat from its clefts, and a sealed one does not'
   assert.ok(open.rim > .2 && open.skin < .7, 'its edge beats gold over a dulled skin');
   assert.deepEqual([sealed.rim, sealed.skin], [0, 1]);
   assert.equal(heat({ damageScale: 1 }).core, 0, 'the rest stay dark until they open');
+});
+
+test("the Mega Nano Bot's brain outshines its shielded self while it is exposed", async () => {
+  const { dressNanobot } = await import('../dist/nanobot-view.mjs');
+  const { NANOBOT } = await import('../dist/nanobot-boss.mjs');
+  const world = { scene: new THREE.Scene(), clock: 0 }, view = bossView();
+  const brain = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ emissive: 0xff66aa }));
+  brain.name = 'nanobot-brain';
+  view.model.add(brain);
+  const bot = boss({ boss: 'nanobot', y: NANOBOT.y, scale: NANOBOT.scale, state: 'hover', shielded: true });
+  const glow = shielded => {
+    bot.shielded = shielded;
+    for (let i = 0; i < 90; i++) { world.clock += 1 / 60; dressNanobot(world, bot, view, 1 / 60, true, []); }
+    return brain.material.emissiveIntensity;
+  };
+  const sealed = glow(true), open = glow(false);
+  assert.ok(open > sealed * 3, `${open} against ${sealed}`);
+  assert.ok(Math.abs(glow(true) - sealed) < .05, 'and it dims again as the shield comes back');
 });

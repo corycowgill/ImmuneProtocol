@@ -28,8 +28,11 @@ const LIFT = .07;
 const CLIMB = .6;
 // Ring rows from the centre out; the brightness channel carries the radius fraction to the shader.
 const DISC_ROWS = [0, ...Array.from({ length: 17 }, (_, i) => .06 + i * .05), .9, .93, .95, .97, .985, 1].map(fraction => [fraction, fraction]);
-const LANE_STEPS = 96;
-const LANE_ACROSS = [-1, -.96, -.9, -.7, -.47, -.23, 0, .23, .47, .7, .9, .96, 1];
+const LANE_STEPS = 72;
+const LANE_ACROSS = [-1, -.96, -.9, -.66, -.33, 0, .33, .66, .9, .96, 1];
+// The two rows that only draw the edge take their height from the rows either side: a lane is laid
+// again every frame while it follows its target, and asking what the ground is there is the cost.
+const LANE_BETWEEN = LANE_ACROSS.map((v, j) => Math.abs(v) > .7 && Math.abs(v) < 1 ? (v < 0 ? [0, 3] : [7, 10]) : null);
 const FAN_STEPS = 48;
 const FAN_ROWS = [.03, ...Array.from({ length: 16 }, (_, i) => .08 + i * .055), .95, .98, 1];
 
@@ -130,10 +133,15 @@ function layLane(geometry, x, z, toX, toZ, length, width, ground) {
   const fx = dx / d, fz = dz / d, px = -fz, pz = fx;
   const position = geometry.attributes.position;
   for (let i = 0; i <= LANE_STEPS; i++) {
-    const t = i / LANE_STEPS * length;
+    const t = i / LANE_STEPS * length, row = i * LANE_ACROSS.length;
     LANE_ACROSS.forEach((v, j) => {
       const wx = x + fx * t + px * v * width, wz = z + fz * t + pz * v * width;
-      position.setXYZ(i * LANE_ACROSS.length + j, wx, ground(wx, wz) + LIFT, wz);
+      position.setXYZ(row + j, wx, LANE_BETWEEN[j] ? 0 : ground(wx, wz) + LIFT, wz);
+    });
+    LANE_BETWEEN.forEach((rows, j) => {
+      if (!rows) return;
+      const [a, b] = rows, k = (LANE_ACROSS[j] - LANE_ACROSS[a]) / (LANE_ACROSS[b] - LANE_ACROSS[a]);
+      position.setY(row + j, position.getY(row + a) * (1 - k) + position.getY(row + b) * k);
     });
   }
   position.needsUpdate = true;
@@ -477,7 +485,7 @@ export class BossFX {
       if (!zone) {
         zone = this.zones.find(item => !item.tell && !item.fadeOut) ??
           this.zones.find(item => !item.tell) ?? this.zones.find(item => item.part === part) ?? this.zones[0];
-        Object.assign(zone, { tell, part, owner: boss.id, fadeOut: 0 });
+        Object.assign(zone, { tell, part, owner: boss.id, fadeOut: 0, laid: null });
         zone.uniforms.fade.value = 0;
         zone.uniforms.hot.value.set(BOSS_TINT[boss.boss] ?? 0xffb070);
         zone.uniforms.shape.value = print.shape;
@@ -493,6 +501,10 @@ export class BossFX {
         const length = tell.kind === 'charge' ? tell.length ?? 40 : Math.hypot(toX - tell.x, toZ - tell.z);
         // The charge lane leaves from where the boss stands as it aims.
         const fromX = tell.kind === 'charge' ? boss.x : tell.x, fromZ = tell.kind === 'charge' ? boss.z : tell.z;
+        // Once it has committed to a line the lane lies still.
+        const at = [fromX, fromZ, toX, toZ, length];
+        if (zone.laid?.every((value, i) => Math.abs(value - at[i]) < .02)) return;
+        zone.laid = at;
         layLane(zone.lane.geometry, fromX, fromZ, toX, toZ, length, tell.radius, this.ground);
         zone.uniforms.laneLength.value = length;
       }
