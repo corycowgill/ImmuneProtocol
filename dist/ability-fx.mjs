@@ -279,7 +279,8 @@ export class AbilityFX {
       if (ring.flat) layRing(ring.mesh.geometry, ring.x, ring.z, scale, ring.y - floorHeight(ring.x, ring.z), floorHeight);
       else ring.mesh.scale.setScalar(scale);
       // Spread wide, a ground ring is dim: at one strength it washed over the floor at the player's feet.
-      ring.mesh.material.opacity = ring.flat ? (1 - t) ** 2 * .7 : (1 - t) * .9;
+      // Low quality adds light straight onto the finished picture, where as much of it burns white.
+      ring.mesh.material.opacity = ring.flat ? (1 - t) ** 2 * (this.fx.low ? .3 : .7) : (1 - t) * .9;
       if (ring.facing) ring.mesh.quaternion.copy(camera.quaternion);
       if (ring.life <= 0) ring.mesh.visible = false;
     }

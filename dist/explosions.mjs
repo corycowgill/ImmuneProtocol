@@ -172,7 +172,8 @@ export class ExplosionFX {
       const item = this.ringPool.pop();
       if (item) {
         layRing(item.ring.geometry, x, z, .25, .06, this.floorHeight);
-        item.ring.material.color.set(blast.ring).multiplyScalar(.5);
+        // Low quality adds light straight onto the finished picture, where as much of it burns white.
+        item.ring.material.color.set(blast.ring).multiplyScalar(this.low ? .1 : .5);
         item.ring.material.opacity = 1;
         item.ring.visible = true;
         Object.assign(item, { life: .26, remaining: .26, size: radius * 2.2, x, z });
