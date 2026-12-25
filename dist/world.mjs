@@ -550,12 +550,12 @@ export class World {
       setTerrainArea(this.area);
       shapeFloor(this.room.floor.geometry);
     }
-    const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels, growths, cilia } = this.room;
+    const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels } = this.room;
     arteryDetails.visible = this.area === 'artery';
     junctionDetails.visible = junction;
     heartDetails.visible = heart;
-    // The bloodstream's own wall vessels and floor growths; every organ dresses itself.
-    tinyVessels.visible = growths.visible = cilia.visible = !profile;
+    // The bloodstream's own wall vessels; every organ dresses itself.
+    tinyVessels.visible = !profile;
     if (heart && !this.heart) this.heart = this.makeHeart();
     if (this.heart) this.heart.group.visible = heart;
     if (profile && !this.organEnvironments.has(area)) {
@@ -609,6 +609,10 @@ export class World {
           patchShell(Object.assign(baseWall.clone(), { color: new THREE.Color(blood.wall) }), { area: this.area, kind: 'wall', detail: this.groundDetail, sheenStrength: .2 }),
           patchShell(Object.assign(baseCanopy.clone(), { color: new THREE.Color(blood.roof) }), { area: this.area, kind: 'canopy', detail: this.groundDetail, sheenStrength: .15 }),
         ]);
+        // The heart's ridges and pillars and the junction's lips are the wall's own muscle.
+        for (const root of heart ? [heartDetails] : junction ? [junctionDetails] : []) root.traverse(({ material }) => {
+          if (material?.userData.flesh && !material.userData.shell) patchShell(material, { area: this.area, kind: 'wall', detail: this.groundDetail, sheenStrength: .2, foot: .9 });
+        });
       }
       [floor.material, wall.material, canopy.material] = this.causticFloors.get(this.area);
     }
@@ -622,7 +626,7 @@ export class World {
     this.scene.add(this.terrainView);
     canopy.scale.y = roofScale(this.area);
     // Flesh scatters light: every soft surface of this arena gets the subsurface terms.
-    for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, tinyVessels, growths, cilia, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
+    for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, tinyVessels, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
     this.scene.background.setHex(profile?.background ?? blood.background);
     this.scene.fog.color.setHex(profile?.fog ?? blood.fog);
     // Larger arenas need thinner haze so the far side of the chamber still reads.
@@ -1056,9 +1060,6 @@ export class World {
     if (this.groundDetail) this.groundDetail.value = low ? 0 : 1;
     this.weaponKey.castShadow = !low;
     this.weaponKey.shadow.needsUpdate = !low;
-    const { growths, cilia } = this.room;
-    growths.setFraction(low ? 330 / growths.total : preset.detail);
-    cilia.setFraction(low ? 170 / cilia.total : preset.detail);
     const { cells, cellPath, motes } = this.atmosphere;
     this.cellBudget = low ? 35 : Math.round(cellPath.length * preset.particles);
     cells.count = this.cellBudget;
@@ -1645,9 +1646,13 @@ export class World {
       this.environmentCube ??= new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
       this.environmentCamera ??= new THREE.CubeCamera(.3, 220, this.environmentCube);
       this.environmentCamera.position.set(0, 4.5, 0);
+      // Motes and bubbles are left out: a point sprite is sized in pixels for the screen, so on the
+      // cube's small faces each would be a blob metres wide, and everything wet would mirror
+      // pale blue light that is nowhere in the arena.
+      const hidden = [this.selfView.root].filter(object => object.visible);
+      this.scene.traverse(object => { if (object.isPoints && object.visible) hidden.push(object); });
       // The headlamp goes dark rather than hidden: removing a light changes every material's
       // light count, which would compile a second set of programs just for this capture.
-      const hidden = [this.selfView.root].filter(object => object.visible);
       for (const object of hidden) object.visible = false;
       const headlamp = this.headlamp.intensity;
       this.headlamp.intensity = 0;

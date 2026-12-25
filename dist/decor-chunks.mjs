@@ -8,7 +8,7 @@ const center = new THREE.Vector3();
 const patches = new Set();
 // Pixels across (radius in the drawing buffer) below which a patch takes its coarse mesh, and
 // above which it takes the full one back: the gap keeps a patch from flipping at the boundary.
-const LOD_COARSE_PX = 10, LOD_BACK = 1.1;
+export const LOD_COARSE_PX = 10, LOD_BACK = 1.1;
 // Pieces that taper away (level-details.mjs steadySpecular) shrink between these radii, in
 // pixels on a 1080-line screen: whole at `full`, gone at `gone`. A tapering patch is sorted by
 // size, so the pieces that are gone everywhere in it are simply not sent to the graphics card.

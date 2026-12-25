@@ -38,10 +38,25 @@ export function layRing(geometry, x, z, radius, lift, floorHeight) {
   geometry.computeBoundingSphere();
 }
 
-// The floor's own undulation (arena-scene.mjs baseFloorHeight) for a vertex shader.
+// Around each tissue node the floor settles into a level pad (arena-scene.mjs setTerrainArea): the
+// swells would otherwise dent the node's health ring into a wavy line. x, z: the node; y: the pad's
+// height; w: 1 where there is a node.
+export const PAD_INNER = 3.6, PAD_OUTER = 6.4;
+export const FLOOR_PADS = { value: Array.from({ length: 4 }, () => new THREE.Vector4()) };
+
+// The floor's own undulation and its pads (arena-scene.mjs baseFloorHeight) for a vertex shader.
 export const FLOOR_GLSL = /* glsl */ `
-  float layFloor(vec2 p) {
+  uniform vec4 floorPads[4];
+  float floorSwell(vec2 p) {
     return .115 * sin(p.x * .67 + p.y * .16) * cos(p.y * .46) + .075 * cos(p.y * .98 - p.x * .24) + .035 * sin(p.x * 2.8 + p.y * 1.7);
+  }
+  float layFloor(vec2 p) {
+    float level = floorSwell(p);
+    for (int i = 0; i < 4; i++) {
+      vec4 pad = floorPads[i];
+      level = mix(level, pad.y, pad.w * (1. - smoothstep(${PAD_INNER.toFixed(2)}, ${PAD_OUTER.toFixed(2)}, distance(p, pad.xz))));
+    }
+    return level;
   }
 `;
 
@@ -53,6 +68,7 @@ export class GroundShadowMaterial extends THREE.MeshBasicMaterial {
     super({ color: 0x070103, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...options });
   }
   onBeforeCompile(shader) {
+    shader.uniforms.floorPads = FLOOR_PADS;
     shader.vertexShader = FLOOR_GLSL + shader.vertexShader.replace('#include <project_vertex>', `
       vec4 laid = modelMatrix * vec4(transformed, 1.);
       laid.y += layFloor(laid.xz) - layFloor(modelMatrix[3].xz);

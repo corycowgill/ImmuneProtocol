@@ -1,6 +1,7 @@
 import { arteryClotHeight } from './solids.mjs';
 import * as THREE from './vendor/three.module.js';
-import { chunkInstances, flowPatches } from './decor-chunks.mjs';
+import { chunkInstances, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
+import { floorLayout } from './floor-layout.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 
 // Half-extents of the playable floor, for scenery scattered across or around it.
@@ -569,9 +570,16 @@ function river(points, radius, speed, cell, share, closed = false) {
 function vesselSheath(root, flow, color) {
   const curve = new SplineCurve(flow.path.positions, flow.path.closed);
   const material = bioMaterial('red-cell', [8, 1], {
-    color, transparent: true, opacity: .26, roughness: .2, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false,
+    // (No wet coat: its glint would run the length of the tube as one white streak at eye level.)
+    color, transparent: true, opacity: .26, roughness: .6, clearcoat: 0, side: THREE.DoubleSide, depthWrite: false,
     emissive: 0x5a0a10, emissiveIntensity: .3,
   });
+  // It thins to nothing where it turns edge-on: a constant film ends in a ruled line across the sky.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',
+      'diffuseColor.a *= 1.35 * smoothstep(0., .75, abs(dot(nonPerturbedNormal, normalize(vViewPosition))));\n#include <opaque_fragment>');
+  };
+  material.customProgramCacheKey = () => 'vessel-sheath';
   const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 160, flow.radius * 1.35, 18, flow.path.closed), material);
   mesh.renderOrder = 2;
   root.add(mesh);
@@ -771,7 +779,7 @@ function placeOnRing(patrol, ring, angle, random) {
 
 // ---------------------------------------------------------------- small intestine
 
-function villusForest(root, time, random, nodes, obstacles) {
+function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
   const geometry = fingerGeometry(16, 14), farther = fingerGeometry(9, 9);
   const tall = addSway(bioMaterial('mucosa', [2, 7], {
     color: 0xffd9d0, roughness: .46, clearcoat: .55, sheen: .7, sheenColor: 0xffc2b8, emissive: 0x3a0a10, emissiveIntensity: .18,
@@ -812,7 +820,7 @@ function villusForest(root, time, random, nodes, obstacles) {
       const r = Math.sqrt(random()) * .98;
       x = Math.cos(angle) * FLOOR_X * r;
       z = Math.sin(angle) * FLOOR_Z * r;
-    } while (nodes.some(node => Math.hypot(node.x - x, node.z - z) < 4.2));
+    } while (nodes.some(node => Math.hypot(node.x - x, node.z - z) < 4.2) || pathDistance(x, z) < 1.1);
     const height = .35 + random() ** 2 * 1.2;
     const width = .16 + random() * .16;
     tempE.set((random() - .5) * .3, random() * TAU, (random() - .5) * .3);
@@ -822,7 +830,7 @@ function villusForest(root, time, random, nodes, obstacles) {
     meadow.setColorAt(i, new THREE.Color(tint, tint * .9, tint * .9));
   }
   root.add(meadow);
-  const patches = chunkInstances(meadow, { cell: 21, lod: fingerGeometry(3, 5) });
+  const patches = chunkInstances(meadow, { cell: 21, lod: [[fingerGeometry(9, 12), 170], [fingerGeometry(6, 7), LOD_COARSE_PX], [fingerGeometry(3, 5), 0]] });
   return quality => patches.setFraction(quality ? 1 : 800 / grassCount);
 }
 
@@ -1562,7 +1570,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
   }
 
   if (area === 'intestines') {
-    const setGrass = villusForest(root, time, random, nodes, obstacles);
+    const setGrass = villusForest(root, time, random, nodes, obstacles, floorLayout(area, { nodes, obstacles, keepOff }));
     const drift = nutrientDrift(root, glow, 500, random, 0xffe2a0);
     updates.push((dt, sim) => drift(dt, time.value, sim?.organ?.phase === 'active' ? 2 : 0));
     updates.quality = setGrass;

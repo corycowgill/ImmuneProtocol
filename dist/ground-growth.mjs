@@ -19,7 +19,7 @@ const VERTEX_HEAD = SHEET_GLSL + /* glsl */ `
   uniform float rootSway, rootTime;
   uniform vec4 rootPush;
 `;
-const vertexBody = sway => /* glsl */ `
+const vertexBody = (sway, drape) => /* glsl */ `
   vRoot = root;
   #ifdef USE_INSTANCING
     mat4 rootFrame = modelMatrix * instanceMatrix;
@@ -30,6 +30,9 @@ const vertexBody = sway => /* glsl */ `
   #else
     mat4 rootFrame = modelMatrix;
   #endif
+  ${drape ? /* glsl */ `
+  // A form wider than the floor's swells lies over them: every corner stands on the ground below it.
+  if (sheetOn > .5) transformed.y += (drawnGround((rootFrame * vec4(transformed, 1.)).xz).a - rootFrame[3].y) / length(rootFrame[1].xyz);` : ''}
   ${sway ? /* glsl */ `
   {
     // Bent by the current, tips most, and pushed aside by the suit wading through (world metres).
@@ -48,13 +51,16 @@ const vertexBody = sway => /* glsl */ `
 // material's own; the rest is the floor's, lifted. The pieces must carry the `root` attribute.
 // Drawn with the see-through things so the skirt can fade, but solid everywhere else: it writes
 // depth and goes before the floor's decals and films (which draw at higher orders).
-export function rooted(material, { own = .5, lift = 1.35, sway = 0, time = null } = {}) {
+// `shade`: how bright the body is at its foot (it is full at the top).
+// `drape`: for forms metres across, which follow the ground under every corner (they are placed
+// upright, at the floor's height at their middle).
+export function rooted(material, { own = .5, lift = 1.35, shade = .55, sway = 0, time = null, drape = false } = {}) {
   material.transparent = true;
-  const uniforms = { rootOwn: { value: own }, rootLift: { value: lift }, rootSway: { value: sway }, rootTime: time ?? { value: 0 }, rootPush: SWAY_PUSH };
+  const uniforms = { rootOwn: { value: own }, rootLift: { value: lift }, rootShade: { value: shade }, rootSway: { value: sway }, rootTime: time ?? { value: 0 }, rootPush: SWAY_PUSH };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, SHEET, uniforms);
-    shader.vertexShader = VERTEX_HEAD + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vertexBody(sway > 0));
-    shader.fragmentShader = `varying vec2 vRoot;\nvarying vec4 vRootTone;\nuniform float rootOwn, rootLift;\n` + shader.fragmentShader
+    shader.vertexShader = VERTEX_HEAD + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vertexBody(sway > 0, drape));
+    shader.fragmentShader = `varying vec2 vRoot;\nvarying vec4 vRootTone;\nuniform float rootOwn, rootLift, rootShade;\n` + shader.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
         float rootFoot = vRoot.x;
         {
@@ -69,7 +75,7 @@ export function rooted(material, { own = .5, lift = 1.35, sway = 0, time = null 
           diffuseColor.a *= 1. - smoothstep(.62, .97, rootFoot);
           if (diffuseColor.a < .02) discard;
           rootFoot = smoothstep(.1, .8, rootFoot);
-          vec3 body = mix(fromFloor, diffuseColor.rgb, rootOwn) * mix(.55, 1.12, vRoot.y);
+          vec3 body = mix(fromFloor, diffuseColor.rgb, rootOwn) * mix(rootShade, 1.12, vRoot.y);
           // A soft shadow in the crease where the body meets the floor.
           diffuseColor.rgb = mix(body, floorHere, rootFoot) * (1. - rootFoot * (1. - rootFoot));
         }`)
@@ -78,7 +84,7 @@ export function rooted(material, { own = .5, lift = 1.35, sway = 0, time = null 
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize(mix(normal, nonPerturbedNormal, rootFoot));`);
   };
-  material.customProgramCacheKey = () => 'rooted' + (sway > 0 ? '-sway' : '');
+  material.customProgramCacheKey = () => 'rooted' + (sway > 0 ? '-sway' : '') + (drape ? '-drape' : '');
   return material;
 }
 
@@ -219,6 +225,84 @@ export function spreadPlatelet(rings, { arms = 9, bend = 3 } = {}) {
     corners.push([Math.cos(turn) * r, -.02, Math.sin(turn) * r, 1, .2, .5 + Math.cos(turn) * r * .3, .5 + Math.sin(turn) * r * .3]);
     index.push(tip - 3, tip - 2, tip, tip - 2, tip - 1, tip);
   }
+  return build(corners, index, rim);
+}
+
+// ---- Colonies: the larger low forms, each one relief over a unit disc.
+// A relief gives the height (0..1) at a point; `seed` tells its versions apart.
+const dome = (x, z, cx, cz, r, h = 1) => {
+  const d = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
+  return d < 1 ? h * (1 - d * d) ** .6 : 0;
+};
+// Two heights run into each other over `k`, with a soft crease between.
+const join = (a, b, k = .1) => {
+  const h = Math.max(0, k - Math.abs(a - b)) / k;
+  return Math.max(a, b) + h * h * k * .25;
+};
+const domes = list => (x, z) => list.reduce((height, one) => join(height, dome(x, z, ...one)), 0);
+const RELIEFS = {
+  // Cushions of the vessel lining, swollen together: one large, the rest crowding its side.
+  cushions: seed => domes([[-.12, .05, .5, 1], ...Array.from({ length: 6 }, (_, i) => {
+    const a = i * 1.05 + seed, r = .3 - i * .022;
+    return [Math.cos(a) * (.46 + .06 * Math.sin(i * 3 + seed)), Math.sin(a) * (.46 + .06 * Math.cos(i * 2 + seed)), r, .78 - i * .09];
+  })]),
+  // Air sacs: a rosette of near-equal round chambers.
+  sacs: seed => domes([[0, 0, .3, 1], ...Array.from({ length: 6 }, (_, i) => {
+    const a = i / 6 * TAU + seed;
+    return [Math.cos(a) * .44, Math.sin(a) * .44, .25 + .03 * Math.sin(i * 2.7 + seed), .74 + .14 * Math.sin(i * 1.9 + seed)];
+  })]),
+  // Folds of a lining: three ridges side by side, wandering, each dying away at its ends.
+  folds: seed => (x, z) => {
+    const wander = x + .13 * Math.sin(z * 4.2 + seed) + .05 * Math.sin(z * 9 - seed);
+    return [[-.46, .62, .6], [0, 1, .84], [.46, .74, .66]].reduce((height, [at, h, reach]) => {
+      const across = Math.abs(wander - at) / .235, along = Math.abs(z + .12 * Math.sin(seed + at * 5)) / reach;
+      return across < 1 && along < 1 ? join(height, h * (1 - across ** 2.4) ** .7 * (1 - along ** 3)) : height;
+    }, 0);
+  },
+  // A low mound pierced by the mouths of crypts, each with a rolled lip.
+  crypts: seed => (x, z) => {
+    let height = .62 * (1 - THREE.MathUtils.smoothstep(Math.hypot(x, z), .3, .92)) + .08;
+    for (let i = 0; i < 7; i++) {
+      const a = i * 2.4 + seed, away = i ? .3 + .055 * i : 0;
+      const d = Math.hypot(x - Math.cos(a) * away, z - Math.sin(a) * away) / (.13 + .02 * Math.sin(i * 5 + seed));
+      height += .3 * Math.exp(-(((d - 1) / .42) ** 2)) - .5 * Math.exp(-((d / .62) ** 2));
+    }
+    return Math.max(.02, height);
+  },
+  // A lymph follicle: a broad pale centre inside a ring of crowded cells.
+  follicle: seed => domes([[0, 0, .42, .86], ...Array.from({ length: 11 }, (_, i) => {
+    const a = i / 11 * TAU + seed, r = .55 + .03 * Math.sin(i * 2.3 + seed);
+    return [Math.cos(a) * r, Math.sin(a) * r, .17 + .03 * Math.sin(i * 3.7 + seed), .62 + .3 * Math.sin(i * 1.7 + seed) ** 2];
+  })]),
+  // A sensory crest: a curved ridge with two lower ones in its lee.
+  crest: seed => (x, z) => {
+    const out = Math.hypot(x + .75, z), angle = Math.abs(Math.atan2(z, x + .75));
+    return [[.42, .5, .13], [.75, 1, .17], [1.08, .66, .14]].reduce((height, [r, h, w]) => {
+      const across = Math.abs(out - r - .04 * Math.sin(z * 6 + seed)) / w, along = angle * r / .72;
+      return across < 1 && along < 1 ? join(height, h * (1 - across ** 2) ** .7 * (1 - along ** 3)) : height;
+    }, 0);
+  },
+  // Cortex: one ridge folded back on itself again and again, as thick as the furrows between.
+  gyri: seed => (x, z) => {
+    const a = x + .2 * Math.sin(z * 4.6 + seed) + .1 * Math.sin(x * 7 - z * 3 + seed * 2), b = z + .2 * Math.cos(x * 4.2 - seed);
+    const ridge = Math.abs(Math.sin(a * 6.2 + 1.3 * Math.sin(b * 4.4 + seed)));
+    return (.34 + .66 * ridge ** .7) * (1 - .35 * Math.hypot(x, z) ** 2);
+  },
+};
+
+// `rings` sets the detail; every number of rings samples the same relief. Its skirt runs out into
+// the floor like a swelling's, and the creases between its parts are dark.
+export function colony(relief, rings, seed = 1) {
+  const height = RELIEFS[relief](seed);
+  const { corners, index, rim } = web(rings, (t, angle) => {
+    const edge = 1 + .08 * Math.sin(angle * 2 + seed) + .05 * Math.sin(angle * 3 - seed * 1.7), r = t * edge;
+    const x = Math.cos(angle) * r, z = Math.sin(angle) * r;
+    const here = height(Math.cos(angle) * t, Math.sin(angle) * t), body = 1 - THREE.MathUtils.smoothstep(t, .68, .97);
+    const y = (.1 + .9 * here) * body;
+    return [x, y - .05 * THREE.MathUtils.smoothstep(t, .85, 1), z,
+      THREE.MathUtils.smoothstep(t, .52, .9) * (1 - THREE.MathUtils.smoothstep(y, .06, .4)),
+      THREE.MathUtils.smoothstep(y, .05, .8) * 1.15 - .25 * body * (1 - THREE.MathUtils.smoothstep(here, .05, .35)), x * 1.15 + .5, z * 1.15 + .5];
+  });
   return build(corners, index, rim);
 }
 

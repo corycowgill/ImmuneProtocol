@@ -7,6 +7,7 @@ import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 import { chunkInstances, cullDecor, TAPER } from '../dist/decor-chunks.mjs';
 import { presets } from '../dist/graphics-presets.mjs';
 import { floorHeight } from '../dist/arena-scene.mjs';
+import { colony } from '../dist/ground-growth.mjs';
 
 const nodesOf = area => TISSUE_NODES[area] ?? ORGAN_MISSIONS[area]?.nodes ?? [];
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
@@ -136,4 +137,29 @@ test('a scattered batch gets coarser and then thinner with distance, and only lo
   camera.position.set(3, 1, 4);
   cullDecor(camera, null, 1080);
   assert.equal(patch.count, 20, 'a quality setting still thins the patch');
+});
+
+test('the larger forms are one relief at every detail: low, facing up, and run out level into the floor', () => {
+  for (const relief of ['cushions', 'sacs', 'folds', 'crypts', 'follicle', 'crest', 'gyri']) {
+    let finest = 0;
+    for (const rings of [14, 9, 5, 3]) {
+      const geometry = colony(relief, rings, 1.7), { position, normal, root } = geometry.attributes;
+      assert.equal(geometry.index.count / 3, 6 * rings ** 2);
+      let top = 0;
+      for (let i = 0; i < position.count; i++) {
+        const out = Math.hypot(position.getX(i), position.getZ(i));
+        assert.ok(Number.isFinite(position.getY(i)) && normal.getY(i) > 0, `${relief}: nothing hangs over`);
+        assert.ok(out < 1.16);
+        assert.ok(root.getX(i) >= 0 && root.getX(i) <= 1);
+        top = Math.max(top, position.getY(i));
+      }
+      // The rim is all floor and lies just under it.
+      for (let i = position.count - rings * 6; i < position.count; i++) {
+        assert.equal(root.getX(i), 1);
+        assert.ok(position.getY(i) <= 0);
+      }
+      finest ||= top;
+      assert.ok(top > .4 && top < 1.12 && top < finest + .12, `${relief} at ${rings} rings stands ${top.toFixed(2)}`);
+    }
+  }
 });

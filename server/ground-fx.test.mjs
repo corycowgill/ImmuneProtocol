@@ -55,7 +55,7 @@ test('walls and canopy get anti-tiled tissue, vessels, wet streaks, contact shad
       ['anti-tiled albedo', /vec4 baseTex = textureNoTileAt\(map, vMapUv, noTileMapIndex\)/],
       ['anti-tiled normals and crevices', /textureNoTileWide\(normalMap, vNormalMapUv, shellIndex, normalSharp, normalWide\)[\s\S]*shellCrevice = normalSpread\(normalWide\)/],
       ['vessels', /shellVesselMask = shellVessels\(vesselSpace\)/],
-      ['wet streaks and the wall-foot shadow', /smoothstep\(-\.3, 3\.2, sw\.y\)/],
+      ['wet streaks and the wall-foot shadow', /smoothstep\(-\.3, shellFoot, sw\.y\)/],
       ['wet gloss', /roughnessFactor = mix\(roughnessFactor, \.12, shellWet\)/],
       ['glowing vessels', /totalEmissiveRadiance \+= shellGlow/],
       ['light from within, behind the vessels', /totalEmissiveRadiance \+= shellInner \* shellThin [\s\S]*1\. - \.8 \* min\(1\., shellVesselMask\)/],
@@ -63,6 +63,12 @@ test('walls and canopy get anti-tiled tissue, vessels, wet streaks, contact shad
       ['rim glow', /sheenTint \* pow\(1\.0 - facing, 2\.6\)/],
     ]) assert.match(fragment, pattern, kind + ': ' + what);
     assert.equal(shader.uniforms.shellWall.value, kind === 'wall' ? 1 : 0);
+    // The height of the wall-foot shadow is given by the caller: the chamber's own wall keeps 3.2 m of
+    // it, what stands on the floor (organ folds, hairs) asks for less or would be black to its tip.
+    assert.equal(shader.uniforms.shellFoot.value, 3.2);
+    const low = patchShell(new THREE.MeshPhysicalMaterial(), { area: 'brain', kind, detail: { value: 1 }, foot: .9 });
+    assert.equal(low.userData.shell.shellFoot.value, .9);
+    assert.equal(low.customProgramCacheKey(), material.customProgramCacheKey(), 'the height costs no extra program');
     assert.match(material.customProgramCacheKey(), new RegExp('shell-' + kind + '-brain'));
   }
 });
