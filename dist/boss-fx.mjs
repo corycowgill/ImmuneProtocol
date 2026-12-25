@@ -11,6 +11,7 @@
 import * as THREE from './vendor/three.module.js';
 import { floorHeight } from './arena-scene.mjs';
 import { groundRing, layRing } from './ground-ring.mjs';
+import { SHEET_FLOOR, drawnFloor } from './ground-sheet.mjs';
 import { SMASHES } from './boss-motion.mjs';
 
 // Each boss's own colour for its shockwaves and the hot edge of its warnings.
@@ -23,20 +24,23 @@ const RINGS = 10;
 const PUFFS = 64;
 const ZONES = 8;
 const LIFT = .07;
+// A zone climbs onto whatever stands on the floor under it (shelves, clots, vessels) no higher than this.
+const CLIMB = .6;
 // Ring rows from the centre out; the brightness channel carries the radius fraction to the shader.
-const DISC_ROWS = [0, .15, .3, .45, .6, .72, .82, .9, .94, .97, .99, 1].map(fraction => [fraction, fraction]);
-const LANE_STEPS = 40;
-const LANE_ACROSS = [-1, -.96, -.9, -.5, 0, .5, .9, .96, 1];
+const DISC_ROWS = [0, ...Array.from({ length: 17 }, (_, i) => .06 + i * .05), .9, .93, .95, .97, .985, 1].map(fraction => [fraction, fraction]);
+const LANE_STEPS = 96;
+const LANE_ACROSS = [-1, -.96, -.9, -.7, -.47, -.23, 0, .23, .47, .7, .9, .96, 1];
 const FAN_STEPS = 48;
-const FAN_ROWS = [.03, .2, .4, .6, .8, .9, .95, .98, 1];
+const FAN_ROWS = [.03, ...Array.from({ length: 16 }, (_, i) => .08 + i * .055), .95, .98, 1];
 
 // The floor zone of a warning. `shape` is 0 for a disc, 1 for a lane, 2 for a fan; vColor.r is the
 // radius fraction (disc, fan) or the distance down the lane, vColor.g how far across it (lane) or
 // round it (fan).
 const ZONE_VERTEX = `
-varying vec3 vMark;
+varying vec3 vMark, vPlace;
 void main() {
   vMark = color;
+  vPlace = position;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 const ZONE_FRAGMENT = `
@@ -47,8 +51,11 @@ uniform float fade;
 uniform float shape;
 uniform float time;
 uniform float laneLength;
-varying vec3 vMark;
+varying vec3 vMark, vPlace;
 void main() {
+  // It lies on the flat of things: where it would hang down the side of a shelf it is left out.
+  vec3 slope = cross(dFdx(vPlace), dFdy(vPlace));
+  float lies = smoothstep(.35, .6, abs(slope.y) / max(length(slope), 1e-6));
   float along = vMark.r, across = vMark.g;
   float edge, inside, front, pattern;
   if (shape < .5) {
@@ -79,11 +86,13 @@ void main() {
     pattern = smoothstep(.0, .12, chevron) * (1.0 - smoothstep(.28, .4, chevron)) * (1.0 - smoothstep(.85, 1.0, side));
   }
   // Amber turning to red as the blow nears.
-  vec3 warm = mix(vec3(1.0, .55, .12), vec3(1.0, .12, .05), smoothstep(.4, 1.0, fill));
-  vec3 rim = mix(warm, hot, .35);
-  float glow = edge * (.8 + 1.2 * fill) + inside * (.025 + .06 * fill) + pattern * inside * (.06 + .16 * fill) + pattern * (1.0 - inside) * .035 + front * .55;
+  vec3 warm = mix(vec3(1.0, .5, .08), vec3(1.0, .1, .04), smoothstep(.4, 1.0, fill));
+  vec3 rim = mix(warm, hot, .25);
+  float glow = edge * (1.1 + 1.5 * fill) + inside * (.03 + .1 * fill) + pattern * inside * (.1 + .24 * fill) + pattern * (1.0 - inside) * .05 + front * .8;
   vec3 color = rim * glow + vec3(1.0, .92, .8) * flash * (edge * 1.1 + inside * .12);
-  gl_FragColor = vec4(color * fade, 1.0);
+  // The ground inside it is darkened, so it reads on pale wet tissue as well as on dark.
+  float shade = max(edge, .34 + .2 * inside) * (1.0 - smoothstep(.97, 1.0, shape < .5 || shape > 1.5 ? along : abs(across))) * (1.0 - flash);
+  gl_FragColor = vec4(color, shade) * fade * lies;
 }`;
 
 function softTexture() {
@@ -115,7 +124,7 @@ function laneGeometry() {
 }
 
 // Lays a lane from (x, z) toward (toX, toZ), `length` long and `width` across, over the floor.
-function layLane(geometry, x, z, toX, toZ, length, width) {
+function layLane(geometry, x, z, toX, toZ, length, width, ground) {
   const dx = toX - x, dz = toZ - z, d = Math.hypot(dx, dz) || 1;
   const fx = dx / d, fz = dz / d, px = -fz, pz = fx;
   const position = geometry.attributes.position;
@@ -123,7 +132,7 @@ function layLane(geometry, x, z, toX, toZ, length, width) {
     const t = i / LANE_STEPS * length;
     LANE_ACROSS.forEach((v, j) => {
       const wx = x + fx * t + px * v * width, wz = z + fz * t + pz * v * width;
-      position.setXYZ(i * LANE_ACROSS.length + j, wx, floorHeight(wx, wz) + LIFT, wz);
+      position.setXYZ(i * LANE_ACROSS.length + j, wx, ground(wx, wz) + LIFT, wz);
     });
   }
   position.needsUpdate = true;
@@ -148,13 +157,13 @@ function fanGeometry() {
 
 // Lays a fan round (x, z) out to `radius`, from bearing `from` to `to` (radians, as the simulation's:
 // x = sin, z = cos), over the floor.
-function layFan(geometry, x, z, radius, from, to) {
+function layFan(geometry, x, z, radius, from, to, ground) {
   const position = geometry.attributes.position;
   for (let i = 0; i <= FAN_STEPS; i++) {
     const bearing = from + (to - from) * i / FAN_STEPS, s = Math.sin(bearing), c = Math.cos(bearing);
     FAN_ROWS.forEach((f, j) => {
       const wx = x + s * radius * f, wz = z + c * radius * f;
-      position.setXYZ(i * FAN_ROWS.length + j, wx, floorHeight(wx, wz) + LIFT, wz);
+      position.setXYZ(i * FAN_ROWS.length + j, wx, ground(wx, wz) + LIFT, wz);
     });
   }
   position.needsUpdate = true;
@@ -177,6 +186,13 @@ export class BossFX {
     this.random = world.random ?? Math.random;
     this.time = 0;
     this.tracked = new Map();
+    // What its effects lie on: the floor as it is drawn (its mesh strays a few centimetres from the
+    // formula it was shaped by, enough to swallow a flat zone) or whatever stands on it there.
+    this.ground = (x, z) => {
+      const floor = floorHeight(x, z), { geometry } = SHEET_FLOOR;
+      if (geometry !== this.floorMesh) { this.floorMesh = geometry; this.drawn = geometry && drawnFloor(geometry, floorHeight); }
+      return Math.max(this.drawn ? this.drawn(x, z) : floor, this.world.groundUnder?.(x, z, floor + CLIMB) ?? floor);
+    };
     // Warning zones on the floor.
     this.zones = Array.from({ length: ZONES }, () => {
       const uniforms = {
@@ -185,8 +201,8 @@ export class BossFX {
       };
       const material = new THREE.ShaderMaterial({
         uniforms, vertexShader: ZONE_VERTEX, fragmentShader: ZONE_FRAGMENT, vertexColors: true,
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2,
-        toneMapped: false,
+        transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+        polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false,
       });
       const disc = new THREE.Mesh(groundRing(DISC_ROWS), material);
       const lane = new THREE.Mesh(laneGeometry(), material);
@@ -251,7 +267,7 @@ export class BossFX {
         vx: Math.cos(angle) * out, vy: up * (.4 + this.random() * .8), vz: Math.sin(angle) * out,
         size: size * (.55 + this.random() * .6), grow: 1.6 + this.random(), alpha: .42 + this.random() * .2,
       });
-      puff.sprite.position.set(px, floorHeight(px, pz) + .3 + this.random() * .4, pz);
+      puff.sprite.position.set(px, this.ground(px, pz) + .3 + this.random() * .4, pz);
       puff.sprite.material.rotation = this.random() * Math.PI * 2;
       puff.sprite.visible = true;
     }
@@ -275,7 +291,7 @@ export class BossFX {
     if (heavy) this.shockwave(x, z, r * 1.6, tint, 1, .55);
     if (!reduceMotion) {
       this.dust(x, z, r * .8, heavy ? 16 : 9, heavy ? 3.2 : 2.4, heavy ? 2.4 : 1.6);
-      this.world.burst?.(x, floorHeight(x, z) + .3, z, tint, heavy ? 40 : 22, heavy ? 6 : 4);
+      this.world.burst?.(x, this.ground(x, z) + .3, z, tint, heavy ? 40 : 22, heavy ? 6 : 4);
       this.jolt(x, z, heavy ? .45 : .25);
     }
   }
@@ -396,7 +412,7 @@ export class BossFX {
           const { x, z } = boss.laser.to;
           this.shockwave(x, z, 1.3, 0xff4a1a, .9, 1.4);
           if (!reduceMotion) {
-            this.world.burst?.(x, floorHeight(x, z) + .2, z, 0xffc070, 5, 2.6);
+            this.world.burst?.(x, this.ground(x, z) + .2, z, 0xffc070, 5, 2.6);
             if (this.random() < .3) this.dust(x, z, .5, 1, 1.6, 1);
             this.jolt(x, z, .015, 16);
           }
@@ -434,7 +450,7 @@ export class BossFX {
       const k = ring.age / ring.life;
       if (k >= 1) { ring.mesh.visible = false; continue; }
       const radius = ring.from + (ring.to - ring.from) * (1 - (1 - k) ** 3);
-      layRing(ring.mesh.geometry, ring.x, ring.z, radius, LIFT + .02, floorHeight);
+      layRing(ring.mesh.geometry, ring.x, ring.z, radius, LIFT + .02, this.ground);
       ring.mesh.material.color.copy(ring.color).multiplyScalar(ring.strength * 1.3 * (1 - k) ** 1.5);
     }
     // Dust.
@@ -464,9 +480,9 @@ export class BossFX {
         zone.uniforms.fade.value = 0;
         zone.uniforms.hot.value.set(BOSS_TINT[boss.boss] ?? 0xffb070);
         zone.uniforms.shape.value = print.shape;
-        if (print.shape === 0) layRing(zone.disc.geometry, print.x, print.z, print.radius, LIFT, floorHeight);
+        if (print.shape === 0) layRing(zone.disc.geometry, print.x, print.z, print.radius, LIFT, this.ground);
         if (print.shape === 2) {
-          layFan(zone.fan.geometry, print.x, print.z, print.radius, print.from, print.to);
+          layFan(zone.fan.geometry, print.x, print.z, print.radius, print.from, print.to, this.ground);
           // Bands about every four metres round the middle of the arc.
           zone.uniforms.laneLength.value = Math.max(2, Math.abs(print.to - print.from) * print.radius * .5 / 4);
         }
@@ -476,7 +492,7 @@ export class BossFX {
         const length = tell.kind === 'charge' ? tell.length ?? 40 : Math.hypot(toX - tell.x, toZ - tell.z);
         // The charge lane leaves from where the boss stands as it aims.
         const fromX = tell.kind === 'charge' ? boss.x : tell.x, fromZ = tell.kind === 'charge' ? boss.z : tell.z;
-        layLane(zone.lane.geometry, fromX, fromZ, toX, toZ, length, tell.radius);
+        layLane(zone.lane.geometry, fromX, fromZ, toX, toZ, length, tell.radius, this.ground);
         zone.uniforms.laneLength.value = length;
       }
     });

@@ -17,7 +17,11 @@ import { floorHeight } from './arena-scene.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 
 const HIT_FLASH = new THREE.Color(0xfff0e0);
-const ROAR = new THREE.Color(0xff3a1c), WINDUP = new THREE.Color(0xffb060);
+const ROAR = new THREE.Color(0xff3a1c), WINDUP = new THREE.Color(0xff9a48);
+// The heat at a boss's core, seen through its clefts (enemy-models.mjs coreHeat): barely there while
+// it is sealed, stoked through a wind-up, and pouring out of every split while it is open to fire.
+const CORE = new THREE.Color(0xff7a22), OPEN = new THREE.Color(0xffc04a);
+const EMBER = Object.freeze({ thrombus: .55 });
 const { clamp, damp } = THREE.MathUtils;
 
 // The warnings whose end is a blow landing on the floor in front of (or under) the boss.
@@ -27,6 +31,10 @@ export const SMASHES = new Set(['crush', 'slam', 'eruption', 'bite', 'latch', 's
 // body, and the White Cell's long pseudopods turn inside out on the way there: dark hoops open round
 // each of them past a third. The rest of its wind-up is carried by its stance and its glow.
 export const CLENCH_LIMIT = Object.freeze({ macrophage: .3 });
+
+// The Tapeworm crawls: half the height of its scan (at unit scale), less what beds into the floor.
+// Its segments shrink toward the tail, and at one height the last of them hung half a metre up.
+const WORM = .47;
 
 // What a boss event does to the body, and for how long (seconds).
 const ACTS = {
@@ -271,20 +279,28 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
   const flinch = reduceMotion ? 0 : view.hit;
   sx += flinch * .025; sz += flinch * .025; sy -= flinch * .035;
 
-  view.model.position.set(enemy.x, enemy.y + (floats ? 0 : floorHeight(enemy.x, enemy.z)) + lift, enemy.z).add(motion.shudder);
+  const height = enemy.boss === 'tapeworm' || enemy.segmentOf ? Math.min(enemy.y, WORM * scale) : enemy.y;
+  view.model.position.set(enemy.x, height + (floats ? 0 : floorHeight(enemy.x, enemy.z)) + lift, enemy.z).add(motion.shudder);
   view.model.rotation.set(pitch, heading, roll);
   view.model.scale.set(sx, sy, sz).multiplyScalar(scale);
 
   // The membrane: hotter through a warning, white on a hit, red as it roars, pulsing when exposed.
   const membrane = view.attackMembrane;
   if (membrane) {
-    const exposed = enemy.damageScale > 1 ? .6 + Math.sin(clock * 9) * .3 : 0;
+    const beat = reduceMotion ? .5 : .5 + .5 * Math.sin(clock * 9);
+    motion.open = damp(motion.open ?? 0, enemy.damageScale > 1 ? 1 : 0, 7, dt);
+    const exposed = motion.open * (.25 + .35 * beat);
     if (view.membraneGlow) membrane.emissive.copy(view.membraneGlow);
     if (roar > 0) membrane.emissive.lerp(ROAR, Math.min(.85, roar * .8));
     if (view.hit > 0) membrane.emissive.lerp(HIT_FLASH, view.hit * .55);
     membrane.emissiveIntensity = (view.membraneIntensity ?? 1) + view.clench / limit * .9 + exposed + glow + view.hit * 1.4 + roar * 1.2;
     // Its outline burns as the blow nears, as the smaller pathogens' does (pathogen-views.mjs).
-    membrane.attackHeat?.value.copy(WINDUP).multiplyScalar(head ? 1.6 * windup ** 3 : 0);
+    membrane.attackHeat?.value.copy(WINDUP).multiplyScalar(head ? 1.5 * windup ** 3 : 0);
+    if (membrane.coreHeat) {
+      const ember = (EMBER[enemy.boss] ?? 0) * (reduceMotion ? 1 : 1 + .3 * Math.sin(clock * 2.1 + phase));
+      membrane.coreHeat.value.copy(CORE).lerp(OPEN, motion.open)
+        .multiplyScalar(ember + (head ? 1.6 * windup ** 2 : 0) + roar + motion.open * (2.4 + 1.8 * beat));
+    }
   }
 }
 
@@ -292,6 +308,9 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
 // vibration, banks into its turns and pitches into its travel; its salvo kicks it back, its laser
 // tips it nose-down and rattles it while it burns, an EMP lifts it as it charges and drops it when
 // it fires, losing its shield sets it reeling, a new phase jolts it, and hits knock it about.
+// Its pylons and brain are small targets (nanobot-boss.mjs) that the simulation holds level with its
+// hull, so it may never sway far enough to carry one off its hit sphere: SWAY caps the whole pose.
+export const SWAY = Object.freeze({ tilt: .11, lift: .3 });
 const jitter = (vector, amount) => vector.set(
   vector.x + (Math.random() - .5) * amount, vector.y + (Math.random() - .5) * amount, vector.z + (Math.random() - .5) * amount);
 const NANOBOT_ACTS = { salvo: .7, 'emp': .9, 'shield-down': 1.6, phase: 1.2, 'shield-up': .8, drones: .7 };
@@ -341,8 +360,8 @@ export function poseNanobot(world, enemy, view, dt, reduceMotion) {
     }
     if (tell?.kind === 'emp') {
       // Charging: rising, shaking harder toward the discharge.
-      lift += .35 * scale * ease(windup);
-      const amount = .03 * scale * windup * windup;
+      lift += .1 * scale * ease(windup);
+      const amount = .035 * scale * windup * windup;
       jitter(motion.shudder, amount);
     }
     if (enemy.state === 'drones') pitch += .06;
@@ -354,12 +373,13 @@ export function poseNanobot(world, enemy, view, dt, reduceMotion) {
     if (t >= length) motion.act = null;
     else if (!reduceMotion) switch (motion.act) {
       case 'salvo': pitch -= .14 * ring(t, 6, 18); lift -= .1 * scale * Math.max(0, ring(t, 6, 18)); break;
-      case 'emp': lift -= .3 * scale * Math.exp(-t * 4); pitch += .1 * ring(t, 5, 22); roll += .12 * ring(t, 5, 17); break;
+      case 'emp': lift -= .12 * scale * Math.exp(-t * 4); pitch += .1 * ring(t, 5, 22); roll += .12 * ring(t, 5, 17); break;
       case 'shield-down': {
         // Knocked reeling: a big lurch that rings down, and a dip.
         const s = ring(t, 2.6, 9);
         roll += .3 * s; pitch -= .14 * s;
-        lift -= .5 * scale * Math.sin(clamp(t / length, 0, 1) * Math.PI);
+        lift -= .12 * scale * Math.sin(clamp(t / length, 0, 1) * Math.PI);
+        jitter(motion.shudder, .05 * scale * Math.exp(-t * 3));
         break;
       }
       case 'phase': {
@@ -385,7 +405,8 @@ export function poseNanobot(world, enemy, view, dt, reduceMotion) {
   }
   if (!reduceMotion) { pitch += motion.tip.x; roll += motion.tip.y; }
 
+  lift = clamp(lift, -SWAY.lift, SWAY.lift);
   view.model.position.set(enemy.x, enemy.y + lift, enemy.z).add(motion.shudder);
-  view.model.rotation.set(pitch, heading, roll);
+  view.model.rotation.set(clamp(pitch, -SWAY.tilt, SWAY.tilt), heading, clamp(roll, -SWAY.tilt, SWAY.tilt));
   view.model.scale.setScalar(scale);
 }

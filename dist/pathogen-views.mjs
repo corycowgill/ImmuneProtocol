@@ -35,6 +35,17 @@ function placeShadow(world, enemy, view, spread, lift = .045) {
   view.shadow.material.opacity = world.shadowMaterial.opacity * Math.exp(-height / 3);
 }
 
+// A boss covers metres of floor and most are longer than they are wide, so its shadow takes the shape
+// of its body: half its width and half its length at unit scale, turned with it.
+const FOOTPRINT = { thrombus: [.8, .92], leech: [.56, 1], drill: [.62, .62], tapeworm: [.56, 1], colossus: [1, 1], macrophage: [.95, .95], bloom: [.95, .95], screamer: [.9, .9] };
+function placeBossShadow(world, enemy, view) {
+  const [wide, long] = FOOTPRINT[enemy.segmentOf ? 'tapeworm' : enemy.boss] ?? [.8, .8], reach = 1.45 * (enemy.scale ?? 1);
+  placeShadow(world, enemy, view, BOSS_FLOATS.includes(enemy.boss) ? 1.3 : 1.8);
+  const spread = BOSS_FLOATS.includes(enemy.boss) ? view.shadow.scale.x / (enemy.radius * 1.3) : 1;
+  view.shadow.scale.set(wide * reach * spread, long * reach * spread, 1);
+  view.shadow.rotation.z = enemy.heading || 0;
+}
+
 // A strike at tissue (world.mjs sets view.strike): how long it lasts and how far it reaches.
 export const STRIKE_TIME = .23;
 const LUNGE_REACH = .35;
@@ -445,7 +456,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       // A mission boss (or a Tapeworm segment): its body language is boss-motion.mjs's.
       poseBoss(world, enemy, view, dt, reduceMotion);
       if (!reduceMotion) animatePathogen(view.motion, dt, view.clench);
-      placeShadow(world, enemy, view, BOSS_FLOATS.includes(enemy.boss) ? 1.3 : 1.8);
+      placeBossShadow(world, enemy, view);
       continue;
     }
     if (enemy.boss === 'nanobot') {

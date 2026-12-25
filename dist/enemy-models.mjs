@@ -37,7 +37,8 @@ export const ENEMY_MODELS = Object.freeze({
   // The brood nest (field-objectives.mjs) is modelled in Blender by tools/enemies/build_nest.py.
   nest: { size: 1, glow: 0x4a1608 },
   // Level bosses (level-bosses.mjs), sculpted by tools/enemies/build_bosses.py.
-  'boss-thrombus': { size: 1, glow: 0x4a0c0a },
+  // It stands taller than its hit sphere's middle, so it is lifted (in body lengths) onto its feet.
+  'boss-thrombus': { size: .9, glow: 0x4a0c0a, lift: .064 },
   'boss-leech': { size: 1, glow: 0x3a2206 },
   'boss-bloom': { size: 1, glow: 0x0c3a30 },
   'boss-drill': { size: 1, glow: 0x4a1a12 },
@@ -54,32 +55,43 @@ export const ENEMY_MODELS = Object.freeze({
 // Both grow with distance: up close the body's own texture and light carry it, while at 20 m it is a
 // few dozen pixels of dark red on dark red, and its outline is all there is to read.
 const RIM = { pathogenRim: { value: new THREE.Color(0x9fd8ff) }, pathogenRimStrength: { value: .9 } };
-export const PATHOGEN_RIM = Object.freeze({ range: [8, 22], far: 2.6, lift: [.05, .5] });
+// A boss is several times their size: it fills as much of the view at 40 m as they do at 12, so it
+// needs far less of a rim, and too much of one turns it to glass.
+export const PATHOGEN_RIM = Object.freeze({ range: [8, 22], far: 2.6, lift: [.05, .5], boss: Object.freeze({ strength: .3, size: 3.2 }) });
 export function setPathogenRim(color, strength) {
   RIM.pathogenRim.value.setHex(color);
   RIM.pathogenRimStrength.value = strength;
 }
-export function addPathogenRim(material) {
+export function addPathogenRim(material, boss = material?.userData.bossRim) {
   if (!material || material.userData.pathogenRim || !('emissive' in material)) return material;
   material.userData.pathogenRim = true;
   // The attack glow (pathogen-views.mjs), each body's own: light along its outline, so a wind-up
   // reads as a burning edge whatever the body's own colour.
   const attackHeat = material.attackHeat = { value: new THREE.Color(0, 0, 0) };
+  // The heat inside it (boss-motion.mjs), seen down its deepest clefts, where no light reaches (the
+  // baked occlusion), and through the splits sculpted to its core (the ORM map's spare blue channel).
+  const coreHeat = material.coreHeat = { value: new THREE.Color(0, 0, 0) };
+  material.userData.bossRim = !!boss;
+  const rimBody = { value: new THREE.Vector2(...(boss ? [PATHOGEN_RIM.boss.strength, 1 / PATHOGEN_RIM.boss.size] : [1, 1])) };
   const { range, far, lift } = PATHOGEN_RIM;
   const previous = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     previous?.call(material, shader, renderer);
-    Object.assign(shader.uniforms, RIM, { attackHeat });
+    Object.assign(shader.uniforms, RIM, { attackHeat, coreHeat, rimBody });
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform vec3 pathogenRim, attackHeat;\nuniform float pathogenRimStrength;\nvoid main() {')
+      .replace('void main() {', 'uniform vec3 pathogenRim, attackHeat, coreHeat;\nuniform vec2 rimBody;\nuniform float pathogenRimStrength;\nvoid main() {')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float rimFacing = 1. - saturate(dot(normalize(normal), normalize(vViewPosition)));
-        float rimFar = smoothstep(${range[0].toFixed(1)}, ${range[1].toFixed(1)}, length(vViewPosition));
-        totalEmissiveRadiance += pathogenRim * pathogenRimStrength * mix(1., ${far.toFixed(2)}, rimFar) * rimFacing * rimFacing * rimFacing;
+        float rimFar = smoothstep(${range[0].toFixed(1)}, ${range[1].toFixed(1)}, length(vViewPosition) * rimBody.y);
+        totalEmissiveRadiance += pathogenRim * pathogenRimStrength * rimBody.x * mix(1., ${far.toFixed(2)}, rimFar) * rimFacing * rimFacing * rimFacing;
         // Shadow-side lift: light scattered through the membrane, tinted by the rim colour, with an
         // albedo floor so dark-shelled species keep their form instead of crushing to black.
         totalEmissiveRadiance += max(diffuseColor.rgb, vec3(.03)) * pathogenRim * mix(${lift[0].toFixed(2)}, ${lift[1].toFixed(2)}, rimFar);
-        totalEmissiveRadiance += attackHeat * (.06 + rimFacing * rimFacing);`);
+        totalEmissiveRadiance += attackHeat * (.06 + rimFacing * rimFacing);
+        #if defined(USE_ROUGHNESSMAP) && defined(USE_METALNESSMAP)
+          float core = max(texelMetalness.b, .8 * smoothstep(.45, .85, 1. - texelRoughness.r));
+          totalEmissiveRadiance += coreHeat * core * core;
+        #endif`);
   };
   const key = material.customProgramCacheKey?.bind(material);
   material.customProgramCacheKey = () => (key ? key() : '') + '|pathogen-rim';
@@ -263,7 +275,7 @@ export function cloneEnemyModel(template) {
 
 function prepare(type, gltf) {
   if (ENEMY_MODELS[type].humanoid) return prepareHumanoid(type, gltf);
-  const { size, glow, brighten = 1, tint } = ENEMY_MODELS[type];
+  const { size, glow, brighten = 1, tint, lift = 0 } = ENEMY_MODELS[type];
   // gltfpack keeps the named node as a dequantisation wrapper around the mesh,
   // so the name and the clip's track targets move onto the mesh itself.
   const node = gltf.scene.getObjectByName('attack-membrane');
@@ -297,10 +309,14 @@ function prepare(type, gltf) {
     if (track.name.startsWith(meshName + '.')) track.name = 'attack-membrane' + track.name.slice(meshName.length);
   }
   if (clip && mesh.morphTargetDictionary) clips.set(mesh.geometry, clip);
-  gltf.scene.traverse(part => { if (part.isMesh) [part.material].flat().forEach(addPathogenRim); });
+  const boss = type.startsWith('boss-');
+  // Flesh is no metal: a boss's metalness channel holds its heat mask instead (addPathogenRim).
+  if (boss && type !== 'boss-nanobot') mesh.material.metalness = 0;
+  gltf.scene.traverse(part => { if (part.isMesh) [part.material].flat().forEach(material => addPathogenRim(material, boss)); });
   const root = new THREE.Group();
   root.name = type + ' pathogen';
   gltf.scene.scale.setScalar(size);
+  gltf.scene.position.y += lift;
   root.add(gltf.scene);
   return root;
 }

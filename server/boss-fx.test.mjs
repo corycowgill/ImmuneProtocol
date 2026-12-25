@@ -194,3 +194,61 @@ test('the Mega Virus flinches when hit and ruptures lobe by lobe as it dies', as
   for (let t = 0; t < 4; t += 1 / 30) virus.update(state, .52 + t, 1 / 30, false);
   assert.ok(calls.explode >= 3 && calls.shockwave >= 3, 'each lobe bursts in turn');
 });
+
+test('the Mega Nano Bot never sways its pylons or brain off the spheres the simulation shoots at', async () => {
+  const { poseNanobot, noteNanobotEvent } = await import('../dist/boss-motion.mjs');
+  const { NANOBOT, NANOBOT_LAYOUT, NANOBOT_RULES, nanobotPoint } = await import('../dist/nanobot-boss.mjs');
+  const drawn = new THREE.Vector3();
+  let worst = 0;
+  for (const kind of ['salvo', 'sweep', 'emp']) for (const act of ['salvo', 'emp', 'shield-down', 'phase', 'shield-up', 'drones']) {
+    const world = fakeWorld(), view = bossView();
+    const bot = boss({ boss: 'nanobot', y: NANOBOT.y, scale: NANOBOT.scale, telegraph: { kind, x: 0, z: 0, radius: 18, duration: 1.4, remaining: 1.4 } });
+    noteNanobotEvent(view, { type: 'levelBoss', boss: 'nanobot', stage: 'ability', ability: act });
+    for (let i = 0; i < 90; i++) {
+      world.clock += 1 / 60; bot.heading += .02; bot.x += .1;
+      bot.telegraph.remaining = Math.max(.01, bot.telegraph.remaining - 1 / 60);
+      view.knock = new THREE.Vector3(.2, 0, .2);
+      poseNanobot(world, bot, view, 1 / 60, false);
+      view.model.updateMatrixWorld();
+      for (const part of [...NANOBOT_LAYOUT.pylons, NANOBOT_LAYOUT.brain]) {
+        const shot = nanobotPoint(bot, part.x, part.y, part.z);
+        worst = Math.max(worst, view.model.localToWorld(drawn.set(part.x, part.y, part.z)).distanceTo(shot));
+      }
+    }
+  }
+  assert.ok(worst < NANOBOT_RULES.pylonRadius * .75, `drawn ${worst.toFixed(2)} m from where it is hit`);
+});
+
+test('a warning lies on what stands on the floor, and is left out where it would hang down a side', () => {
+  const world = fakeWorld();
+  const asked = [];
+  // A shelf two metres high beyond x = 3.
+  world.groundUnder = (x, z, y) => { asked.push(y); return x > 3 ? 2 : 0; };
+  const fx = new BossFX(world);
+  const slam = boss({ telegraph: { kind: 'slam', x: 0, z: 0, radius: 9, duration: 1, remaining: .5 } });
+  fx.update({ enemies: [slam] }, 1 / 30, false);
+  const zone = fx.zones.find(item => item.tell === slam.telegraph), at = zone.disc.geometry.attributes.position;
+  let raised = 0, low = 0;
+  for (let i = 0; i < at.count; i++) if (at.getX(i) > 3.01) { raised++; assert.ok(at.getY(i) > 2 && at.getY(i) < 2.2); } else if (at.getX(i) < 2.9) { low++; assert.ok(at.getY(i) < .5); }
+  assert.ok(raised > 100 && low > 100);
+  assert.ok(Math.max(...asked) < 1.2, 'only what rests on the floor lifts it, not what hangs over it');
+  assert.match(zone.disc.material.fragmentShader, /dFdx\(vPlace\)/);
+  // A lane and its shockwave climb it too.
+  const charge = boss({ id: 2, telegraph: { kind: 'charge', x: 0, z: 0, radius: 3, duration: 1, remaining: .5, toX: 20, toZ: 0, length: 20 } });
+  fx.update({ enemies: [charge] }, 1 / 30, false);
+  const lane = fx.zones.find(item => item.tell === charge.telegraph).lane.geometry;
+  lane.computeBoundingBox();
+  assert.ok(lane.boundingBox.max.y > 2 && lane.boundingBox.min.y < .5);
+});
+
+test('a boss open to fire pours heat from its clefts, and a sealed one does not', () => {
+  const heat = extra => {
+    const world = fakeWorld(), view = bossView();
+    view.attackMembrane.coreHeat = { value: new THREE.Color(0, 0, 0) };
+    for (let i = 0; i < 60; i++) { world.clock += 1 / 60; poseBoss(world, boss(extra), view, 1 / 60, true); }
+    return view.attackMembrane.coreHeat.value.r;
+  };
+  const sealed = heat({ boss: 'thrombus', damageScale: .4 }), open = heat({ boss: 'thrombus', damageScale: 1.7, state: 'stunned' });
+  assert.ok(open > sealed * 4, `${open} against ${sealed}`);
+  assert.equal(heat({ damageScale: 1 }), 0, 'the rest stay dark until they open');
+});
