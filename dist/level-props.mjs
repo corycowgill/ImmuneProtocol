@@ -186,6 +186,20 @@ export function redCellGeometry(segments = 14) {
   return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
 }
 
+// A rod-shaped bacterium standing up y, its texture laid by the metre from end to end. (three.js's
+// capsule gives every ring the same share of it, which smears a tenth of a tile down the shaft
+// and crowds the rest onto the two caps.)
+export function rodGeometry(radius, length, cap, sides) {
+  const geometry = new THREE.CapsuleGeometry(radius, length, cap, sides);
+  const { position, uv } = geometry.attributes, bend = radius * Math.PI / 2;
+  for (let i = 0; i < position.count; i++) {
+    const y = position.getY(i), past = Math.max(0, Math.abs(y) - length / 2);
+    const from = length / 2 + bend + Math.sign(y) * (Math.min(length / 2, Math.abs(y)) + radius * Math.asin(Math.min(1, past / radius)));
+    uv.setY(i, from / (length + 2 * bend));
+  }
+  return geometry;
+}
+
 // Joins parts into one indexed geometry, keeping every attribute any of them has (missing ones are
 // zero): one draw, and a vertex shared by several triangles is still worked out only once.
 export function mergeGeometries(parts) {
@@ -717,13 +731,13 @@ function cellImmersion(root, point) {
 }
 
 function bacteriumMaterial(color) {
-  return bioMaterial('biofilm', [1, 2], { color, roughness: .3, clearcoat: .9, emissive: 0x1a2a08, emissiveIntensity: .2 });
+  return bioMaterial('biofilm', [2, 2], { color, roughness: .3, clearcoat: .9, emissive: 0x1a2a08, emissiveIntensity: .2 });
 }
 
 // Neutrophils roam the outer ring of the arena, chase stray bacteria and swallow them whole.
 function immunePatrol(root, glow, time, count, random, ring) {
   const patrols = [];
-  const prey = new THREE.CapsuleGeometry(.32, 1.3, 6, 12);
+  const prey = rodGeometry(.32, 1.3, 6, 12);
   for (let i = 0; i < count; i++) {
     const radius = 3.1 + random() * 1.1;
     const cell = makeLeukocyte(root, glow, radius, time, 'patrol');
@@ -893,7 +907,7 @@ function microbiome(root, time, random, nodes, obstacles, glow, keepOff = []) {
     blob.position.set(x, size * .05, z);
     root.add(blob);
   }
-  const rods = new THREE.CapsuleGeometry(.16, .62, 2, 7);
+  const rods = rodGeometry(.16, .62, 2, 7);
   rods.translate(0, .47, 0);
   const rodMaterial = addSway(bioMaterial('biofilm', [1, 1], { color: 0xffffff, roughness: .32, clearcoat: 1,
     clearcoatRoughness: .12, sheen: .6, sheenColor: 0xfff4d8, normalScale: new THREE.Vector2(.4, .4) }), time, .5, 4.2, 'rods');
@@ -915,7 +929,7 @@ function microbiome(root, time, random, nodes, obstacles, glow, keepOff = []) {
     bacteria.setColorAt(i, color);
   }
   root.add(bacteria);
-  const farRods = new THREE.CapsuleGeometry(.16, .62, 1, 4);
+  const farRods = rodGeometry(.16, .62, 1, 4);
   farRods.translate(0, .47, 0);
   chunkInstances(bacteria, { cell: 21, lod: farRods });
   // Streptococcus chains draped over the floor.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
-import { createLevelProps, lumpySphere, mergeGeometries, strand } from '../dist/level-props.mjs';
+import { createLevelProps, lumpySphere, mergeGeometries, rodGeometry, strand } from '../dist/level-props.mjs';
 import { crystalShard, roofHeight, roofScale } from '../dist/landmarks.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 import { cullDecor } from '../dist/decor-chunks.mjs';
@@ -140,6 +140,17 @@ test('lumpy bodies are closed and evenly faceted, with nothing pinched at a pole
       areas.push(b.sub(a).cross(c.sub(a)).length());
     }
     assert.ok(Math.min(...areas) > Math.max(...areas) * .12, `detail ${detail}: faces of a size`);
+  }
+});
+
+test('a rod carries its texture evenly over shaft and caps', () => {
+  for (const [radius, length, cap, sides] of [[.16, .62, 2, 7], [.16, .62, 1, 4], [.32, 1.3, 6, 12]]) {
+    const { position, uv } = rodGeometry(radius, length, cap, sides).attributes, rings = new Map();
+    for (let i = 0; i < position.count; i++) rings.set(uv.getY(i).toFixed(3), [uv.getY(i), position.getY(i), Math.hypot(position.getX(i), position.getZ(i))]);
+    const path = [...rings.values()].sort((a, b) => a[0] - b[0]);
+    assert.ok(Math.abs(path[0][0]) < 1e-3 && Math.abs(path.at(-1)[0] - 1) < 1e-3, 'one tile from end to end');
+    const pace = path.slice(1).map(([v, y, r], i) => (v - path[i][0]) / Math.hypot(y - path[i][1], r - path[i][2]));
+    assert.ok(Math.max(...pace) < Math.min(...pace) * 1.13, `it runs at ${Math.min(...pace).toFixed(2)} to ${Math.max(...pace).toFixed(2)} tiles a metre`);
   }
 });
 
