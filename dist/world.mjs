@@ -527,6 +527,7 @@ export class World {
       setTerrainArea(this.area);
       shapeFloor(this.room.floor.geometry);
     }
+    this.areaLights.ambient.intensity = .93; // Unless the arena sets its own, below.
     const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels, growths, cilia } = this.room;
     arteryDetails.visible = this.area === 'artery';
     junctionDetails.visible = junction;
@@ -621,6 +622,12 @@ export class World {
     const { cells, motes } = this.atmosphere;
     cells.visible = !profile;
     motes.material.color.setHex(profile?.atmosphere ?? 0xffffff);
+    if (profile?.light) {
+      const { sky, sun, ...strength } = profile.light;
+      if (sky != null) ambient.color.setHex(sky);
+      if (sun != null) backlight.color.setHex(sun);
+      for (const name in this.areaLights) this.areaLights[name].intensity = strength[name] ?? this.areaLights[name].intensity;
+    }
     this.deaths?.clear();
     this.post?.setArea(this.area);
     this.renderScale?.newScene();

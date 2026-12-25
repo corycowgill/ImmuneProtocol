@@ -33,15 +33,16 @@ const CHAMBER = [Math.round(51 * ARENA_GROWTH), Math.round(71 * ARENA_GROWTH)];
 
 // Each arena's ground palette: vein and stain colours and the second material's tint are
 // multipliers on the floor's own colour; wet is how much of the floor is glossy; inner is the light
-// that comes through the walls and the canopy where they are thin.
+// that comes through the walls and the canopy where they are thin. shadow, where given, is what is
+// left of the floor's colour outside the pools of light round the nodes.
 export const GROUND = Object.freeze({
   artery: { inner: [.42, .07, .032], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.56, .23, .28], surface: 'leukocyte', wet: .5, veins: 80 },
   junction: { inner: [.32, .05, .06], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.5, .22, .3], surface: 'leukocyte', wet: .45, veins: 70 },
   heart: { inner: [.3, .03, .035], vein: [.46, .14, .16], stain: [.5, .22, .25], second: [.42, .16, .2], surface: 'leukocyte', wet: .5, veins: 60 },
-  lungs: { inner: [.3, .12, .14], vein: [.72, .3, .42], stain: [.92, .78, .84], second: [1.06, .88, .92], surface: 'neural', wet: .15, veins: 90 },
-  stomach: { inner: [.3, .13, .03], vein: [.6, .3, .2], stain: [.86, .72, .42], second: [1.1, 1, .7], surface: 'biofilm', wet: .65, veins: 50 },
-  intestines: { inner: [.34, .15, .04], vein: [.5, .17, .3], stain: [.72, .5, .6], second: [.78, .58, .7], surface: 'leukocyte', wet: .55, veins: 70 },
-  colon: { inner: [.2, .12, .03], vein: [.5, .34, .2], stain: [.62, .64, .36], second: [.86, .8, .56], surface: 'neural', wet: .55, veins: 50 },
+  lungs: { shadow: [.62, .58, .8], inner: [.105, .055, .1], vein: [.72, .3, .42], stain: [.92, .78, .84], second: [1.06, .88, .92], surface: 'neural', wet: .15, veins: 90 },
+  stomach: { shadow: [.55, .5, .36], inner: [.3, .13, .03], vein: [.6, .3, .2], stain: [.86, .72, .42], second: [1.1, 1, .7], surface: 'biofilm', wet: .65, veins: 50 },
+  intestines: { shadow: [.6, .42, .62], inner: [.34, .15, .04], vein: [.5, .17, .3], stain: [.72, .5, .6], second: [.78, .58, .7], surface: 'leukocyte', wet: .55, veins: 70 },
+  colon: { shadow: [.5, .52, .36], inner: [.2, .12, .03], vein: [.5, .34, .2], stain: [.62, .64, .36], second: [.86, .8, .56], surface: 'neural', wet: .55, veins: 50 },
   lymph: { inner: [.08, .11, .24], vein: [.55, .5, .76], stain: [.82, .82, .96], second: [1, 1, 1.08], surface: 'neural', wet: .3, veins: 60 },
   ear: { inner: [.03, .13, .19], vein: [.48, .58, .8], stain: [.82, .9, 1], second: [.96, 1, 1.1], surface: 'neural', wet: .3, veins: 60, glow: [.015, .12, .18] },
   brain: { inner: [.36, .11, .1], vein: [.46, .36, .86], stain: [.72, .72, 1], second: [1, .84, .86], surface: 'leukocyte', wet: .35, veins: 90, glow: [.2, .06, .34] },
@@ -178,6 +179,21 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
     color.quadraticCurveTo(px(x + Math.cos(along) * length * .5 + (random() - .5), size), pz(z + Math.sin(along) * length * .5 + (random() - .5), size),
       px(x + Math.cos(along) * length, size), pz(z + Math.sin(along) * length, size));
     color.stroke();
+  }
+  // Pools of light: the ground is bright round the nodes and in patches between them, and falls to
+  // the arena's shadow colour elsewhere, so the floor is a lit stage instead of one even sheet.
+  // Painted small and stretched: the light's edge is soft, and the shader pays nothing for it.
+  if (palette.shadow) {
+    const width = 256, [poolCanvas, pool] = canvas(width), spread = seeded(4177);
+    pool.fillStyle = rgb(palette.shadow.map(value => value * 2), 1);
+    pool.fillRect(0, 0, width, width);
+    for (const node of nodes) for (const radius of [30, 19]) blob(pool, width, node.x, node.z, radius, 'rgba(255,255,255,.85)');
+    for (let i = 0; i < 16; i++) {
+      const a = spread() * TAU, r = Math.sqrt(spread()) * .9;
+      blob(pool, width, Math.cos(a) * CHAMBER[0] * r, Math.sin(a) * CHAMBER[1] * r, 9 + spread() * 12, `rgba(255,255,255,${.45 + spread() * .4})`);
+    }
+    color.globalCompositeOperation = 'multiply';
+    color.drawImage(poolCanvas, 0, 0, size, size);
   }
 
   // ---- Masks (half resolution) ----

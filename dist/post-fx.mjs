@@ -71,6 +71,9 @@ const BASE = {
   exposure: 1, bloom: .7, threshold: .7, knee: .4, saturation: 1.08, contrast: 1.25, tint: [1, 1, 1], lift: [0, 0, 0], gain: [1, 1, 1],
   // Split toning: added to the shadows (cool) and highlights (warm) after tone mapping.
   shadowTone: [0, .0016, .0044], highlightTone: [.012, .006, -.008],
+  // The hue deep shadow turns to, at the brightness it already has, and how far it goes (0: not at
+  // all). Unlike the split tone it adds no light, so black stays black.
+  shade: [1, 1, 1, 0],
   ao: .65, dof: 7, focusFar: 30, lampHaze: .35, reflect: .7, reflectTint: [.9, .82, .82], vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
 };
 export const LOOKS = Object.freeze({
@@ -79,8 +82,8 @@ export const LOOKS = Object.freeze({
   // The darkest: maroon, so the stent's cyan and the nerves' orange carry the picture.
   junction: { ...BASE, exposure: 1.12, saturation: 1.02, contrast: 1.22, tint: [.98, .99, 1], lift: [.002, .0017, .004], mist: [.52, .24, .25], mistDensity: 0.016, shadowTone: [0, .0016, .004] },
   heart: { ...BASE, exposure: 1.05, bloom: .62, saturation: 1, contrast: 1.24, tint: [1, .99, 1], lift: [.005, .001, .001], gain: [1.04, .95, .94], mist: [.6, .18, .2], mistDensity: 0.019 },
-  // Airy rose with cool breath in it. Bright, so it takes strong contrast to keep its depth.
-  lungs: { ...BASE, exposure: .8, bloom: .55, saturation: .98, contrast: 1.45, tint: [.97, .985, 1.05], lift: [0, 0, .002], gain: [1.03, 1.01, 1.03], mist: [.78, .6, .66], mistDensity: 0.012, mistHeight: 1.7, mistReach: 36, shadowTone: [0, .001, .003] },
+  // Airy rose with cool breath in it: a pale floor under a warm lamp, and blue air in the depths.
+  lungs: { ...BASE, exposure: 1.1, bloom: .55, saturation: .98, contrast: 1.6, tint: [1, .99, 1.02], lift: [0, 0, .002], gain: [1.03, 1.01, 1.03], shade: [.35, .42, .9, .5], mist: [.22, .33, .5], mistDensity: .013, mistHeight: 1.7, mistReach: 36, lampHaze: .22, shadowTone: [0, .001, .003], highlightTone: [.02, .01, -.004] },
   // Bile: olive air and amber light over the red wall.
   stomach: { ...BASE, exposure: .86, saturation: .98, contrast: 1.45, tint: [.97, 1.06, .86], lift: [.001, .001, 0], gain: [1.02, 1.01, .92], mist: [.62, .5, .26], mistDensity: 0.019, shadowTone: [.0002, .0014, 0] },
   // Peach and coral.
@@ -496,6 +499,7 @@ export class PostFX {
       uniform bool smoothEdges;
       uniform float time, exposure, bloom, saturation, contrast, vignette, aberration, grain, rush, focus, dofSize;
       uniform vec3 tint, lift, gain, shadowTone, highlightTone;
+      uniform vec4 shade;
       varying vec2 vUv;
       vec3 RRTAndODTFit(vec3 v) {
         vec3 a = v * (v + .0245786) - .000090537;
@@ -601,6 +605,9 @@ export class PostFX {
         color = lift + color * (gain - lift);
         float luma = dot(color, vec3(.2126, .7152, .0722));
         color = max(mix(vec3(luma), color, saturation), 0.);
+        // Red tissue stays red however dimly it is lit, and a chamber of one hue reads as flat: its
+        // deep shadow turns to the arena's second hue instead.
+        color = mix(color, luma * shade.rgb, shade.a * (1. - smoothstep(0., .025, luma)));
         // Cool shadows and warm highlights keep a one-hue arena from collapsing into a single tone.
         color += shadowTone * (1. - smoothstep(0., .45, luma)) + highlightTone * smoothstep(.55, 1., luma);
         // A dodged hit: the world drains toward cold steel for a moment, the centre stays sharp.
@@ -617,7 +624,7 @@ export class PostFX {
       time: { value: 0 }, exposure: { value: 1 }, bloom: { value: .5 }, saturation: { value: 1 }, contrast: { value: 1 },
       smoothEdges: { value: true }, vignette: { value: .3 }, aberration: { value: 0 }, grain: { value: 0 }, rush: { value: 0 }, focus: { value: 0 }, dofSize: { value: 0 },
       tint: { value: new THREE.Vector3(1, 1, 1) }, lift: { value: new THREE.Vector3() }, gain: { value: new THREE.Vector3(1, 1, 1) },
-      shadowTone: { value: new THREE.Vector3() }, highlightTone: { value: new THREE.Vector3() },
+      shadowTone: { value: new THREE.Vector3() }, highlightTone: { value: new THREE.Vector3() }, shade: { value: new THREE.Vector4() },
     });
   }
 
@@ -763,6 +770,8 @@ export class PostFX {
     finish.gain.value.set(...look.gain);
     finish.shadowTone.value.set(...look.shadowTone);
     finish.highlightTone.value.set(...look.highlightTone);
+    const [r, g, b, amount] = look.shade, luma = .2126 * r + .7152 * g + .0722 * b;
+    finish.shade.value.set(r / luma, g / luma, b / luma, amount);
     this.pass(this.finish, null);
     renderer.autoClear = autoClear;
   }

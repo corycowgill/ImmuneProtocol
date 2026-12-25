@@ -11,12 +11,17 @@ import { bioTexture } from './bio-textures.mjs';
 const TAU = 2 * Math.PI;
 const UP = new THREE.Vector3(0, 1, 0);
 
+// light, where given, is an organ's own balance of light instead of the shared one (world.mjs
+// setArea): the colour of the sky and of the key light where they differ from `back`, each light's
+// strength, and what is left of the anatomy's own colours (`anatomy`), so that what stands
+// at the far side can sink into shadow while the floor stays lit.
 const PROFILES = {
   lungs: {
     surfaces: ['leukocyte', 'mucosa', 'mucosa'],
-    seed: 78121, floor: 0xd9a1a3, wall: 0xf6bdc3, ceiling: 0xfbc9c6,
-    background: 0x251f2a, fog: 0x5e4650, density: .027, back: 0xffbfc7, key: 0xadc6ee,
-    low: 0x864155, accent: 0xf6b8bf, atmosphere: 0xfad8e3, hazard: 0xbeeafa,
+    seed: 78121, floor: 0xf0bcb8, wall: 0xb890a8, ceiling: 0x98708c,
+    background: 0x0e1828, fog: 0x203a58, density: .031, back: 0xffdcd4, key: 0x8cb8ff,
+    low: 0x2a2648, accent: 0xffd8c4, atmosphere: 0xfad8e3, hazard: 0xbeeafa,
+    light: { sky: 0x9cb0e8, ambient: .6, backlight: 1.7, fill: .9, warm: 420, side: 160, anatomy: 0xf9e5f1 },
   },
   stomach: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
@@ -173,7 +178,7 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
     const throat = place(airway, new THREE.CylinderGeometry(3.6, 4.65, 11, 40, 4, true), skin(0x71545a, { side: THREE.DoubleSide, roughness: .58 }), 0, .95, -5.6);
     throat.rotation.x = -Math.PI / 2;
     throat.scale.z = .70;
-    centerGlow(root, glow, side * 15, 3.8, -23, side < 0 ? 0xffc6cd : 0xb5d5fa, 190, 28);
+    centerGlow(root, glow, side * 15, 3.8, -23, side < 0 ? 0xffb0a0 : 0x90c0ff, side < 0 ? 230 : 360, 28);
     for (let cluster = 0; cluster < 5; cluster++) {
       const x = side * (22 + Math.cos(cluster * 1.4) * 3);
       const z = -31 + cluster * 12;
@@ -845,8 +850,9 @@ export function createOrganEnvironment(area, { membraneMaps, floorHeight, glow, 
   const root = new THREE.Group();
   // The anatomy is made of what the walls are made of, so it wears their tissue.
   const maps = bioSurface(profile.surfaces[1]);
+  const cast = new THREE.Color(profile.light?.anatomy ?? 0xffffff);
   const skin = (color, overrides = {}) => new THREE.MeshPhysicalMaterial({
-    ...maps, color, roughness: .4, clearcoat: .5, clearcoatRoughness: .25,
+    ...maps, color: new THREE.Color(color).multiply(cast), roughness: .4, clearcoat: .5, clearcoatRoughness: .25,
     normalScale: new THREE.Vector2(.9, .9), ...overrides,
   });
   const lobe = tissueLobe(6);
