@@ -1,36 +1,13 @@
 import * as THREE from './vendor/three.module.js';
-import { WEAPON_ACCENTS, WEAPON_FINISHES, normalizeTurretBuild } from './weapon-mods.mjs';
-import { decalTexture, dressShell, makeSkinnable } from './weapon-skins.mjs';
-import { createCharms, stickerTexture } from './arsenal-models.mjs';
+import { WEAPON_ACCENTS, normalizeTurretBuild } from './weapon-mods.mjs';
+import { decalTexture } from './weapon-skins.mjs';
+import { createCharms, createKit, paint, stickerTexture } from './arsenal-models.mjs';
+import { fuse } from './mesh-lod.mjs';
 
 const Y = new THREE.Vector3(0, 1, 0);
-
-function surfaceWear() {
-  const canvas = document.createElement('canvas');
-  const size = 128;
-  canvas.width = canvas.height = size;
-  const context = canvas.getContext('2d');
-  const pixels = context.createImageData(size, size);
-  let seed = 41699;
-  const noise = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let y = 0; y < size; y++) {
-    const grain = noise() * 18;
-    for (let x = 0; x < size; x++) {
-      const mottling = Math.sin(x * .16 + y * .03) * Math.cos(y * .12 - x * .04);
-      const value = 184 + grain + noise() * 14 + mottling * 18;
-      const index = (y * size + x) * 4;
-      pixels.data[index] = pixels.data[index + 1] = pixels.data[index + 2] = value;
-      pixels.data[index + 3] = 255;
-    }
-  }
-  context.putImageData(pixels, 0, 0);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  return texture;
-}
+const FACTORY_ACCENT = 0xb07a4a;
+// How far the feet sink into the soft floor, so no light shows under them.
+const SINK = .045;
 
 function part(parent, geometry, material, x = 0, y = 0, z = 0) {
   const mesh = new THREE.Mesh(geometry, material);
@@ -68,17 +45,11 @@ function strut(parent, material, start, end, radius) {
 }
 
 export function createTurret(glow) {
-  const metal = (color, metalness, roughness) => new THREE.MeshStandardMaterial({ color, metalness, roughness });
-  const armor = metal(0x8f958b, .63, .58);
-  const edge = metal(0x777a75, .89, .29);
-  const frame = metal(0x353b3d, .67, .48);
-  const rubber = metal(0x211e20, .03, .81);
-  const accent = metal(0x9e6c4c, .62, .59);
-  const barrel = metal(0x494a4d, .94, .27);
-  const wear = surfaceWear();
-  armor.roughnessMap = accent.roughnessMap = wear;
-  armor.bumpMap = wear;
-  armor.bumpScale = .011;
+  // The weapons' own materials (arsenal-models.mjs), so the turret's plates chip, its steel is
+  // brushed and a finish or skin paints it as it does a gun.
+  const kit = createKit();
+  const { shell: armor, dark: frame, edge, steel: barrel, rubber } = kit;
+  const accent = new THREE.MeshStandardMaterial({ color: FACTORY_ACCENT, metalness: .45, roughness: .55, map: edge.map, bumpMap: edge.map, bumpScale: .002 });
   const lens = new THREE.MeshPhysicalMaterial({
     color: 0x587c84, emissive: 0x41a5b2, emissiveIntensity: .54, metalness: .31,
     roughness: .22, clearcoat: .92, clearcoatRoughness: .13,
@@ -91,14 +62,14 @@ export function createTurret(glow) {
   const contact = part(model, new THREE.PlaneGeometry(2.8, 2.8), new THREE.MeshBasicMaterial({
     color: 0x0c0307, map: glow, opacity: .85, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -2,
-  }), 0, .035, 0);
+  }), 0, .035 + SINK, 0);
   contact.rotation.x = -Math.PI / 2;
-  const legs = [];
+  const stand = new THREE.Group(), legs = new THREE.Group();
+  model.add(stand, legs);
   for (let i = 0; i < 3; i++) {
     const leg = new THREE.Group();
     leg.rotation.y = i * Math.PI * 2 / 3;
-    model.add(leg);
-    legs.push(leg);
+    legs.add(leg);
     strut(leg, frame, [0, .37, .21], [0, .30, .68], .094);
     strut(leg, edge, [0, .30, .63], [0, .14, .96], .078);
     for (const side of [-1, 1]) {
@@ -109,14 +80,14 @@ export function createTurret(glow) {
     part(leg, new THREE.BoxGeometry(.26, .081, .31), rubber, 0, .072, .93);
     for (const x of [-.08, .08]) cylinder(leg, edge, .024, .024, .012, x, .205, .92, false, 8);
   }
-  cylinder(model, rubber, .25, .35, .085, 0, .12, 0, false, 10);
-  cylinder(model, frame, .33, .34, .155, 0, .25, 0, false, 10);
-  cylinder(model, armor, .29, .36, .115, 0, .375, 0, false, 10);
-  cylinder(model, edge, .23, .24, .065, 0, .465, 0);
-  cylinder(model, frame, .21, .21, .13, 0, .55, 0);
+  cylinder(stand, rubber, .25, .35, .085, 0, .12, 0, false, 10);
+  cylinder(stand, frame, .33, .34, .155, 0, .25, 0, false, 10);
+  cylinder(stand, armor, .29, .36, .115, 0, .375, 0, false, 10);
+  cylinder(stand, edge, .23, .24, .065, 0, .465, 0);
+  cylinder(stand, frame, .21, .21, .13, 0, .55, 0);
   for (let i = 0; i < 8; i++) {
     const angle = i * Math.PI / 4;
-    cylinder(model, edge, .023, .023, .014, Math.sin(angle) * .266, .433, Math.cos(angle) * .266, false, 6);
+    cylinder(stand, edge, .023, .023, .014, Math.sin(angle) * .266, .433, Math.cos(angle) * .266, false, 6);
   }
 
   const azimuth = new THREE.Group();
@@ -213,10 +184,19 @@ export function createTurret(glow) {
   recoil.add(charmPivot);
   let charmSwing = 0;
 
-  makeSkinnable(armor);
-  const plainArmor = armor.map;
-  const factoryArmor = armor.color.getHex();
-  const factoryAccent = accent.color.getHex();
+  // Each group moves as one piece, so each is drawn as one mesh per material: some twenty draws
+  // instead of eighty. What a build shows, hides or stretches on its own is left as it is.
+  const loose = new Set([azimuth, elevation, recoil, tube, sensor, coils, charmPivot, muzzle, sticker, ...decals]);
+  for (const group of [stand, legs, azimuth, recoil, tube, sensor]) {
+    const parts = fuse(group, object => loose.has(object));
+    for (const child of [...group.children]) {
+      if (loose.has(child)) continue;
+      group.remove(child);
+      child.traverse(object => object.geometry?.dispose());
+    }
+    group.add(...parts);
+  }
+
   let dressed = '';
   // Applies a turret build (normalizeTurretBuild): parts change the silhouette, cosmetics the paint.
   function setBuild(value) {
@@ -224,13 +204,9 @@ export function createTurret(glow) {
     const key = Object.values(build).join('|');
     if (key === dressed) return;
     dressed = key;
-    const finish = build.finish === 'factory' ? factoryArmor : new THREE.Color(WEAPON_FINISHES[build.finish].color).getHex();
-    const hadMap = !!armor.map;
-    dressShell(armor, build.skin, finish, plainArmor);
-    if (hadMap !== !!armor.map) armor.needsUpdate = true;
-    armor.roughnessMap = wear;
+    paint(kit, build);
     const accentColor = new THREE.Color(WEAPON_ACCENTS[build.accent].color);
-    accent.color.setHex(build.accent === 'factory' ? factoryAccent : accentColor.getHex());
+    accent.color.setHex(build.accent === 'factory' ? FACTORY_ACCENT : accentColor.getHex());
     diode.color.copy(accentColor);
     diode.emissive.copy(accentColor);
     tube.scale.set(...{ 'heavy-barrel': [1.5, 1.5, 1.25], 'short-barrel': [.9, .9, .62] }[build.barrel] ?? [1, 1, 1]);
@@ -286,7 +262,7 @@ export function createTurret(glow) {
     charmPivot.rotation.z = reduceMotion ? 0 : Math.sin(charmSwing * 2.3) * .12 + recoilTime * 1.6;
     // A carried turret rides a little off the ground so it reads as picked up.
     lift += ((turret.carried ? .32 : 0) - lift) * Math.min(1, dt * 12);
-    model.position.set(turret.x, turret.y + floor + lift, turret.z);
+    model.position.set(turret.x, turret.y + floor + lift - (turret.carried ? 0 : SINK), turret.z);
     deployedFor += dt;
     recoilTime = Math.max(0, recoilTime - dt);
     const yawDelta = turret.yaw - azimuth.rotation.y;
@@ -294,10 +270,8 @@ export function createTurret(glow) {
     elevation.rotation.x = firstFrame ? -turret.pitch : THREE.MathUtils.damp(elevation.rotation.x, -turret.pitch, 20, dt);
     recoil.position.z = -recoilTime * (reduceMotion ? .16 : .59);
     const unfold = reduceMotion ? 1 : THREE.MathUtils.smoothstep(deployedFor, .01, .27);
-    for (const leg of legs) {
-      leg.scale.z = .45 + .55 * unfold;
-      leg.rotation.x = .25 * (1 - unfold);
-    }
+    // The legs spring out from under it, their feet coming down as they spread.
+    legs.scale.set(.45 + .55 * unfold, 1 - .2 * (1 - unfold), .45 + .55 * unfold);
     diode.emissiveIntensity = turret.targetId == null ? .54 : 1.28;
     lens.emissiveIntensity = turret.targetId == null ? .45 : .96;
     flash.visible = !reduceMotion && recoilTime > .095;
