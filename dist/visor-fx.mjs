@@ -358,14 +358,16 @@ export function createVisorOverlay(uniforms) {
           vec3 light = normalize(vec3(-.45, .7, .8));
           // Wet: a window-shaped sheen along each glob's upper edge, a small one below, and a body
           // that darkens where it curves away and takes the fluid's own deep colour where it is thick.
-          float sheen = smoothstep(.965, .998, dot(normal, normalize(light + vec3(0., 0., 1.)))) * smoothstep(.15, .5, t);
+          // The glint is small, only on a slope and in the fluid's own light colour: broad and
+          // white it lay on the goo like chips of paper.
+          float sheen = smoothstep(.988, .9998, dot(normal, normalize(light + vec3(0., 0., 1.)))) * smoothstep(.2, .6, t);
           float under = pow(max(0., dot(normal, normalize(vec3(.5, -.75, .7)))), 24.) * smoothstep(.12, .4, t) * .35;
           vec3 body = mix(gooColor * .5, gooTint * .8, smoothstep(.1, .85, t) * .75);
           body *= (.4 + .6 * max(0., dot(normal, light))) * (.45 + .55 * normal.z * normal.z);
           float middle = length((uv - .5) * vec2(gooAspect, 1.));
           float alpha = clamp(t * .8 + length(normal.xy) * .22, 0., .9);
           alpha = min(alpha, mix(.22, .9, smoothstep(.2, .4, middle)));
-          vec4 film = vec4(body + (sheen * .8 + under) * mix(vec3(1.), gooColor, .3), clamp(alpha + sheen * .25, 0., .92));
+          vec4 film = vec4(body + (sheen * .24 + under) * mix(vec3(1.), gooColor, .5), clamp(alpha + sheen * .1, 0., .92));
           result = vec4(mix(result.rgb, film.rgb, film.a), film.a + result.a * (1. - film.a));
         }
         // The glove crossing right in front of the lens, out of focus: a dark glove
@@ -379,7 +381,7 @@ export function createVisorOverlay(uniforms) {
           // The arena's light comes from above and ahead of the stroke, and rounds that side.
           float toward = clamp((handAt(q + vec2(.012, .02)) - d) / .023, 0., 1.);
           float edge = smoothstep(-.06, -.01, d) * toward * toward;
-          vec3 glove = vec3(.014, .016, .015) * (.7 + .5 * noise(q * 9. + gooSeed)) * (1. + 1.6 * smoothstep(0., -.08, d)) + vec3(.13, .115, .1) * edge;
+          vec3 glove = vec3(.032, .034, .035) * (.7 + .5 * noise(q * 9. + gooSeed)) * (1. + 1.3 * smoothstep(0., -.08, d)) + vec3(.17, .15, .135) * edge;
           float a = palm * smoothstep(0., .3, gooHand);
           result = vec4(mix(result.rgb, glove, a), a + result.a * (1. - a));
         }

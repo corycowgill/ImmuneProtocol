@@ -694,7 +694,7 @@ export function createCarbine({ showHands = true } = {}) {
   // The gloves take on the operator's suit too.
   if (showHands) registerGloves({ fabric, leather, armor });
   // Then the suit's own hands take over from the procedural ones.
-  if (showHands) registerSuitHands({
+  const suitHands = {
     model, gripHand, supportHand, gripRest: GRIP_REST, supportRest: SUPPORT_REST,
     useModelHands(on) {
       modelHands = on;
@@ -702,7 +702,8 @@ export function createCarbine({ showHands = true } = {}) {
       placeGrip(grip.position, grip.suited);
       updateSupportSleeve();
     },
-  });
+  };
+  if (showHands) registerSuitHands(suitHands);
   updateGripSleeve();
   poseHands(0,0);
 
@@ -774,8 +775,11 @@ export function createCarbine({ showHands = true } = {}) {
 
   return {
     model, muzzle, flash, sight, aimParts, magazine, magazineGrip, supportHand, gripHand, bolt, poseHands, placeGrip, setLoadout, setBodyVisible,
+    restGrip() { placeGrip(grip.position, grip.suited); },
     replaceBody, shell: ivory,
     get suited() { return modelHands; },
+    // The suit's own hands on it (first-person-arms.mjs), once they have taken over.
+    get suitHands() { return modelHands && suitHands.frames ? suitHands : null; },
     materials: { shell: ivory, steel: metal, dark, edge, rubber, accent: green, glass, cellGlass },
   };
 }

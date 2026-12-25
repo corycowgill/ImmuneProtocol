@@ -39,8 +39,9 @@ function blank() {
     // Magazine offset from its seat; `away` hides it while it is off screen between magazines.
     mag: { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, away: false, show: false },
     // Where the support glove goes: weights toward the magazine, the pouch below frame, the
-    // action, and the loading port; `turn` is extra rotation for the glove.
-    hand: { mag: 0, pouch: 0, action: 0, port: 0, rx: 0, ry: 0, rz: 0 },
+    // action, and the loading port; `turn` is extra rotation for the glove. `bolt` is the trigger
+    // hand's own: from the grip to a bolt handle.
+    hand: { mag: 0, pouch: 0, action: 0, port: 0, bolt: 0, rx: 0, ry: 0, rz: 0 },
     // Bolt, slide, charging handle or pump travel (metres, backward is positive).
     bolt: 0,
   };
@@ -68,7 +69,9 @@ function rifle(t, pose, sniper) {
   // one (.36 - .52), to the action (.6 - .7), home to the grip (.8 - .92).
   const onMag = hold(t, .04, .1, .15, .23) + hold(t, .34, .4, .56, .65);
   const pouch = hold(t, .18, .28, .34, .4);
-  const action = hold(t, .6, .68, .8, .9);
+  // A bolt is worked by the trigger hand instead: the off hand would have to reach through the scope.
+  const work = hold(t, .6, .68, .8, .9), action = sniper ? 0 : work;
+  hand.bolt = sniper ? work : 0;
   hand.mag = onMag;
   hand.pouch = pouch;
   hand.action = action;
@@ -196,6 +199,26 @@ function launcher(t, pose) {
 }
 
 const BUILDERS = { rifle, pistol, shotgun, launcher };
+
+// Between shots the shotgun's pump and the sniper's bolt are worked by hand, `t` seconds after the
+// shot: open just as the spent case leaves (CASES' delay in shot-fx.mjs), and shut well before the
+// next shot is ready. The gun tips and jolts with it.
+export function cyclePose(weapon, t, out) {
+  out.bolt = out.hand = out.rx = out.rz = out.y = 0;
+  if (weapon === 'shotgun') {
+    out.bolt = .09 * outCubic(span(t, .12, .24)) * (1 - outCubic(span(t, .29, .39)));
+    const shut = jolt(t, .37, .56);
+    out.rx = .3 * out.bolt + .035 * shut;
+    out.y = .008 * shut;
+  } else if (weapon === 'sniper') {
+    out.hand = hold(t, .06, .2, .52, .7);
+    out.bolt = .075 * outCubic(span(t, .22, .34)) * (1 - outCubic(span(t, .4, .5)));
+    const shut = jolt(t, .48, .66);
+    out.rz = -.09 * out.hand + .03 * shut;
+    out.rx = .3 * out.bolt + .02 * shut;
+  }
+  return out;
+}
 
 // The reload pose for a weapon at progress `t` (0..1).
 export function reloadPose(weapon, t) {

@@ -127,7 +127,7 @@ export async function prepareScenes(world, areas, onProgress) {
   onProgress(0, total, LOW_MEMORY ? 'Loading compact weapons, pathogens and sound' : 'Downloading and decoding weapons, pathogens, suits and sound');
   world.warmTextures = warmTextures;
   const [, , weapons, suits, drone] = await Promise.all([world.textureReady, world.enemyModelsReady, weaponModelsReady,
-    LOW_MEMORY ? Promise.resolve([]) : loadSuitModels(), droneModelReady]);
+    LOW_MEMORY ? Promise.resolve([]) : loadSuitModels(), droneModelReady, world.armsReady]);
   if (weapons.size !== WEAPON_ORDER.length || world.enemyModels.size !== Object.keys(ENEMY_MODELS).length || suits.some(suit => !suit) || !drone) {
     throw new Error('Required weapon, pathogen, suit or drone models are missing');
   }

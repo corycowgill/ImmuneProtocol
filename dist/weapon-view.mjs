@@ -4,9 +4,12 @@
 import * as THREE from './vendor/three.module.js';
 import { TAU, UP, floorHeight } from './arena-scene.mjs';
 import { ABILITIES } from './abilities.mjs';
-import { reloadPose, scalePose } from './reload-motion.mjs';
+import { palmTo, turnHand } from './first-person-arms.mjs';
+import { RELOAD_STYLES, cyclePose, reloadPose, scalePose } from './reload-motion.mjs';
 
 const ADS_DEPTH = -.25;
+// The light of the player's own muzzle flash on the weapon.
+const MUZZLE_LIGHT = 0xffc776;
 
 // How far through a weapon switch the one in hand is put away and the next taken out.
 export const SWAP_AT = .4;
@@ -25,11 +28,32 @@ export function bashPose(bash, out) {
 }
 const bashNow = { wind: 0, strike: 0 };
 
+// How the suit's left hand carries what each kind of reload puts in, in that part's own space: which
+// way the fingers point and the palm faces, and how far from the palm toward the fingertips it is
+// held. A magazine is held by its side with the fingers round its front; shells lie in the fingers;
+// a rocket rests in the hand as the fore-end does.
+export const CARRIES = {
+  rifle: { finger: new THREE.Vector3(0, .55, -.83), palm: new THREE.Vector3(1, 0, -.1), along: 0 },
+  pistol: { finger: new THREE.Vector3(0, .45, -.9), palm: new THREE.Vector3(.95, .3, 0), along: .3 },
+  shotgun: { finger: new THREE.Vector3(.3, .5, -.8), palm: new THREE.Vector3(.75, .6, .3), along: .6 },
+  launcher: { along: 0 },
+};
+// And how it takes the carbine's charging handle: laid along the side of the receiver, the
+// fingers over the top of it.
+export const CHARGE_HOLD = { finger: new THREE.Vector3(.1, .75, -.65), palm: new THREE.Vector3(1, -.1, 0), along: .35 };
+const carryTurn = new THREE.Quaternion();
+// Where the sniper's bolt handle ends, shut, and how the trigger hand takes it.
+const KNOB = new THREE.Vector3(.125, .008, .03);
+export const BOLT_HOLD = { finger: new THREE.Vector3(-.3, .25, -.9), palm: new THREE.Vector3(-.9, -.35, .2), along: .35 };
+const knobNow = new THREE.Vector3();
+const cycle = { bolt: 0, hand: 0, rx: 0, rz: 0, y: 0 };
+
 export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   const pose = world.weaponPose;
   if (pose.sim !== sim) {
     pose.sim = sim;
     pose.stride = pose.movement = pose.aim = pose.recoil = pose.flash = pose.lowered = 0;
+    pose.sinceShot = 9;
     pose.swayX = pose.swayY = 0;
   }
   const { clamp, damp, lerp, smoothstep } = THREE.MathUtils;
@@ -57,6 +81,7 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     const kick = sim.weapon.recoil ?? 1;
     pose.recoil = Math.min(1.24 * Math.max(1, kick * .8), pose.recoil + (reduceMotion ? .43 : 1) * kick);
     pose.flash = reduceMotion ? 0 : .037;
+    pose.sinceShot = 0;
     flash.rotation.z = world.random() * TAU;
     flash.userData.fire?.(world.random, world.carbine.weapon, pose.aim);
   }
@@ -77,6 +102,9 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   pose.reloadWeight = damp(pose.reloadWeight ?? 0, reloading ? 1 : 0, reloading ? 40 : 14, dt);
   if (pose.reloadWeight < .002) pose.reloadWeight = 0;
   const rp = scalePose(reloadPose(world.carbine.weapon, pose.reloadWeight ? pose.reloadAt ?? 0 : 0), pose.reloadWeight);
+  // Between shots the pump or bolt is worked by hand; a reload or a swap cuts that short.
+  pose.sinceShot = reloading || sim.switching > 0 ? 9 : (pose.sinceShot ?? 9) + dt;
+  cyclePose(world.carbine.weapon, pose.sinceShot, cycle);
   const lowerSights = rp.gun.y || rp.gun.rz ? 1 - aim * .5 : 1;
   const walk = Math.sin(pose.stride) * pose.movement * (1 - aim * .88);
   const step = Math.sin(pose.stride * 2) * pose.movement * (1 - aim * .88);
@@ -98,6 +126,12 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     lerp(.18, 0, aim) + rp.gun.ry - pose.swayX,
     lerp(-.06, 0, aim) + walk * .035 + rp.gun.rz - pose.lowered * .25,
   );
+  if (!reduceMotion) {
+    const loose = 1 - .75 * aim;
+    model.position.y += cycle.y * loose;
+    model.rotation.x += cycle.rx * loose;
+    model.rotation.z += cycle.rz * loose;
+  }
   // Put away and taken out with a roll, as a weapon is swung down to the side and back up.
   model.rotation.z += pose.swap * .38;
   model.position.x += pose.swap * .06;
@@ -167,19 +201,34 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   const target = world.reloadHandTarget ??= new THREE.Vector3();
   const hold = world.carbine.supportHold;
   supportHand.position.copy(rest).add(hold.shift);
+  if (world.carbine.weapon === 'shotgun') supportHand.position.z += cycle.bolt;
   if (hand.pouch) supportHand.position.lerp(target.set(rest.x - .05, rest.y - .38, rest.z + .2), hand.pouch);
-  if (hand.mag) supportHand.position.lerp(world.magazineHandPosition, hand.mag);
-  if (hand.action) {
-    // The shotgun's pump rides under the barrel; every other action sits on the receiver.
-    if (world.carbine.weapon === 'shotgun') target.set(rest.x, rest.y, rest.z + rp.bolt / Math.max(pose.reloadWeight, .01));
-    else target.set(seatAt.x - .05, seatAt.y + .1, seatAt.z + .06 + rp.bolt);
-    supportHand.position.lerp(target, hand.action);
-  }
-  if (hand.port) supportHand.position.lerp(target.set(seatAt.x - .02, seatAt.y + .03, seatAt.z), hand.port);
   const reach = Math.max(hand.mag, hand.pouch, hand.action, hand.port);
   // At rest the hand is turned to how it holds this weapon; it lets go of that to work.
   const held = 1 - reach;
   supportHand.rotation.set(hand.rx - reach * .2 + hold.turn.x * held, reach * .15 + hold.turn.y * held, hand.rz + reach * .3 + hold.turn.z * held);
+  // The suit's own hand closes its palm on the magazine, shell or rocket and stays on it all the
+  // way; the procedural glove simply goes where its anchor does.
+  const suit = hand.mag || hand.action ? world.carbine.suitHands : null;
+  if (suit && hand.mag) {
+    const { finger, palm, along } = CARRIES[RELOAD_STYLES[world.carbine.weapon]];
+    if (finger) turnHand(suit.frames.Left, finger, palm, carryTurn).premultiply(magazine.quaternion);
+    else carryTurn.copy(magazine.quaternion);
+    supportHand.quaternion.slerp(carryTurn, hand.mag);
+    palmTo(suit, 'Left', world.magazineHandPosition, supportHand.quaternion, along, target);
+    supportHand.position.lerp(target, hand.mag);
+  } else if (hand.mag) supportHand.position.lerp(world.magazineHandPosition, hand.mag);
+  if (hand.action) {
+    // The shotgun's pump rides under the barrel; every other action sits on the receiver.
+    if (world.carbine.weapon === 'shotgun') target.set(rest.x, rest.y, rest.z + rp.bolt / Math.max(pose.reloadWeight, .01));
+    else target.set(seatAt.x - .05, seatAt.y + .1, seatAt.z + .06 + rp.bolt);
+    if (suit && world.carbine.weapon === 'carbine') {
+      supportHand.quaternion.slerp(turnHand(suit.frames.Left, CHARGE_HOLD.finger, CHARGE_HOLD.palm, carryTurn), hand.action);
+      palmTo(suit, 'Left', target, supportHand.quaternion, CHARGE_HOLD.along, target);
+    }
+    supportHand.position.lerp(target, hand.action);
+  }
+  if (hand.port && !suit) supportHand.position.lerp(target.set(seatAt.x - .02, seatAt.y + .03, seatAt.z), hand.port);
   // Climbing: the off hand lets go of the weapon and reaches up and forward onto the ledge,
   // palm down, then comes back to the grip as the suit tops out.
   const grab = world.feel?.climb > 0 && !reduceMotion ? Math.sin(Math.min(1, (1 - world.feel.climb) * 1.25) * Math.PI) : 0;
@@ -190,11 +239,25 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     supportHand.rotation.x -= grab * 1.1;
     supportHand.rotation.z += grab * .35;
   }
-  // Throwing (throw-arm.mjs), that same hand is off the weapon, and comes back up to it at the end.
-  const thrown = world.feel?.throw > 0 && !reduceMotion ? 1 - smoothstep(1 - world.feel.throw, .7, 1) : 0;
+  // Throwing (throw-arm.mjs) or wiping the visor, that same hand is off the weapon, and comes back
+  // up to it at the end.
+  const thrown = Math.max(world.feel?.throw > 0 && !reduceMotion ? 1 - smoothstep(1 - world.feel.throw, .7, 1) : 0, smoothstep(wipeHand, .1, .75));
   supportHand.visible = thrown < 1;
   if (thrown > 0) supportHand.position.lerp(target.set(rest.x - .05, rest.y - .38, rest.z + .2), thrown);
-  bolt.position.z = Math.max(pose.recoil * .033, rp.bolt);
+  bolt.position.z = Math.max(world.carbine.weapon === 'shotgun' || world.carbine.weapon === 'sniper' ? 0 : pose.recoil * .033, rp.bolt, cycle.bolt);
+  // The trigger hand on the sniper's bolt, and back to its grip.
+  const onBolt = Math.max(hand.bolt, cycle.hand), hands = onBolt || pose.onBolt ? world.carbine.suitHands : null;
+  if (hands) {
+    const { gripHand, restGrip } = world.carbine;
+    restGrip();
+    if (onBolt) {
+      gripHand.quaternion.slerp(turnHand(hands.frames.Right, BOLT_HOLD.finger, BOLT_HOLD.palm, carryTurn), onBolt);
+      knobNow.copy(KNOB);
+      knobNow.z += bolt.position.z;
+      gripHand.position.lerp(palmTo(hands, 'Right', knobNow, gripHand.quaternion, BOLT_HOLD.along, target), onBolt);
+    }
+    pose.onBolt = onBolt > 0;
+  }
   poseHands(reach, Math.min(pose.recoil,1));
   flash.visible = pose.flash > 0;
   if (flash.visible) flash.userData.burn?.(pose.flash / .037);
@@ -217,8 +280,19 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     .applyQuaternion(world.weaponLightRotation).add(world.weaponKey.target.position);
   world.weaponScene.environmentRotation.setFromQuaternion(world.weaponLightRotation);
   // Aimed, the flash is a few centimetres beyond the sight: at full strength it bleaches the rim.
-  world.weaponFlash.intensity = flash.visible ? 3.4 * flashStrength * (pose.flash / .037) * (1 - .8 * aim) : 0;
-  muzzle.getWorldPosition(world.weaponFlash.position);
+  // It sits out in the flame, not on the muzzle, and the pistol's is weaker: the hand is so close
+  // behind its muzzle that the glove burnt out to white.
+  world.weaponFlash.intensity = flash.visible ? (world.carbine.weapon === 'pistol' ? .8 : 2.6) * flashStrength * (pose.flash / .037) * (1 - .8 * aim) : 0;
+  world.weaponFlash.color.setHex(MUZZLE_LIGHT);
+  muzzle.localToWorld(world.weaponFlash.position.set(0, .02, -.09));
+  // Between shots that light stands for the nearest blast: the gun and the hands on it catch the
+  // fire from its side of the view.
+  const blast = flash.visible ? null : world.explosions?.brightest(world.camera.position);
+  if (blast) {
+    world.weaponFlash.color.copy(blast.light.color);
+    world.weaponFlash.intensity = Math.min(3, blast.level * (reduceMotion ? .5 : 1));
+    world.camera.worldToLocal(world.weaponFlash.position.copy(blast.light.position)).setLength(.75).add(world.weaponKey.target.position);
+  }
 }
 
 export function updateRepairTool(world, sim, idle, walk, reduceMotion) {
@@ -300,10 +374,15 @@ export function addShot(world, event, flashStrength, reduceMotion) {
   const end = Number.isFinite(event.x) && Number.isFinite(event.y) && Number.isFinite(event.z)
     ? new THREE.Vector3(event.x, event.y, event.z)
     : new THREE.Vector3(0, 0, -36).applyQuaternion(world.camera.quaternion).add(world.camera.position);
+  // Through a scope the weapon itself is out of sight, and whatever leaves its muzzle is magnified
+  // with the view: a thin streak from a little way out, without the muzzle's smoke and grains.
+  const scoped = !world.thirdPerson && world.weaponPose.aim > .86 && !world.carbine.model.visible;
   if (event.rocket) world.explosions.launch(start, end, event.travel, reduceMotion);
   else if (!event.blast) {
-    const [life, width, tail] = event.weapon === 'sniper' ? [.2, .06, 40] : event.pellet ? [.08, .022, 3.5] : [.09, .05, 9];
-    world.addTracer(start, end, world.shotMaterial, life, width, tail);
+    const [life, width, tail] = scoped ? [.2, .018, 40] : event.weapon === 'sniper' ? [.2, .06, 40] : event.pellet ? [.08, .022, 3.5] : [.09, .05, 9];
+    const reach = start.distanceTo(end), from = scoped ? start.clone().lerp(end, Math.min(.3, 5 / Math.max(.01, reach))) : start;
+    // Across a short gap it is over at once; at full length it hung in front of a near target like a rod.
+    world.addTracer(from, end, world.shotMaterial, life * THREE.MathUtils.clamp(reach / 22, .4, 1), width, tail);
   }
   if (!event.pellet) {
     // Enough to flicker the tissue around the suit without bleaching a large pathogen up close.
@@ -311,7 +390,7 @@ export function addShot(world, event, flashStrength, reduceMotion) {
     world.shotLight.position.copy(start);
     // Low quality and reduced motion leave out the spent case and the smoke.
     if (!event.blast && !reduceMotion && world.quality !== 'low') {
-      if (!event.rocket) {
+      if (!event.rocket && !scoped) {
         const aim = world.thirdPerson ? 0 : world.weaponPose.aim;
         world.muzzleHeat.shot(world.explosions, event.weapon, start, world.tempPosition.subVectors(end, start).normalize(), aim, world.spark);
       }

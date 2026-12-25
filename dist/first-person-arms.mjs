@@ -289,7 +289,8 @@ export function armPartsFromRigged(template) {
 
 // Dresses every first-person arm in a suit (by default the active operator's saved suit). The arms
 // are cut from the rigged suit (on the High tier, its 4K copy); the jointed suit stands in where
-// the rigged one is unavailable (low-memory devices skip it).
+// the rigged one is unavailable (low-memory devices skip it). Resolves once the hands are on, which
+// the loading screen waits for: a mission must not open on the stand-in gloves and swap them in view.
 export async function wearSuit(id = savedSuit()) {
   const suit = normalizeSuit(id);
   const ticket = ++request;
@@ -313,9 +314,10 @@ export async function wearSuit(id = savedSuit()) {
   wornSuit = parts ? suit : null;
   wornParts = parts;
   wornTemplate = rigged ?? null;
-  for (const set of handSets) wornTemplate ? dressHands(set, wornTemplate) : set.useModelHands(false);
   for (const set of gloveSets) dressGloves(set);
   for (const arm of arms) arm.wear(parts);
+  if (!wornTemplate) for (const set of handSets) set.useModelHands(false);
+  else await Promise.all([...handSets].map(set => dressHands(set, wornTemplate)));
 }
 
 export const wornFirstPersonSuit = () => wornSuit;
@@ -345,7 +347,8 @@ if (typeof addEventListener === 'function') {
 //   shoulders                where the arms hang from, if not from the rifle stance's SHOULDERS
 //   useModelHands(on)        told when the suit's hands take over from the procedural ones
 // and once dressed `frames` tells how each hand lies at that rest: its wrist, the way its fingers
-// point from it, and the way its palm faces (turnHand turns one to face as asked).
+// point from it, how far off its knuckles are, and the way its palm faces (turnHand turns one to
+// face as asked, palmTo closes it on something).
 const handSets = new Set();
 let wornTemplate = null;
 const posesByTemplate = new WeakMap(), armCuts = new WeakMap();
@@ -363,6 +366,15 @@ const basis = (finger, palm, out) => {
 export function turnHand(frame, finger, palm, out = new THREE.Quaternion()) {
   const from = basis(frame.finger, frame.palm, new THREE.Matrix4()), to = basis(finger, palm, new THREE.Matrix4());
   return out.setFromRotationMatrix(to.multiply(from.transpose()));
+}
+
+const palmOff = new THREE.Vector3();
+// Where a set's hand anchor belongs so that, turned by `turn`, the hand closes on `at`: in its palm,
+// or `along` further toward the fingertips. In the tool's space, like the anchors.
+export function palmTo({ frames, supportRest, gripRest }, side, at, turn, along = 0, out = new THREE.Vector3()) {
+  const { wrist, finger, palm, size } = frames[side];
+  palmOff.copy(finger).multiplyScalar(size * (.8 + along)).addScaledVector(palm, size * .32).applyQuaternion(turn);
+  return out.copy(at).sub(palmOff).sub(wrist).add(side === 'Left' ? supportRest : gripRest);
 }
 
 async function gripPose(template, support) {
@@ -611,8 +623,10 @@ async function dressHands(set, template) {
   for (const side of sides) {
     const c = chains[side], shoulder = position(pose.matrices[c.arm], v1), elbow = position(pose.matrices[c.fore], v2), wrist = position(pose.matrices[c.wrist], v3);
     const knuckle = finger => position(pose.matrices[at(side + 'Hand' + finger + '1')], new THREE.Vector3());
-    const finger = knuckle('Middle').sub(wrist).normalize(), across = knuckle('Index').sub(knuckle('Pinky'));
-    set.frames[side] = { wrist: wrist.clone(), finger, palm: across.cross(finger).multiplyScalar(side === 'Left' ? -1 : 1).normalize() };
+    const finger = knuckle('Middle').sub(wrist), across = knuckle('Index').sub(knuckle('Pinky'));
+    const size = finger.length();
+    finger.divideScalar(size);
+    set.frames[side] = { wrist: wrist.clone(), finger, size, palm: across.cross(finger).multiplyScalar(side === 'Left' ? -1 : 1).normalize() };
     c.upper = shoulder.distanceTo(elbow);
     c.lower = elbow.distanceTo(wrist);
     c.upperDir = elbow.clone().sub(shoulder).normalize();

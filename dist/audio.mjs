@@ -138,6 +138,16 @@ const SYNTHESIZED = {
     const debris = noise(1200) * .35 * Math.exp(-t * 3.5) * Math.max(0, Math.sin(t * 41)) ;
     return (crack + boom + debris) * Math.min(1, t / .002) * .8;
   }],
+  // The pump and the bolt worked between shots, in time with the hands (cyclePose, reload-motion.mjs).
+  'weapon/pump': [.55, (t, noise) => {
+    const knock = (at, pitch, gain) => t < at ? 0 : (noise(pitch) * .7 + Math.sin(2 * Math.PI * pitch * .12 * (t - at)) * .4) * gain * Math.exp(-(t - at) * 48);
+    const slide = (from, to) => t > from && t < to ? noise(2400) * .16 * Math.sin(Math.PI * (t - from) / (to - from)) : 0;
+    return knock(.13, 2600, .4) + slide(.13, .24) + knock(.23, 1900, .8) + slide(.29, .38) + knock(.38, 2300, 1) + knock(.41, 4200, .35);
+  }],
+  'weapon/bolt': [.7, (t, noise) => {
+    const click = (at, pitch, gain) => t < at ? 0 : (noise(pitch) * .6 + Math.sin(2 * Math.PI * pitch * .22 * (t - at)) * .35) * gain * Math.exp(-(t - at) * 62);
+    return click(.2, 4400, .55) + click(.33, 2800, .9) + click(.49, 3200, 1) + click(.55, 5000, .5);
+  }],
   'weapon/swap': [.32, (t, noise) => {
     const click = (at, gain) => t < at ? 0 : noise(3500) * gain * Math.exp(-(t - at) * 60);
     return click(0, .7) + click(.11, .5) + click(.2, .9) + Math.sin(2 * Math.PI * 900 * t) * .08 * Math.exp(-t * 20);
@@ -635,6 +645,8 @@ export class GameAudio {
         if (voice && this.samples.has(voice)) {
           const volume = event.teammate ? .5 / (1 + (event.distance ?? 0) * .085) : voice === 'weapon/pistol' ? .5 : .78;
           this.playSample(voice, volume, { pan: this.spatialPan(event), rate: .96 + Math.random() * .08 });
+          const action = event.teammate ? null : { sniper: 'weapon/bolt', shotgun: 'weapon/pump' }[event.weapon];
+          if (action) this.playSample(action, .3);
           break;
         }
         const readyShots = SHOTS.filter(name => this.samples.has(name));

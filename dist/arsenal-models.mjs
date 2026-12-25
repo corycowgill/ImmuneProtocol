@@ -337,6 +337,8 @@ function buildSniper(kit) {
     sticker: { position: new THREE.Vector3(-.0508, .005, -.1), size: .05 },
     decal: { position: new THREE.Vector3(-.0596, .01, -.46), width: .3, height: .028 },
     charm: new THREE.Vector3(-.066, .012, -.24),
+    // Lower and further right than on the carbine: a fingertip and a knuckle came through this body.
+    suitGrip: { position: new THREE.Vector3(.052, -.13, .075), turn: new THREE.Euler() },
   };
 }
 
@@ -1188,6 +1190,8 @@ export function createArsenalView({ showHands = true } = {}) {
     muzzle: carbine.muzzle,
     flash: carbine.flash,
     supportHand: carbine.supportHand,
+    gripHand: carbine.gripHand,
+    restGrip: carbine.restGrip,
     poseHands: carbine.poseHands,
     setLoadout,
     update,
@@ -1202,6 +1206,7 @@ export function createArsenalView({ showHands = true } = {}) {
     get supportRest() { return supportRest; },
     // How the first-person support hand is turned and moved from supportRest (weapon-view.mjs).
     get supportHold() { return !carbine.suited ? gloveHold : bodies[active]?.supportHold ?? longGunHold; },
+    get suitHands() { return carbine.suitHands; },
     get hipOffset() { return hipOffset; },
     get adsDepth() { return adsDepth; },
     get carbineGrip() { return carbineGrip; },

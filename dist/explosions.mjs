@@ -17,12 +17,12 @@ const ROCKET_CLEAR = 1.2, FLAME_CLEAR = 2, TRAIL_STEP = .75;
 const BLASTS = {
   fire: {
     ember: [1, .29, .05], core: [1, .84, .6], soot: [.1, .076, .064], smoke: [.27, .22, .2],
-    light: 0xffa255, ring: 0xffd9a8, burst: [0xffd27a, 0xff6a2a], sparks: [[1, .66, .26], [1, .36, .08]],
+    light: 0xffa255, ring: 0xffa45c, burst: [0xffd27a, 0xff6a2a], sparks: [[1, .66, .26], [1, .36, .08]],
   },
   // The antibody grenade: jade plasma, and a thin pale mist where a rocket leaves soot.
   antibody: {
     ember: [.04, .62, .3], core: [.6, 1, .84], soot: [.07, .2, .15], smoke: [.2, .36, .3],
-    light: 0x6dffc1, ring: 0x8dffd9, burst: [0xc8ffe8, 0x5affb4], sparks: [[.7, 1, .88], [.15, 1, .55]],
+    light: 0x6dffc1, ring: 0x5affb4, burst: [0xc8ffe8, 0x5affb4], sparks: [[.7, 1, .88], [.15, 1, .55]],
   },
 };
 const COLOR = new THREE.Color();
@@ -47,6 +47,7 @@ export class ExplosionFX {
     this.rockets = [];
     this.lights = [];
     this.shake = 0;
+    this.eye = new THREE.Vector3(0, 1e3, 0);
     // The Camera shake option scales every jolt (1 is full strength).
     this.shakeScale = 1;
     // Low quality draws the same blast from fewer puffs (World.setQuality).
@@ -137,46 +138,53 @@ export class ExplosionFX {
     const scale = radius / 5, few = reduceMotion || this.low;
     const ground = this.floorHeight(x, z, y), low = y - ground < radius * .5;
     const random = Math.random;
-    // Two frames of white heat inside a wide, quick glow.
-    this.sprite(CORE, { x, y, z }, { size: 2.6 * scale, grow: 14 * scale, life: .085, color: blast.core, power: reduceMotion ? 3 : 9 });
-    this.sprite(GLOW, { x, y, z }, { size: 5.5 * scale, grow: 8 * scale, life: .24, color: ember, power: reduceMotion ? .5 : 1.1 });
+    // A blast in the player's face is over sooner and thinner: 0 at arm's length, 1 from 8 m out.
+    const { smoothstep } = THREE.MathUtils, away = Math.hypot(x - this.eye.x, y - this.eye.y, z - this.eye.z);
+    const clear = smoothstep(away, 2 * scale, 8 * scale);
+    // A few frames of white heat, small enough to sit inside the fire, and the glow around it.
+    this.sprite(CORE, { x, y, z }, { size: (1.1 + .9 * clear) * scale, grow: 5 * scale, life: .055, color: blast.core, power: reduceMotion ? 2 : 3 + 5 * clear });
+    this.sprite(GLOW, { x, y, z }, { size: 5 * scale, grow: 9 * scale, life: .15, color: ember, power: reduceMotion ? .3 : .3 + .5 * clear });
     // The fireball: lobes thrown out evenly that brake hard in the fluid, billow and burn down.
-    const lobes = reduceMotion ? 4 : this.low ? 5 : 9, first = random() * TAU;
+    // The last is its heart, which rises through the others and stays hot the longest.
+    const lobes = reduceMotion ? 4 : this.low ? 5 : 10, first = random() * TAU;
     for (let i = 0; i < lobes; i++) {
-      const turn = first + i * 2.4, lift = -.15 + 1.1 * (i + random() * .6) / lobes, flat = Math.sqrt(Math.max(0, 1 - lift * lift));
+      const heart = i === lobes - 1;
+      const turn = first + i * 2.4, lift = -.15 + 1.1 * (i + random() * .6) / lobes, flat = heart ? .15 : Math.sqrt(Math.max(0, 1 - lift * lift));
       const speed = (6.5 + random() * 6) * scale, dx = Math.cos(turn) * flat, dz = Math.sin(turn) * flat;
       this.sprite(PUFF, { x: x + dx * .35 * scale, y: Math.max(ground + .3 * scale, y + lift * .4 * scale), z: z + dz * .35 * scale }, {
-        size: .9 * scale, to: (2.1 + random() * 1.3) * scale, snap: 12, life: .6 + random() * .4, color: blast.soot, opacity: .96, fuel: 1 + random() * .28, cooling: 3, ember,
-        vx: dx * speed, vy: lift * speed + 1, vz: dz * speed, drag: 6.5, rise: 1.1,
+        size: .9 * scale, to: (2 + random() * 1.3) * (.7 + .3 * clear) * scale, snap: 13, life: (.55 + random() * .35 + (heart ? .2 : 0)) * (.55 + .45 * clear), color: blast.soot, opacity: .55 + .42 * clear,
+        fuel: (heart ? 1.2 : .82 + random() * .34), cooling: 2.3, ember, vx: dx * speed, vy: lift * speed + 1, vz: dz * speed, drag: 6.5, rise: 1.1 + (heart ? .8 : 0),
       });
     }
-    // Smoke boils up through the fire and is lit by it, then thins so nothing hides behind it.
+    // Smoke boils up through the fire and is lit by it: a column, its middle climbing fastest,
+    // that thins so nothing hides behind it for long.
     const puffs = reduceMotion ? 4 : this.low ? 3 : 7;
     for (let i = 0; i < puffs; i++) {
-      const turn = first + i * 2.4 + 1, reach = (.25 + random() * .6) * scale;
-      this.sprite(PUFF, { x: x + Math.cos(turn) * reach, y: y + (.2 + i / puffs * .9) * scale, z: z + Math.sin(turn) * reach }, {
-        size: 1.4 * scale, to: (2.7 + random() * 1.2) * scale, snap: 3, life: 1.3 + random() * .9, delay: .05 + random() * .12, fadeIn: .1,
-        color: blast.smoke, opacity: .72, fuel: .72, cooling: 5.5, ember,
-        vx: Math.cos(turn) * 1.3 * scale, vy: 2.2 + random() * 1.2, vz: Math.sin(turn) * 1.3 * scale, drag: 1.6, rise: .5,
+      const middle = 1 - i / puffs, turn = first + i * 2.4 + 1, reach = (.15 + (1 - middle) * .85) * scale;
+      this.sprite(PUFF, { x: x + Math.cos(turn) * reach, y: y + (.15 + middle * .8) * scale, z: z + Math.sin(turn) * reach }, {
+        size: 1.2 * scale, to: (1.9 + random() * 1.5) * scale, snap: 3, life: (1 + random() * .5 + middle * .7) * (.45 + .55 * clear), delay: .06 + random() * .12, fadeIn: .12,
+        color: blast.smoke, opacity: .2 + .6 * clear, fuel: .7, cooling: 6, ember,
+        vx: Math.cos(turn) * 1.2 * scale, vy: 1.4 + middle * 2.4, vz: Math.sin(turn) * 1.2 * scale, drag: 1.6, rise: .35 + middle * .55,
       });
     }
     if (low) {
-      // The shock: a ring over the ground, and the dust it lifts chasing out behind it.
+      // The shock: a faint ring over the ground, and the dust it lifts chasing out behind it.
       const item = this.ringPool.pop();
       if (item) {
         layRing(item.ring.geometry, x, z, .25, .06, this.floorHeight);
-        item.ring.material.color.set(blast.ring).multiplyScalar(1.6);
+        // Low quality adds light straight onto the finished picture, where as much of it burns white.
+        item.ring.material.color.set(blast.ring).multiplyScalar(this.low ? .1 : .5);
         item.ring.material.opacity = 1;
         item.ring.visible = true;
-        Object.assign(item, { life: .34, remaining: .34, size: radius * 2.6, x, z });
+        Object.assign(item, { life: .26, remaining: .26, size: radius * 2.2, x, z });
         this.rings.push(item);
       }
       const skirt = few ? 0 : 9;
       for (let i = 0; i < skirt; i++) {
         const turn = first + (i + random() * .5) / skirt * TAU, speed = (9 + random() * 4) * scale;
         const dx = Math.cos(turn), dz = Math.sin(turn), sx = x + dx * .5 * scale, sz = z + dz * .5 * scale;
-        this.sprite(PUFF, { x: sx, y: this.floorHeight(sx, sz, y) + .22 * scale, z: sz }, {
-          size: .6 * scale, to: (1.3 + random() * .7) * scale, snap: 6, life: .7 + random() * .45, opacity: .6, color: this.dust(), vx: dx * speed, vy: .5, vz: dz * speed, drag: 4.6,
+        this.sprite(PUFF, { x: sx, y: this.floorHeight(sx, sz, y) + .2 * scale, z: sz }, {
+          size: .5 * scale, to: (1.1 + random() * .7) * scale, snap: 6, life: .6 + random() * .4, opacity: .25 + .3 * clear, color: this.dust(), vx: dx * speed, vy: .5, vz: dz * speed, drag: 4.6,
         });
       }
       for (let i = 0; i < (few ? 0 : 7); i++) this.debris({ x, y: ground + .25, z }, scale);
@@ -187,18 +195,20 @@ export class ExplosionFX {
     }
     this.burst(x, y, z, blast.burst[0], reduceMotion ? 8 : 26, 8 * scale);
     this.burst(x, y, z, blast.burst[1], reduceMotion ? 6 : 14, 5 * scale);
+    // Its light hangs over it: any lower, the ground right under it is a white pool that outshines the fire.
     const light = this.lights.reduce((least, item) => (item.userData.remaining < least.userData.remaining ? item : least));
-    light.position.set(x, Math.max(y, ground) + .6 * Math.min(1.5, scale), z);
+    light.position.set(x, Math.max(y, ground) + 1.7 * Math.min(1.5, scale), z);
     light.color.set(blast.light);
-    Object.assign(light.userData, { remaining: .6, life: .6, peak: 420 * scale, bright: 3.4 * scale * scale, ember });
+    Object.assign(light.userData, { remaining: .6, life: .6, peak: (120 + 150 * clear) * scale * (reduceMotion ? .4 : 1), bright: 2.6 * scale * scale, ember });
     this.shine(light);
-    if (!reduceMotion) this.shake = Math.min(1, this.shake + .55);
+    // Felt underfoot across half the chamber, but only nearby does it throw the view about.
+    if (!reduceMotion) this.shake = Math.min(1, this.shake + .62 * Math.sqrt(scale) * (1 - .8 * smoothstep(away, 6, 34)));
   }
 
   // Ground dust in the arena's own colour, from its haze.
   dust() {
     const { r, g, b } = this.scene.fog?.color ?? COLOR.setRGB(.3, .2, .2), peak = Math.max(r, g, b, .001);
-    return [.16 + .3 * r / peak, .13 + .26 * g / peak, .13 + .26 * b / peak];
+    return [.1 + .22 * r / peak, .07 + .16 * g / peak, .06 + .14 * b / peak];
   }
 
   // A blast's light: a hard flash that is mostly gone in a tenth of a second, then firelight.
@@ -209,7 +219,19 @@ export class ExplosionFX {
     data.strength = data.remaining > 0 ? data.bright * left * left : 0;
   }
 
+  // The blast that lights a point (the gun in hand) the most: its light, and how strongly
+  // (the light's intensity over the distance squared), or null.
+  brightest(point) {
+    let best = null, most = .05;
+    for (const light of this.lights) {
+      const level = light.intensity / (light.position.distanceToSquared(point) + 1);
+      if (light.intensity > 0 && level > most) { most = level; best = light; }
+    }
+    return best && { light: best, level: most };
+  }
+
   update(dt, camera, shake = true) {
+    if (camera) this.eye.copy(camera.position);
     let count = 0;
     for (const rocket of this.rockets) {
       rocket.elapsed += dt;

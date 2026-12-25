@@ -5,13 +5,14 @@
 // convulses through a chain of ruptures before it explodes) and leaves gore, debris and a
 // fading puddle behind. Every resource here is pooled; a saturated pool only drops decoration.
 import * as THREE from './vendor/three.module.js';
-import { floorHeight } from './arena-scene.mjs';
+import { baseFloorHeight, floorHeight } from './arena-scene.mjs';
+import { FLOOR_GLSL } from './ground-ring.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
 import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
 
 const TAU = Math.PI * 2;
-const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const Y_AXIS = new THREE.Vector3(0, 1, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
 const TMP = new THREE.Vector3();
 const ROLL = new THREE.Quaternion();
 
@@ -78,7 +79,7 @@ export function deathRecipe(enemy) {
 }
 
 // The shapes a chunk comes in, as DeathFX.chunkMeshes orders them.
-const SHAPES = ['blob', 'shard', 'rod'];
+const SHAPES = ['blob', 'shard', 'rod'], ROD = 2;
 
 // `count` copies of a geometry in one draw, each with a colour and one more attribute of its own.
 function instances(scene, geometry, material, count, name, width) {
@@ -124,8 +125,18 @@ function puddleMaterial({ map, normalMap }) {
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float soak;\nvarying float vSoak;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoak = soak;');
+    // A puddle lies in the floor's own dips and over its rises: flat, a boss's was cut to a
+    // polygon by them.
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float soak;\nvarying float vSoak;\n' + FLOOR_GLSL)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoak = soak;')
+      .replace('#include <project_vertex>', `
+        vec4 mvPosition = vec4(transformed, 1.);
+        #ifdef USE_INSTANCING
+          mvPosition = instanceMatrix * mvPosition;
+          mvPosition.y += layFloor(mvPosition.xz) - layFloor(instanceMatrix[3].xz);
+        #endif
+        mvPosition = modelViewMatrix * mvPosition;
+        gl_Position = projectionMatrix * mvPosition;`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSoak;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vSoak;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vColor * .1;');
@@ -168,6 +179,7 @@ export class DeathFX {
       mesh: new THREE.Object3D(), // Its pose only: the instances above are what is drawn.
       shape: 0, tint: new THREE.Color(), glow: new THREE.Color(), metal: 0,
       velocity: new THREE.Vector3(), spin: new THREE.Vector3(), size: new THREE.Vector3(),
+      from: new THREE.Quaternion(), to: new THREE.Quaternion(),
     }));
     // Each fragment owns its geometry (its skin UVs are remapped per spawn) and two materials:
     // the species' skin outside, raw tissue inside and along the tear.
@@ -191,10 +203,11 @@ export class DeathFX {
       const mesh = new THREE.Mesh(geometry, [skin, inner]);
       mesh.visible = false;
       this.scene.add(mesh);
-      return { mesh, skin, inner, fragment: true, velocity: new THREE.Vector3(), spin: new THREE.Vector3(), size: new THREE.Vector3(), glow: new THREE.Color(), hot: new THREE.Color() };
+      return { mesh, skin, inner, fragment: true, velocity: new THREE.Vector3(), spin: new THREE.Vector3(), size: new THREE.Vector3(), glow: new THREE.Color(), hot: new THREE.Color(),
+        from: new THREE.Quaternion(), to: new THREE.Quaternion() };
     });
     for (const item of this.fragmentPool) item.pool = this.fragmentPool;
-    this.splatMesh = instances(this.scene, new THREE.PlaneGeometry(1, 1), puddleMaterial(splatTextures()), SPLATS, 'soak', 1);
+    this.splatMesh = instances(this.scene, new THREE.PlaneGeometry(1, 1, 8, 8), puddleMaterial(splatTextures()), SPLATS, 'soak', 1);
     this.splatMesh.name = 'puddles';
     this.splatMesh.renderOrder = 1;
     this.splatPool = Array.from({ length: SPLATS }, () => ({
@@ -320,7 +333,7 @@ export class DeathFX {
     mesh.position.set(origin.x + (this.random() - .5) * size, origin.y + (this.random() - .2) * size, origin.z + (this.random() - .5) * size);
     mesh.rotation.set(this.random() * TAU, this.random() * TAU, this.random() * TAU);
     mesh.visible = true;
-    Object.assign(item, { life, remaining: life, color, stain: stain && !metal, resting: false, stained: false, squash: 1 });
+    Object.assign(item, { life, remaining: life, color, stain: stain && !metal, resting: false, stained: false, squash: 1, settle: 0, lift: shape === 'rod' ? item.size.x * .11 : item.size.y * .3 });
     this.chunks.push(item);
   }
 
@@ -380,10 +393,16 @@ export class DeathFX {
     item.color.setHex(color);
     const y = this.ground(x, z, from);
     item.position.set(x, y + .035 + this.random() * .01, z);
-    // Laid to the slope it lies on, so a wide puddle neither floats nor dives under a rise; over a
-    // ledge it stays level.
+    // On top of a shelf it stops short of the lip, instead of hanging out over it.
+    const rise = (px, pz) => this.ground(px, pz, y) - baseFloorHeight(px, pz), here = rise(x, z);
+    for (let i = 0, reach = size * .5; i < 8 && here > .3; i++) {
+      const angle = i / 8 * TAU, ex = Math.cos(angle), ez = Math.sin(angle);
+      while (reach > .12 && here - rise(x + ex * reach, z + ez * reach) > .25) size = 2 * (reach *= .8);
+    }
+    // Laid to the slope of the mound it lies on (the floor's own swells are the shader's), so a
+    // wide puddle neither floats nor dives under a rise; over a ledge it stays level.
     const reach = Math.max(.15, size * .35);
-    const dx = this.ground(x + reach, z, y) - this.ground(x - reach, z, y), dz = this.ground(x, z + reach, y) - this.ground(x, z - reach, y);
+    const dx = rise(x + reach, z) - rise(x - reach, z), dz = rise(x, z + reach) - rise(x, z - reach);
     if (Math.hypot(dx, dz) < reach * 1.2) TMP.set(-dx, reach * 2, -dz).normalize();
     else TMP.set(0, 1, 0);
     item.turn.setFromUnitVectors(Z_AXIS, TMP).multiply(ROLL.setFromAxisAngle(Z_AXIS, this.random() * TAU));
@@ -392,9 +411,12 @@ export class DeathFX {
     return item;
   }
 
+  // With reduced motion it is a dim swell of the colour, with no white in it: a boss's death alone
+  // sets off a dozen, one after another.
   flash(point, color, size, life = .2) {
-    this.fx?.sprite(this.fx.glow, point, { size: size * 1.2, grow: size * 9, life, color, opacity: 1 });
-    this.fx?.sprite(this.fx.flare, point, { size: size * .8, grow: size * 5, life: life * .7, color: 0xffffff, opacity: .9 });
+    const calm = this.reduceMotion;
+    this.fx?.sprite(this.fx.glow, point, { size: size * 1.2, grow: size * (calm ? 3 : 9), life: calm ? life * 2 : life, color, opacity: calm ? .3 : 1, fadeIn: calm ? .08 : 0 });
+    if (!calm) this.fx?.sprite(this.fx.flare, point, { size: size * .8, grow: size * 5, life: life * .7, color: 0xffffff, opacity: .9 });
   }
 
   mist(point, color, size, count, { rise = .5, life = 1.2, opacity = .5 } = {}) {
@@ -731,9 +753,9 @@ export class DeathFX {
       this.fragment(point, corpse.skin, recipe.gore, { size: .45, speed: 3, up: 4, life: 2.2, heat: recipe.flash });
     }
     if (corpse.puddle) corpse.puddle.size = recipe.splat * corpse.size0 * (1 + .2 * ease);
-    this.glow(view.attackMembrane, view, recipe.flash, (1 - k) * (1 + Math.sin(corpse.t * 22)) * 1.2);
+    this.glow(view.attackMembrane, view, recipe.flash, (1 - k) * (1 + (reduceMotion ? 0 : Math.sin(corpse.t * 22))) * 1.2);
     if (k > .7) this.darken(view.attackMembrane, view, (k - .7) / .3);
-    return Math.sin(corpse.t * 26) * (1 - k);
+    return reduceMotion ? 0 : Math.sin(corpse.t * 26) * (1 - k);
   }
 
   // A boss convulses through a chain of ruptures, falls if it was airborne, then explodes.
@@ -773,8 +795,9 @@ export class DeathFX {
       this.fragment(point, corpse.skin, recipe.gore, { size: .7 + .4 * k, speed: 3.4, up: 4.4, life: 2.8, heat: recipe.flash });
       if (this.random() < .4) this.mist(point, recipe.gore, 1.6, 2, { rise: .6, life: 1.2, opacity: .45 });
     }
-    this.glow(view.attackMembrane, view, recipe.flash, (.8 + Math.max(0, Math.sin(corpse.t * 30))) * (1 + k * 2));
-    return Math.sin(corpse.t * 30);
+    const beat = reduceMotion ? 0 : Math.sin(corpse.t * 30);
+    this.glow(view.attackMembrane, view, recipe.flash, (.8 + Math.max(0, beat)) * (1 + k * 2));
+    return beat;
   }
 
   // The Mega Nano Bot comes down: the brain flares and flickers out, the dome bursts, the
@@ -1017,7 +1040,11 @@ export class DeathFX {
         mesh.rotation.x += spin.x * dt;
         mesh.rotation.y += spin.y * dt;
         mesh.rotation.z += spin.z * dt;
-        const floor = this.ground(mesh.position.x, mesh.position.z, mesh.position.y + .3) + (item.fragment ? item.lift : item.size.y * .3);
+        const ground = this.ground(mesh.position.x, mesh.position.z, mesh.position.y + .3);
+        // A rod comes down on its end, not on its middle.
+        const rod = !item.fragment && item.shape === ROD;
+        if (rod) TMP.set(0, 1, 0).applyQuaternion(mesh.quaternion);
+        const floor = ground + item.lift + (rod ? Math.abs(TMP.y) * item.size.y * .45 : 0);
         if (mesh.position.y <= floor) {
           mesh.position.y = floor;
           if (item.stain && !item.stained) {
@@ -1026,15 +1053,22 @@ export class DeathFX {
           }
           if (Math.abs(velocity.y) < 1.2) {
             item.resting = true;
+            item.stood = floor - ground;
+            item.floor = ground;
+            item.from.copy(mesh.quaternion);
             if (item.fragment) {
               // A torn plate lies flat on the floor, most often skin side up.
-              item.from = mesh.quaternion.clone();
-              this.restEuler.set(item.flip * Math.PI / 2, 0, this.random() * TAU);
-              item.to = new THREE.Quaternion().setFromEuler(this.restEuler);
+              item.to.setFromEuler(this.restEuler.set(item.flip * Math.PI / 2, 0, this.random() * TAU));
+            } else if (rod) {
+              // A rod topples the way it leans; left as it landed, it stood on its end.
+              TMP.y = 0;
+              if (TMP.lengthSq() < .001) TMP.set(1, 0, 0);
+              item.to.setFromUnitVectors(Y_AXIS, TMP.normalize());
             } else {
-              // Wet chunks settle flat.
+              // Lumps and shards come down on their flat side, wet ones slumping.
+              TMP.set(1, 0, 0).applyQuaternion(mesh.quaternion);
+              item.to.setFromAxisAngle(Y_AXIS, Math.atan2(-TMP.z, TMP.x));
               if (item.stain) item.squash = .55;
-              mesh.scale.y = item.size.y * item.squash;
             }
           } else {
             velocity.y = -velocity.y * .28;
@@ -1044,9 +1078,12 @@ export class DeathFX {
           }
         }
       }
-      if (item.fragment && item.resting && item.settle < 1) {
+      if (item.resting && item.settle < 1) {
         item.settle = Math.min(1, item.settle + dt / .18);
-        mesh.quaternion.slerpQuaternions(item.from, item.to, item.settle * item.settle * (3 - 2 * item.settle));
+        const k = item.settle * item.settle * (3 - 2 * item.settle);
+        mesh.quaternion.slerpQuaternions(item.from, item.to, k);
+        mesh.position.y = item.floor + item.stood + (item.lift - item.stood) * k;
+        mesh.scale.y = item.size.y * (1 + (item.squash - 1) * k);
       }
       const fade = Math.min(1, item.remaining / .45);
       if (fade < 1) mesh.scale.set(item.size.x * fade, item.size.y * item.squash * fade, item.size.z * fade);

@@ -111,6 +111,20 @@ test('a barrel smokes after a long burst, not after a single shot, and thinly en
   assert.ok(puffs[0].opacity < hip.opacity * .5, 'fainter still over the sights');
 });
 
+test('a streak flying away from the eye never shows a flat end wider than it looks long', () => {
+  const pool = new TracerPool(new THREE.Scene(), 1, 1), { batch } = pool, p = batch.position;
+  const eye = { position: new THREE.Vector3() }, point = i => new THREE.Vector3().fromBufferAttribute(p, i);
+  const size = (a, b) => point(a).angleTo(point(b));
+  // Nearly along the line of sight, then across it.
+  for (const [x, slim] of [[.02, true], [8, false]]) {
+    batch.begin(eye);
+    batch.streak(new THREE.Vector3(x, 0, -1), new THREE.Vector3(0, 0, -4), .06, 1, 1, 1);
+    const long = point(0).lerp(point(1), .5).angleTo(point(2).lerp(point(3), .5));
+    assert.ok(size(2, 3) <= long * .85 && size(0, 1) <= long * .85);
+    assert.equal(point(2).distanceTo(point(3)) < .1199, slim, 'the full width when seen from the side');
+  }
+});
+
 test('the muzzle flash lies along the barrel, differs per weapon and dims after its first frame', () => {
   const flash = createMuzzleFlash(), [petals, front] = flash.children;
   const reach = weapon => {
@@ -151,6 +165,30 @@ test('a stun charge strikes on the frame it goes off, in one draw, and falls qui
   assert.equal(mesh.visible, false);
 });
 
+test('a ring laid again starts at its own blast, not where the last one lay', () => {
+  const fx = new AbilityFX(new THREE.Scene(), { sprite() {} });
+  fx.ring(0, .06, 0, 0xffffff, 6, .5);
+  fx.update({ projectiles: [], enemies: [] }, camera, .3, false, null);
+  fx.reset();
+  const { mesh } = fx.ring(20, .06, 9, 0xffffff, 6, .5), { position } = mesh.geometry.attributes;
+  assert.equal(fx.rings.length, 1, 'the pooled ring is used again');
+  for (let i = 0; i < position.count; i++) assert.ok(Math.hypot(position.getX(i) - 20, position.getZ(i) - 9) < 1);
+});
+
+test('a spent rod topples flat on the floor, never left standing on its end', () => {
+  let seed = 3;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const deaths = new DeathFX({ scene: new THREE.Scene(), clock: 0, random, burst() {}, groundUnder: () => 1 });
+  for (let i = 0; i < 30; i++) deaths.chunk({ x: i, y: 3, z: 0 }, 0x803020, { shape: ['rod', 'blob', 'shard'][i % 3], life: 60, stain: false });
+  run(dt => deaths.updateChunks(dt), 5);
+  const up = new THREE.Vector3();
+  for (const { mesh, shape, size } of deaths.chunks) {
+    up.set(0, 1, 0).applyQuaternion(mesh.quaternion);
+    assert.ok(shape === 2 ? Math.abs(up.y) < .001 : up.y > .999, 'on its side');
+    assert.ok(mesh.position.y > 1 && mesh.position.y < 1 + (shape === 2 ? size.x : size.y) * .5, 'on the floor, not over it');
+  }
+});
+
 test('debris and puddles are one draw per shape, land on shelves and come back to their pools', () => {
   setTerrainArea('artery');
   const world = { scene: new THREE.Scene(), clock: 0, random: Math.random, burst() {}, groundUnder: (x, z, y = -Infinity) => (x > 1 && y > .9 ? 1 : 0) };
@@ -165,6 +203,9 @@ test('debris and puddles are one draw per shape, land on shelves and come back t
   assert.deepEqual(deaths.chunkMeshes.map(mesh => mesh.count), [10, 10, 10]);
   assert.equal(deaths.splatMesh.count, 2);
   assert.ok(Math.abs(deaths.splats[0].position.y - 1) < .1 && deaths.splats[1].position.y < .1);
+  const [wide, lip] = [deaths.splat(6, 0, 0x803020, 3, { from: 2 }), deaths.splat(1.5, 0, 0x803020, 3, { from: 2 })];
+  assert.equal(wide.size, 3);
+  assert.ok(lip.size < 1.3, 'a puddle near the edge of a shelf does not hang out over it');
   run(dt => deaths.updateChunks(dt), 1);
   assert.ok(deaths.chunks.every(item => item.mesh.position.y >= 1), 'they lie on the shelf, not under it');
   run(dt => { deaths.updateChunks(dt); deaths.updateSplats(dt); }, 8);

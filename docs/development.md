@@ -119,7 +119,7 @@ flowchart LR
 | [`dist/world-preparation.mjs`](../dist/world-preparation.mjs) | Startup and per-deployment preparation: downloads, texture uploads, shader compiles and rehearsed frames, so nothing stalls once a mission starts. |
 | [`dist/pathogen-views.mjs`](../dist/pathogen-views.mjs), [`dist/weapon-view.mjs`](../dist/weapon-view.mjs) | Posing every pathogen, nest and boss from the simulation; and the first-person weapon, repair tool, shots and tracers. |
 | [`dist/shot-fx.mjs`](../dist/shot-fx.mjs) | The layered muzzle flash, spent cases, barrel smoke, the ribbon batch that draws tracers, sparks and stun lightning, and the holographic reticle in reflex and red-dot sights. |
-| [`dist/impact-fx.mjs`](../dist/impact-fx.mjs), [`dist/death-fx.mjs`](../dist/death-fx.mjs) | Bullet holes, hit sprays and scorch marks; per-species death animations with pooled debris and puddles. |
+| [`dist/impact-fx.mjs`](../dist/impact-fx.mjs), [`dist/death-fx.mjs`](../dist/death-fx.mjs) | Bullet holes, hit sprays and the charred ground under a blast (laid over the floor's own shape); per-species death animations with pooled debris and puddles. |
 | [`dist/organs.mjs`](../dist/organs.mjs) | Mission data for the seven organ missions, including node coordinates, spawn inlets, solid obstacles, wave compositions, and hazard timings. |
 | [`dist/organ-world.mjs`](../dist/organ-world.mjs) | Procedural anatomy and organ-specific materials. |
 | [`dist/hazard-fx.mjs`](../dist/hazard-fx.mjs) | The organ hazard effects: the exhale's gale, the rising acid pool, the gut's pressure-wave crests, the macrophage's digestive zone, the inner ear's cymatic resonance and the brain's lightning, each with a warning curtain. |
