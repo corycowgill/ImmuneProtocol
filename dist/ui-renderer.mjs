@@ -114,12 +114,15 @@ export class CanvasUiRenderer {
     const metric = value => this.measure(value, size, weight, face) + Math.max(0, value.length - 1) * tracking;
     // A word wider than the button closes its letters up and makes the label a little smaller instead of breaking in two.
     if (!CJK.test(text)) {
-      const words = String(text).split(' '), least = size * .7;
+      const words = String(text).split(' '), least = size * .6;
       if (words.some(word => metric(word) > r.w)) tracking = 0;
       for (const word of words) { const wide = metric(word); if (wide > r.w) size = Math.max(least, size * r.w / wide - .1); }
     }
-    const list = lines(text, r.w, metric, size, weight, face), step = size * leading;
-    const count = Math.min(list.length, Math.max(1, Math.floor(r.h / step + .12))), top = r.y + (r.h - count * step) / 2;
+    const rows = () => Math.max(1, Math.floor(r.h / (size * leading) + .12)), small = size * .8;
+    let list = lines(text, r.w, metric, size, weight, face);
+    // Text with a line too many goes a little smaller before it is cut short.
+    while (list.length > rows() && size - .5 >= small) { size -= .5; list = lines(text, r.w, metric, size, weight, face); }
+    const step = size * leading, count = Math.min(list.length, rows()), top = r.y + (r.h - count * step) / 2;
     if (list.length > count) list[count - 1] = this.shorten(list[count - 1] + ' ' + list[count], r.w, metric);
     for (let i = 0; i < count; i++) this.label(list[i], { x: r.x, y: top + i * step, w: r.w, h: step }, size, color, weight, align, { tracking, face, raw: true });
   }
@@ -305,7 +308,8 @@ export class CanvasUiRenderer {
       }
       const d = this.c;
       d.save();
-      if (item.clip) { d.beginPath(); d.rect(item.clip.x, item.clip.y, item.clip.w, item.clip.h); d.clip(); }
+      // (A little above the pane too: the dots and accents on capitals reach over the first line's top.)
+      if (item.clip) { d.beginPath(); d.rect(item.clip.x, item.clip.y - 3, item.clip.w, item.clip.h + 3); d.clip(); }
       d.globalAlpha = item.disabled ? .4 : item.alpha ?? 1;
       // Part of a HUD laid out in its own, larger pixels (ui-combat.mjs).
       if (item.scale) d.scale(item.scale, item.scale);
@@ -439,8 +443,9 @@ export class CanvasUiRenderer {
         }
         const shift = active ? 14 : 4;
         if (item.icon) this.icon(item.icon, { x: r.x + shift, y: r.y + (r.h - 20) / 2, w: 20, h: 20 }, active ? t.green : t.muted);
-        const size = item.size ?? 22;
-        this.text(upper(item.text), { x: r.x + shift + (item.icon ? 32 : 0), y: r.y + (r.h - size * 1.05) / 2, w: r.w - shift - 40, h: size * 1.2 }, size, active ? '#f4ffe6' : t.paper, 800, 'left', 1, 1.05, undefined, .6);
+        // Sized for the room it has while it is slid in, so it does not change when it is.
+        const name = upper(item.text), size = fitLine(name, r.w - 54, this.measure, item.size ?? 22, 800, 14, .6);
+        this.text(name, { x: r.x + shift + (item.icon ? 32 : 0), y: r.y + (r.h - size * 1.05) / 2, w: r.w - shift - 40, h: size * 1.2 }, size, active ? '#f4ffe6' : t.paper, 800, 'left', 1, 1.05, undefined, .6);
         return;
       }
       const tab = item.variant === 'tab', ghost = item.variant === 'ghost', destructive = item.tone === 'danger';
@@ -450,7 +455,7 @@ export class CanvasUiRenderer {
         const on = upper(toggle[2]) === 'ON';
         this.box(r, active ? '#1b2a31' : '#101b23e8', focused ? t.green : t.line);
         if (active) this.box({ x: r.x, y: r.y, w: 4, h: r.h }, t.green, null, 0);
-        this.label(toggle[1], { x: r.x + 14, y: r.y, w: r.w - 90, h: r.h }, 15, t.paper, 600);
+        this.label(toggle[1], { x: r.x + 14, y: r.y, w: r.w - 90, h: r.h }, fitLine(toggle[1], r.w - 90, this.measure, 15, 600, 10), t.paper, 600);
         const sw = { x: r.x + r.w - 58, y: r.y + r.h / 2 - 11, w: 42, h: 22 };
         this.box(sw, on ? '#c8f794' : '#ffffff1a', on ? null : '#ffffff40', 11);
         c.fillStyle = on ? '#142015' : '#a8b7bf'; c.beginPath(); c.arc(on ? sw.x + sw.w - 11 : sw.x + 11, sw.y + 11, 8, 0, Math.PI * 2); c.fill();
@@ -491,7 +496,7 @@ export class CanvasUiRenderer {
       const record = item.record ? 16 : 0;
       if (record) this.label(item.record, { ...textRect, y: r.y + r.h - record - 7, h: record }, fitLine(item.record, textRect.w, this.measure, 12, 500, 9), t.muted, 500);
       if (!item.detail) this.centred(caps ? upper(item.text) : item.text, { ...textRect, y: r.y + 4, h: r.h - 8 - record }, caps ? size - 1 : size, ink, caps ? 700 : 600, item.icon ? 'left' : item.align ?? 'left', { tracking: caps ? .5 : 0 });
-      const th = item.detail ? this.text(item.text, textRect, size, ink, 600) : 0;
+      const th = item.detail ? this.text(item.text, textRect, fitSize(item.text, textRect.w, this.measure, size, 600, 11), ink, 600) : 0;
       if (item.detail) this.text(item.detail, { ...textRect, y: textRect.y + th + 5, h: r.h - padding * 2 - th - 5 }, 13, item.primary ? '#324631' : t.muted);
       if (item.selected && !tab) this.icon('check', { x: r.x + r.w - (item.swatch ? 58 : 27), y: r.y + (r.h - 15) / 2, w: 15, h: 15 }, t.green);
       else if (item.expanded != null) this.icon('down', { x: r.x + r.w - 28, y: r.y + (r.h - 18) / 2, w: 18, h: 18 }, t.muted);
@@ -533,7 +538,7 @@ export class CanvasUiRenderer {
       this.box(r, on ? '#1c2d27f0' : active ? '#1a272ff0' : '#111b22e6', focused ? t.green : on ? color : t.line);
       const size = Math.min(r.w - 16, r.h - 30);
       this.emblem(item.src, r.x + r.w / 2, r.y + 8 + size / 2, size / 2, on ? color : '#ffffff30');
-      this.text(item.text, { x: r.x + 4, y: r.y + r.h - 20, w: r.w - 8, h: 14 }, 10, on ? color : t.muted, 600, 'center', 1, 1.2);
+      this.text(item.text, { x: r.x + 4, y: r.y + r.h - 20, w: r.w - 8, h: 14 }, fitLine(item.text, r.w - 8, this.measure, 10, 600, 7.5), on ? color : t.muted, 600, 'center', 1, 1.2);
       if (item.disabled) {
         // A boss emblem still to be earned; the item draws faded, the lock at full strength.
         c.globalAlpha = 1;
@@ -577,7 +582,8 @@ export class CanvasUiRenderer {
     }
     if (kind === 'stat') {
       this.box(r, '#142028c9', null);
-      this.text(upper(item.text), { x: r.x + 12, y: r.y + 10, w: r.w - 24, h: 16 }, 10, t.muted, 600);
+      const name = upper(item.text);
+      this.label(name, { x: r.x + 12, y: r.y + 7, w: r.w - 24, h: 16 }, fitLine(name, r.w - 24, this.measure, 10, 600, 7), t.muted, 600);
       if (item.note) { const noteH = lines(item.note, r.w - 24, this.measure, 12).length * 16; this.text(item.note, { x: r.x + 12, y: r.y + r.h - 7 - noteH, w: r.w - 24, h: noteH }, 12, t.muted, 500, 'left', 9, 16 / 12); }
       if (item.bar == null) return this.text(item.detail, { x: r.x + 12, y: r.y + 28, w: r.w - 24, h: r.h - 30 }, fitSize(item.detail, r.w - 24, this.measure), item.color ?? t.paper, 800, 'left', Infinity, 1.04);
       // An Armory stat: value, the change a previewed part would make, and a bar that fills toward
@@ -805,8 +811,9 @@ export class CanvasUiRenderer {
       this.box({ x: r.x + r.w - 14 - badgeW + 6, y: r.y + 14, w: badgeW - 6, h: 18 }, color + '26', color + '99', 9);
       this.text('ACTIVE', { x: r.x + r.w - 14 - badgeW + 6, y: r.y + 17, w: badgeW - 6, h: 12 }, 9, color, 700, 'center', 1, 1.2, 'mono', .8);
     }
-    this.text((item.stats ?? []).join('  ·  '), { x, y: r.y + 42, w, h: 16 }, 12, on ? '#d6e2e6' : t.muted, 600, 'left', 1, 1.3, 'mono');
-    this.text(item.detail, { x, y: r.y + 62, w, h: 16 }, 12, t.faint, 500, 'left', 1, 1.3);
+    const stats = (item.stats ?? []).join('  ·  ');
+    this.text(stats, { x, y: r.y + 42, w, h: 16 }, fitLine(stats, w, (text, size, weight) => this.measure(text, size, weight, 'mono'), 12, 600, 8.5), on ? '#d6e2e6' : t.muted, 600, 'left', 1, 1.3, 'mono');
+    this.text(item.detail, { x, y: r.y + 62, w, h: 16 }, fitLine(item.detail, w, this.measure, 12, 500, 9), t.faint, 500, 'left', 1, 1.3);
   }
   // A trophy cup in the tier's metal, like the trophy shown beside console achievements.
   trophy(r, tier) {
@@ -837,11 +844,13 @@ export class CanvasUiRenderer {
     }
     const x = art.x + side + 14, w = r.x + r.w - 12 - x;
     this.text(item.text, { x, y: r.y + 11, w, h: 22 }, 16, earned ? t.paper : '#c6d1d5', 700, 'left', 1, 1.25);
+    const used = this.text(item.detail, { x, y: r.y + 34, w, h: 36 }, 12, earned ? '#b9c7cc' : t.faint, 500, 'left', 2, 1.4);
     if (item.reward) {
-      this.text(item.detail, { x, y: r.y + 34, w, h: 18 }, 12, earned ? '#b9c7cc' : t.faint, 500, 'left', 1, 1.4);
-      this.icon(earned ? 'check' : 'lock', { x, y: r.y + 54, w: 12, h: 12 }, earned ? t.green : t.muted);
-      this.text('REWARD · ' + upper(item.reward), { x: x + 17, y: r.y + 54, w: w - 17, h: 14 }, 9, earned ? t.green : t.muted, 700, 'left', 1, 1.3, 'mono', .4);
-    } else this.text(item.detail, { x, y: r.y + 34, w, h: 36 }, 12, earned ? '#b9c7cc' : t.faint, 500, 'left', 2, 1.4);
+      // Under the description, which takes two lines in most languages.
+      const ry = r.y + (used > 20 ? 70 : 54), reward = upper('REWARD · ' + upper(item.reward)), mono = (text, size, weight) => this.measure(text, size, weight, 'mono');
+      this.icon(earned ? 'check' : 'lock', { x, y: ry, w: 12, h: 12 }, earned ? t.green : t.muted);
+      this.text(reward, { x: x + 17, y: ry, w: w - 17, h: 14 }, fitLine(reward, w - 17, mono, 9, 700, 7.5, .4), earned ? t.green : t.muted, 700, 'left', 1, 1.3, 'mono', .4);
+    }
     const by = r.y + r.h - 25;
     this.trophy({ x, y: by - 1, w: 16, h: 16 }, item.tier);
     const tierText = upper(tier.name) + '  ·  ' + item.points + ' G';

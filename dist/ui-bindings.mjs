@@ -97,7 +97,9 @@ export class BrowserUiBindings {
         const dt = child.querySelector('dt'), dd = child.querySelector('dd');
         // Armory rows carry their bar: the current fill, the previewed change and whether it is better.
         const bar = child.querySelector('.gs-bar-fill'), delta = child.querySelector('.gs-bar-delta');
-        if (dt && dd) stats.push({ kind: 'stat', text: this.text(dt), detail: this.text(dd),
+        // A name's small print (a mission's tissues, a player's kills) goes under the figure, not on the name's one line.
+        const small = dt?.querySelector('small.campaign-node-detail'), name = small && clean([...dt.childNodes].filter(node => node.nodeType === 3).map(node => node.textContent).join(' '));
+        if (dt && dd) stats.push({ kind: 'stat', text: name || this.text(dt), detail: this.text(dd), ...(name ? { note: this.text(small) } : {}),
           ...(bar ? { bar: parseFloat(bar.style.width) / 100 || 0, delta: parseFloat(delta?.style.width) / 100 || 0, change: child.dataset.change ?? 'none' } : {}) });
         else { const block = this.block(child, excluded); if (block) stats.push(block); }
       }

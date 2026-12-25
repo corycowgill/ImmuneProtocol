@@ -154,6 +154,31 @@ test('desktop UI retains the host pixel density', () => {
   assert.equal(canvas.width, 2400); assert.equal(canvas.height, 1200);
 });
 
+test('a field upgrade on a phone is as tall as its words need', () => {
+  const card = detail => ({ kind: 'button', text: 'Cargador Ampliado', detail, selected: false, least: 80 }), ui = new UiLayout(measure);
+  assert.equal(ui.height(card('Añade 12 balas'), 240), 80);
+  assert.ok(ui.height(card('Añade 12 balas de carabina, incluso con cargadores modificados, y algunas más de las que esperabas'), 240) > 90);
+});
+
+test('a colon set off by a space, as in French, never starts a line', () => {
+  assert.deepEqual(lines('Réessayer depuis : Vague 3', 'Réessayer depuis '.length * 14 * .56, measure), ['Réessayer', 'depuis : Vague 3']);
+  assert.deepEqual(lines('one : two', 1000, measure), ['one : two']);
+});
+
+test('a label with a line too many is made a little smaller before it is cut short', () => {
+  const renderer = new CanvasUiRenderer({ getContext: () => ({}) }, () => null), drawn = [];
+  renderer.measure = (text, size) => String(text).length * size * .5;
+  renderer.line = (text, x, y, size) => drawn.push({ text, y, size });
+  renderer.font = () => {}; renderer.c.measureText = () => ({ actualBoundingBoxDescent: 5, actualBoundingBoxAscent: 0 });
+  // A phone's button: two lines of 15 px need a hair more than its height.
+  renderer.centred('READY FOR CAPILLARY JUNCTION', { x: 0, y: 0, w: 165, h: 37 }, 15, '#fff');
+  assert.deepEqual(drawn.map(item => item.text), ['READY FOR CAPILLARY', 'JUNCTION']);
+  assert.ok(drawn[0].size >= 12 && drawn[0].size < 15);
+  drawn.length = 0;
+  renderer.centred('READY', { x: 0, y: 0, w: 165, h: 37 }, 15, '#fff');
+  assert.equal(drawn[0].size, 15, 'what fits keeps its size');
+});
+
 function controllerUi() {
   const ui = new GameUi(), actions = [];
   ui.active = true; ui.model = { type: 'dialog', id: 'settings-dialog', defaultFocus: 'a' };

@@ -9,9 +9,10 @@ export function intersect(a, b) {
 }
 // Splits a paragraph into the units a line may break between: words, and in Chinese single
 // characters (which carry no spaces), keeping any punctuation with the character before it. A key
-// name marked as a keycap (hud-feed.mjs) stays whole: "Left Shift" is one key.
+// name marked as a keycap (hud-feed.mjs) stays whole: "Left Shift" is one key. French sets a space
+// before a colon, which never starts a line.
 function breakUnits(paragraph) {
-  if (!CJK.test(paragraph)) return (paragraph.match(/(?:\u2063[^\u2063]*\u2063|\S)+/g) ?? []).map(word => ({ word, space: true }));
+  if (!CJK.test(paragraph)) return (paragraph.match(/(?:\u2063[^\u2063]*\u2063|\S)+(?:\s[:;!?»](?!\S))*/g) ?? []).map(word => ({ word, space: true }));
   const units = [];
   for (const piece of paragraph.split(/(\s+)/)) {
     if (!piece) continue;
@@ -131,14 +132,16 @@ export class UiLayout {
     if (node.kind === 'keyrow') return Math.max(44, 24 + Math.max(lines(node.text, width * .4, this.measure, 14).length * 19.6, lines(node.detail, width * .56, this.measure, 13).length * 18.2));
     if (node.kind === 'stat') {
       const size = fitSize(node.detail, width - 24, this.measure);
-      return Math.max(66, 30 + lines(node.detail, width - 24, this.measure, size, 800).length * (size + 1) + (node.note ? lines(node.note, width - 24, this.measure, 12).length * 16 + 4 : 0));
+      return Math.max(66, 30 + lines(node.detail, width - 24, this.measure, size, 800).length * (size + 1) + (node.note ? lines(node.note, width - 24, this.measure, 12).length * 16 + 10 : 0));
     }
-    const pad = node.kind === 'button' ? 12 : 0;
-    const size = node.size ?? (node.kind === 'heading' ? 21 : 14);
-    const inner = Math.max(20, width - pad * 2 - (node.src ? (node.thumbnail ?? 64) + 12 : 0) - (node.swatch ? 32 : 0) - (node.icon ? 32 : 0) - (node.badge ? 30 : 0) - (node.selected != null ? 18 : 0));
+    // `least`: a tight card (a phone's field upgrades), no lower than this but as tall as its words need.
+    const pad = node.kind === 'button' ? node.least ? 8 : 12 : 0;
+    let size = node.size ?? (node.kind === 'heading' ? 21 : 14);
+    const inner = Math.max(20, width - pad * 2 - (node.src ? (node.thumbnail ?? 64) + 12 : 0) - (node.swatch ? 32 : 0) - (node.icon ? 32 : 0) - (node.badge ? 30 : 0) - (node.selected != null ? 20 : 0));
+    if (node.kind === 'button' && node.detail) size = fitSize(node.text, inner, this.measure, size, 600, 11);
     const title = lines(node.text, inner, this.measure, size, uiWeight(node), node.face).length * size * uiLineHeight(node);
     const detail = node.detail ? lines(node.detail, inner, this.measure, 13).length * 18.2 + 5 : 0;
-    return Math.max(node.kind === 'button' ? 48 : 0, node.thumbHeight ? node.thumbHeight + 12 : 0, title + detail + pad * 2);
+    return Math.max(node.kind === 'button' ? 48 : 0, node.least ?? 0, node.thumbHeight ? node.thumbHeight + 12 : 0, title + detail + pad * 2);
   }
   columns(node, width) { return node.kind === 'row' ? Math.max(1, node.children.length) : Math.max(1, Math.min(node.children.length, node.maxColumns ?? 6, Math.floor((width + (node.gap ?? 10)) / (node.minColumn ?? 170)))); }
   flow(nodes, rect, clip = rect, pane, spacing = 12) {

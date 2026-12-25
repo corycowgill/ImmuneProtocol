@@ -44,6 +44,7 @@ import { byId, isTouch, reducedMotion, pad, clamp, setText } from './dom.mjs';
 import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, qualityKey, checkpointKey, unlockedKey, practiceLoadoutKey, weaponLoadoutKey, weaponModKey, weaponFinishKey, coopNameKey, megaVirusKey, musicVolumeKey, effectsVolumeKey, readSetting, writeSetting, profiles } from './settings-store.mjs';
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
 import { hudFeed } from './hud-feed.mjs';
+import { translate } from './i18n.mjs';
 import { game, touchTurret, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
 import { announce, applyEvents, clearAnnouncement, nextAnnouncement } from './field-events.mjs';
 import {
@@ -1158,7 +1159,7 @@ function drawCampaignReport(results) {
     tissue.textContent = Math.round(result.tissue) + '%';
     const breakdown = document.createElement('small');
     breakdown.className = 'campaign-node-detail';
-    breakdown.textContent = result.nodes.map(node => node.name + ' ' + Math.ceil(node.health) + '%').join(' · ');
+    breakdown.textContent = result.nodes.map(node => translate(node.name) + ' ' + Math.ceil(node.health) + '%').join(' · ');
     title.append(breakdown);
     row.append(title, tissue);
     return row;

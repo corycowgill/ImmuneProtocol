@@ -1,6 +1,6 @@
 import { padLabel } from './keybinds.mjs';
-import { upper, verbatim } from './i18n.mjs';
-import { UiLayout, lines } from './ui-core.mjs';
+import { translate, upper, verbatim } from './i18n.mjs';
+import { UiLayout, fitLine, lines } from './ui-core.mjs';
 import { buildCombat } from './ui-combat.mjs';
 import { UI_THEME as T } from './ui-theme.mjs';
 
@@ -129,7 +129,7 @@ function buildMenu(ui, model, area, full, size) {
     const cw = (sw - 24) / cells.length;
     cells.forEach(([label, value], i) => {
       ui.add({ ...text(label, 9, i ? T.muted : T.green), weight: 700, tracking: 1.2 }, { x: x + 14 + i * cw, y: stripY + (i || value ? 8 : 17), w: cw - 8, h: 14 });
-      if (value) ui.add({ ...text(value, 15, T.paper), weight: 700 }, { x: x + 14 + i * cw, y: stripY + 22, w: cw - 8, h: 20 });
+      if (value) ui.add({ ...text(value, fitLine(value, cw - 8, ui.measure, 15, 700, 10), T.paper), weight: 700 }, { x: x + 14 + i * cw, y: stripY + 22, w: cw - 8, h: 20 });
     });
   }
 }
@@ -149,10 +149,11 @@ function buildConfirmation(ui, model, area, full, size) {
 function buildDialog(ui, model, area, full, size, state, measure) {
   const { w, h } = size, { x, y: top } = area, short = h < 500, phone = w < 650;
   const titleWidth = area.w - (model.canBack === false ? 0 : 132), nominalSize = short ? 32 : phone ? 36 : 46;
-  const widestWord = Math.max(1, ...model.title.split(/\s+/).map(word => measure(word, nominalSize, 800)));
+  const widestWord = Math.max(1, ...upper(model.title).split(/\s+/).map(word => measure(word, nominalSize, 800)));
   const titleSize = Math.max(24, Math.min(nominalSize, nominalSize * titleWidth / widestWord));
   const titleH = lines(model.title, titleWidth, measure, titleSize, 800).length * titleSize * 1.04;
-  ui.add({ ...text(upper(model.kicker || 'IMMUNE PROTOCOL / FIELD SYSTEMS'), 10, T.muted), tracking: 1.2 }, { x, y: top + 1, w: area.w - 112, h: 15 });
+  const kicker = upper(model.kicker || 'IMMUNE PROTOCOL / FIELD SYSTEMS');
+  ui.add({ ...text(kicker, fitLine(kicker, area.w - 112, measure, 10, 500, 7.5, 1.2), T.muted), tracking: 1.2 }, { x, y: top + 1, w: area.w - 112, h: 15 });
   ui.add({ ...heading(model.title, titleSize), color: model.tone === 'good' ? T.green : model.tone === 'bad' ? '#ff977d' : undefined }, { x, y: top + 22, w: titleWidth, h: titleH });
   if (model.canBack !== false) backButton(ui, area, 'Back', 'back');
   let y = Math.round(top + titleH + 38);
@@ -194,7 +195,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   } else if (model.report) {
     const art = !short && !phone && r.h > 460 && model.left?.[0]?.kind === 'image' ? [{ ...model.left[0], cover: true }] : [];
     const summary = [...art, ...model.report.summary.map(polish), button('@report-details', 'Full mission details', { height: 44 })];
-    const decision = model.report.options ? [section(model.report.label), grid(model.report.options.map(option => ({ ...polish(option), variant: 'reward', ...(short ? { height: 80 } : {}) })), 145, 2)] : model.report.forecast.map(polish);
+    const decision = model.report.options ? [section(model.report.label), grid(model.report.options.map(option => ({ ...polish(option), variant: 'reward', ...(short ? { least: 80 } : {}) })), 145, 2)] : model.report.forecast.map(polish);
     if (!phone) {
       const sw = Math.min(330, r.w * .34), side = { ...r, w: sw }, main = { ...r, x: x + sw + 24, w: r.w - sw - 24 };
       side.h = main.h = Math.max(paneHeight(ui, summary, side), paneHeight(ui, decision, main));
@@ -333,19 +334,21 @@ function buildArmory(ui, model, area, state) {
   });
   const previewOnly = narrow && state.pages?.[model.id] === 'preview';
   if (!short) {
-    ui.add(heading(model.title, narrow ? 29 : 38), { x, y: narrow ? y + 6 : y, w: narrow ? w - 112 : 180, h: 44 });
+    // The title takes the width its word needs in this language; the hints follow it.
+    const titleW = narrow ? w - 112 : Math.max(156, Math.ceil(ui.measure(upper(model.title), 38, 800)) + 4);
+    ui.add(heading(model.title, narrow ? 29 : 38), { x, y: narrow ? y + 6 : y, w: titleW, h: 44 });
     backButton(ui, { ...area, y }, state.pad ? padLabel(1) + '  Back' : 'Back', state.pad ? null : 'back');
     if (!narrow) {
-      const horizontal = '← / →  ' + (model.parts.length ? 'Category' : 'Slot');
+      const horizontal = '← / →  ' + translate(model.parts.length ? 'Category' : 'Slot');
       const hints = state.pad ? [
-        padLabel(4) + ' / ' + padLabel(5) + '  Mode',
-        padLabel(6) + ' / ' + padLabel(7) + '  Slot',
+        padLabel(4) + ' / ' + padLabel(5) + ' Mode',
+        padLabel(6) + ' / ' + padLabel(7) + ' Slot',
         ...(model.parts.length && w >= 960 ? [horizontal] : []),
-        padLabel(0) + '  Select',
-        padLabel(2) + '  Stats',
-      ] : ['Q / E  Mode', horizontal, 'Enter  Select'];
+        padLabel(0) + ' Select',
+        padLabel(2) + '  ' + translate('Stats'),
+      ] : ['Q / E Mode', horizontal, 'Enter Select'];
       if (w > 960) hints.push('Saves automatically');
-      ui.add(text(model.notice?.text || hints.join('  •  '), 13, T.green), { x: x + 180, y: y + 13, w: w - 296, h: 30 });
+      ui.add(text(model.notice?.text || hints.map(translate).join('  •  '), 13, T.green), { x: x + titleW + 24, y: y + 13, w: w - titleW - 140, h: 30 });
     }
     y += 44 + gap;
   }
