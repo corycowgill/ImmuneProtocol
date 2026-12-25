@@ -48,11 +48,11 @@ import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, q
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
 import { hudFeed } from './hud-feed.mjs';
 import { translate } from './i18n.mjs';
-import { game, touchTurret, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
+import { game, touchTurret, junctionSupply, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
 import { announce, applyEvents, clearAnnouncement, nextAnnouncement } from './field-events.mjs';
 import {
   canvas, clearControls, commands, controllerFrame, controls, input, keys, pauseDialog, releaseMouse, requestMouse,
-  configureController, rumblePad, syncControllerAudioHint, touch, touchControls, companionReady,
+  configureController, presses, rumblePad, syncControllerAudioHint, touch, touchControls, companionReady,
 } from './controls.mjs';
 import { Haptics } from './haptics.mjs';
 import { achievements, refreshAchievementMenu } from './achievement-system.mjs';
@@ -1570,8 +1570,12 @@ function playFrame(now) {
       const tutorial = session.sim.tutorial;
       const colonyDefeated = session.sim.valve?.colonyDefeated;
       const enemiesActive = session.sim.enemies.length > 0;
+      presses.apply(input, { jump: controls.jumpTap, dash: controls.dashTap, melee: controls.meleeTap, grenade: controls.grenadeTap, stun: controls.stunTap,
+        fire: controls.fireTap, reload: controls.reloadTap || touch.reload, swap: controls.swapTap }, session.sim, dt,
+      { online: session.onlineRun ? coopClient.timing : null, cards: !junctionSupply.hidden });
       if (session.onlineRun) session.sim = coopClient.frame(dt, input, now) ?? session.sim;
       else session.sim.step(simDt, input);
+      presses.answered(session.sim, session.onlineRun);
       if (!session.onlineRun && !session.reduceMotion) {
         for (const event of session.sim.events) {
           if (event.type === 'dodge') Object.assign(timeWarp, { until: now + 380, scale: .3 });

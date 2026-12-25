@@ -259,7 +259,7 @@ const REPAIR_PER_CYCLE = SEALER_BASE.repair;
 const INTERMISSION_TIME = 4.5;
 const SPRINT_BURST = { seconds: 2.5, recharge: 4, boost: 1.18 };
 // The sprint-to-fire time: how long the weapon takes to come up out of the sprint pose.
-const SPRINT_OUT = .14;
+export const SPRINT_OUT = .14;
 // Pause between the final kill of a wave and the wave-clear / armory screen.
 export const WAVE_OUTRO_TIME = 4;
 // Nodes sit much farther apart in the enlarged arenas, so each one soaks a little more punishment.

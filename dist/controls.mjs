@@ -10,6 +10,7 @@ import { byId, isTouch, setText } from './dom.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { turretStatus, junctionSupply, supplyButtons, drawJunctionStatus, drawTurretHud } from './hud.mjs';
 import { actionFor, padActionKey, padButtonOf, padFamilyOf, padHeld, padPressed, setPadFamily } from './keybinds.mjs';
+import { PressMemory } from './press-memory.mjs';
 
 // What is held and what was tapped since the last frame, plus pointer and controller state.
 // The turret control places a turret that is still to be deployed, or stations / recalls a drone.
@@ -29,6 +30,9 @@ export const controls = {
   wheelSwapAt: 0,
   locked: false,
 };
+
+// Presses made a moment before the suit could act on them (press-memory.mjs).
+export const presses = new PressMemory();
 
 // Game actions input can trigger, filled in by game.mjs.
 export const commands = {
@@ -134,6 +138,7 @@ export function clearControls() {
   xboxMenus.reset();
   controls.xboxState = null;
   sprint.reset();
+  presses.clear();
   keys.clear();
   controls.leftButton = false;
   controls.rightButton = false;
