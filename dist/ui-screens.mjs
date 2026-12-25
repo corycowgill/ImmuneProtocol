@@ -102,18 +102,21 @@ function buildMenu(ui, model, area, full, size) {
   ui.add({ kind: 'rule' }, { x, y: top + 51, w: area.w, h: 1 });
   const y = top + (landscape ? 74 : 80), leftW = landscape ? area.w * .44 : Math.min(550, area.w);
   ui.add({ ...text('A VERY SMALL OPERATION', 10, T.green), tracking: 2 }, { x, y, w: leftW, h: 18 });
-  const logoSize = landscape ? Math.min(62, leftW * .17) : phone ? 66 : Math.min(86, h * .12);
+  let logoSize = landscape ? Math.min(62, leftW * .17) : phone ? 66 : Math.min(86, h * .12);
+  // The operator record is a slim strip under the menu, in the shaded text column, so it no longer
+  // covers the key art. On a short window the rows close up to make room for it, then the title does:
+  // a saved campaign adds a row, and the last choice must not slide out of sight.
+  const floor = h - Math.max(16, h - area.y - area.h), stripY = floor - 46, rows = Math.ceil((model.buttons.length - 1) / 2);
+  const navTop = () => landscape ? y : y + 119 + logoSize * 1.8;
+  const fits = rowH => navTop() + 90 + rows * (rowH + 4) <= stripY;
+  if (!phone && !landscape) { const whole = logoSize; while (logoSize > 56 && !fits(44)) logoSize -= 2; if (!fits(44)) logoSize = whole; }
   const logoY = y + 28, logoH = logoSize * 1.8;
   ui.add({ ...heading(verbatim('IMMUNE'), logoSize), lineHeight: .9 }, { x, y: logoY, w: leftW, h: logoSize });
   ui.add({ ...heading(verbatim('PROTOCOL'), logoSize), color: T.green, lineHeight: .9 }, { x, y: logoY + logoSize * .9, w: leftW, h: logoSize });
   ui.add(text(model.detail, landscape ? 14 : 15, '#c1cdd2'), { x, y: logoY + logoH + 15, w: Math.min(450, leftW), h: landscape ? 64 : 52 });
   const icons = { deploy: 'arrow', 'new-campaign': 'reset', 'mission-select': 'target', 'endless-open': 'infinity', 'coop-open': 'users', 'armory-open': 'weapon', 'achievements-open': 'trophy', guide: 'shield', manual: 'book' };
-  const navX = landscape ? x + leftW + 26 : x, navY = landscape ? y : logoY + logoH + 91;
-  const navW = landscape ? area.w - leftW - 26 : Math.min(550, area.w), floor = h - Math.max(16, h - area.y - area.h);
-  // The operator record is a slim strip under the menu, in the shaded text column, so it no longer
-  // covers the key art. On a short window the rows close up to make room for it.
-  const rows = Math.ceil((model.buttons.length - 1) / 2), stripY = floor - 46;
-  const fits = rowH => navY + 86 + rows * (rowH + 4) <= stripY;
+  const navX = landscape ? x + leftW + 26 : x, navY = navTop();
+  const navW = landscape ? area.w - leftW - 26 : Math.min(550, area.w);
   const strip = !phone && !landscape && model.operator && fits(44), rowH = landscape || strip && !fits(48) ? 44 : 48;
   const nav = model.buttons.map((b, i) => ({ ...b, primary: i === 0, variant: i === 0 ? b.variant : 'menu', size: i === 0 ? (landscape ? (w < 750 ? 14 : 16) : 17) : landscape ? 17 : 21, icon: icons[b.id?.replace(/^dom:/, '')] ?? 'arrow', height: i === 0 ? (landscape ? 68 : 76) : rowH, detail: i === 0 ? b.detail : null }));
   const nodes = [nav[0], { ...grid(nav.slice(1), phone ? 145 : 160, 2), gap: 4 }, ...(model.notices ?? []).map(note => text(note, 12, '#ffca96'))];
@@ -189,9 +192,14 @@ function buildDialog(ui, model, area, full, size, state, measure) {
     }
     else pane(ui, 'body', groups ? groups.flatMap(g => [section(g.text), ...g.nodes]) : body, { ...r, x: x + Math.max(0, (r.w - 900) / 2), w: Math.min(900, r.w) });
   } else if (model.report) {
-    const summary = [...model.report.summary.map(polish), button('@report-details', 'Full mission details', { height: 44, variant: 'ghost' })];
+    const art = !short && !phone && r.h > 460 && model.left?.[0]?.kind === 'image' ? [{ ...model.left[0], cover: true }] : [];
+    const summary = [...art, ...model.report.summary.map(polish), button('@report-details', 'Full mission details', { height: 44 })];
     const decision = model.report.options ? [section(model.report.label), grid(model.report.options.map(option => ({ ...polish(option), variant: 'reward', ...(short ? { height: 80 } : {}) })), 145, 2)] : model.report.forecast.map(polish);
-    if (!phone) { const sw = Math.min(330, r.w * .34); pane(ui, 'summary', summary, { ...r, w: sw }); pane(ui, 'body', decision, { ...r, x: x + sw + 24, w: r.w - sw - 24 }); }
+    if (!phone) {
+      const sw = Math.min(330, r.w * .34), side = { ...r, w: sw }, main = { ...r, x: x + sw + 24, w: r.w - sw - 24 };
+      side.h = main.h = Math.max(paneHeight(ui, summary, side), paneHeight(ui, decision, main));
+      pane(ui, 'summary', summary, side); pane(ui, 'body', decision, main);
+    }
     else pane(ui, 'body', [...decision, section('Mission summary'), ...summary], r);
   } else if (model.views?.length > 4 && r.w < 640) {
     // Too many sections for a tab row on a narrow screen: one picker, like the mission list.

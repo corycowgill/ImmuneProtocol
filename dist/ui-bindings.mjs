@@ -359,11 +359,11 @@ export class BrowserUiBindings {
     }
     if (id === 'result-dialog' && this.shown(this.get('campaign-reward'))) {
       const metrics = this.block(this.get('result-stats'))?.children ?? [];
-      model.report = { summary: metrics.map(item => ({ ...item, kind: 'keyrow', label: item.text, text: item.text.replace(/tissue average/i, 'Tissue') })), options: this.controls('#campaign-reward [data-upgrade]'), label: 'Choose a field upgrade' };
+      model.report = { summary: metrics.map(item => ({ ...item, kind: 'keyrow', label: item.text, text: /tissue average/i.test(item.text) ? 'Tissue' : item.text.charAt(0) + item.text.slice(1).toLowerCase() })), options: this.controls('#campaign-reward [data-upgrade]'), label: 'Choose a field upgrade' };
       model.reportDetails = this.blocks(root, new Set([...excluded, this.get('campaign-reward')]));
     } else if (id === 'extraction-dialog') {
       const metrics = this.block(root.querySelector('.extraction-stats'))?.children ?? [];
-      model.report = { summary: metrics.map(item => ({ ...item, kind: 'keyrow', label: item.text, text: item.text.replace(/tissue average/i, 'Tissue').replace(/suit integrity/i, 'Suit').replace(/loaded \/ reserve/i, 'Ammo') })), forecast: [heading('Overtime / ' + this.value('extraction-bonus')), { kind: 'text', text: this.value('extraction-detail'), size: 13 }, { kind: 'text', text: this.text(root.querySelector('.overtime-forecast p')), size: 13 }] };
+      model.report = { summary: metrics.map(item => ({ ...item, kind: 'keyrow', label: item.text, text: item.text.replace(/tissue average/i, 'Tissue').replace(/suit integrity/i, 'Suit').replace(/loaded \/ reserve/i, 'Ammo') })), forecast: [heading('Overtime / ' + this.value('extraction-bonus')), { kind: 'text', text: this.value('extraction-detail'), size: 14 }, { kind: 'text', text: this.text(root.querySelector('.overtime-forecast p')), size: 14 }] };
       model.reportDetails = this.blocks(root, excluded);
     }
     if (this.error) model.body.unshift({ kind: 'text', text: this.error, color: '#ff977d', size: 14 });

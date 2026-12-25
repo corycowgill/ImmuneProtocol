@@ -607,7 +607,7 @@ export class CanvasUiRenderer {
           x -= width;
           this.box({ x, y: y + 2, w: width, h: 24 }, '#00000066', null, 4);
           this.box({ x, y, w: width, h: 24 }, '#1c2a32', '#ffffff40', 4);
-          this.text(part.key, { x, y: y + 5, w: width, h: 16 }, 11, t.paper, 700, 'center', 1, 1.3, 'mono');
+          this.label(part.key, { x, y, w: width, h: 24 }, 11, t.paper, 700, 'center', { face: 'mono' });
           x -= 6;
         } else {
           const width = this.measure(part.text, 12.5, 500) + 4;

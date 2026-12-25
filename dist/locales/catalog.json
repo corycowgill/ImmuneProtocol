@@ -1814,7 +1814,7 @@
   "Tiger claw": "weapon-mods.mjs",
   "Tiger paw": "weapon-mods.mjs",
   "Tiny soldier. Full-sized attitude problem.": "loading-screen.mjs",
-  "Tissue": "index.html",
+  "Tissue": "index.html,ui-bindings.mjs",
   "Tissue / s": "armory-screen.mjs",
   "Tissue across the campaign": "index.html",
   "Tissue average": "index.html",
