@@ -5,10 +5,11 @@
 //      reflection  at half resolution too: wet ground mirrors what stands on it (High, Ultra);
 //      combine   the scene with those brought back to full resolution along depth edges, and the
 //                first-person weapon (drawn into its own target so it never picks up mist);
-//   2. halve     the picture at half size, which feeds both the lens blur of the far distance
-//                (High, Ultra) and the bloom: a soft-knee cut, then a chain of smaller copies and
-//                back up (13-tap down, tent up), so glows spread naturally around lit tissue,
-//                muzzle flashes and hazards;
+//   2. halve     the picture at half size, which feeds both the lens blur of a staged shot
+//                (High, Ultra; in play only a trace of this copy is mixed into the farthest
+//                scenery) and the bloom: a soft-knee cut, then a chain of smaller copies and back up
+//                (13-tap down, tent up), so glows spread naturally around lit tissue, muzzle
+//                flashes and hazards;
 //   3. finish    edge antialiasing, lens blur, bloom, a gentle chromatic fringe toward the edges,
 //                the arena's tint, a shoulder that keeps the colour of highlights, the arena's
 //                contrast, ACES tone mapping at the renderer's exposure times the arena's, then the
@@ -74,7 +75,7 @@ const BASE = {
   // The hue deep shadow turns to, at the brightness it already has, and how far it goes (0: not at
   // all). Unlike the split tone it adds no light, so black stays black.
   shade: [1, 1, 1, 0],
-  ao: .65, dof: 7, focusFar: 30, lampHaze: .35, reflect: .7, reflectTint: [.9, .82, .82], vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
+  ao: .65, dof: 7, focusFar: 13, lampHaze: .35, reflect: .7, reflectTint: [.9, .82, .82], vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
 };
 export const LOOKS = Object.freeze({
   // The bloodstream: crimson light in violet-black depths. Their mist is dim, so it veils without
@@ -132,6 +133,10 @@ export function leavesCover(material) {
   material.blendDstAlpha = THREE.OneFactor;
   return material;
 }
+
+// The softness kept in play (High, Ultra): how much, as a blur size in pixels, and from how many
+// metres on it begins to come in. Nothing shows of it short of about 40 m.
+const TRACE = .9, TRACE_FROM = 26;
 
 export class PostFX {
   constructor(renderer) {
@@ -421,7 +426,7 @@ export class PostFX {
         color = mix(color, mistColor * (.45 + .55 * min(1., length(color) * 1.5)), air.g * .7);
         color += lampTint * air.b * lampHazeStrength;
         color = color * (1. - weapon.a) + weapon.rgb;
-        // Depth of field: the far side of the chamber softens like a lens focused on the fight.
+        // Depth of field, for staged shots: the far side of the chamber softens behind the subject.
         // Alpha carries the blur size to the finish pass; the weapon in hand stays sharp.
         float coc = smoothstep(focusFar, focusFar * 2.6, z * length(viewPos(vUv, 1.)));
         gl_FragColor = vec4(color, coc * max(0., 1. - 2. * cover) * (1. - weapon.a)); // half covered already looks near
@@ -430,7 +435,7 @@ export class PostFX {
       ...camera,
       showWeapon: { value: true }, reflections: { value: false }, coverage: { value: false },
       tScene: { value: null }, tWeapon: { value: null }, tAir: { value: null }, tReflection: { value: null },
-      mistColor: { value: new THREE.Color() }, focusFar: { value: 30 },
+      mistColor: { value: new THREE.Color() }, focusFar: { value: 13 },
       lampTint: { value: new THREE.Vector3(1, .93, .85) }, lampHazeStrength: { value: 0 },
     });
     // The finished picture at half size, with the blur size still in alpha: what the lens blur
@@ -760,23 +765,29 @@ export class PostFX {
     combine.tWeapon.value = weaponScene.visible ? this.weaponTarget.texture : null;
     combine.tAir.value = this.airTarget.texture;
     combine.mistColor.value.setRGB(...look.mist);
-    combine.focusFar.value = look.focusFar ?? 30;
+    // `lens` (0 to 1) is raised for a shot that is staged, and brings the soft distance nearer.
+    const staged = lensBlur ? this.lens ?? 0 : 0;
+    combine.focusFar.value = TRACE_FROM + ((look.focusFar ?? 13) - TRACE_FROM) * staged;
     combine.lampHazeStrength.value = look.lampHaze ?? 0;
     combine.coverage.value = this.coverage.visible;
-    // Blur radius in pixels, scaled with the frame so it looks the same at any resolution.
-    // Under a quarter of a pixel there is nothing to see (aiming takes the blur away altogether).
-    let dof = lensBlur ? (look.dof ?? 0) * this.height / 1080 * (1 - (this.sharpen ?? 0)) * this.finery : 0;
+    // Blur radius in pixels, scaled with the frame so it looks the same at any resolution. In play
+    // there is none: the far side of the arena is where the next fight is. Under a quarter of a
+    // pixel there is nothing to see.
+    let dof = lensBlur ? (look.dof ?? 0) * this.height / 1080 * staged * this.finery : 0;
     if (dof < .25) dof = 0;
+    // Its program is built with the first frame, behind the loading screen, not when it is wanted.
+    const rehearse = lensBlur && !this.blurReady;
+    if (rehearse) this.blurReady = true;
     this.pass(this.combine, this.hdr);
 
     // With bloom switched off the finish pass adds none of it, so the chain is not run at all.
     const bloom = options.bloom === false ? 0 : look.bloom * 2.8 / this.levels;
-    if (bloom || dof) {
+    if (bloom || lensBlur) {
       this.halve.uniforms.tInput.value = this.hdr.texture;
       this.halve.uniforms.texel.value.set(1 / this.width, 1 / this.height);
       this.pass(this.halve, this.down[0]);
     }
-    if (dof) {
+    if (dof || rehearse) {
       const blur = this.blur.uniforms;
       blur.tInput.value = this.down[0].texture;
       blur.texel.value.set(1 / this.down[0].width, 1 / this.down[0].height);
@@ -787,10 +798,17 @@ export class PostFX {
 
     const finish = this.finish.uniforms;
     finish.tInput.value = this.hdr.texture;
-    if (!bloom && finish.tBloom.value) this.releaseBloom();
+    // What is switched off gives its targets back, once. (The half-size copy serves both.)
+    const unlit = !bloom && finish.tBloom.value;
+    if (unlit) this.releaseBloom(lensBlur ? 1 : 0);
+    if (!lensBlur && finish.tBlur.value) {
+      this.blurTarget.dispose();
+      if (!bloom && !unlit) this.down[0].dispose();
+    }
     finish.tBloom.value = bloom ? this.up[0].texture : null;
-    if (!lensBlur && finish.tBlur.value) this.blurTarget.dispose();
-    finish.tBlur.value = lensBlur ? this.blurTarget.texture : null;
+    // In play the farthest scenery takes a little of the half-size copy instead, or fibres thinner
+    // than a pixel break into beads that crawl as the view turns. No pass is drawn for it.
+    finish.tBlur.value = !lensBlur ? null : dof > TRACE ? this.blurTarget.texture : this.down[0].texture;
     finish.resolution.value.set(this.width, this.height);
     // Nothing at one canvas pixel to one of the screen, all of it at 60 % resolution and below.
     finish.crisp.value = CRISP * Math.min(1, Math.max(0, (1 - 1 / this.stretch) / .4));
@@ -804,7 +822,7 @@ export class PostFX {
     finish.grain.value = reduceMotion || options.grain === false ? 0 : look.grain;
     finish.rush.value = reduceMotion ? 0 : this.rush ?? 0;
     finish.focus.value = this.focus ?? 0;
-    finish.dofSize.value = dof;
+    finish.dofSize.value = lensBlur ? Math.max(dof, TRACE * this.finery) : 0;
     finish.tint.value.set(...look.tint);
     finish.lift.value.set(...look.lift);
     finish.gain.value.set(...look.gain);

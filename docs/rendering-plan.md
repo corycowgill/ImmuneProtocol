@@ -11,7 +11,7 @@ Implemented in `dist/graphics-presets.mjs`, `world.mjs` and `post-fx.mjs`. Deskt
 | Bloom passes | 0 | 5 | 7 | 11 |
 | Reflection dimensions | off | off | half each axis | full |
 | Reflection steps + refinement | — | — | 12 + 3 | 16 + 5 |
-| Lens blur samples | 0 | 0 | 8 | 16 |
+| Lens blur samples (staged shots only) | 0 | 0 | 8 | 16 |
 | Weapon shadow map width | off | 512 | 1024 | 1024 |
 | Maximum spray particles | 86 | 173 | 245 | 288 |
 

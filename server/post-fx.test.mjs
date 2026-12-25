@@ -97,6 +97,7 @@ test('switching presets restores sample counts and passes without a resize', () 
   ]) {
     renderer.draws.length = 0;
     fx.setQuality(quality);
+    fx.lens = 1; // as in a staged shot, the only time the far blur is drawn
     fx.render(scene, camera, scene, camera, 0, false);
     assert.equal(renderer.draws.length, passes);
     assert.equal(fx.sceneTarget.samples, samples);
@@ -134,7 +135,8 @@ test('disabled effects release their targets once and Low releases the remaining
   for (const target of [fx.reflectionTarget, fx.up[0], fx.down[0], fx.sceneTarget, fx.weaponTarget, fx.hdr, fx.airTarget]) {
     target.addEventListener('dispose', () => disposed.push(target));
   }
-  fx.options = { bloom: false, reflections: false };
+  // (The far blur reads the half-size picture too, so that goes only when both are off.)
+  fx.options = { bloom: false, reflections: false, dof: false };
   draw();
   draw();
   assert.equal(disposed.length, 3);
@@ -172,21 +174,41 @@ test('full-screen passes never leave the mip level to the driver', () => {
   fx.dispose();
 });
 
+test('switching bloom off never frees the half-size copy that the same frame still reads', () => {
+  const renderer = fakeRenderer(), fx = new PostFX(renderer), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const draw = () => fx.render(scene, camera, scene, camera, 0, false);
+  draw(); draw();
+  let freed = 0;
+  fx.down[0].addEventListener('dispose', () => freed++);
+  fx.options = { bloom: false };
+  draw();
+  assert.equal(fx.finish.uniforms.tBlur.value, fx.down[0].texture);
+  assert.equal(freed, 0);
+  fx.options = { bloom: false, dof: false };
+  draw();
+  assert.equal(freed, 1, 'and it is given back once nothing reads it');
+});
+
 test('the far blur is drawn only while something is blurred, and never read stale', () => {
   const renderer = fakeRenderer(), fx = new PostFX(renderer);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
   const { tBlur, dofSize } = fx.finish.uniforms;
+  // Nothing is blurred in play; the first frame only runs the pass so that its program exists.
   const draw = () => { renderer.draws.length = 0; fx.render(scene, camera, scene, camera, 0, false); return renderer.draws.includes(fx.blurTarget); };
-  assert.ok(draw() && dofSize.value > 0 && tBlur.value === fx.blurTarget.texture);
+  assert.ok(draw(), 'built with the first frame, behind the loading screen');
+  // In play a trace of the half-size copy keeps far fibres from crawling: less than a pixel of it.
+  const trace = () => dofSize.value > 0 && dofSize.value < 1 && tBlur.value === fx.down[0].texture && fx.combine.uniforms.focusFar.value > 25;
+  assert.ok(!draw() && trace(), 'and not drawn in play');
+  fx.lens = 1; // a staged shot
+  assert.ok(draw() && dofSize.value > 1 && tBlur.value === fx.blurTarget.texture);
   // Bloom and blur share the half-size picture: it is drawn once, and also without bloom.
   assert.equal(renderer.draws.filter(target => target === fx.down[0]).length, 1);
   fx.options = { bloom: false };
   assert.ok(draw() && renderer.draws.includes(fx.down[0]));
   fx.options = {};
-  // Aiming takes the blur away, and with it the pass.
-  fx.sharpen = 1;
-  assert.ok(!draw() && dofSize.value === 0);
-  fx.sharpen = 0;
+  fx.lens = 0;
+  assert.ok(!draw() && trace());
+  fx.lens = 1;
   let released = 0;
   fx.blurTarget.addEventListener('dispose', () => released++);
   fx.options = { dof: false };

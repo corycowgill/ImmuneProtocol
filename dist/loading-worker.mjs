@@ -2,6 +2,7 @@
 import { lodsReady, simplified } from './mesh-lod.mjs';
 import { allAtOnce } from './background-work.mjs';
 import { paintTissue } from './bio-textures.mjs';
+import { paintInfection } from './infection-field.mjs';
 
 const TASKS = {
   async simplify(given) {
@@ -12,6 +13,10 @@ const TASKS = {
   tissue(name) {
     const made = paintTissue(name);
     return { made, give: [made.albedo.buffer, made.normal.buffer] };
+  },
+  infection(size) {
+    const made = paintInfection(size);
+    return { made, give: [made.buffer] };
   },
   async skin(id) {
     const made = (await import('./weapon-skins.mjs')).skinPixels(id);

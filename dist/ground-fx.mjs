@@ -19,7 +19,8 @@
 //   - the macro colour and contact shadow on top;
 //   - wetness: darker, glossier, smoother tissue with a full clear coat in the puddles;
 //   - a fine detail normal that fades in only within a few metres of the camera;
-//   - the floor caustics (surface-fx.mjs) and, in the brain and inner ear, faintly glowing veins.
+//   - the floor caustics (surface-fx.mjs) and, in the brain and inner ear, faintly glowing veins;
+//   - the infection, where it has spread, and the light that washes it out (infection.mjs).
 import * as THREE from './vendor/three.module.js';
 import { allAtOnce, breath } from './background-work.mjs';
 import { CAUSTIC_GLSL, causticTerm, causticUniforms } from './surface-fx.mjs';
@@ -28,6 +29,7 @@ import { edgeDistance, terrainFootprints } from './terrain.mjs';
 import { floorLayout } from './floor-layout.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 import { bioTexture } from './bio-textures.mjs';
+import { LIFE, LIFE_GLSL } from './infection.mjs';
 
 const TAU = Math.PI * 2;
 // Half the floor plane's size (arena-scene.mjs builds it 8 m larger than the chamber).
@@ -388,7 +390,7 @@ const NORMAL_INDEX = /* glsl */ `
     vec4 normalSharp, normalWide;
     textureNoTileWide(normalMap, vNormalMapUv, normalIndex, normalSharp, normalWide);`;
 
-const GROUND_GLSL = NO_TILE_GLSL + /* glsl */ `
+const GROUND_GLSL = NO_TILE_GLSL + LIFE_GLSL + /* glsl */ `
   varying vec3 vGroundWorld;
   uniform sampler2D groundMacro, groundMask, groundSecondMap;
   uniform vec2 groundExtent;
@@ -397,7 +399,7 @@ const GROUND_GLSL = NO_TILE_GLSL + /* glsl */ `
 `;
 
 const MAP_FRAGMENT = /* glsl */ `
-  float groundWet = 0., groundShade = 1., groundBlend = 0., groundFilm = 0.;
+  float groundWet = 0., groundShade = 1., groundBlend = 0., groundFilm = 0., groundRelief = .5;
   vec4 groundMaskValue = vec4(1., 0., 0., 0.);
   #ifdef USE_MAP
     // On the side of raised ground the paint is laid outward with height: straight down, one line of
@@ -420,6 +422,16 @@ const MAP_FRAGMENT = /* glsl */ `
     groundShade = groundMaskValue.r;
     albedo *= .4 + .6 * groundShade;
     diffuseColor *= vec4(albedo, baseTex.a);
+    groundRelief = clamp(baseHeight, 0., 1.);
+    // (Gradients outside the branch, see below.)
+    vec2 lifeDx = dFdx(macroAt), lifeDy = dFdy(macroAt);
+    if (lifeCount > 0) {
+      lifeRead(macroAt, lifeDx, lifeDy, groundDetail > .5);
+      if (lifeEdge > -4.5) {
+        diffuseColor.rgb = lifeStained(diffuseColor.rgb, groundRelief, lifeEdge);
+        groundWet = mix(groundWet, mix(.5, 0., lifeWay.x), lifeRotten * (1. - lifeLip));
+      }
+    }
   #endif
 `;
 
@@ -459,6 +471,12 @@ const NORMAL_FRAGMENT = /* glsl */ `
     #include <normal_fragment_maps>
     groundFilm = smoothstep(.36, .6, groundWet);
   #endif
+  {
+    // The torn lip of the rot stands up, and what it has eaten has sunk below the tissue round it.
+    float close = 1. - smoothstep(9., 20., length(vViewPosition));
+    normal = normalize(normal - (viewMatrix * vec4(lifeLean.x, 0., lifeLean.y, 0.)).xyz * close);
+    roughnessFactor = mix(roughnessFactor, mix(.56, .85, max(lifeWay.x, lifeLip)), lifeRotten);
+  }
   // (A film in a bruise in the shade would be black: it darkens less what is dark already.)
   diffuseColor.rgb *= mix(vec3(1.), vec3(.62, .52, .52), groundFilm * groundShade * smoothstep(.0, .12, dot(diffuseColor.rgb, vec3(.6, .3, .1))));
   roughnessFactor = mix(roughnessFactor, .24, groundFilm);
@@ -483,13 +501,20 @@ const CREVICE = name => /* glsl */ `
 const GROUND_GLOW = /* glsl */ `
   totalEmissiveRadiance += groundGlow * groundMaskValue.a * (.55 + .45 * sin(causticTime * 1.3 + vGroundWorld.x * .2 + vGroundWorld.z * .13));`;
 
+// The infection's own light: its veins lie in the hollows, so the crests stand dark against them. And
+// the healing front, a bright line that leaves the floor's own vessels full of light for a moment.
+const GROUND_LIFE = /* glsl */ `
+  totalEmissiveRadiance *= 1. - .85 * lifeRotten;
+  totalEmissiveRadiance += lifeGlow * (1.35 - groundRelief) + lifeEmber();
+  if (lifeWave.w > 0.) totalEmissiveRadiance += lifeMended(distance(vGroundWorld.xz, lifeWave.xy), groundRelief, diffuseColor.rgb, groundMaskValue.a);`;
+
 // Patches a floor material in place with the ground treatment and the floor caustics.
 // `time` and `detail` are shared { value } uniforms; `maps` comes from paintGround (or null).
 export function patchGround(material, { time, area, maps, detail }) {
   const palette = GROUND[area] ?? GROUND.artery;
   const [hx, hz] = GROUND_EXTENT;
   const uniforms = {
-    ...causticUniforms(time, area),
+    ...LIFE, ...causticUniforms(time, area),
     groundMacro: { value: maps?.macro ?? null }, groundMask: { value: maps?.mask ?? null },
     groundSecondMap: { value: maps?.second ?? null },
     groundOn: { value: maps ? 1 : 0 }, groundDetail: detail,
@@ -508,13 +533,17 @@ export function patchGround(material, { time, area, maps, detail }) {
       .replace('#include <clearcoat_normal_fragment_begin>', COAT('groundFilm'))
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${causticTerm('vGroundWorld')}
-        ${palette.glow ? GROUND_GLOW : ''}`)
+        ${palette.glow ? GROUND_GLOW : ''}
+        ${GROUND_LIFE}`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         ${CREVICE('groundCrevice')}
         #ifdef USE_CLEARCOAT
           material.clearcoat = mix(material.clearcoat, 1., groundFilm);
           material.clearcoatRoughness = mix(material.clearcoatRoughness, .06, groundFilm);
-        #endif`);
+          // Dead tissue glistens, but it is no mirror: a road of light over it would read as tar.
+          material.clearcoat *= 1. - .75 * lifeRotten;
+        #endif
+        material.specularColor *= 1. - .6 * lifeRotten;`);
   };
   material.customProgramCacheKey = () => 'ground-' + area;
   material.needsUpdate = true;
@@ -572,7 +601,7 @@ export function bakeShellNoise(renderer) {
   material.dispose();
 }
 
-const SHELL_GLSL = NO_TILE_GLSL + /* glsl */ `
+const SHELL_GLSL = NO_TILE_GLSL + LIFE_GLSL + /* glsl */ `
   varying vec3 vShellWorld;
   uniform sampler2D shellSecondMap;
   uniform highp sampler3D shellNoiseMap;
@@ -666,6 +695,27 @@ const SHELL_MAP = /* glsl */ `
     }
     albedo *= mix(1., .7, shellWet);
     diffuseColor *= vec4(albedo, baseTex.a);
+    // The infection climbs the foot of the wall: the floor's own pattern goes on up it, as if that
+    // lay folded out flat behind its foot. (Outward from the middle, not along the wall's own relief,
+    // which would crease the pattern; and no higher than where the wall leans in to become the roof.)
+    vec2 lifeOn = sw.xz * (1. + max(0., sw.y) / max(1., length(sw.xz)));
+    vec2 lifeDx = dFdx(lifeOn), lifeDy = dFdy(lifeOn);
+    if (lifeCount > 0 && shellWall > .5 && sw.y < 6.) {
+      lifeRead(lifeOn, lifeDx, lifeDy, shellDetail > .5);
+      lifeEdge -= max(0., sw.y) * .22;
+      float fading = 1. - smoothstep(2.5, 6., sw.y);
+      lifeGlow *= fading;
+      if (lifeEdge > -4.5) {
+        diffuseColor.rgb = mix(diffuseColor.rgb, lifeStained(diffuseColor.rgb, clamp(baseHeight, 0., 1.), lifeEdge), fading);
+        lifeRotten *= fading;
+        shellWet = mix(shellWet, .5 - .5 * lifeWay.x, lifeRotten);
+      }
+    }
+    // As the nodes fail the whole chamber sickens, wall by wall: its vessels blacken and its light goes.
+    float lifeSeep = lifeRoom <= .02 ? 0. : smoothstep(-.05, .1, lifeRoom * 1.1 - broad);
+    diffuseColor.rgb = mix(diffuseColor.rgb, lifeRot * (dot(diffuseColor.rgb, vec3(.4, .45, .15)) + .03) * 1.5, lifeSeep * .8);
+    shellThin *= (1. - .75 * lifeRotten) * (1. - .7 * lifeSeep);
+    diffuseColor.rgb *= 1. - .6 * lifeSeep * min(1., shellVesselMask);
   #endif
 `;
 
@@ -722,7 +772,7 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
   const second = typeof document === 'undefined' ? null : bioTexture(palette.surface ?? 'neural', [1, 1]);
   if (second) second.wrapS = second.wrapT = THREE.RepeatWrapping;
   const uniforms = {
-    shellSecondMap: { value: second }, shellNoiseMap: { value: noiseTarget?.texture ?? null }, shellDetail: detail,
+    ...LIFE, shellSecondMap: { value: second }, shellNoiseMap: { value: noiseTarget?.texture ?? null }, shellDetail: detail,
     shellWall: { value: kind === 'wall' ? 1 : 0 }, shellFoot: { value: foot }, shellTime: SHELL_TIME,
     shellSecond: { value: new THREE.Vector3(...palette.second) },
     shellVein: { value: new THREE.Vector3(...palette.vein) },
@@ -747,7 +797,9 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
       .replace('#include <clearcoat_normal_fragment_begin>', COAT('shellWet'))
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${palette.glow ? 'totalEmissiveRadiance += shellGlow * min(1., shellVesselMask);' : ''}
-        ${SHELL_LIGHT(palette.beat ?? .22)}`)
+        ${SHELL_LIGHT(palette.beat ?? .22)}
+        totalEmissiveRadiance += lifeGlow * (1.35 - shellHeight);
+        if (lifeWave.w > 0.) totalEmissiveRadiance += .6 * lifeMended(distance(vShellWorld.xz, lifeWave.xy) + max(0., vShellWorld.y) * .7, shellHeight, diffuseColor.rgb, min(1., shellVesselMask));`)
       .replace('#include <fog_fragment>', SHELL_FOG)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         ${CREVICE('shellCrevice')}
