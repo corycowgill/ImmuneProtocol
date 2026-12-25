@@ -99,6 +99,9 @@ test('switching presets restores sample counts and passes without a resize', () 
     assert.equal(fx.finish.uniforms.dofSize.value > 0, quality !== 'medium');
     // The edge filter covers whatever is not multisampled: the weapon, below Ultra.
     assert.equal(fx.finish.uniforms.smoothEdges.value, quality !== 'ultra');
+    // The walk along an edge averages two rows, and only light averages: judged as the tone curve
+    // shows it, the bright rims of the weapon came out beaded.
+    assert.match(fx.finish.fragmentShader, /endLeft = lightAt\(seam - along \* left\) - level/);
   }
   fx.dispose();
 });

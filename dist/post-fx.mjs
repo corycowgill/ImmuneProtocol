@@ -514,14 +514,16 @@ export class PostFX {
       float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
       // Roughly how bright a colour will look once finished: edges are judged, and blended, as
       // they will be seen, or one glowing pixel would keep its whole outline jagged.
-      float shown(vec3 c) { float l = dot(c, vec3(.299, .587, .114)); return sqrt(l / (l + .35)); }
-      float shownAt(vec2 uv) { return shown(textureLod(tInput, uv, 0.).rgb); }
+      float light(vec3 c) { return dot(c, vec3(.299, .587, .114)); }
+      float lightAt(vec2 uv) { return light(textureLod(tInput, uv, 0.).rgb); }
+      float shown(float l) { return sqrt(l / (l + .35)); }
+      float shownAt(vec2 uv) { return shown(lightAt(uv)); }
       // Edge antialiasing after FXAA 3.11 (Timothy Lottes), for the weapon and wherever the scene
       // is not multisampled: find the stair step this pixel sits on, walk along it both ways to
       // see how long it is, and blend across it in proportion. Flat pixels leave after four reads.
       vec3 smoothEdge(vec3 middle) {
         vec2 px = 1. / resolution;
-        float m = shown(middle);
+        float m = shown(light(middle));
         float n = shownAt(vUv + vec2(0., px.y)), s = shownAt(vUv - vec2(0., px.y));
         float e = shownAt(vUv + vec2(px.x, 0.)), w = shownAt(vUv - vec2(px.x, 0.));
         float high = max(m, max(max(n, s), max(e, w))), range = high - min(m, min(min(n, s), min(e, w)));
@@ -533,21 +535,25 @@ export class PostFX {
         // The two pixels across the edge; the steeper side is the edge itself.
         float ahead = flat_ ? n : e, back = flat_ ? s : w;
         bool toAhead = abs(ahead - m) >= abs(back - m);
+        float far = toAhead ? ahead : back;
         vec2 across = (flat_ ? vec2(0., px.y) : vec2(px.x, 0.)) * (toAhead ? 1. : -1.);
         vec2 along = flat_ ? vec2(px.x, 0.) : vec2(0., px.y);
-        float level = .5 * (m + (toAhead ? ahead : back)), steep = .25 * max(abs(ahead - m), abs(back - m));
+        // The walk reads between the two rows, which averages their light, so it is measured in
+        // light as well: judged as shown, a glowing line would end the walk at random and bead.
+        float near = light(middle), over = .35 * far * far / (1. - far * far);
+        float level = .5 * (near + over), steep = .25 * abs(over - near);
         vec2 seam = vUv + across * .5;
         float left = 0., right = 0., endLeft = 0., endRight = 0.;
         bool doneLeft = false, doneRight = false;
         for (int i = 0; i < 6; i++) {
           float stride = i < 3 ? 1. : i < 5 ? 2. : 4.;
-          if (!doneLeft) { left += stride; endLeft = shownAt(seam - along * left) - level; doneLeft = abs(endLeft) >= steep; }
-          if (!doneRight) { right += stride; endRight = shownAt(seam + along * right) - level; doneRight = abs(endRight) >= steep; }
+          if (!doneLeft) { left += stride; endLeft = lightAt(seam - along * left) - level; doneLeft = abs(endLeft) >= steep; }
+          if (!doneRight) { right += stride; endRight = lightAt(seam + along * right) - level; doneRight = abs(endRight) >= steep; }
           if (doneLeft && doneRight) break;
         }
         bool nearLeft = left < right;
         // Only the half of the step whose far end turns away from this pixel is blended.
-        float shift = (nearLeft ? endLeft : endRight) < 0. == m - level < 0. ? 0. : .5 - min(left, right) / (left + right);
+        float shift = (nearLeft ? endLeft : endRight) < 0. == near < level ? 0. : .5 - min(left, right) / (left + right);
         // Single bright or dark pixels and hairlines, softened a little by their neighbourhood.
         float speck = clamp(abs((2. * (n + s + e + w) + ne + nw + se + sw) / 12. - m) / range, 0., 1.);
         speck = speck * speck * (3. - 2. * speck);
