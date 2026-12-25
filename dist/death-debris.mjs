@@ -360,14 +360,26 @@ function rankByDetail(centres, map) {
   return ranked;
 }
 
+let plain = null;
+function white() {
+  if (!plain) {
+    plain = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    plain.needsUpdate = true;
+  }
+  return plain;
+}
+
 // Dresses a pooled fragment's skin material in a species' maps.
 export function wearSkin(target, source) {
   target.map = source.map ?? null;
   target.normalMap = source.normalMap ?? null;
   if (source.normalScale) target.normalScale.copy(source.normalScale);
-  target.roughnessMap = source.roughnessMap ?? null;
-  target.metalnessMap = source.metalnessMap ?? null;
-  target.emissiveMap = source.emissiveMap ?? null;
+  // A shader is built for the maps a material had when it was first drawn, and fragments change
+  // skins, so a skin without one of these (the Shellback's shield) gets a plain white one: one
+  // shader serves them all, and is ready before the first kill.
+  target.roughnessMap = source.roughnessMap ?? white();
+  target.metalnessMap = source.metalnessMap ?? white();
+  target.emissiveMap = source.emissiveMap ?? white();
   target.color.copy(source.color ?? target.color);
   target.roughness = source.roughness ?? .5;
   target.metalness = source.metalness ?? 0;

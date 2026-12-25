@@ -15,7 +15,7 @@ import { ARENA_GROWTH, grow } from './arena-scale.mjs';
 import { roofScale } from './landmarks.mjs';
 import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
 import { crater, films, papillae, rooted, spreadPlatelet, swell, withRoot } from './ground-growth.mjs';
-import { seeded, bioMaterial, tissueSheen, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube, tectorialMembrane, SplineCurve } from './level-props.mjs';
+import { seeded, bioMaterial, tissueSheen, addSway, lumpySphere, redCellGeometry, mergeGeometries, tube, taperedTube, tectorialMembrane, SplineCurve } from './level-props.mjs';
 
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;

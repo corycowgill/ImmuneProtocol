@@ -106,7 +106,7 @@ try {
   $('app').inert = false; $('menu').hidden = true; $('startup-load').hidden = true; $('game').hidden = false; $('game').dataset.area = area;
   setObstacles(sim.obstacles);
   const memory = { misses: 0, blocked: new Map() }, rover = query.get('player') !== 'anchor';
-  const dt = 1 / 30, times = { sim: [], view: [], hud: [] }, history = [], slow = [];
+  const dt = 1 / 30, times = { sim: [], view: [], hud: [] }, history = [], slow = [], met = report.met = {};
   const prepared = query.has('prepared');
   if (prepared) { world.render(sim, 0, { moveX: 0, moveZ: 0, lookX: 0, lookY: 0 }, false, false, false); shaders(world, false); }
   const began = performance.now();
@@ -154,7 +154,10 @@ try {
       times.hud.push(took.hud = performance.now() - t);
     }
     const ms = took.sim + took.view + (took.hud ?? 0);
-    if (ms > 25) slow.push({ at: +sim.clock.toFixed(1), ms: Math.round(ms), ...Object.fromEntries(Object.entries(took).map(([part, cost]) => [part, Math.round(cost)])), enemies: sim.enemies.length, events: [...new Set(sim.events.map(event => event.type))].join() });
+    // Pathogens seen for the first time: what a first one costs is what preparation is for.
+    let first = '';
+    for (const enemy of sim.enemies) { const kind = enemy.boss ?? enemy.type; if (!(kind in met)) { met[kind] = Math.round(ms); first += ' ' + kind; } }
+    if (ms > 25) slow.push({ at: +sim.clock.toFixed(1), ms: Math.round(ms), ...Object.fromEntries(Object.entries(took).map(([part, cost]) => [part, Math.round(cost)])), enemies: sim.enemies.length, ...(first && { first: first.trim() }), events: [...new Set(sim.events.map(event => event.type))].join() });
     if (!mortal) { sim.player.health = Math.max(sim.player.health, 55); for (const node of sim.nodes) node.health = Math.max(node.health, 35); }
     if (step % 15 === 0) {
       const count = inspect(world, sim);

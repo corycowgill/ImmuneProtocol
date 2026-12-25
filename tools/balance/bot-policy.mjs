@@ -190,6 +190,10 @@ export function think(sim, rover, memory, clock) {
     if (clock - memory.grippedAt > .45) input.melee = true;
   } else memory.grippedAt = null;
   const enemies = sim.enemies.filter(enemy => !enemy.hidden && sim.colonyExposed?.(enemy) !== false);
+  // With nothing left to fight, a hurt suit walks to a cache it can see (the finale leaves one
+  // between its two bosses).
+  const cache = !enemies.length && player.health < 90 ? sim.pickups?.[0] : null;
+  if (cache) { steer(player, cache.x, cache.z, input, true); return input; }
   const pressure = node => enemies.filter(enemy => enemy.node === node && distance(enemy, node) < 14).length *
     (1 + (100 - node.health) / 50);
   const node = [...sim.nodes].sort(rover

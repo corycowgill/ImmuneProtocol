@@ -72,12 +72,23 @@ export function planFieldObjectives(sim) {
   };
 }
 
+// Leaves a cache at a spot for whoever reaches it first.
+export function dropCache(sim, x, z) {
+  const cache = { id: sim.nextPickupId++, kind: 'cache', x, y: CACHE.y, z, remaining: CACHE.lifetime };
+  sim.pickups.push(cache);
+  sim.events.push({ type: 'cache', stage: 'spawn', id: cache.id, x: cache.x, y: cache.y, z: cache.z });
+}
+
 export function stepFieldObjectives(sim, dt, arena) {
+  if (sim.phase !== 'combat' || sim.tutorial) return;
+  if (sim.field) placeObjectives(sim, arena);
+  stepCaches(sim, dt);
+}
+
+function placeObjectives(sim, arena) {
   const { field } = sim;
-  if (!field || sim.phase !== 'combat') return;
   const mission = sim.missions[sim.wave - 1];
   const progress = sim.spawnIndex / Math.max(1, mission.species.length);
-  if (sim.tutorial) return;
 
   while (field.nests < field.nestAt.length && progress >= field.nestAt[field.nests]) {
     const site = farSite(sim, arena, sim.wave * 3 + field.nests * 5 + sim.area.length, field.sites);
@@ -94,13 +105,11 @@ export function stepFieldObjectives(sim, dt, arena) {
   if (!field.cache && progress >= field.cacheAt) {
     field.cache = true;
     const site = farSite(sim, arena, sim.wave * 7 + sim.area.length * 2, field.sites);
-    if (site) {
-      const cache = { id: sim.nextPickupId++, kind: 'cache', x: site.x, y: CACHE.y, z: site.z, remaining: CACHE.lifetime };
-      sim.pickups.push(cache);
-      sim.events.push({ type: 'cache', stage: 'spawn', id: cache.id, x: cache.x, y: cache.y, z: cache.z });
-    }
+    if (site) dropCache(sim, site.x, site.z);
   }
+}
 
+function stepCaches(sim, dt) {
   let kept = 0;
   for (const cache of sim.pickups) {
     cache.remaining -= dt;
