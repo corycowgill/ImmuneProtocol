@@ -210,3 +210,21 @@ test('pathogens still reach a suit up on raised ground: crawlers climb, drones a
   assert.ok(lowestVirus > .8, 'the virus floated clear of the terrace');
   assert.ok(bot.y > 2.15 + 1, `the drone rose to the perch (${bot.y.toFixed(2)})`);
 });
+
+test('hovering and creeping pathogens ease over raised ground and out of attacks: no height ever snaps', () => {
+  for (const area of ['stomach', 'intestines', 'artery']) {
+    const sim = new Simulation(area, { ai: { seed: 31 }, encounterSeed: 31 }); sim.start();
+    const last = new Map();
+    for (let i = 0; i < 60 * 40; i++) {
+      sim.player.health = 100; for (const node of sim.nodes) node.health = 100;
+      sim.step(DT, {});
+      for (const enemy of sim.enemies) {
+        const before = last.get(enemy.id);
+        if (before !== undefined && enemy.action === 'idle' && !enemy.humanoid && enemy.type !== 'crawler') {
+          assert.ok(Math.abs(enemy.y - before) < .15, `${area}: ${enemy.type} moved ${(enemy.y - before).toFixed(2)} m up or down in one step`);
+        }
+        last.set(enemy.id, enemy.y);
+      }
+    }
+  }
+});

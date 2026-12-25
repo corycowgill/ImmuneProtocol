@@ -131,7 +131,7 @@ export function stepRogueBot(sim, enemy, dt, spec, speedFactor, controller) {
   }
   enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt);
   // The drone hovers clear of raised ground, and rises to meet a suit standing on it.
-  if (enemy.type !== 'crawler') enemy.y = spec.y + Math.sin(sim.clock * 2 + enemy.id) * rules.hover + (sim.hoverLift?.(enemy, dt) ?? 0);
+  if (enemy.type !== 'crawler') sim.hover(enemy, spec.y, 2, enemy.id, rules.hover, dt);
   const target = controller.targetKey?.startsWith('player:') ? controller.attackTarget() : null;
   const defensive = ['retreat', 'cover', 'evade', 'investigate', 'idle', 'patrol'].includes(controller.action);
   if (!defensive && target && enemy.attackCooldown === 0 && startBotLaser(sim, enemy, target, 'player')) return;
