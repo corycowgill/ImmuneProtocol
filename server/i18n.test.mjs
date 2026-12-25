@@ -48,6 +48,23 @@ test('exact text, capitals, templates, separators and sentences', () => {
   useLocale('en', null);
 });
 
+test('a part of a list is found with its separator on it, as the code adds it', () => {
+  useLocale('de', { strings: { 'SILVER': 'SILBER', 'Endless': 'Endlos' }, templates: { '· +{0} MORE': '· +{0} WEITERE', 'Best {0} ·': 'Rekord {0} ·' } });
+  assert.equal(translate('SILVER  ·  +3 MORE'), 'SILBER  ·  +3 WEITERE');
+  assert.equal(translate('Best 12 · Endless'), 'Rekord 12 · Endlos');
+  assert.equal(translate('SILVER · +3 LESS'), 'SILBER · +3 LESS');
+  useLocale('en', null);
+});
+
+test('a sentence round a known name is translated as a whole, not word by word', () => {
+  useLocale('de', { strings: { 'Enter': 'Eingabe', 'Gastric Chamber': 'Magenkammer', 'close intake valve': 'Zulaufventil schließen' }, templates: { 'Enter {0}': '{0} betreten', '{0} valve': '{0}-Ventil' } });
+  assert.equal(translate('Enter Gastric Chamber'), 'Magenkammer betreten');
+  assert.equal(translate('ENTER GASTRIC CHAMBER'), 'MAGENKAMMER BETRETEN');
+  assert.equal(translate('Enter'), 'Eingabe', 'the key on its own keeps its name');
+  assert.equal(translate('Now close intake valve'), 'Now Zulaufventil schließen', 'a loose template still gives way to a longer phrase');
+  useLocale('en', null);
+});
+
 test('Chinese wraps between characters; other scripts between words', () => {
   useLocale('zh', { strings: { 'Start campaign': '开始战役，从血液到大脑' }, templates: {} });
   const measure = text => [...text].length * 10;

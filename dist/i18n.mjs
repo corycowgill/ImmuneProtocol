@@ -134,14 +134,15 @@ function lookup(text, depth = 0) {
     // A slot never swallows a "·" (or dash, bar, line break) the template does not have itself: such
     // text is a list of parts, translated part by part below.
     if (match.slice(1).some(part => SEPARATORS.some(separator => part.includes(separator) && !template.english.includes(separator)))) continue;
-    // A loose template ("{0} VALVE") gives way to a known phrase that covers more of the text.
-    if (tail && tail.covered > template.weight) return tail.text;
+    // A loose template ("{0} VALVE") gives way to a known phrase that covers more of the text, but not
+    // to one that is only what fills its last slot ("Enter {0}" and an arena's name): there it covers all.
+    if (tail && tail.covered > template.weight && !(template.english.endsWith('}') && match.at(-1).endsWith(tail.phrase))) return tail.text;
     return fill(template, match.slice(1), depth, upper && !allCaps(template.value));
   }
   for (const separator of SEPARATORS) {
     if (!text.includes(separator)) continue;
     const parts = text.split(separator);
-    const translated = parts.map(part => lookup(part, depth + 1));
+    const translated = parts.map((part, index) => lookup(part, depth + 1) ?? withMark(part, separator.trim(), index > 0, index < parts.length - 1, depth + 1));
     if (translated.some(part => part != null)) return parts.map((part, index) => translated[index] ?? part).join(separator);
   }
   // A capitalised label run into the text after it ("ASSAULT Accurate automatic fire…").
@@ -161,8 +162,19 @@ function lookup(text, depth = 0) {
   return null;
 }
 
+// One part of a list that is known only with its separator on it ("· +{0} MORE", "Best {0} ·"),
+// because that is how the code adds it on. Null if it is not.
+function withMark(part, mark, before, after, depth) {
+  const text = part.trim();
+  if (!mark || !text) return null;
+  const head = before ? lookup(mark + ' ' + text, depth) : null;
+  if (head?.startsWith(mark + ' ')) return part.replace(text, () => head.slice(mark.length + 1));
+  const tail = after ? lookup(text + ' ' + mark, depth) : null;
+  return tail?.endsWith(' ' + mark) ? part.replace(text, () => tail.slice(0, -mark.length - 1)) : null;
+}
+
 // The longest known phrase (two words or more) that ends `text`, translated with whatever is in
-// front of it: { text, covered } where `covered` counts the phrase's non-space characters.
+// front of it: { phrase, text, covered } where `covered` counts the phrase's non-space characters.
 function knownTail(text, depth) {
   const spaces = [...text.matchAll(/ /g)].map(match => match.index).slice(0, 8);
   for (const index of spaces) {
@@ -171,7 +183,7 @@ function knownTail(text, depth) {
     const known = table.strings.get(tail) ?? table.strings.get(' ' + tail) ?? (allCaps(tail) ? table.upper.get(tail) : undefined);
     if (known === undefined) continue;
     const head = text.slice(0, index);
-    return { text: (lookup(head, depth + 1) ?? head) + ' ' + known.trim(), covered: tail.replace(/\s/g, '').length };
+    return { phrase: tail, text: (lookup(head, depth + 1) ?? head) + ' ' + known.trim(), covered: tail.replace(/\s/g, '').length };
   }
   return null;
 }
