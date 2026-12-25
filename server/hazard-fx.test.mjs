@@ -103,3 +103,15 @@ test('the acid seeps up through the warning rather than arriving all at once', (
   }
   assert.ok(levels.at(-1) > levels[10] + .05 && levels.at(-1) < 0, `rises from ${levels[10]} to ${levels.at(-1)}, below the flood`);
 });
+
+test('a round curtain thins out where it is seen edge on, and no shader squares a signed number with pow()', () => {
+  for (const area of HAZARD_AREAS) {
+    const root = new THREE.Group();
+    createHazardFX(area, root, floorHeight);
+    const sources = shaders(root);
+    for (const source of sources) assert.ok(!/exp\(-pow\((?!abs)/.test(source), area);
+    const walls = sources.filter(source => source.includes('varying vec2 vLocal, vWorld; varying float vV, vAngle;') && source.includes('gl_FragColor'));
+    assert.ok(walls.length, area + ' raises a curtain');
+    if (['stomach', 'ear', 'brain', 'lymph'].includes(area)) for (const wall of walls) assert.match(wall, /alpha \*= smoothstep\(0\., \.4, abs\(dot\(normalize\(vLocal\)/, area);
+  }
+});

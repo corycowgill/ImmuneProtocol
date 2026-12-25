@@ -1199,17 +1199,18 @@ function macrophage(root, glow, time) {
   light.position.y = 2;
   cell.group.add(light);
   let x = 0, z = -26, reach = .8, grip = .2, shine = 20, glowing = .07;
-  return (dt, organ, floorHeight) => {
+  return (dt, organ, floorHeight, reduced) => {
+    // With reduced motion the clock stands still: it is simply where, and as, the hazard has it.
+    const ease = (from, to, rate = 5) => reduced ? to : THREE.MathUtils.damp(from, to, rate, dt);
     if (organ) {
-      x = THREE.MathUtils.damp(x, organ.x, organ.phase === 'recovery' ? .5 : 1.8, dt);
-      z = THREE.MathUtils.damp(z, organ.z, organ.phase === 'recovery' ? .5 : 1.8, dt);
+      x = ease(x, organ.x, organ.phase === 'recovery' ? .5 : 1.8);
+      z = ease(z, organ.z, organ.phase === 'recovery' ? .5 : 1.8);
     }
     const active = organ?.phase === 'active';
     const warning = organ?.phase === 'warning';
     cell.group.position.set(x, floorHeight(x, z) + 4.4, z);
     arms.rotation.y += dt * (active ? .9 : .2);
     // It reaches out, tightens and lights up over half a second, never from one frame to the next.
-    const ease = (from, to) => THREE.MathUtils.damp(from, to, 5, dt);
     reach = ease(reach, active ? 1.12 + Math.sin(time.value * 4) * .05 : warning ? 1 : .8);
     grip = ease(grip, active ? .5 : .2);
     shine = ease(shine, active ? 160 : warning ? 60 + Math.sin(time.value * 9) * 56 : 20);
@@ -1600,7 +1601,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
 
   if (area === 'lymph') {
     const cell = macrophage(root, glow, time);
-    updates.push((dt, sim) => cell(dt, sim?.organ, floorHeight));
+    updates.push((dt, sim, reduced) => cell(dt, sim?.organ, floorHeight, reduced));
     const patrol = immunePatrol(root, glow, time, 3, random, [.8, .96]);
     updates.push(dt => patrol(dt, floorHeight));
     organPillars(root, area, obstacles, random);

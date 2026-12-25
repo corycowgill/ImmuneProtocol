@@ -217,3 +217,34 @@ test('each arena dresses itself in few draws, none of them empty', () => {
     assert.ok(triangles <= mostTriangles * 1000, `${area} draws ${Math.round(triangles / 1000)}k triangles of dressing in one view (limit ${mostTriangles}k)`);
   }
 });
+
+test('the lymph node\'s macrophage changes with its hazard over many frames, and stands at the hazard with reduced motion', () => {
+  const build = () => {
+    const { root, update } = createLevelProps('lymph', { glow: null, floorHeight: () => 0, obstacles: [], nodes: [] });
+    let cell = null;
+    root.traverse(object => { if (object.isPointLight && object.position.y === 2) cell = object.parent; });
+    const light = cell.children.find(child => child.isPointLight), arms = cell.children.find(child => child.isMesh && child.geometry.attributes.position.count > 1000 && child.material.opacity === .7);
+    return { update, cell, light, arms };
+  };
+  const { update, light, arms } = build(), organ = { phase: 'recovery', x: 0, z: -26 };
+  let clock = 0;
+  const seen = [];
+  for (const phase of ['recovery', 'warning', 'active', 'recovery']) {
+    organ.phase = phase;
+    for (let i = 0; i < 120; i++) { update({ organ }, clock += 1 / 60, 1 / 60, false); seen.push([light.intensity, arms.scale.x, phase]); }
+  }
+  for (let i = 1; i < seen.length; i++) {
+    assert.ok(Math.abs(seen[i][0] - seen[i - 1][0]) < 16, `light from ${seen[i - 1]} to ${seen[i]}`);
+    assert.ok(Math.abs(seen[i][1] - seen[i - 1][1]) < .04, `arms from ${seen[i - 1]} to ${seen[i]}`);
+  }
+  assert.ok(Math.max(...seen.map(([shine]) => shine)) > 150 && seen.at(-1)[0] < 25, 'it still flares and dies down');
+  const still = build();
+  still.update({ organ: { phase: 'active', x: 12, z: 9 } }, 3, 1 / 60, true);
+  assert.deepEqual([still.cell.position.x, still.cell.position.z, still.light.intensity], [12, 9, 160]);
+});
+
+test('the glow round a neuron keeps clear of the ceiling that would slice it', () => {
+  const { root } = createLevelProps('brain', { glow: null, floorHeight: () => 0, obstacles: new Simulation('brain').obstacles, nodes: [] });
+  const { at } = root.getObjectByName('halos').geometry.attributes;
+  for (let i = 0; i < at.count; i++) assert.ok(at.getY(i) <= roofHeight(at.getX(i), at.getZ(i), roofScale('brain')) - 3.9);
+});
