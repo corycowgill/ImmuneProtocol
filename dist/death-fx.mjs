@@ -10,6 +10,7 @@ import { FLOOR_GLSL } from './ground-ring.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
 import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const TAU = Math.PI * 2;
 const Y_AXIS = new THREE.Vector3(0, 1, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -124,6 +125,7 @@ function puddleMaterial({ map, normalMap }) {
     map, normalMap, normalScale: new THREE.Vector2(1.4, 1.4), transparent: true, depthWrite: false, roughness: .1, metalness: .08,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
+  leavesCover(material);
   material.onBeforeCompile = shader => {
     // A puddle lies in the floor's own dips and over its rises: flat, a boss's was cut to a
     // polygon by them.

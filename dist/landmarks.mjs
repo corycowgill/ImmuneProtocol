@@ -23,6 +23,7 @@ import { ARENA_GROWTH, grow } from './arena-scale.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { bioMaterial, lumpySphere, mergeGeometries, strand, seeded, SplineCurve } from './level-props.mjs';
 import { particles } from './level-details.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const TAU = Math.PI * 2;
 const FLOOR_X = 42 * ARENA_GROWTH;
@@ -728,6 +729,7 @@ function ripples(root, time, place, wave) {
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3,
   });
+  leavesCover(material);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'floor-ripples';
   mesh.renderOrder = 2;
@@ -853,6 +855,7 @@ function contactShadows(root, place, items) {
     `,
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   });
+  leavesCover(material);
   const mesh = new THREE.Mesh(mergeGeometries(parts), material);
   mesh.name = 'contact-shadows';
   mesh.renderOrder = 1;
@@ -905,6 +908,7 @@ function glowPools(root, time, place, items) {
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
   });
+  leavesCover(material);
   const mesh = new THREE.Mesh(mergeGeometries(parts), material);
   mesh.name = 'glow-pools';
   mesh.renderOrder = 2;

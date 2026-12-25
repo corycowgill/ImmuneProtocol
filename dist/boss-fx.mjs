@@ -13,6 +13,7 @@ import { floorHeight } from './arena-scene.mjs';
 import { groundRing, layRing } from './ground-ring.mjs';
 import { SHEET_FLOOR, drawnFloor } from './ground-sheet.mjs';
 import { SMASHES } from './boss-motion.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 // Each boss's own colour for its shockwaves and the hot edge of its warnings.
 export const BOSS_TINT = Object.freeze({
@@ -208,11 +209,11 @@ export class BossFX {
         hot: { value: new THREE.Color() }, fill: { value: 0 }, flash: { value: 0 }, fade: { value: 0 },
         shape: { value: 0 }, time: { value: 0 }, laneLength: { value: 10 },
       };
-      const material = new THREE.ShaderMaterial({
+      const material = leavesCover(new THREE.ShaderMaterial({
         uniforms, vertexShader: ZONE_VERTEX, fragmentShader: ZONE_FRAGMENT, vertexColors: true,
         transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
         polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false,
-      });
+      }));
       const disc = new THREE.Mesh(groundRing(DISC_ROWS), material);
       const lane = new THREE.Mesh(laneGeometry(), material);
       const fan = new THREE.Mesh(fanGeometry(), material);
@@ -226,10 +227,10 @@ export class BossFX {
     });
     // Shockwave rings.
     this.rings = Array.from({ length: RINGS }, () => {
-      const material = new THREE.MeshBasicMaterial({
+      const material = leavesCover(new THREE.MeshBasicMaterial({
         vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
         polygonOffset: true, polygonOffsetFactor: -3,
-      });
+      }));
       const mesh = new THREE.Mesh(groundRing([[.7, 0], [.9, 1], [.96, .6], [1, 0]]), material);
       mesh.frustumCulled = false;
       mesh.visible = false;

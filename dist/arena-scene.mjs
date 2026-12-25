@@ -12,6 +12,7 @@ import { PLAQUE_TINTS } from './terrain-view.mjs';
 import { LOW_MEMORY } from './asset-loading.mjs';
 import { strand } from './level-props.mjs';
 import { FLOOR_PADS, GroundShadowMaterial, PAD_INNER, PAD_OUTER, groundRing, layRing, shadowGrid } from './ground-ring.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 // A full turn, and the world's up axis.
 export const TAU = Math.PI * 2;
@@ -901,6 +902,7 @@ void main() {
   gl_FragColor = vec4(ringColor * glow * (band * gap + .15 * spill * spill), 1.);
 }`,
   });
+  leavesCover(material);
   const outer = RING_RADIUS + RING_HALO, inner = (RING_RADIUS - RING_HALO) / outer;
   const mesh = new THREE.Mesh(groundRing([[inner, 1], [(1 + inner) / 2, 1], [1, 1]]), material);
   mesh.renderOrder = 1;

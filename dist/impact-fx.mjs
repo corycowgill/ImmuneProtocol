@@ -8,6 +8,7 @@
 import * as THREE from './vendor/three.module.js';
 import { floorHeight, wallMargin } from './arena-scene.mjs';
 import { deathRecipe } from './death-fx.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const TAU = Math.PI * 2;
 const LIFE = 26;
@@ -90,10 +91,10 @@ class CharMarks {
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geometry.setAttribute('color', this.color);
     geometry.setIndex(index);
-    this.mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+    this.mesh = new THREE.Mesh(geometry, leavesCover(new THREE.MeshStandardMaterial({
       map: typeof document === 'undefined' ? null : markTexture('scorch'), vertexColors: true, transparent: true, depthWrite: false,
       roughness: .62, metalness: 0, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-    }));
+    })));
     this.mesh.name = 'impact-scorch';
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
@@ -175,11 +176,11 @@ export class ImpactFX {
     this.pools = {};
     const plane = new THREE.PlaneGeometry(1, 1);
     for (const [kind, count] of Object.entries(POOLS)) {
-      const material = new THREE.MeshStandardMaterial({
+      const material = leavesCover(new THREE.MeshStandardMaterial({
         map: typeof document === 'undefined' ? null : markTexture(kind), transparent: true, depthWrite: false,
         roughness: .18, metalness: 0, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
         side: THREE.DoubleSide,
-      });
+      }));
       const mesh = new THREE.InstancedMesh(plane, material, count);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;

@@ -4,6 +4,7 @@ import { decalTexture } from './weapon-skins.mjs';
 import { createCharms, createKit, paint, stickerTexture } from './arsenal-models.mjs';
 import { fuse } from './mesh-lod.mjs';
 import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const FACTORY_ACCENT = 0xb07a4a;
@@ -164,7 +165,7 @@ export function createTurret(glow) {
   tube.add(muzzle);
 
   // Cosmetics: side decals on the receiver covers, a sticker on top, and a hanging charm.
-  const decalMaterial = new THREE.MeshStandardMaterial({ transparent: true, roughness: .55, metalness: .1, polygonOffset: true, polygonOffsetFactor: -4 });
+  const decalMaterial = leavesCover(new THREE.MeshStandardMaterial({ transparent: true, roughness: .55, metalness: .1, polygonOffset: true, polygonOffsetFactor: -4 }));
   const decals = [-1, 1].map(side => {
     // Along the sides of the top housing, above the yoke arms.
     const decal = part(recoil, new THREE.PlaneGeometry(.46, .075), decalMaterial, side * .214, .152, -.15);
@@ -172,7 +173,7 @@ export function createTurret(glow) {
     decal.visible = false;
     return decal;
   });
-  const stickerMaterial = new THREE.MeshStandardMaterial({ transparent: true, roughness: .5, polygonOffset: true, polygonOffsetFactor: -4 });
+  const stickerMaterial = leavesCover(new THREE.MeshStandardMaterial({ transparent: true, roughness: .5, polygonOffset: true, polygonOffsetFactor: -4 }));
   const sticker = part(recoil, new THREE.PlaneGeometry(.15, .15), stickerMaterial, .06, .206, -.3);
   sticker.rotation.x = -Math.PI / 2;
   sticker.visible = false;

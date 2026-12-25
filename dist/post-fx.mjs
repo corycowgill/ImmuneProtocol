@@ -113,6 +113,24 @@ function target(width, height, options = {}) {
   });
 }
 
+// On the levels with lens blur the scene target's alpha is cleared after the solid things, and what
+// the see-through things then write there says how much smoke, glass and sparks stand before what the
+// depth buffer knows: the picture gets neither contact shading nor blur behind them. That is wrong
+// for a piece that is drawn with them only so its edge can fade into the floor, and for paint, rings
+// and pools of light lying on the floor. Such a material goes through here: it draws the same colours,
+// but leaves the target's alpha as it found it.
+export function leavesCover(material) {
+  const own = material.blending === THREE.CustomBlending;
+  if (!own) {
+    material.blendSrc = THREE.SrcAlphaFactor;
+    material.blendDst = material.blending === THREE.AdditiveBlending ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor;
+  }
+  material.blending = THREE.CustomBlending;
+  material.blendSrcAlpha = THREE.ZeroFactor;
+  material.blendDstAlpha = THREE.OneFactor;
+  return material;
+}
+
 export class PostFX {
   constructor(renderer) {
     this.renderer = renderer;

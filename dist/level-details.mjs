@@ -17,6 +17,7 @@ import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
 import { ball, colony, crater, films, joined, morphing, papillae, rooted, spreadPlatelet, swell, turned, withRoot } from './ground-growth.mjs';
 import { floorLayout } from './floor-layout.mjs';
 import { seeded, bioMaterial, tissueSheen, addSway, lumpySphere, redCellGeometry, mergeGeometries, tube, taperedTube, tectorialMembrane, SplineCurve } from './level-props.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
@@ -774,11 +775,11 @@ function groundDecals(root, random, place, area) {
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setIndex(index);
-    const material = new THREE.MeshStandardMaterial({
+    const material = leavesCover(new THREE.MeshStandardMaterial({
       map: decalTexture(kind), color: palette[kind], vertexColors: true, transparent: true, depthWrite: false,
       opacity: kind === 'scar' ? .55 : .75, roughness: .55,
       metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    });
+    }));
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'ground-decals-' + kind;
     // Straight after the floor: they hover a little over it, so drawn later they would tint the
@@ -1024,7 +1025,7 @@ function minutiae(root, random, place, area, time) {
     ring.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
     ring.setAttribute('across', new THREE.Float32BufferAttribute(wave, 1));
     ring.setIndex(index);
-    const rings = new THREE.InstancedMesh(ring, new THREE.ShaderMaterial({
+    const rings = new THREE.InstancedMesh(ring, leavesCover(new THREE.ShaderMaterial({
       uniforms: { ...SHEET, time, tint: { value: new THREE.Color(look.strand).lerp(new THREE.Color(look.fluid), .3) } },
       vertexShader: SHEET_GLSL + /* glsl */ `
         attribute float across;
@@ -1057,7 +1058,7 @@ function minutiae(root, random, place, area, time) {
           gl_FragColor = vec4(tint, vFade * edge * (glint * .55 + rim * .35 + .05));
         }`,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    }), wetSpots.length);
+    })), wetSpots.length);
     rings.name = 'ripples';
     wetSpots.forEach(([x, z], i) => {
       const r = .2 + random() * .3;

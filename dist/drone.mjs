@@ -7,6 +7,7 @@ import { normalizeDroneBuild } from './weapon-mods.mjs';
 import { loadModel, loadTexture } from './asset-loading.mjs';
 import { createCharms, createKit, modelledNode, paint, stickerTexture } from './arsenal-models.mjs';
 import { decalTexture } from './weapon-skins.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 // Flat panels on the model for cosmetics (tools/companions/drone-mounts.json), in its own metres.
 const MOUNTS = {
@@ -84,7 +85,7 @@ export function createDroneView(glow, { beam = true } = {}) {
   hover.add(emitter);
 
   // Cosmetics.
-  const decalMaterial = new THREE.MeshStandardMaterial({ transparent: true, roughness: .55, metalness: .1, polygonOffset: true, polygonOffsetFactor: -4 });
+  const decalMaterial = leavesCover(new THREE.MeshStandardMaterial({ transparent: true, roughness: .55, metalness: .1, polygonOffset: true, polygonOffsetFactor: -4 }));
   const decals = MOUNTS.decals.map(({ x, y, z, width, height, side }) => {
     const decal = new THREE.Mesh(new THREE.PlaneGeometry(width, height), decalMaterial);
     decal.position.set(x + side * .0006, y, z);
@@ -93,7 +94,7 @@ export function createDroneView(glow, { beam = true } = {}) {
     hover.add(decal);
     return decal;
   });
-  const stickerMaterial = new THREE.MeshStandardMaterial({ transparent: true, roughness: .5, polygonOffset: true, polygonOffsetFactor: -4 });
+  const stickerMaterial = leavesCover(new THREE.MeshStandardMaterial({ transparent: true, roughness: .5, polygonOffset: true, polygonOffsetFactor: -4 }));
   const sticker = new THREE.Mesh(new THREE.PlaneGeometry(MOUNTS.sticker.size, MOUNTS.sticker.size), stickerMaterial);
   sticker.position.set(MOUNTS.sticker.x, MOUNTS.sticker.y + .0006, MOUNTS.sticker.z);
   sticker.rotation.x = -Math.PI / 2;

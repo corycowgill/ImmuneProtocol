@@ -14,6 +14,7 @@ import * as THREE from './vendor/three.module.js';
 import { SHEET, SHEET_FLOOR, SHEET_GLSL } from './ground-sheet.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { terrainFor } from './terrain.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const TAU = Math.PI * 2;
 
@@ -123,7 +124,7 @@ function zoneFloor(root, uniforms, fragmentBody, { reach = 1, lift = .035, addit
     }
   `;
   const mat = material(uniforms, vertex, fragment, { additive, extra });
-  Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  Object.assign(leavesCover(mat), { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const mesh = addTo(root, geometry, mat, order);
   if (chamber) root.userData.chamber = [...root.userData.chamber ?? [], mesh];
   return mesh;
@@ -262,7 +263,7 @@ function pressureCrest(root, uniforms, along, fragmentBody) {
     }
   `;
   // It writes depth: a roll that leans over itself must hide its own far side.
-  const mat = material(uniforms, vertex, fragment);
+  const mat = leavesCover(material(uniforms, vertex, fragment));
   mat.depthWrite = true;
   return addTo(root, geometry, mat, 1);
 }

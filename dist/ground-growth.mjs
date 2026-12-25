@@ -9,6 +9,7 @@
 import * as THREE from './vendor/three.module.js';
 import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
 import { mergeGeometries, SWAY_PUSH } from './level-props.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const TAU = Math.PI * 2;
 
@@ -66,6 +67,7 @@ const vertexBody = (sway, drape) => /* glsl */ `
 // upright, at the floor's height at their middle).
 export function rooted(material, { own = .5, lift = 1.35, shade = .55, sway = 0, time = null, drape = false } = {}) {
   material.transparent = true;
+  leavesCover(material);
   const uniforms = { rootOwn: { value: own }, rootLift: { value: lift }, rootShade: { value: shade }, rootSway: { value: sway }, rootTime: time ?? { value: 0 }, rootPush: SWAY_PUSH };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, SHEET, uniforms);

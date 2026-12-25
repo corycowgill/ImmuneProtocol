@@ -413,15 +413,15 @@ function haloBatch(map, places, colorOf) {
   geometry.setAttribute('halo', new THREE.InstancedBufferAttribute(new Float32Array(places.length * 2), 2).setUsage(THREE.DynamicDrawUsage));
   const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
     uniforms: { map: { value: map } },
-    vertexShader: `attribute vec3 at, tint; attribute vec2 halo; varying vec2 vUv; varying vec3 vTint;
+    vertexShader: `attribute vec3 at, tint; attribute vec2 halo; varying vec2 vUv; varying vec4 vTint;
       void main() {
-        vUv = uv; vTint = tint * halo.y;
+        vUv = uv; vTint = vec4(tint, halo.y);
         vec4 view = modelViewMatrix * vec4(at, 1.0);
         view.xy += position.xy * halo.x;
         gl_Position = projectionMatrix * view;
       }`,
-    fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
-      void main() { vec4 glow = texture2D(map, vUv); gl_FragColor = vec4(vTint * glow.rgb, glow.a); }`,
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
+      void main() { gl_FragColor = vTint * texture2D(map, vUv); }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   mesh.name = 'halos';

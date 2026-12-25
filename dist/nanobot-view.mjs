@@ -35,7 +35,7 @@ function shieldMaterial() {
         float cells = abs(sin(p.x + time * .6) * sin(p.y * 1.15 - time * .4) * sin(p.z + p.x * .5));
         float lines = smoothstep(.04, 0., abs(cells - .5) - .05);
         vec3 color = vec3(.25, .9, 1.) * (rim * 1.6 + lines * .22 + .03);
-        gl_FragColor = vec4(color * strength, 1.);
+        gl_FragColor = vec4(color, strength);
       }`,
   });
 }

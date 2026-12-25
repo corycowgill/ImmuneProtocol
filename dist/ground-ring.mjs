@@ -3,6 +3,7 @@
 // blows out to a white band under bloom; this one follows the floor under every vertex and fades
 // to nothing at both edges (its brightness is a vertex colour, for additive blending).
 import * as THREE from './vendor/three.module.js';
+import { leavesCover } from './post-fx.mjs';
 
 const SEGMENTS = 64;
 
@@ -66,6 +67,7 @@ export const FLOOR_GLSL = /* glsl */ `
 export class GroundShadowMaterial extends THREE.MeshBasicMaterial {
   constructor(options) {
     super({ color: 0x070103, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...options });
+    leavesCover(this);
   }
   onBeforeCompile(shader) {
     shader.uniforms.floorPads = FLOOR_PADS;
