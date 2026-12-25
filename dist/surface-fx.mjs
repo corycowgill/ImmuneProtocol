@@ -45,6 +45,10 @@ export function causticTerm(world) {
     float footprint = length(fwidth(p));
     float filaments = 1.0 - smoothstep(0.06, 0.2, footprint);
     float fade = 1.0 - smoothstep(25.0, 60.0, length(${world}.xz - cameraPosition.xz));
+    // The light falls from above: on the side of raised ground each filament would be drawn out into
+    // a stripe from lip to foot, so there it is spread into its average and dimmed with the slope.
+    float up = max(0.0, inverseTransformDirection(normalize(vNormal), viewMatrix).y);
+    filaments *= smoothstep(0.6, 0.9, up);
     float web = 1.0;
     // Far away, or where every filament is finer than a pixel, the web shows nothing, so it is
     // not traced there at all (nor its finer second layer once that has faded out).
@@ -55,7 +59,7 @@ export function causticTerm(world) {
       // Light gathered into filaments, with a little left in between.
       web = mix(1.0, 0.3 + 5.0 * smoothstep(0.08, 0.45, web), filaments);
     }
-    totalEmissiveRadiance += diffuseColor.rgb * causticTint * web * causticStrength * fade;
+    totalEmissiveRadiance += diffuseColor.rgb * causticTint * web * causticStrength * fade * mix(0.35, 1.0, up);
   }`;
 }
 
