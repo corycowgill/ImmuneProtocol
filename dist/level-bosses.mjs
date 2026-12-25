@@ -41,6 +41,9 @@ export const LEVEL_BOSSES = Object.freeze({
 export const BOSS_FLOATS = Object.freeze(['bloom', 'screamer', 'nanobot']);
 // The Mega Nano Bot is the finale's second boss (nanobot-boss.mjs), not a mission's own.
 export const BOSS_MODELS = Object.freeze([...new Set([...Object.values(LEVEL_BOSSES).map(boss => boss.model), NANOBOT.model])]);
+// Where the Otolith Screamer hangs (fractions of the arena's half-width and half-depth): over the
+// middle while it is whole, then from side to side. Each is open floor, clear of every pillar.
+export const SCREAMER_SPOTS = Object.freeze([[0, .05], [.3, .25], [-.3, .25]]);
 const SEGMENTS = 7;
 const SEGMENT = Object.freeze({ health: 360, radius: 1.25, y: 1.3, scale: 2.3, score: 150, spacing: 3.4 });
 
@@ -682,13 +685,12 @@ const BEHAVIOURS = {
       boss.shardAt = sim.clock + 3;
     }
     const enraged = boss.health < boss.maxHealth * .5;
-    const spots = [[0, -.12], [.3, .25], [-.3, .25]];
     if (enraged && !boss.moved) {
       boss.moved = true;
       boss.spot = 1;
       emit(sim, boss, 'ability', { ability: 'enrage' });
     }
-    const [sx, sz] = spots[boss.spot % spots.length];
+    const [sx, sz] = SCREAMER_SPOTS[boss.spot % SCREAMER_SPOTS.length];
     // A pulse's origin is committed for the full warning, so cover stays trustworthy.
     if (boss.state === 'hum') approach(sim, boss, sx * sim.constructor.arena.x, sz * sim.constructor.arena.z, 5, dt);
     boss.y = LEVEL_BOSSES.ear.y + Math.sin(sim.clock * 1.3) * .35;

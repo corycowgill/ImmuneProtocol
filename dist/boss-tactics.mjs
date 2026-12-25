@@ -42,7 +42,9 @@ export const bossNavigation = (sim, radius) => new NavigationSystem(sim.obstacle
 export function moveBoss(sim, boss, x, z, speed, dt, stop = .2) {
   const destination = { x, z }, d = gap(boss, destination);
   if (d <= stop + .02) return true;
-  const flying = boss.boss === 'bloom' || boss.boss === 'screamer' || boss.boss === 'nanobot' || boss.hidden;
+  // The Mold Crown and the Mega Nano Bot pass over the scenery. (The Screamer hangs among the ear's
+  // pillars, which reach the roof, so it goes round them.)
+  const flying = boss.boss === 'bloom' || boss.boss === 'nanobot' || boss.hidden;
   let next = destination;
   if (!flying) {
     let route = routes.get(boss);
@@ -57,7 +59,10 @@ export function moveBoss(sim, boss, x, z, speed, dt, stop = .2) {
       if (sim.clock >= route.nextAt && (gap(route.goal, destination) > 2 || route.index >= route.path.length || !route.path.length)) {
         route.goal = destination; route.path = nav.path(boss, destination) ?? []; route.index = 0; route.nextAt = sim.clock + .9;
       }
-      if (route.path[route.index] && gap(boss, route.path[route.index]) < .5) route.index++;
+      // On to the next waypoint once near this one, but only when that is in the clear from here:
+      // cutting the corner put a boss against a pillar it then never got past.
+      const here = route.path[route.index], after = route.path[route.index + 1];
+      if (here && gap(boss, here) < .5 && (!after || gap(boss, here) < .02 || nav.clear(boss, after))) route.index++;
       next = route.path[route.index];
       if (!next) return false;
     }

@@ -5,7 +5,7 @@ import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { AIWorld } from '../dist/tactical-ai.mjs';
 import { BOSS_TUNING, bossSuit, bossDamageThreat, moveBoss, segmentCircle, telegraph } from '../dist/boss-tactics.mjs';
 import { clearSegment } from '../dist/ai-navigation.mjs';
-import { LEVEL_BOSSES, BOSS_FLOATS, spawnLevelBoss, stepLevelBoss, levelBossStatus } from '../dist/level-bosses.mjs';
+import { LEVEL_BOSSES, BOSS_FLOATS, SCREAMER_SPOTS, spawnLevelBoss, stepLevelBoss, levelBossStatus } from '../dist/level-bosses.mjs';
 import { createBrainBoss, hitBrainBoss, stepBrainBoss } from '../dist/brain-boss.mjs';
 import { telegraphOutline } from '../dist/boss-telegraphs.mjs';
 
@@ -232,4 +232,48 @@ test('major boss windups reserve additional pressure so minions leave room for c
   assert.equal(director.acquire({ id: 101 }, 'player'), true);
   sim.clock += .2; assert.equal(director.acquire({ id: 102 }, 'player'), true);
   sim.clock += .2; assert.equal(director.acquire({ id: 103 }, 'player'), false);
+});
+
+test('a walking boss gets round the scenery to wherever it is going', () => {
+  // It used to cut a corner, touch the clot, and plan the same blocked step for ever.
+  let seed = 9;
+  const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (const area of ['artery', 'colon', 'lymph', 'ear']) {
+    const sim = new Simulation(area); sim.start(); sim.enemies = [];
+    const boss = spawnLevelBoss(sim);
+    const spot = () => {
+      for (;;) {
+        const angle = random() * 2 * Math.PI, reach = Math.sqrt(random()) * .85, p = { x: Math.cos(angle) * 55 * reach, z: Math.sin(angle) * 77 * reach };
+        if (sim.obstacles.every(([x, z, r]) => Math.hypot(p.x - x, p.z - z) > r + boss.radius + .3)) return p;
+      }
+    };
+    for (let trip = 0; trip < 25; trip++) {
+      const to = spot(); Object.assign(boss, spot());
+      let arrived = false;
+      for (let i = 0; i < 45 / DT && !arrived; i++) { sim.clock += DT; arrived = moveBoss(sim, boss, to.x, to.z, 6, DT); }
+      assert.ok(arrived, `${area} trip ${trip}: stopped at ${boss.x.toFixed(1)}, ${boss.z.toFixed(1)} on the way to ${to.x.toFixed(1)}, ${to.z.toFixed(1)}`);
+    }
+  }
+});
+
+test('the Screamer hangs over open floor and goes round the pillars, so it can be seen, shot and hidden from', () => {
+  const sim = new Simulation('ear', { ai: { seed: 3 }, encounterSeed: 3 }); sim.start(); sim.enemies = [];
+  const boss = spawnLevelBoss(sim), { x: width, z: depth } = Simulation.arena;
+  for (const [sx, sz] of SCREAMER_SPOTS) {
+    const spot = { x: sx * width, z: sz * depth };
+    for (const [x, z, r] of sim.obstacles) assert.ok(Math.hypot(spot.x - x, spot.z - z) > r + boss.radius + 1, `${spot.x}, ${spot.z}`);
+    let seen = 0, floor = 0;
+    for (let x = -50; x <= 50; x += 5) for (let z = -70; z <= 70; z += 5) {
+      if (Math.hypot(x / width, z / depth) > .97 || sim.obstacles.some(([ox, oz, r]) => Math.hypot(x - ox, z - oz) < r)) continue;
+      floor++; if (clearSegment(sim.obstacles, spot, { x, z })) seen++;
+    }
+    assert.ok(seen / floor > .7, `${Math.round(100 * seen / floor)}% of the floor has a line to it`);
+  }
+  for (const health of [1, .4]) {
+    boss.health = boss.maxHealth * health;
+    step(sim, boss, 60, () => {
+      sim.player.health = 100;
+      for (const [x, z, r] of sim.obstacles) assert.ok(Math.hypot(boss.x - x, boss.z - z) > r + boss.radius - .05, 'inside a pillar');
+    });
+  }
 });
