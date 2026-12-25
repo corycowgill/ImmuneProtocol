@@ -161,8 +161,8 @@ export function createMuzzleFlash() {
     const { jet, wide, star: size } = FLASHES[weapon] ?? FLASHES.carbine;
     front.rotation.z = random() * TAU;
     // Aimed, a big gun's flash would cover what it is shooting at.
-    const spread = 1 - aim * (weapon === 'shotgun' || weapon === 'launcher' ? .45 : .15);
-    front.scale.setScalar(size * (.55 + random() * .7) * spread);
+    const spread = 1 - aim * (weapon === 'launcher' ? .45 : weapon === 'shotgun' ? .2 : 0);
+    front.scale.setScalar(size * (.75 + random() * .5) * spread);
     // Down the sights the star sits just above the muzzle, clear of the sight picture.
     front.position.y = .02 * aim;
     petalRoot.rotation.z = random() * TAU;

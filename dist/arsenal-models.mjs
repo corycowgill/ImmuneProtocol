@@ -337,6 +337,8 @@ function buildSniper(kit) {
     sticker: { position: new THREE.Vector3(-.0508, .005, -.1), size: .05 },
     decal: { position: new THREE.Vector3(-.0596, .01, -.46), width: .3, height: .028 },
     charm: new THREE.Vector3(-.066, .012, -.24),
+    // Lower and further right than on the carbine: a fingertip and a knuckle came through this body.
+    suitGrip: { position: new THREE.Vector3(.052, -.13, .075), turn: new THREE.Euler() },
   };
 }
 
