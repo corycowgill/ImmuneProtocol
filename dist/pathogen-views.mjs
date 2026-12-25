@@ -355,6 +355,116 @@ export function dressGuardModel(world) {
 // ±0.945 m, scaled 1.4 in enemy-models.mjs), less a little so the roots bed into the floor.
 const COLONY_ROOT = .945 * 1.4 - .1;
 
+// ----- Arm's length -----
+// Nothing in the simulation keeps a body off a suit: a boss's charge runs through it, a pathogen on
+// its way to the tissue crosses it, a suit walks into one. Drawn there, the eye would be inside the
+// body and see nothing but the back of its skin. So a body that comes that close is drawn pushed out,
+// level, along the line from the eye to where it really is: it stays in sight, and a shot at what is
+// drawn still goes through what the simulation shoots at. One that crosses from one side to the other
+// is swung round the eye instead of jumping across. Suits that are drawn keep bodies out of theirs
+// the same way.
+const ROOM = Object.freeze({ eye: .3, suit: .2, rate: 16, limit: 10, pace: 32, settle: 5, grip: 12 });
+// A soldier stands on its origin, and its rest pose holds its arms out.
+const SOLDIER = Object.freeze({ x: .4, y: .95, z: .4, middle: .92 });
+const bodies = new WeakMap(), bodyBox = new THREE.Box3(), bodyPoint = new THREE.Vector3(), toModel = new THREE.Matrix4();
+// The ellipsoid about a model's middle that holds its body (all but a hundredth of it, the tips of
+// its hairs), at the model's own unit size.
+export function bodyShape(view) {
+  if (view.rig) return SOLDIER;
+  const { model } = view, key = model.getObjectByName('attack-membrane')?.geometry ?? model;
+  let shape = bodies.get(key);
+  if (shape) return shape;
+  const meshes = [], points = [];
+  model.updateWorldMatrix(true, true);
+  toModel.copy(model.matrixWorld).invert();
+  bodyBox.makeEmpty();
+  let count = 0;
+  model.traverse(part => { if (part.isMesh) meshes.push(part), count += part.geometry.attributes.position.count; });
+  const stride = Math.max(1, Math.floor(count / 2000));
+  for (const mesh of meshes) {
+    const { position } = mesh.geometry.attributes;
+    for (let i = 0; i < position.count; i += stride) {
+      const at = bodyPoint.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).applyMatrix4(toModel).clone();
+      points.push(at);
+      bodyBox.expandByPoint(at);
+    }
+  }
+  const { min, max } = bodyBox, middle = (min.y + max.y) / 2 || 0;
+  const x = Math.max(-min.x, max.x, .1), y = Math.max((max.y - min.y) / 2, .1), z = Math.max(-min.z, max.z, .1);
+  const out = points.map(at => Math.hypot(at.x / x, (at.y - middle) / y, at.z / z)).sort((a, b) => a - b);
+  const reach = out[Math.floor((out.length - 1) * .99)] ?? 1;
+  shape = { x: x * reach, y: y * reach, z: z * reach, middle };
+  bodies.set(key, shape);
+  return shape;
+}
+
+// Draws one body clear of one point (the eye, or a drawn suit at the body's own height).
+function keepClear(view, slot, x, y, z, margin, dt, held) {
+  const { position, rotation, scale } = view.model, shape = bodyShape(view);
+  const dx = position.x - x, dz = position.z - z, d = Math.hypot(dx, dz);
+  const X = shape.x * scale.x + margin, Y = shape.y * scale.y + margin, Z = shape.z * scale.z + margin;
+  let hold = view.room[slot];
+  if (!hold && d > Math.max(X, Z)) return;
+  const high = (y - position.y - shape.middle * scale.y) / Y, slice = held ? 0 : Math.sqrt(Math.max(0, 1 - high * high));
+  const need = bearing => slice / Math.hypot(Math.sin(bearing - rotation.y) / X, Math.cos(bearing - rotation.y) / Z);
+  // From right on top of the point it goes out the way it faces away from it.
+  const bearing = d > .02 ? Math.atan2(dx, dz) : hold?.bearing ?? rotation.y + Math.PI;
+  if (!hold) {
+    const reach = need(bearing);
+    if (d >= reach) return;
+    hold = view.room[slot] = { bearing, reach };
+  }
+  const most = Math.min(ROOM.limit, ROOM.pace / hold.reach) * dt;
+  hold.bearing += clamp(shortest(bearing - hold.bearing) * (1 - Math.exp(-ROOM.rate * dt)), -most, most);
+  const reach = need(hold.bearing);
+  // Out at once, back in gently, so a body that breathes or turns does not pump to and fro.
+  hold.reach = reach > hold.reach ? reach : damp(hold.reach, reach, held ? ROOM.grip : ROOM.settle, dt);
+  if (d >= hold.reach && Math.abs(shortest(bearing - hold.bearing)) < .02) { view.room[slot] = null; return; }
+  const out = Math.max(d, hold.reach);
+  position.x = x + Math.sin(hold.bearing) * out;
+  position.z = z + Math.cos(hold.bearing) * out;
+}
+
+// Keeps a posed body, living or bursting (death-fx.mjs), at arm's length from the eye and out of the
+// suits on screen (world.drawnSuits), and brings what is drawn with it along: its shadow, its glow, its glyph, its hold on the tissue.
+export function keepArmsLength(world, enemy, view, dt) {
+  const { model } = view, { position } = model, eye = world.camera?.position;
+  // The Mega Nano Bot flies over every head, until it falls.
+  if ((enemy.boss === 'nanobot' && !view.dying) || !model.visible || !eye) { view.room = null; return; }
+  const near = 9 + (enemy.scale ?? 1), x = position.x, z = position.z;
+  view.room ??= [];
+  const held = enemy.action === 'cling' && !view.dying;
+  let slot = 1;
+  if (!held) for (const suit of world.drawnSuits ?? []) {
+    const index = slot++;
+    if (Math.abs(suit.x - x) > near || Math.abs(suit.z - z) > near) { view.room[index] = null; continue; }
+    keepClear(view, index, suit.x, clamp(position.y, suit.y - 1.5, suit.y + .1), suit.z, ROOM.suit, dt, false);
+  }
+  if (Math.abs(eye.x - x) > near || Math.abs(eye.z - z) > near) view.room[0] = null;
+  else keepClear(view, 0, eye.x, eye.y, eye.z, ROOM.eye, dt, held);
+  const mx = position.x - x, mz = position.z - z;
+  if (!mx && !mz) return;
+  // Over the floor's swells as it would have stood there.
+  const rise = BOSS_FLOATS.includes(enemy.boss) ? 0 : baseFloorHeight(position.x, position.z) - baseFloorHeight(x, z);
+  position.y += rise;
+  for (const part of [view.shadow, view.tell, view.eliteMark]) {
+    if (!part) continue;
+    part.position.x += mx; part.position.y += rise; part.position.z += mz;
+  }
+  if (enemy.latched && view.tethers && !view.dying) placeTethers(world, enemy, view);
+}
+
+// Where a shot lands on a body drawn at arm's length: the shot itself started inside the body it
+// hit, so it is reported at the eye. `out` is the point to write.
+export function skinPoint(view, event, eye, out) {
+  out.set(event.x, event.y, event.z);
+  if (!view?.room?.[0] || out.distanceTo(eye) > view.room[0].reach) return out;
+  const shape = bodyShape(view), { position, scale } = view.model;
+  out.set(position.x - eye.x, position.y + shape.middle * scale.y - eye.y, position.z - eye.z);
+  const d = out.length() || 1;
+  return out.multiplyScalar(Math.max(.4, d - Math.min(shape.x * scale.x, shape.z * scale.z) * .8) / d).add(eye);
+}
+
 export function updateEnemies(world, enemies, dt, reduceMotion = false) {
   for (const view of world.enemyViews.values()) view.present = false;
   const frameDt = dt;
@@ -561,7 +671,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     placeShadow(world, enemy, view, 1.6);
   }
   for (const [id, view] of world.enemyViews) {
-    if (view.present) continue;
+    if (view.present) { keepArmsLength(world, view.enemy, view, frameDt); continue; }
     if (view.eliteMark) view.eliteMark.visible = false;
     if (view.tell) view.tell.visible = false;
     view.attackMembrane?.attackHeat?.value.setRGB(0, 0, 0);
@@ -602,6 +712,9 @@ export function releaseEnemyView(world, view) {
 // The body language of an attack: each action says how the body is pitched, how far it draws back
 // from its target, its proportions, and how its spikes and tendrils coil (positive) or flare
 // (negative). The body eases into the pose from however it was drifting, and out of it again.
+// How fast a body may tip (radians) and change shape (lengths of itself) a second.
+const FLING = Object.freeze({ tilt: 18, size: 10 });
+const toward = (from, to, most) => from + clamp(to - from, -most, most);
 export function poseEnemyAttack(world, enemy, view, reduceMotion, dt = 1 / 60) {
   const { model, attackMembrane, spikes, fringe } = view;
   const progress = enemy.actionProgress ?? 0;
@@ -716,9 +829,6 @@ export function poseEnemyAttack(world, enemy, view, reduceMotion, dt = 1 / 60) {
   view.heat = attackHeat(enemy.action, progress, reduceMotion);
   if (attackMembrane) {
     attackMembrane.emissive.copy(view.membraneGlow).lerp(ATTACK_GLOW[enemy.type], Math.min(1, glow * .58 + view.heat * .25));
-// How fast a body may tip (radians) and change shape (lengths of itself) a second.
-const FLING = Object.freeze({ tilt: 18, size: 10 });
-const toward = (from, to, most) => from + clamp(to - from, -most, most);
     attackMembrane.emissiveIntensity = view.membraneIntensity + glow * .66 + view.heat * .2;
     // An elite's membrane burns in its mutation's colour, until it is about to strike.
     if (view.eliteColor) {
@@ -816,6 +926,12 @@ export function updateTethers(world, enemy, view, angle, reduceMotion, dt = 1 / 
   const motion = reduceMotion ? .55 : 1;
   const lean = view.guard ? .65 : 1;
   const pull = (.58 + (reduceMotion ? 0 : Math.sin(angle * 3) * .06) - windup * .44 * motion + tear * .69 * motion) * lean;
+  const hold = Object.assign(view.hold ??= { lean: null, yaw: 0, draw: 0 }, { anchor, x, z, windup, tear });
+  // It swings into its hold from however it swam up, and flings itself in out of each pull-back.
+  if (hold.lean == null) hold.lean = view.model.rotation.x, hold.yaw = view.facing ?? enemy.heading ?? 0, hold.draw = 0;
+  hold.lean = toward(hold.lean, pull, FLING.tilt * .5 * dt);
+  hold.draw = toward(hold.draw, (windup * .23 - tear * .18) * motion, FLING.size * .6 * dt);
+  hold.yaw += clamp(shortest(Math.atan2(x, z) - hold.yaw) * (1 - Math.exp(-TURN.attackRate * dt)), -TURN.grabLimit * dt, TURN.grabLimit * dt);
   // Leaning in toward what it holds, about its own right axis (the order is yaw first).
   view.facing = shortest(hold.yaw);
   if (view.guard) view.model.rotation.set(hold.lean, enemy.heading, 0);
@@ -893,9 +1009,3 @@ export function updateProjectiles(world, projectiles, reduceMotion) {
     } else world.scene.remove(view.model, view.trail, view.halo);
   }
 }
-  const hold = Object.assign(view.hold ??= { lean: null, yaw: 0, draw: 0 }, { anchor, x, z, windup, tear });
-  // It swings into its hold from however it swam up, and flings itself in out of each pull-back.
-  if (hold.lean == null) hold.lean = view.model.rotation.x, hold.yaw = view.facing ?? enemy.heading ?? 0, hold.draw = 0;
-  hold.lean = toward(hold.lean, pull, FLING.tilt * .5 * dt);
-  hold.draw = toward(hold.draw, (windup * .23 - tear * .18) * motion, FLING.size * .6 * dt);
-  hold.yaw += clamp(shortest(Math.atan2(x, z) - hold.yaw) * (1 - Math.exp(-TURN.attackRate * dt)), -TURN.grabLimit * dt, TURN.grabLimit * dt);

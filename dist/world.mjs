@@ -83,7 +83,7 @@ import { BossFX } from './boss-fx.mjs';
 import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 import { roofScale } from './landmarks.mjs';
 import { noteBossEvent, noteNanobotEvent } from './boss-motion.mjs';
-import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf, blockShot, STRIKE_TIME } from './pathogen-views.mjs';
+import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf, blockShot, skinPoint, STRIKE_TIME } from './pathogen-views.mjs';
 import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
 import { CasingPool, MuzzleHeat, TracerPool } from './shot-fx.mjs';
 import { spectatePose } from './spectate.mjs';
@@ -1423,16 +1423,17 @@ export class World {
         if (event.type === 'hit') {
           // A lethal hit has already handed the pathogen's model to its death animation.
           const view = this.enemyViews.get(event.id) ?? this.deaths.corpses.find(corpse => corpse.id === event.id)?.view;
+          const at = skinPoint(view, event, this.camera.position, this.hitPoint ??= new THREE.Vector3());
           if (view) {
             view.hit = 1;
             // Knocked back along the shot, harder by heavier rounds; bosses barely move.
             const push = Math.min(.42, (event.damage ?? 20) / 150) / (view.enemy?.boss || view.enemy?.nest ? 6 : 1);
-            const dx = event.x - this.camera.position.x, dz = event.z - this.camera.position.z, length = Math.hypot(dx, dz) || 1;
+            const dx = at.x - this.camera.position.x, dz = at.z - this.camera.position.z, length = Math.hypot(dx, dz) || 1;
             (view.knock ??= new THREE.Vector3()).add(this.tempPosition.set(dx / length * push, push * .2, dz / length * push));
             // A Nanonaut flinches away from the shot instead of being shoved.
             if (view.rig) flinchNanonaut(view.rig, this.camera.position, view.model, (event.damage ?? 20) > 40 || event.crit);
           }
-          if (Number.isFinite(event.x)) this.impacts.enemyHit(view, event, this.camera.position, event.damage ?? 20, event.crit, reduceMotion);
+          if (Number.isFinite(event.x)) this.impacts.enemyHit(view, at, this.camera.position, event.damage ?? 20, event.crit, reduceMotion);
         }
         if (event.type === 'levelBoss') {
           // Mission bosses: the body's response (boss-motion.mjs) and the world's (boss-fx.mjs).
@@ -1588,6 +1589,11 @@ export class World {
     this.updateDyingNode(dt, reduceMotion);
     if (this.area === 'junction') this.updateJunctionField(sim, dt, reduceMotion);
     this.deaths.note(sim.events, player);
+    // The suits on screen, which bodies are drawn clear of (pathogen-views.mjs keepArmsLength).
+    const suits = this.drawnSuits ??= [];
+    suits.length = 0;
+    if (this.thirdPerson) suits.push(player);
+    for (const mate of sim.players ?? []) if (mate.id !== player.id && mate.health > 0) suits.push(mate);
     this.updateEnemies(sim.enemies, dt, reduceMotion);
     this.deaths.update(dt, reduceMotion);
     this.frameDelta = dt;
