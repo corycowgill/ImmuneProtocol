@@ -2363,7 +2363,7 @@ export class Simulation {
       enemy.attackingTissue = !defensive && !attacksSuit && distance <= range + .04;
       enemy.node.underAttack ||= enemy.attackingTissue;
       if (!defensive && !tooClose && target && distance <= range + .04 && enemy.attackCooldown === 0 &&
-          clearSegment(this.obstacles, enemy, target) && this.ai.director.acquire(enemy, attacksSuit ? 'player' : 'tissue', enemy.behavior === 'spore' ? 3 : 1.6)) {
+          clearSegment(this.obstacles, enemy, target) && this.ai.director.acquire(enemy, attacksSuit ? 'player' : 'tissue', enemy.behavior === 'spore' ? 3 : 1.6, attacksSuit ? target : null)) {
         this.startEnemyAttack(enemy, target, attacksSuit ? 'player' : 'tissue');
       } else {
         const stop = !defensive && !tooClose && target && !CIRCLING.includes(controller.action) ? Math.max(0, range - .2) : 0;

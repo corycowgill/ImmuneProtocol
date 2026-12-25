@@ -34,6 +34,7 @@ export class EncounterDirector {
     this.world = world; this.next = 0; this.intensity = 0; this.recentDamage = 0;
     this.lastMajorEvent = 0; this.deaths = 0; this.active = 0; this.composition = {};
     this.pressure = new Map(); this.nextAttack = 0; this.limit = 4; this.tissueLimit = 3;
+    this.rifles = 1; this.lulls = new Map();
   }
   update(dt) {
     const { sim, config, difficulty } = this.world, now = sim.clock;
@@ -48,15 +49,24 @@ export class EncounterDirector {
     // Health and damage are never changed here. Only attack opportunities are paced.
     this.limit = Math.min(config.maxPressure, Math.max(2, difficulty.pressure - Number(relief)));
     this.tissueLimit = Math.min(config.maxTissuePressure, tissue < 22 ? 2 : 5);
+    this.rifles = Math.max(1, difficulty.rifles - Number(relief));
     this.active = sim.enemies.length;
     this.composition = {};
     for (const enemy of sim.enemies) this.composition[enemy.type] = (this.composition[enemy.type] ?? 0) + 1;
     this.intensity = clamp(this.pressure.size / Math.max(1, this.limit) * .65 + this.recentDamage / 50);
     this.aggression = relief ? .72 : 1;
   }
-  acquire(enemy, target, duration = 1.5) {
+  // A slot for an attack on 'tissue' or on a 'player'. Given the suit it is aimed at, attacks from
+  // where that suit cannot see them coming are held back: most of its trouble is in front of it.
+  acquire(enemy, target, duration = 1.5, suit = null) {
     const now = this.world.sim.clock;
     if (this.pressure.has(enemy.id)) return true;
+    const behind = !!suit && !aimedAt(suit, enemy, 0, VIEW);
+    if (behind) {
+      let others = 0;
+      for (const slot of this.pressure.values()) if (slot.behind && slot.suit === playerKey(suit)) others++;
+      if (others >= this.world.difficulty.behind) return false;
+    }
     let scripted = 0;
     for (const e of this.world.sim.enemies) {
       if (!(e.boss || e.type === 'colony') || e.health <= 0) continue;
@@ -70,12 +80,27 @@ export class EncounterDirector {
     const tissue = [...this.pressure.values()].filter(s => s.target === 'tissue').length;
     if (now < this.nextAttack || this.pressure.size + Math.min(2, scripted) >= this.limit ||
         (target === 'tissue' && tissue >= this.tissueLimit)) return false;
-    this.pressure.set(enemy.id, { target, until: now + duration });
+    this.pressure.set(enemy.id, { target, until: now + duration, suit: suit ? playerKey(suit) : null, behind });
     this.nextAttack = now + (this.aggression < 1 ? .25 : .12);
     this.lastMajorEvent = now;
     return true;
   }
-  release(id) { this.pressure.delete(id); }
+  // A soldier's turn to fire on a suit. Rounds arrive the moment they are fired, so these turns
+  // are shared more tightly than other attacks: only so many soldiers fire on one suit together,
+  // and when a burst ends the next waits a moment. However many are out, there are gaps to move in.
+  takeAim(enemy, suit, duration) {
+    const key = playerKey(suit);
+    let firing = 0;
+    for (const slot of this.pressure.values()) if (slot.rifle && slot.suit === key) firing++;
+    if (firing >= this.rifles || this.world.sim.clock < (this.lulls.get(key) ?? 0) || !this.acquire(enemy, 'player', duration, suit)) return false;
+    this.pressure.get(enemy.id).rifle = true;
+    return true;
+  }
+  release(id) {
+    const slot = this.pressure.get(id);
+    if (slot?.rifle) this.lulls.set(slot.suit, this.world.sim.clock + this.world.difficulty.lull);
+    this.pressure.delete(id);
+  }
 }
 
 export class SquadCoordinator {
@@ -163,7 +188,7 @@ export class EnemyAIController {
         // already wound up for, it goes through with.
         const noticed = record.aimed;
         record.aimed = aimedAt(target, enemy, enemy.radius, .07);
-        if (record.aimed && !noticed && enemy.action === 'idle' && (enemy.dodgeRest ?? 0) <= 0 && !(enemy.dodge > 0) && world.random() < p.evasion) {
+        if (record.aimed && !noticed && enemy.action === 'idle' && (enemy.dodgeRest ?? 0) <= 0 && !(enemy.dodge > 0) && world.random() < p.evasion * world.difficulty.evasion) {
           enemy.dodge = .42; enemy.dodgeRest = 2.1;
           this.dangerUntil = now + .42; this.nextDecision = now;
         }
@@ -423,6 +448,8 @@ export class EnemyAIController {
   }
 }
 
+// How far to either side of its crosshair a suit sees something coming (radians).
+export const VIEW = 1.1;
 // Whether a suit's crosshair is on something `radius` wide (give or take `slack` radians): a suit
 // looks along (-sin yaw, -cos yaw).
 export function aimedAt(suit, enemy, radius, slack) {

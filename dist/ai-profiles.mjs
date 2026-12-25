@@ -58,8 +58,11 @@ export const SPECIES_AI = Object.freeze({
   guard: 'tank', amoeba: 'territorial', rogue: 'territorial',
   'rogue-bot': 'drone', crawler: 'skitter', latcher: 'grappler', nanonaut: 'soldier',
 });
+// `evasion` scales how often a pathogen flinches from a crosshair. For each suit: how many attacks
+// may come from outside its view at once (`behind`), how many soldiers may fire on it together
+// (`rifles`), and the pause after a burst before the next may start (`lull`). See EncounterDirector.
 export const AI_DIFFICULTY = Object.freeze({
-  easy: Object.freeze({ reaction: 1.5, decision: 1.25, pressure: 4, teamwork: .6, accuracy: .8 }),
-  medium: Object.freeze({ reaction: 1, decision: 1, pressure: 6, teamwork: .85, accuracy: 1 }),
-  hard: Object.freeze({ reaction: .8, decision: .85, pressure: 7, teamwork: 1, accuracy: 1.05 }),
+  easy: Object.freeze({ reaction: 1.5, decision: 1.25, pressure: 4, teamwork: .6, accuracy: .8, evasion: .4, behind: 1, rifles: 1, lull: .9 }),
+  medium: Object.freeze({ reaction: 1, decision: 1, pressure: 6, teamwork: .85, accuracy: 1, evasion: .6, behind: 1, rifles: 2, lull: .5 }),
+  hard: Object.freeze({ reaction: .8, decision: .85, pressure: 7, teamwork: 1, accuracy: 1.05, evasion: 1, behind: 2, rifles: 3, lull: .25 }),
 });

@@ -69,7 +69,7 @@ export function startBotLaser(sim, enemy, target, targetName) {
       !clearSegment(cover, enemy, target)) return false;
   enemy.heading = Math.atan2(target.x - enemy.x, target.z - enemy.z);
   const from = { x: enemy.x + Math.sin(enemy.heading) * rules.muzzle, y: enemy.y + rules.muzzleHeight, z: enemy.z + Math.cos(enemy.heading) * rules.muzzle };
-  if (!clearSegment(cover, enemy, from, .04) || !sim.ai.director.acquire(enemy, 'player', 1.9)) return false;
+  if (!clearSegment(cover, enemy, from, .04) || !sim.ai.director.acquire(enemy, 'player', 1.9, target)) return false;
   const length = Math.max(.001, Math.hypot(target.x - from.x, target.y - from.y, target.z - from.z));
   const to = { x: from.x + (target.x - from.x) / length * rules.range,
     y: from.y + (target.y - from.y) / length * rules.range, z: from.z + (target.z - from.z) / length * rules.range };
