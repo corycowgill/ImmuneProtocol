@@ -8,6 +8,7 @@ export const ABILITIES = Object.freeze({
   dash: Object.freeze({ speed: 27, time: .2, cooldown: 1.1, guard: .3 }),
   // A little over a metre of air: hop a crawler, a low ridge, or onto a plaque shelf.
   jump: Object.freeze({ velocity: 6.6, gravity: 19, airControl: .85 }),
+  // `strike`: seconds from the press to contact. The hit lands when the swing does (weapon-view.mjs).
   melee: Object.freeze({ cooldown: .72, reach: 3.2, arc: Math.cos(1.05), damage: 36, push: 4.4, stagger: 1.15, tissueReach: 4.2, strike: .1 }),
   grenade: Object.freeze({ carry: 2, max: 3, fuse: 1.45, radius: 6, damage: 150, speed: 17, lift: 3.2 }),
   stun: Object.freeze({ carry: 1, max: 2, fuse: 1, radius: 7, time: 3.2, damage: 12, speed: 15, lift: 3 }),
@@ -381,8 +382,20 @@ export function useMelee(sim, suit, input, dt) {
   const { player } = suit;
   const state = abilityState(suit);
   state.meleeCooldown = Math.max(0, state.meleeCooldown - dt);
+  if (state.meleeStrike > 0) {
+    state.meleeStrike -= dt;
+    if (player.health <= 0) state.meleeStrike = 0;
+    else if (state.meleeStrike <= 1e-6) { state.meleeStrike = 0; landMelee(sim, suit); }
+  }
   if (!input.melee || state.meleeCooldown > 0 || player.health <= 0) return;
   state.meleeCooldown = ABILITIES.melee.cooldown;
+  state.meleeStrike = ABILITIES.melee.strike;
+  sim.events.push({ type: 'melee', stage: 'swing', playerId: player.id, x: player.x, y: player.y, z: player.z });
+}
+
+// The butt arrives: whatever is in the swing's arc at this moment, where the suit faces now.
+function landMelee(sim, suit) {
+  const { player } = suit;
   const { reach, arc, damage, push, stagger, tissueReach } = ABILITIES.melee;
   const forwardX = -Math.sin(player.yaw);
   const forwardZ = -Math.cos(player.yaw);
@@ -397,11 +410,13 @@ export function useMelee(sim, suit, input, dt) {
     // In the swing's arc, or tearing at tissue right beside the suit.
     const latchedNearby = (enemy.latched || enemy.attackingTissue || enemy.action === 'cling') && distance <= tissueReach;
     if (!(gap <= reach && facing >= arc) && !latchedNearby) continue;
-    hits.push({ enemy, dx, dz, distance });
+    // Where the butt meets it: the near side of the body, at about chest height, in plain sight.
+    const near = Math.min(enemy.radius ?? .8, distance) * .9 / Math.max(distance, 1e-3), rise = (enemy.radius ?? .8) * .5;
+    const point = { x: enemy.x - dx * near, y: Math.min(enemy.y + rise, Math.max(enemy.y - rise, player.y - .3)), z: enemy.z - dz * near };
+    hits.push({ enemy, dx, dz, distance, point });
   }
   const freed = [];
-  for (const { enemy, dx, dz, distance } of hits) {
-    const point = { x: enemy.x, y: enemy.y, z: enemy.z };
+  for (const { enemy, dx, dz, distance, point } of hits) {
     if (interrupt(sim, enemy, stagger)) freed.push(enemy.id);
     if (pushable(enemy)) {
       const awayX = distance < 1e-3 ? forwardX : dx / distance;
@@ -414,7 +429,7 @@ export function useMelee(sim, suit, input, dt) {
   }
   sim.events.push({
     type: 'melee', playerId: player.id, hits: hits.length, freed: freed.length,
-    x: player.x, y: player.y, z: player.z, targets: hits.map(({ enemy }) => ({ x: enemy.x, y: enemy.y, z: enemy.z })),
+    x: player.x, y: player.y, z: player.z, targets: hits.map(({ point }) => point),
   });
   if (hits.length) sim.ai?.emit?.('combat', player, { owner: -1, radius: 14 });
 }

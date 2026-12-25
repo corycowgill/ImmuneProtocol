@@ -135,7 +135,7 @@ export class Haptics {
       case 'melee':
         if (event.hits) {
           this.add({ strong: 1, weak: .7, ms: 140, attack: 8, curve: 2 });
-        } else this.add({ weak: .25, strong: .08, ms: 70, attack: 20 });
+        } else if (event.stage === 'swing') this.add({ weak: .25, strong: .08, ms: 70, attack: 20 });
         break;
       case 'dash':
         this.add({ strong: .3, weak: .25, ms: 170, attack: 40, curve: 1.3 });

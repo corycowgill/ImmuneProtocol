@@ -3,12 +3,27 @@
 // and the turret. Called through World's methods of the same names.
 import * as THREE from './vendor/three.module.js';
 import { TAU, UP, floorHeight } from './arena-scene.mjs';
+import { ABILITIES } from './abilities.mjs';
 import { reloadPose, scalePose } from './reload-motion.mjs';
 
 const ADS_DEPTH = -.25;
 
 // How far through a weapon switch the one in hand is put away and the next taken out.
 export const SWAP_AT = .4;
+
+// The rifle-butt bash over world.feel.bash (1 at the press, 0 when it is over, in BASH_TIME seconds):
+// how far it is wound back, and how far struck out. It drives forward faster and faster and stops
+// dead on the contact, when the simulation lands the hit (ABILITIES.melee.strike), then draws back.
+export const BASH_TIME = .42;
+const CONTACT = ABILITIES.melee.strike / BASH_TIME;
+export function bashPose(bash, out) {
+  const { smoothstep } = THREE.MathUtils, t = 1 - bash;
+  const drive = Math.min(1, Math.max(0, (t - CONTACT * .3) / (CONTACT * .7)));
+  out.wind = bash > 0 ? smoothstep(t, 0, CONTACT * .45) * (1 - drive) : 0;
+  out.strike = bash > 0 ? drive * drive * (1 - smoothstep(t, CONTACT + .18, 1)) : 0;
+  return out;
+}
+const bashNow = { wind: 0, strike: 0 };
 
 export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   const pose = world.weaponPose;
@@ -96,16 +111,14 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   // drags it against the direction of travel, and a landing that drops it.
   const feel = world.feel;
   if (feel && !reduceMotion) {
-    const t = 1 - feel.bash;
-    const wind = feel.bash > 0 ? smoothstep(t, 0, .16) * (1 - smoothstep(t, .16, .3)) : 0;
-    const strike = feel.bash > 0 ? smoothstep(t, .14, .3) * (1 - smoothstep(t, .42, 1)) : 0;
+    const { wind, strike } = bashPose(feel.bash, bashNow);
     const toss = Math.sin(Math.min(1, 1 - feel.throw) * Math.PI) * (feel.throw > 0 ? 1 : 0);
-    model.position.x += wind * .05 - strike * .16 - feel.side * feel.rush * .06;
-    model.position.y += strike * .07 - toss * .16 + feel.dip * .35;
-    model.position.z += wind * .1 - strike * .34 + feel.rush * Math.max(0, feel.forward) * .05;
+    model.position.x += wind * .05 - strike * .15 - feel.side * feel.rush * .06;
+    model.position.y += strike * .015 - toss * .16 + feel.dip * .35;
+    model.position.z += wind * .1 - strike * .30 + feel.rush * Math.max(0, feel.forward) * .05;
     model.rotation.x += -wind * .25 + strike * .12 - toss * .3;
-    model.rotation.y += strike * .95 - wind * .2;
-    model.rotation.z += strike * .55 + toss * .4 + feel.side * feel.rush * .12;
+    model.rotation.y += strike * .74 - wind * .2;
+    model.rotation.z += strike * .62 + toss * .4 + feel.side * feel.rush * .12;
     // Sliding: the weapon drops and cants; crouched, it rides a little lower.
     model.position.y -= feel.slide * .06 + feel.crouch * .015;
     model.rotation.z += feel.slide * .32;

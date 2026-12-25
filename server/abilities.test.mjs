@@ -66,13 +66,22 @@ test('a bash tears a latched pathogen off tissue and throws it back', () => {
   sim.enemies.push(bacillus);
   const health = bacillus.health;
   sim.events = [];
+  // The hit lands with the swing (ABILITIES.melee.strike after the press), not on the key press.
   sim.actSuits(DT, { melee: true });
+  assert.equal(sim.events.find(event => event.type === 'melee').stage, 'swing');
+  assert.equal(bacillus.latched, true, 'nothing is hit while the weapon is still coming round');
+  for (let t = 0; t < ABILITIES.melee.strike - DT * .5; t += DT) sim.actSuits(DT, {});
   assert.equal(bacillus.latched, false);
   assert.equal(bacillus.action, 'idle');
   assert.ok(bacillus.health < health);
-  const melee = sim.events.find(event => event.type === 'melee');
+  const landed = sim.events.filter(event => event.type === 'melee' && event.stage !== 'swing');
+  assert.equal(landed.length, 1);
+  const [melee] = landed;
   assert.equal(melee.hits, 1);
   assert.equal(melee.freed, 1);
+  // Its effects are drawn where the butt meets the pathogen: on the near side, not inside it.
+  const [point] = melee.targets, gap = p => Math.hypot(p.x - sim.player.x, p.z - sim.player.z);
+  assert.ok(gap(point) < gap(bacillus) - bacillus.radius * .5);
   const from = Math.hypot(bacillus.x - sim.player.x, bacillus.z - sim.player.z);
   for (let i = 0; i < 30; i++) sim.advanceEnemies(DT);
   assert.ok(Math.hypot(bacillus.x - sim.player.x, bacillus.z - sim.player.z) > from + 3, 'knocked back several metres');
