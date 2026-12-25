@@ -112,6 +112,6 @@ test('a round curtain thins out where it is seen edge on, and no shader squares 
     for (const source of sources) assert.ok(!/exp\(-pow\((?!abs)/.test(source), area);
     const walls = sources.filter(source => source.includes('varying vec2 vLocal, vWorld; varying float vV, vAngle;') && source.includes('gl_FragColor'));
     assert.ok(walls.length, area + ' raises a curtain');
-    if (['stomach', 'ear', 'brain', 'lymph'].includes(area)) for (const wall of walls) assert.match(wall, /alpha \*= smoothstep\(0\., \.4, abs\(dot\(normalize\(vLocal\)/, area);
+    if (['stomach', 'ear', 'brain', 'lymph'].includes(area)) for (const wall of walls) assert.match(wall, /alpha \*= smoothstep\(\.05, \.85, abs\(dot\(normalize\(vLocal\)/, area);
   }
 });

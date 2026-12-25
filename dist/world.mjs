@@ -28,15 +28,15 @@ const HEADLAMP_DECAY = 1.2;
 const BLOOD = {
   artery: {
     background: 0x12060f, fog: 0x2c1030, density: .019, wall: 0xc48890, roof: 0x805060,
-    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 68,
+    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 74,
   },
   junction: {
     background: 0x0c060f, fog: 0x24102e, density: .020, wall: 0xa87c98, roof: 0x6a4460,
-    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 60,
+    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 64,
   },
   heart: {
     background: 0x12060c, fog: 0x280e24, density: .018, wall: 0xa87488, roof: 0x6c4054,
-    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 51,
+    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 55,
   },
 };
 import { terrainFor, terrainFootprints } from './terrain.mjs';
@@ -644,6 +644,8 @@ export class World {
     setVesselRim(backlight.color);
     warm.color.setHex(profile?.accent ?? 0xff8969);
     warm.intensity = blood?.warm ?? 93;
+    // Lower in the first three arenas, or it would scorch the vessel that runs overhead.
+    warm.position.y = blood ? 4.6 : 8;
     side.visible = !junction && !heart;
     side.color.setHex(profile?.key ?? 0xff7561);
     side.intensity = 53;
