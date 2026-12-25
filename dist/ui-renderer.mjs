@@ -846,12 +846,14 @@ export class CanvasUiRenderer {
     }
     const x = art.x + side + 14, w = r.x + r.w - 12 - x;
     this.text(item.text, { x, y: r.y + 11, w, h: 22 }, fitLine(item.text, w, this.measure, 16, 700, 12), earned ? t.paper : '#c6d1d5', 700, 'left', 1, 1.25);
-    const used = this.text(item.detail, { x, y: r.y + 34, w, h: 36 }, 12, earned ? '#b9c7cc' : t.faint, 500, 'left', 2, 1.4);
+    let small = 12;
+    while (small > 10 && lines(item.detail, w, this.measure, small).length > 2) small -= .5;
+    const used = this.text(item.detail, { x, y: r.y + 34, w, h: 36 }, small, earned ? '#b9c7cc' : t.faint, 500, 'left', 2, 1.4);
     if (item.reward) {
       // Under the description, which takes two lines in most languages.
       const ry = r.y + (used > 20 ? 70 : 54), reward = upper('REWARD · ' + upper(item.reward)), mono = (text, size, weight) => this.measure(text, size, weight, 'mono');
       this.icon(earned ? 'check' : 'lock', { x, y: ry, w: 12, h: 12 }, earned ? t.green : t.muted);
-      this.text(reward, { x: x + 17, y: ry, w: w - 17, h: 14 }, fitLine(reward, w - 17, mono, 9, 700, 7.5, .4), earned ? t.green : t.muted, 700, 'left', 1, 1.3, 'mono', .4);
+      this.text(reward, { x: x + 17, y: ry, w: w - 17, h: 14 }, fitLine(reward, w - 17, mono, 9, 700, 6.5, .4), earned ? t.green : t.muted, 700, 'left', 1, 1.3, 'mono', .4);
     }
     const by = r.y + r.h - 25;
     this.trophy({ x, y: by - 1, w: 16, h: 16 }, item.tier);
