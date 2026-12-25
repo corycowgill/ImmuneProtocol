@@ -329,6 +329,87 @@ function greatVessel(vessel) {
   return geometry;
 }
 
+// The drawn wall at an angle round the chamber and a height (its mesh is coarser than wallPosition).
+function drawnWall(angle, height, out = new THREE.Vector3()) {
+  const u = ((angle / TAU) % 1 + 1) % 1 * WALL_COLUMNS, v = THREE.MathUtils.clamp((height + .5) / WALL_HEIGHT, 0, 1) * WALL_ROWS;
+  const column = Math.floor(u), row = Math.min(WALL_ROWS - 1, Math.floor(v));
+  const corner = (i, j) => wallPosition((column + i) / WALL_COLUMNS * TAU, (row + j) / WALL_ROWS * WALL_HEIGHT - .5);
+  const low = corner(0, 0).lerp(corner(1, 0), u - column), high = corner(0, 1).lerp(corner(1, 1), u - column);
+  return out.copy(low).lerp(high, v - row);
+}
+
+// The vessels of the chamber's own wall: trees of them that climb out of its foot, bulging half their
+// thickness from the surface they follow, fork, thin and sink back into the tissue. Only the side
+// that shows is made: a rounded back whose edges go into the wall.
+const VEIN_BACK = [[-1.25, -.9], [-1, .25], [-.58, .84], [0, 1.05], [.58, .84], [1, .25], [1.25, -.9]];
+const TWIG_BACK = [[-1.25, -.8], [-.8, .6], [0, 1], [.8, .6], [1.25, -.8]];
+function wallVein({ angle, height, heading, length, radius, step, back, foot }, random) {
+  const rings = Math.max(4, Math.ceil(length / step)), width = back.length;
+  const position = new Float32Array((rings + 1) * width * 3), uv = new Float32Array((rings + 1) * width * 2), index = [];
+  const at = new THREE.Vector3(), here = new THREE.Vector3(), ahead = new THREE.Vector3(), aside = new THREE.Vector3(), out = new THREE.Vector3();
+  const course = [], bend = random() * TAU, beads = random() * TAU, sway = .45 + random() * .4;
+  for (let ring = 0; ring <= rings; ring++) {
+    const t = ring / rings;
+    course.push({ angle, height, t, heading });
+    // It wanders as it goes, but keeps to the way it set out.
+    const way = heading + sway * (Math.sin(t * length * .62 + bend) + .5 * Math.sin(t * length * 1.37 + bend * 2));
+    const wide = Math.hypot(Math.sin(angle) * CHAMBER_WIDTH, Math.cos(angle) * CHAMBER_DEPTH);
+    height += Math.cos(way) * length / rings;
+    angle += Math.sin(way) * length / rings / wide;
+  }
+  course.forEach(({ angle, height, t }, ring) => {
+    drawnWall(angle, height, at);
+    const before = course[Math.max(0, ring - 1)], after = course[Math.min(rings, ring + 1)];
+    ahead.copy(drawnWall(after.angle, after.height, here)).sub(drawnWall(before.angle, before.height, aside)).normalize();
+    // The surface's own normal, into the chamber.
+    out.copy(drawnWall(angle + .004, height, here)).sub(drawnWall(angle - .004, height, aside)).cross(aside.copy(drawnWall(angle, height + .25)).sub(drawnWall(angle, height - .25))).normalize();
+    if (out.x * at.x + out.z * at.z > 0) out.negate();
+    aside.crossVectors(ahead, out).normalize();
+    const r = radius * (1 - .62 * t ** 1.4) * (1 + .09 * Math.sin(t * length * 2.3 + beads)) * (foot ? 1 + .5 * Math.exp(-t * length / .9) : 1);
+    // Rooted in what it springs from, and lost in the wall at its tip.
+    const sunk = r * (foot ? 0 : 1.1 * Math.exp(-t * length / (radius * 2))) + r * 1.5 * THREE.MathUtils.smoothstep(t, .76, 1);
+    for (let k = 0; k < width; k++) {
+      const i = ring * width + k, [across, rise] = back[k];
+      here.copy(at).addScaledVector(aside, across * r).addScaledVector(out, rise * r - sunk).toArray(position, i * 3);
+      uv[i * 2] = t * length / 1.6; uv[i * 2 + 1] = k / (width - 1) * Math.max(.5, radius * 2);
+      if (ring && k) index.push(i - width - 1, i - width, i - 1, i - 1, i - width, i);
+    }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  return { geometry, course };
+}
+
+export function wallVessels(random = seeded(5519)) {
+  const veins = [], TREES = 24;
+  // Nothing may cross the mouths of the junction's two tunnels, which run out through this wall.
+  const tunnels = [-1, 1].map(side => Math.atan2(-55.6 / CHAMBER_DEPTH, side * 54.2 / CHAMBER_WIDTH));
+  const clear = angle => tunnels.every(tunnel => Math.abs(Math.atan2(Math.sin(angle - tunnel), Math.cos(angle - tunnel))) > .17);
+  const grow = (from, share, spec) => {
+    const start = from.course[Math.round(share * (from.course.length - 1))];
+    const vein = wallVein({ ...spec, angle: start.angle, height: start.height }, random);
+    veins.push(vein.geometry);
+    return vein;
+  };
+  for (let tree = 0; tree < TREES; tree++) {
+    const angle = (tree + random() * .7) / TREES * TAU, radius = .24 + random() * .2, length = 10 + random() * 7;
+    const lean = (random() - .5) * 1.5, side = random() < .5 ? -1 : 1, forks = 3 + (random() < .5 ? 1 : 0);
+    if (!clear(angle)) continue;
+    const trunk = wallVein({ angle, height: -.45, heading: lean, length, radius, step: .75, back: VEIN_BACK, foot: true }, random);
+    veins.push(trunk.geometry);
+    for (let fork = 0; fork < forks; fork++) {
+      const share = .16 + (fork + random() * .6) / forks * .66, turn = side * (fork % 2 ? -1 : 1);
+      const limb = grow(trunk, share, { heading: lean + turn * (.5 + random() * .45), length: (4.5 + random() * 5) * (1.1 - share * .5),
+        radius: radius * (.72 - share * .28), step: .7, back: VEIN_BACK });
+      if (random() < .75) grow(limb, .3 + random() * .35, { heading: lean + turn * (random() < .5 ? .1 : 1.35), length: 2 + random() * 2.4, radius: radius * .3, step: .6, back: TWIG_BACK });
+    }
+  }
+  return joinTubes(veins);
+}
+
 function capillaryTunnel(side, offset) {
   const path = new THREE.CatmullRomCurve3([
     new THREE.Vector3(side * 12.3, 1.42, -15.6),
@@ -558,22 +639,9 @@ export function makeRoom(scene, tile, normal, glow, random) {
   // that come down to the floor solid).
   addMesh(arteryDetails, joinTubes(ARTERY_VESSELS.map(greatVessel)), vesselMaterial);
 
-  // Seventy small vessels on the walls share one material, so they are drawn as one mesh.
-  const tinyVessels = [];
-  for (let i = 0; i < 70; i++) {
-    const angle = random() * TAU;
-    const low = random() * 12;
-    const sweep = (random() - .5) * .5;
-    const points = [];
-    for (let j = 0; j < 5; j++) {
-      const position = wallPosition(angle + sweep * j / 4 + (random() - .5) * .1, low + j * 1.3);
-      position.x *= .88 + random() * .055;
-      position.z *= .88 + random() * .055;
-      points.push(position);
-    }
-    tinyVessels.push(tubeGeometry(points, .054 + random() * .1, .15, 15, 5));
-  }
-  const tinyVesselMesh = addMesh(scene, joinTubes(tinyVessels), tinyVesselMaterial);
+  const tinyVesselMesh = addMesh(scene, wallVessels(), tinyVesselMaterial);
+  // (The wall's vessels used to draw this many numbers: what follows keeps its places.)
+  for (let i = 0; i < 1330; i++) random();
 
   const bulb = new THREE.PointLight(0xffb07c, 200, 34, 2);
   bulb.position.set(3.5, 3.8, -30.5);

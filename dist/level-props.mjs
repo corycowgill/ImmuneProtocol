@@ -1553,13 +1553,14 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
       // The heart's roof is low: its river runs just under it, corner to corner between the valves.
       rivers.push(river([[-44, 9.5, 46], [-20, 10.8, 22], [0, 11.2, 0], [20, 10.8, -22], [44, 9.5, -46]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), 3, 16, .5, 2));
     }
+    for (const flow of rivers) vesselSheath(root, flow, 0xffc2bc);
     // Ground-level torrents race along both walls just outside the playable floor. The heart's
-    // valve sleeves sit there instead.
+    // valve sleeves sit there instead. They have no sheath of their own: the chamber's wall is their
+    // bank, and a film round them would cut in and out of it in a hard line.
     if (area !== 'heart') {
       rivers.push(river(spread([[-46, 2, -62], [-49, 2.4, -30], [-50, 2.6, 0], [-49, 2.4, 30], [-44, 2, 62]]), 2.6, 18, .45, 2.2));
       rivers.push(river(spread([[44, 2, 62], [49, 2.4, 30], [50, 2.6, 0], [49, 2.4, -30], [46, 2, -62]]), 2.6, 18, .45, 2.2));
     }
-    for (const flow of rivers) vesselSheath(root, flow, 0xffc2bc);
     const total = 820;
     const cells = bloodRiver(root, rivers, total, time, random);
     const plasma = rivers.map(flow => plasmaHaze(root, flow, glow, 0xff9a8a, 90, random));

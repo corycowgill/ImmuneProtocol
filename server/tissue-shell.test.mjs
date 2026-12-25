@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
-import { baseFloorHeight, floorTint, setTerrainArea, wallGeometry } from '../dist/arena-scene.mjs';
+import { baseFloorHeight, closedNormals, floorTint, roofGeometry, setTerrainArea, shadeRoofline, texturedLobe, wallGeometry, wallMargin, wallVessels } from '../dist/arena-scene.mjs';
+import { roofHeight, roofScale } from '../dist/landmarks.mjs';
+import { sleeve } from '../dist/heart-valve.mjs';
 import { replaceTexture } from '../dist/arena-textures.mjs';
 import { FLOOR_GLSL, FLOOR_PADS, GroundShadowMaterial, groundRing, layRing } from '../dist/ground-ring.mjs';
 import { FORM_HEIGHT, NODE_CLEAR, PATH_CLEAR, floorLayout } from '../dist/floor-layout.mjs';
@@ -30,6 +32,68 @@ test('the wall closes on itself without a seam', () => {
     for (const axis of ['getX', 'getY', 'getZ']) {
       assert.ok(Math.abs(position[axis](a) - position[axis](b)) < 1e-3);
       assert.ok(Math.abs(normal[axis](a) - normal[axis](b)) < 1e-6);
+    }
+  }
+});
+
+// Vertices that stand in one place but carry different normals: where the light would break in a line.
+function brokenJoins({ attributes: { position, normal } }) {
+  const seen = new Map();
+  let broken = 0;
+  for (let i = 0; i < position.count; i++) {
+    const key = [position.getX(i), position.getY(i), position.getZ(i)].map(value => Math.round(value * 5e3)).join();
+    if (!seen.has(key)) seen.set(key, i);
+    else if (new THREE.Vector3().fromBufferAttribute(normal, i).dot(new THREE.Vector3().fromBufferAttribute(normal, seen.get(key))) < .9999) broken++;
+  }
+  return broken;
+}
+
+test('closed shapes carry no line of light where they join', () => {
+  assert.equal(brokenJoins(sleeve()), 0, 'the heart valves\' sleeves');
+  assert.equal(brokenJoins(texturedLobe(1, 24, 14, .17)), 0, 'lobes');
+  assert.equal(brokenJoins(closedNormals(new THREE.TorusGeometry(4, .3, 16, 92), 92, true)), 0, 'rings');
+});
+
+test('a valve\'s sleeve is closed at its far end and stays inside its walls', () => {
+  const { attributes: { position }, index } = sleeve(), edges = new Map(), key = i => [position.getX(i), position.getY(i), position.getZ(i)].map(value => Math.round(value * 5e3)).join();
+  for (let i = 0; i < index.count; i += 3) {
+    const corner = [0, 1, 2].map(k => key(index.getX(i + k)));
+    if (new Set(corner).size < 3) continue;
+    for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
+      const edge = [corner[a], corner[b]].sort().join('|');
+      edges.set(edge, (edges.get(edge) ?? 0) + 1);
+    }
+  }
+  const open = [...edges].filter(([, faces]) => faces === 1).map(([edge]) => edge.split('|')[0].split(',')[2] / 5e3);
+  assert.ok(open.length > 0 && open.every(z => z > .7), 'open only at the mouth');
+});
+
+test('the wall\'s own vessels lie on the wall, not in front of it', () => {
+  const { attributes: { position }, index } = wallVessels();
+  let out = 0;
+  for (let i = 0; i < position.count; i++) out = Math.max(out, wallMargin(position.getX(i), position.getY(i), position.getZ(i)) * 78);
+  assert.ok(out < 1.6, `the farthest stands ${out.toFixed(2)} m off the wall`);
+  assert.ok(index.count / 3 < 18000);
+});
+
+test('wall and roof sink into one shade along the line where they meet, in every arena', () => {
+  const wall = wallGeometry(), roof = roofGeometry();
+  const lit = wall.attributes.color.array.slice();
+  for (const area of ['artery', 'heart', 'junction', 'ear']) {
+    shadeRoofline(wall, roof, roofScale(area));
+    const { position, color, normal } = wall.attributes;
+    let met = 0, open = 0;
+    for (let i = 0; i < position.count; i++) {
+      const below = roofHeight(position.getX(i), position.getZ(i), roofScale(area)) - position.getY(i), kept = color.getX(i) / lit[i * 3];
+      if (Math.abs(below) < .3) { met++; assert.ok(kept < .14, area); assert.ok(normal.getY(i) < -.3, `${area}: and faces down into it`); }
+      if (below > 6) { open++; assert.ok(Math.abs(kept - 1) < 1e-5, `${area}: the wall below is as it was`); }
+    }
+    assert.ok(met > 100 && open > 1000, area);
+    // The roof, where it reaches the wall and over the middle of the chamber.
+    for (let i = 0; i < roof.attributes.position.count; i++) {
+      const x = roof.attributes.position.getX(i), y = roof.attributes.position.getY(i) * roofScale(area), z = roof.attributes.position.getZ(i), margin = wallMargin(x, y, z);
+      if (Math.abs(margin) < .004) assert.ok(roof.attributes.color.getX(i) < .16, area);
+      if (margin > .2) assert.ok(Math.abs(roof.attributes.color.getX(i) - 1) < 1e-5, area);
     }
   }
 });
