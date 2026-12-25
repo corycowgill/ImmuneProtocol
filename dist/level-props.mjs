@@ -9,6 +9,7 @@ const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
 import { bioTexture } from './bio-textures.mjs';
 import { addLevelDetails, placement } from './level-details.mjs';
+import { morphing, turned } from './ground-growth.mjs';
 import { addLandmarks, crystalBurst, crystalStone, glassy, roofHeight, roofScale } from './landmarks.mjs';
 
 // Large-scale set dressing and ambient VFX for every arena: blood-cell rivers and a pumping valve
@@ -780,7 +781,9 @@ function placeOnRing(patrol, ring, angle, random) {
 // ---------------------------------------------------------------- small intestine
 
 function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
-  const geometry = fingerGeometry(16, 14), farther = fingerGeometry(9, 9);
+  // Bent onto the coarser finger before it takes its place (ground-growth.mjs).
+  const finger = (rows, radial) => turned(fingerGeometry(rows, radial), radial, rows);
+  const whole = morphing([[finger(16, 14), 300], [finger(8, 7), 0]]);
   const tall = addSway(bioMaterial('mucosa', [2, 7], {
     color: 0xffd9d0, roughness: .46, clearcoat: .55, sheen: .7, sheenColor: 0xffc2b8, emissive: 0x3a0a10, emissiveIntensity: .18,
   }), time, .022, .8, 'villus-tall');
@@ -801,7 +804,7 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
     const scale = 1.0 + random() * .16;
     placements.push([Math.cos(angle) * FLOOR_X * scale, Math.sin(angle) * FLOOR_Z * scale, .8 + random() * .7, 7 + random() * 11]);
   }
-  const forest = new THREE.InstancedMesh(geometry, tall, placements.length);
+  const forest = new THREE.InstancedMesh(whole[0][0], tall, placements.length);
   placements.forEach(([x, z, width, height], index) => {
     tempE.set((random() - .5) * .12, random() * TAU, (random() - .5) * .12);
     tempM.compose(tempA.set(x, -.3, z), tempQ.setFromEuler(tempE), tempS.set(width, height, width));
@@ -810,9 +813,10 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
     forest.setColorAt(index, new THREE.Color(tint, tint * (.86 + random() * .1), tint * (.88 + random() * .1)));
   });
   root.add(forest);
-  chunkInstances(forest, { lod: farther, lodPixels: 110 });
+  chunkInstances(forest, { lod: whole });
   const grassCount = 2600;
-  const meadow = new THREE.InstancedMesh(fingerGeometry(6, 7), grass, grassCount);
+  const blades = morphing([[finger(10, 12), 170], [finger(5, 6), LOD_COARSE_PX], [finger(3, 5), 0]]);
+  const meadow = new THREE.InstancedMesh(blades[0][0], grass, grassCount);
   for (let i = 0; i < grassCount; i++) {
     let x, z;
     do {
@@ -830,7 +834,7 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
     meadow.setColorAt(i, new THREE.Color(tint, tint * .9, tint * .9));
   }
   root.add(meadow);
-  const patches = chunkInstances(meadow, { cell: 21, lod: [[fingerGeometry(9, 12), 170], [fingerGeometry(6, 7), LOD_COARSE_PX], [fingerGeometry(3, 5), 0]] });
+  const patches = chunkInstances(meadow, { cell: 21, lod: blades });
   return quality => patches.setFraction(quality ? 1 : 800 / grassCount);
 }
 

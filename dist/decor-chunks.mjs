@@ -9,6 +9,10 @@ const patches = new Set();
 // Pixels across (radius in the drawing buffer) below which a patch takes its coarse mesh, and
 // above which it takes the full one back: the gap keeps a patch from flipping at the boundary.
 export const LOD_COARSE_PX = 10, LOD_BACK = 1.1;
+// A mesh that knows its next, coarser one's shape (ground-growth.mjs morphing) is bent onto it from
+// this many times the size of the switch down to LOD_BACK times it, so the switch does not show.
+// Each level's size must be at least this many times the next one's, or a bend would start late.
+export const LOD_BEND = 2.2;
 // Pieces that taper away (level-details.mjs steadySpecular) shrink between these radii, in
 // pixels on a 1080-line screen: whole at `full`, gone at `gone`. A tapering patch is sorted by
 // size, so the pieces that are gone everywhere in it are simply not sent to the graphics card.
@@ -84,6 +88,7 @@ export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null, taper = f
     patch.userData.instances = patch.userData.limit = bucket.length;
     patch.userData.far = far;
     watch(patch, pad + maxScale * extraRadius);
+    if (levels?.[0].geometry.morphAttributes.position) patch.morphTargetInfluences = [0]; // (three.js leaves this to each instance)
     if (levels) patch.userData.lod = { levels, level: 0, full: mesh.geometry, coarse: levels.at(-1).geometry, radius: maxScale * reach };
     if (taper) {
       patch.userData.sizes = Float32Array.from(bucket, source => sizes[source]);
@@ -228,5 +233,9 @@ export function cullDecor(camera, fog, height = 1080) {
     while (level > 0 && px > levels[level - 1].px * LOD_BACK) level--;
     lod.level = level;
     patch.geometry = levels[level].geometry;
+    if (patch.morphTargetInfluences) {
+      const size = levels[level].px;
+      patch.morphTargetInfluences[0] = size && 1 - THREE.MathUtils.smoothstep(px, size * LOD_BACK, size * LOD_BEND);
+    }
   }
 }
