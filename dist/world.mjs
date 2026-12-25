@@ -241,7 +241,7 @@ export class World {
         part.receiveShadow = true;
       }
     });
-    this.weaponAmbient = new THREE.HemisphereLight(0xf9ded4, 0x66313b, 1.16);
+    this.weaponAmbient = new THREE.HemisphereLight(0xf9ded4, 0x66313b, 1.55);
     this.weaponScene.add(this.weaponAmbient);
     this.weaponKey = new THREE.DirectionalLight(0xffcfb4, 1.72);
     this.weaponKey.castShadow = true;
@@ -250,14 +250,14 @@ export class World {
     this.weaponKey.shadow.camera = new THREE.OrthographicCamera(-.87, .87, .87, -.87, .05, 5);
     this.weaponKey.shadow.bias = -.00025;
     this.weaponKey.shadow.normalBias = .003;
-    this.weaponRim = new THREE.DirectionalLight(0xaed5db, 1.04);
+    this.weaponRim = new THREE.DirectionalLight(0xaed5db, 2.4);
     this.weaponRim.position.set(.7, .8, -.6);
     const weaponBounce = this.weaponBounce = new THREE.DirectionalLight(0xffd8c7, 1.24);
     weaponBounce.position.set(-.95, .28, .8);
     this.weaponFlash = new THREE.PointLight(0xffc776, 0, 2.3, 2);
     // A soft fill from the eye, so faces turned toward the camera (the back of the receiver in
     // aim-down-sights) read as gunmetal instead of black.
-    const weaponFill = new THREE.DirectionalLight(0xdfe6ea, .9);
+    const weaponFill = new THREE.DirectionalLight(0xdfe6ea, 1.4);
     weaponFill.position.set(.1, .25, 1);
     this.weaponScene.add(this.weaponKey, this.weaponKey.target, this.weaponRim, weaponBounce, weaponFill, this.weaponFlash);
     this.weaponPose = {

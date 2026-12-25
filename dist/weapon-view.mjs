@@ -72,14 +72,14 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   model.position.set(
     lerp(hipX + hip.x, -world.weaponSight.x, aim) + walk * .022 - pose.swayX * sway + rp.gun.x * lowerSights,
     lerp(-.27 + hip.y, -world.weaponSight.y, aim) + idle + step * .011 + pose.swayY * sway
-      + rp.gun.y * lowerSights - pose.lowered * .42 - pose.recoil * .014 - pose.swap * .34,
+      + rp.gun.y * lowerSights - pose.lowered * .42 - pose.recoil * .014 * (1 - .8 * aim) - pose.swap * .34,
     // Aiming brings the sight close to the eye, as a cheek weld does: the stock passes behind the
     // camera and only the sight hood and the top of the receiver frame the view. The sight stays
     // on the screen centre at any depth.
-    lerp(-.64 + hip.z, (world.carbine.adsDepth ?? ADS_DEPTH) + hip.z * .6, aim) + pose.recoil * .068 + rp.gun.z,
+    lerp(-.64 + hip.z, (world.carbine.adsDepth ?? ADS_DEPTH) + hip.z * .6, aim) + pose.recoil * .068 * (1 - .72 * aim) + rp.gun.z,
   );
   model.rotation.set(
-    lerp(.12, 0, aim) + pose.recoil * .065 + rp.gun.rx - pose.lowered * .63 - pose.swayY - pose.swap * .7,
+    lerp(.12, 0, aim) + pose.recoil * .065 * (1 - .75 * aim) + rp.gun.rx - pose.lowered * .63 - pose.swayY - pose.swap * .7,
     lerp(.18, 0, aim) + rp.gun.ry - pose.swayX,
     lerp(-.06, 0, aim) + walk * .035 + rp.gun.rz - pose.lowered * .25,
   );
@@ -152,7 +152,8 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   const { hand } = rp;
   const rest = world.supportRest, seatAt = world.magazineRest;
   const target = world.reloadHandTarget ??= new THREE.Vector3();
-  supportHand.position.copy(rest);
+  const hold = world.carbine.supportHold;
+  supportHand.position.copy(rest).add(hold.shift);
   if (hand.pouch) supportHand.position.lerp(target.set(rest.x - .05, rest.y - .38, rest.z + .2), hand.pouch);
   if (hand.mag) supportHand.position.lerp(world.magazineHandPosition, hand.mag);
   if (hand.action) {
@@ -163,7 +164,9 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   }
   if (hand.port) supportHand.position.lerp(target.set(seatAt.x - .02, seatAt.y + .03, seatAt.z), hand.port);
   const reach = Math.max(hand.mag, hand.pouch, hand.action, hand.port);
-  supportHand.rotation.set(hand.rx - reach * .2, reach * .15, hand.rz + reach * .3);
+  // At rest the hand is turned to how it holds this weapon; it lets go of that to work.
+  const held = 1 - reach;
+  supportHand.rotation.set(hand.rx - reach * .2 + hold.turn.x * held, reach * .15 + hold.turn.y * held, hand.rz + reach * .3 + hold.turn.z * held);
   // Climbing: the off hand lets go of the weapon and reaches up and forward onto the ledge,
   // palm down, then comes back to the grip as the suit tops out.
   const grab = world.feel?.climb > 0 && !reduceMotion ? Math.sin(Math.min(1, (1 - world.feel.climb) * 1.25) * Math.PI) : 0;
@@ -174,6 +177,10 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     supportHand.rotation.x -= grab * 1.1;
     supportHand.rotation.z += grab * .35;
   }
+  // Throwing (throw-arm.mjs), that same hand is off the weapon, and comes back up to it at the end.
+  const thrown = world.feel?.throw > 0 && !reduceMotion ? 1 - smoothstep(1 - world.feel.throw, .7, 1) : 0;
+  supportHand.visible = thrown < 1;
+  if (thrown > 0) supportHand.position.lerp(target.set(rest.x - .05, rest.y - .38, rest.z + .2), thrown);
   bolt.position.z = Math.max(pose.recoil * .033, rp.bolt);
   poseHands(reach, Math.min(pose.recoil,1));
   flash.visible = pose.flash > 0;
@@ -182,6 +189,10 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   // Looking through a rifle scope replaces the model with the scope overlay.
   model.visible = pose.lowered < .91 && !(sim.weapon.scope && aim > .86);
   world.carbine.update(dt, pose, sim.player.ammo);
+  // The shot goes where the suit aims, not where a kicking view points (world.mjs applyFeel), and
+  // the weapon is seen through its own lens: the reticle is told the true aim in that lens.
+  const lens = Math.tan(world.weaponCamera.fov * Math.PI / 360) / Math.tan(world.camera.fov * Math.PI / 360);
+  world.carbine.aimSight?.(aim, Math.tan(feel?.kickY ?? 0) * lens, -Math.tan(feel?.kickP ?? 0) * lens);
   // A magazine between hands is off screen; the launcher shows the rocket being loaded.
   if (pose.reloadWeight > 0) magazine.visible = rp.mag.show || !rp.mag.away;
   else if (world.carbine.weapon !== 'launcher') magazine.visible = true;
@@ -191,7 +202,8 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   world.weaponKey.position.set(-1.3, 1.76, -.92)
     .applyQuaternion(world.weaponLightRotation).add(world.weaponKey.target.position);
   world.weaponScene.environmentRotation.setFromQuaternion(world.weaponLightRotation);
-  world.weaponFlash.intensity = flash.visible ? 3.4 * flashStrength * (pose.flash / .037) : 0;
+  // Aimed, the flash is a few centimetres beyond the sight: at full strength it bleaches the rim.
+  world.weaponFlash.intensity = flash.visible ? 3.4 * flashStrength * (pose.flash / .037) * (1 - .8 * aim) : 0;
   muzzle.getWorldPosition(world.weaponFlash.position);
 }
 
@@ -229,8 +241,8 @@ export function updateRepairTool(world, sim, idle, walk, reduceMotion) {
   const direction = world.toolDirection.subVectors(world.toolTarget, start);
   if (direction.lengthSq() < .01) return;
   world.toolStream.scale.y = direction.length();
-  // Seen from a third-person camera a few metres back, the stream needs more body to read.
-  world.toolStream.scale.x = world.toolStream.scale.z = world.thirdPerson ? 2.6 : 1;
+  // The bead of sealant needs body to read against wet tissue, most of all from a few metres back.
+  world.toolStream.scale.x = world.toolStream.scale.z = world.thirdPerson ? 2.6 : 2.2;
   world.toolStream.position.copy(start).lerp(world.toolTarget, .5);
   world.toolStream.quaternion.setFromUnitVectors(UP, direction.normalize());
   world.toolStream.material.opacity = reduceMotion ? .30 : .36 + Math.sin(world.clock * 17) * .08;

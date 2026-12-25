@@ -226,27 +226,60 @@ export class TracerPool {
   }
 }
 
-// The reticle projected in a reflex or red-dot sight's glass: a lit dot inside a broken ring,
-// drawn additively so it glows over whatever is behind the window. Faces +Z (back toward the eye).
+// The reticle projected in a reflex or red-dot sight's glass: a lit dot inside a broken ring with
+// four short ticks, drawn additively so it glows over whatever is behind the window. Faces +Z
+// (back toward the eye). Fine lines at twice the size they are shown, so they stay crisp.
 function reticleTexture() {
-  return canvasTexture(128, (c, w, h) => {
+  return canvasTexture(256, (c, w, h) => {
     const x = w / 2, y = h / 2;
-    c.shadowColor = 'rgba(255,255,255,.9)'; c.shadowBlur = 6;
-    c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = 3.2;
-    for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(x, y, 40, i * TAU / 4 + .22, (i + 1) * TAU / 4 - .22); c.stroke(); }
-    c.lineWidth = 3.6;
-    c.beginPath(); c.moveTo(x, y + 48); c.lineTo(x, y + 60); c.stroke();
-    const dot = c.createRadialGradient(x, y, 0, x, y, 9);
-    dot.addColorStop(0, 'rgba(255,255,255,1)'); dot.addColorStop(.45, 'rgba(255,255,255,.95)'); dot.addColorStop(1, 'rgba(255,255,255,0)');
-    c.fillStyle = dot; c.beginPath(); c.arc(x, y, 9, 0, TAU); c.fill();
+    c.strokeStyle = '#fff'; c.lineCap = 'butt';
+    const ring = (width, alpha) => {
+      c.lineWidth = width; c.globalAlpha = alpha;
+      for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(x, y, 84, i * TAU / 4 + .16, (i + 1) * TAU / 4 - .16); c.stroke(); }
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        c.beginPath(); c.moveTo(x + dx * 84, y + dy * 84); c.lineTo(x + dx * (dy > 0 ? 118 : 102), y + dy * (dy > 0 ? 118 : 102)); c.stroke();
+      }
+    };
+    ring(13, .10); ring(8, .22); ring(4.6, 1);
+    c.globalAlpha = 1;
+    const dot = c.createRadialGradient(x, y, 0, x, y, 17);
+    dot.addColorStop(0, 'rgba(255,255,255,1)'); dot.addColorStop(.42, 'rgba(255,255,255,1)'); dot.addColorStop(.56, 'rgba(255,255,255,.28)'); dot.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = dot; c.beginPath(); c.arc(x, y, 17, 0, TAU); c.fill();
   });
 }
 
-let reticleMap;
-export function createHoloReticle(size, color = 0x7dffa4) {
-  reticleMap ??= reticleTexture();
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), weaponGlow(reticleMap, color, 1));
+// The marksman optics' reticle: hairlines that stop short of a lit centre dot, with range marks.
+function crossTexture() {
+  return canvasTexture(256, (c, w, h) => {
+    const x = w / 2, y = h / 2;
+    c.fillStyle = '#fff';
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const bar = (from, to, half, alpha) => {
+        c.globalAlpha = alpha;
+        const ax = x + dx * from, ay = y + dy * from, bx = x + dx * to, by = y + dy * to;
+        c.fillRect(Math.min(ax, bx) - (dx ? 0 : half), Math.min(ay, by) - (dy ? 0 : half), dx ? to - from : half * 2, dy ? to - from : half * 2);
+      };
+      if (dy >= 0) { bar(16, 66, 1.4, .8); bar(66, 118, 3.4, .55); }
+      if (dx || dy > 0) for (const at of [30, 44, 58]) {
+        c.globalAlpha = .85;
+        c.fillRect(x + dx * at - (dx ? 1.2 : 6), y + dy * at - (dy ? 1.2 : 6), dx ? 2.4 : 12, dy ? 2.4 : 12);
+      }
+    }
+    c.globalAlpha = 1;
+    const dot = c.createRadialGradient(x, y, 0, x, y, 8);
+    dot.addColorStop(0, 'rgba(255,255,255,1)'); dot.addColorStop(.5, 'rgba(255,255,255,1)'); dot.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = dot; c.beginPath(); c.arc(x, y, 8, 0, TAU); c.fill();
+  });
+}
+
+let reticleMap, crossMap;
+// `window` is the half width and height of the glass it shows in, in metres: a collimated reticle
+// moves across the glass to stay on the aim (weapon-view.mjs) and goes out at its edge.
+export function createHoloReticle(size, color = 0x7dffa4, window = null, style = 'ring') {
+  const map = style === 'cross' ? crossMap ??= crossTexture() : reticleMap ??= reticleTexture();
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), weaponGlow(map, color, 1));
   mesh.material.color.multiplyScalar(2.4);
   mesh.renderOrder = 3;
+  mesh.userData.reticle = window ?? { x: size * .75, y: size * .6 };
   return mesh;
 }

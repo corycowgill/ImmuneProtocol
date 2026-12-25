@@ -3,7 +3,7 @@
 // skins, side decals, receiver stickers and hanging charms. The carbine's slot parts and the
 // gloves come from carbine.mjs.
 import * as THREE from './vendor/three.module.js';
-import { ACCENT_GLOW, accentPalette, createCarbine, finishPalette, finishTexture } from './carbine.mjs';
+import { ACCENT_GLOW, accentPalette, createCarbine, finishPalette, finishTexture, joinParts, kitMaterials, scopeLens, scopeParts, sightFrame, sightPane } from './carbine.mjs';
 import { createHoloReticle } from './shot-fx.mjs';
 import {
   DEFAULT_WEAPON_LOADOUT, WEAPON_CHARMS, WEAPON_DECALS, WEAPON_STICKERS, WEAPON_SKINS, normalizeWeaponLoadout,
@@ -66,26 +66,10 @@ export function modelledNode(scene, name, materials, kind) {
   return node;
 }
 
-const textures = {};
-const texture = kind => (textures[kind] ??= finishTexture(kind));
-
 export function createKit() {
-  const brushed = texture('steel');
-  const molded = texture('polymer');
+  const { shell, ...metals } = kitMaterials();
   const kit = {
-    shell: makeWeathered(makeSkinnable(new THREE.MeshStandardMaterial({
-      color: 0xbeb6a3, metalness: .18, roughness: .52, map: molded, roughnessMap: molded, bumpMap: molded, bumpScale: .0027,
-    })), 'shell'),
-    steel: new THREE.MeshPhysicalMaterial({
-      color: 0x7d8588, metalness: .79, roughness: .45, map: brushed, roughnessMap: brushed,
-      bumpMap: brushed, bumpScale: .0016, clearcoat: .09, clearcoatRoughness: .5,
-    }),
-    dark: new THREE.MeshPhysicalMaterial({
-      color: 0x4b5257, metalness: .52, roughness: .44, map: brushed, bumpMap: brushed, bumpScale: .00115,
-      clearcoat: .1, clearcoatRoughness: .49,
-    }),
-    edge: new THREE.MeshStandardMaterial({ color: 0xa4a9a5, metalness: .9, roughness: .28, map: brushed }),
-    rubber: new THREE.MeshStandardMaterial({ color: 0x383c41, roughness: .78, map: molded }),
+    shell: makeWeathered(makeSkinnable(shell), 'shell'), ...metals,
     accent: new THREE.MeshStandardMaterial({
       color: 0x4c9a60, emissive: 0x4ebf74, emissiveIntensity: ACCENT_GLOW, metalness: .33, roughness: .22,
     }),
@@ -93,6 +77,7 @@ export function createKit() {
       color: 0x548d76, transparent: true, opacity: .2, metalness: .18, roughness: .08, clearcoat: 1, clearcoatRoughness: .04,
       envMapIntensity: 1.5, depthWrite: false,
     }),
+    lens: scopeLens(),
     shellCasing: new THREE.MeshStandardMaterial({ color: 0xb8332b, metalness: .25, roughness: .45 }),
     brass: new THREE.MeshStandardMaterial({ color: 0xc89a4b, metalness: .9, roughness: .3 }),
   };
@@ -102,7 +87,7 @@ export function createKit() {
 
 export function paint(kit, build) {
   const palette = finishPalette(build.finish);
-  dressShell(kit.shell, build.skin, palette.shell, texture('polymer'));
+  dressShell(kit.shell, build.skin, palette.shell, finishTexture('polymer'));
   kit.steel.color.setHex(palette.steel);
   kit.dark.color.setHex(palette.receiver);
   kit.edge.color.setHex(palette.trim);
@@ -212,48 +197,32 @@ function addSlotParts(root, kit, spec) {
   }
   const tips = { standard: -r * 3, compensator: -r * 4.4, 'flash-hider': -r * 4.5 };
 
-  const sightHeights = {};
+  // What changes as each optic comes up to the eye (aimSight): its reticle, and a scope's lenses.
+  const sightHeights = {}, aimParts = {};
   const standardOptic = variant('optic', 'standard');
-  sightHeights.standard = spec.ownSights(standardOptic);
+  sightHeights.standard = spec.ownSights(standardOptic, aimParts);
   const marksman = variant('optic', 'marksman-optic');
-  const scopeY = optic.y + optic.scopeLift;
-  panel(optic.width * .8, optic.y * 0 + .018, optic.length * 1.2, .004, kit.dark, 0, optic.y + .009, optic.z, marksman);
-  lathe([[.022, -.09], [.034, -.09], [.039, -.08], [.038, -.06], [.026, -.045], [.027, .035], [.034, .05], [.034, .078],
-    [.024, .08], [.022, .07], [.022, -.09]].map(([a, b]) => [a * optic.scale, b * optic.scale]),
-  kit.steel, 0, scopeY, optic.z, marksman);
-  mesh(new THREE.CircleGeometry(.025 * optic.scale, 28), kit.glass, 0, scopeY, optic.z - .081 * optic.scale, marksman).rotation.y = Math.PI;
-  for (const dz of [-.05, .03]) panel(.026 * optic.scale, scopeY - optic.y, .012, .003, kit.dark, 0, (scopeY + optic.y) / 2, optic.z + dz * optic.scale, marksman);
-  const dial = mesh(new THREE.CylinderGeometry(.011 * optic.scale, .013 * optic.scale, .013, 16), kit.edge, 0, scopeY + .034 * optic.scale, optic.z, marksman);
-  dial.rotation.y = .3;
+  const scopeY = optic.y + optic.scopeLift, k = optic.scale;
+  panel(.05 * k, .010, .13 * k, .003, kit.dark, 0, optic.y + .005, optic.z, marksman);
+  aimParts['marksman-optic'] = scopeParts({ mesh, y: scopeY, z: optic.z, scale: k, materials: kit, lens: kit.lens, parent: marksman });
+  for (const dz of [-.052, .034]) {
+    const foot = optic.y + .008, top = scopeY - .030 * k;
+    if (top > foot) panel(.024 * k, top - foot + .004, .012 * k, .003, kit.dark, 0, (foot + top) / 2, optic.z + dz * k, marksman);
+    mesh(new THREE.TorusGeometry(.0302 * k, .0034 * k, 8, 32), kit.dark, 0, scopeY, optic.z + dz * k, marksman).scale.z = 2;
+  }
   sightHeights['marksman-optic'] = scopeY;
   const reflex = variant('optic', 'reflex-sight');
-  const reflexY = optic.y + optic.reflexLift;
-  panel(.05 * optic.scale, .016, .06 * optic.scale, .004, kit.dark, 0, optic.y + .008, optic.z, reflex);
-  const hood = new THREE.Shape();
-  const w = .03 * optic.scale;
-  hood.moveTo(-w, -w * .8);
-  hood.lineTo(w, -w * .8);
-  hood.lineTo(w * 1.05, w * .5);
-  hood.lineTo(w * .7, w * .95);
-  hood.lineTo(-w * .7, w * .95);
-  hood.lineTo(-w * 1.05, w * .5);
-  hood.closePath();
-  const hole = new THREE.Path();
-  hole.moveTo(-w * .78, -w * .5);
-  hole.lineTo(w * .78, -w * .5);
-  hole.lineTo(w * .8, w * .4);
-  hole.lineTo(w * .55, w * .7);
-  hole.lineTo(-w * .55, w * .7);
-  hole.lineTo(-w * .8, w * .4);
-  hole.closePath();
-  hood.holes.push(hole);
-  mesh(new THREE.ExtrudeGeometry(hood, { depth: .014, bevelEnabled: true, bevelThickness: .002, bevelSize: .002, bevelSegments: 2 }),
-    kit.shell, 0, reflexY, optic.z - .01, reflex);
-  panel(w * 1.5, w * 1.1, .003, .001, kit.glass, 0, reflexY + w * .1, optic.z, reflex);
-  const reticle = createHoloReticle(w * .9, 0xff6a52);
-  reticle.position.set(0, reflexY + w * .1, optic.z + .005);
+  const reflexY = optic.y + optic.reflexLift, wide = .070 * k, tall = .058 * k;
+  const base = reflexY - tall / 2 - .006;
+  panel(.048 * k, .012, .056 * k, .003, kit.dark, 0, optic.y + .006, optic.z, reflex);
+  if (base > optic.y + .012) panel(.032 * k, base - optic.y - .010, .036 * k, .003, kit.shell, 0, (base + optic.y + .012) / 2, optic.z, reflex);
+  mesh(sightFrame(wide, tall, { rim: .0042, depth: .013, corner: .026 * k, foot: .003 }), kit.shell, 0, reflexY, optic.z - .004, reflex);
+  mesh(sightPane(wide, tall, .026 * k), kit.glass, 0, reflexY, optic.z - .006, reflex);
+  const reticle = createHoloReticle(.027 * k, 0xff6a52, { x: wide / 2, y: tall / 2 });
+  reticle.position.set(0, reflexY, optic.z - .003);
   reflex.add(reticle);
-  sightHeights['reflex-sight'] = reflexY + w * .1;
+  aimParts['reflex-sight'] = { reticle };
+  sightHeights['reflex-sight'] = reflexY;
 
   variant('receiver', 'standard');
   const rapid = variant('receiver', 'rapid-receiver');
@@ -312,9 +281,10 @@ function addSlotParts(root, kit, spec) {
   box('standard', 1, 1, false);
   box('extended-magazine', 1.45, 1.05, false);
   box('quick-magazine', .7, .95, true);
+  for (const variants of Object.values(parts)) for (const part of Object.values(variants)) joinParts(part);
 
   return {
-    parts, magazine: magazineGroup, magazineGrips: grips,
+    parts, aimParts, magazine: magazineGroup, magazineGrips: grips,
     muzzleFor: build => new THREE.Vector3(0, barrel.y, sockets[build.barrel] + tips[build.muzzle]),
     sightFor: build => new THREE.Vector3(0, sightHeights[build.optic], optic.z),
     apply(build) {
@@ -340,12 +310,12 @@ function buildSniper(kit) {
   const bolt = group();
   const slots = addSlotParts(root, kit, {
     barrel: { start: -.29, length: .62, radius: .017, y: .02, fluted: true, muzzleScale: 1.1 },
-    optic: { y: .075, z: -.15, width: .07, length: .2, scale: 1.25, scopeLift: .072, reflexLift: .045 },
+    optic: { y: .066, z: -.15, scale: 1.25, scopeLift: .084, reflexLift: .074 },
     receiver: { y: .01, z: -.12, width: .11, height: .1, length: .36 },
     magazine: { position: [0, -.05, -.17], width: .056, height: .07, depth: .085, tilt: .05 },
     ownSights(part) {
       const y = .075 + .075;
-      panel(.07, .018, .26, .004, kit.dark, 0, .084, -.15, part);
+      panel(.046, .016, .25, .005, kit.dark, 0, .084, -.15, part);
       lathe([[.026, -.17], [.042, -.17], [.046, -.155], [.044, -.13], [.03, -.11], [.031, .1], [.04, .12], [.04, .16],
         [.03, .165], [.026, .15], [.026, -.17]], kit.steel, 0, y, -.15, part);
       mesh(new THREE.CircleGeometry(.03, 28), kit.glass, 0, y, -.32, part).rotation.y = Math.PI;
@@ -377,15 +347,25 @@ function buildShotgun(kit) {
   const bolt = group();
   const slots = addSlotParts(root, kit, {
     barrel: { start: -.25, length: .48, radius: .024, y: .022, muzzleScale: 1 },
-    optic: { y: .058, z: -.12, width: .08, length: .18, scale: 1, scopeLift: .05, reflexLift: .03 },
+    optic: { y: .058, z: -.12, scale: 1, scopeLift: .070, reflexLift: .064 },
     receiver: { y: 0, z: -.1, width: .125, height: .115, length: .31 },
     magazine: { position: [0, -.075, -.13], width: .07, height: .04, depth: .06, shape: 'shell' },
+    // A ghost ring close to the eye and a lit bead on a ramp at the muzzle: the thin ring blurs
+    // away around the bead, and the target sits on top of it.
     ownSights(part) {
-      mesh(new THREE.SphereGeometry(.006, 12, 8), kit.accent, 0, .05, -.7, part);
-      const ring = mesh(new THREE.TorusGeometry(.014, .004, 8, 20), kit.dark, 0, .078, -.12, part);
-      ring.rotation.y = 0;
-      panel(.012, .02, .014, .003, kit.dark, 0, .064, -.12, part);
-      return .078;
+      const y = .116;
+      panel(.034, .009, .040, .0025, kit.dark, 0, .0655, -.12, part);
+      panel(.013, .028, .016, .003, kit.dark, 0, .080, -.12, part);
+      mesh(new THREE.TorusGeometry(.0225, .0026, 10, 40), kit.dark, 0, y, -.12, part);
+      for (const side of [-1, 1]) {
+        const ear = panel(.0032, .024, .012, .0012, kit.steel, side * .0140, .0800, -.12, part);
+        ear.rotation.z = -side * .24;
+        mesh(new THREE.SphereGeometry(.0021, 10, 8), kit.accent, side * .0225, y, -.1172, part);
+      }
+      panel(.010, .046, .030, .002, kit.dark, 0, .069, -.690, part);
+      panel(.0044, .026, .012, .0012, kit.steel, 0, .1015, -.690, part);
+      tube(.0036, .013, kit.accent, 0, y, -.690, part, 12);
+      return y;
     },
   });
   return {
@@ -394,26 +374,42 @@ function buildShotgun(kit) {
     sticker: { position: new THREE.Vector3(-.0606, -.012, -.02), size: .04 },
     decal: { position: new THREE.Vector3(-.0406, -.035, .21), width: .22, height: .07 },
     charm: new THREE.Vector3(-.074, 0, -.215),
+    adsDepth: -.30,
   };
 }
 
+// Left of the tube, where the shooter's eye is.
+const LAUNCHER_SIGHT_X = -.052;
+
 function buildLauncher(kit) {
   const root = new THREE.Group();
-  const { panel, tube, cone, mesh, group } = builder(root);
+  const { panel, mesh, group } = builder(root);
   const y = .045;
   // The body and the bolt are the Blender model, swapped in once loaded.
   const bolt = group();
   const slots = addSlotParts(root, kit, {
     barrel: { start: -.59, length: .14, radius: .068, y, muzzleScale: .8 },
-    optic: { y: y + .062, z: -.16, width: .06, length: .14, scale: 1.1, scopeLift: .05, reflexLift: .032 },
+    optic: { y: y + .062, z: -.16, scale: 1.1, scopeLift: .088, reflexLift: .082 },
     receiver: { y, z: -.12, width: .13, height: .1, length: .3 },
     magazine: { position: [0, y, -.66], width: .1, height: .1, depth: .2, shape: 'rocket' },
-    ownSights(part) {
-      const sy = y + .1;
-      panel(.016, .05, .04, .004, kit.dark, -.035, y + .075, -.16, part);
-      panel(.05, .04, .08, .006, kit.dark, -.035, sy, -.16, part);
-      mesh(new THREE.CircleGeometry(.014, 20), kit.glass, -.035, sy, -.201, part).rotation.y = Math.PI;
-      mesh(new THREE.SphereGeometry(.003, 8, 6), kit.accent, -.035, sy, -.205, part);
+    // The launcher's own sight: an open frame on an arm beside the tube, high enough to look over
+    // the tube's bands, with a lit reticle and a range ladder down the inside of its rim.
+    ownSights(part, aimParts) {
+      const x = LAUNCHER_SIGHT_X, sy = y + .135, wide = .074, tall = .062;
+      const arm = panel(.012, .064, .034, .003, kit.dark, x + .004, y + .080, -.16, part);
+      arm.rotation.z = .10;
+      panel(.030, .010, .046, .003, kit.steel, x + .006, y + .055, -.16, part).rotation.z = .55;
+      mesh(sightFrame(wide, tall, { rim: .0046, depth: .020, corner: .008, foot: .002 }), kit.dark, x, sy, -.163, part);
+      mesh(sightPane(wide, tall, .008), kit.glass, x, sy, -.166, part);
+      const reticle = createHoloReticle(.034, 0xffb060, { x: wide / 2, y: tall / 2 });
+      reticle.position.set(x, sy, -.162);
+      part.add(reticle);
+      for (let i = 0; i < 4; i++) {
+        panel(i % 2 ? .0045 : .0075, .0011, .0016, .0004, kit.accent, x + wide / 2 - (i % 2 ? .0022 : .0037), sy - .008 - i * .0062, -.1535, part);
+      }
+      const knob = mesh(new THREE.CylinderGeometry(.0085, .0085, .008, 18), kit.edge, x - wide / 2 - .008, sy - .016, -.163, part);
+      knob.rotation.z = Math.PI / 2;
+      aimParts.standard = { reticle };
       return sy;
     },
   });
@@ -423,7 +419,7 @@ function buildLauncher(kit) {
     // The launcher's own sight sits off to the left of the tube.
     sightFor: build => {
       const point = sightFor(build);
-      if (build.optic === 'standard') point.x = -.035;
+      if (build.optic === 'standard') point.x = LAUNCHER_SIGHT_X;
       return point;
     },
     supportRest: new THREE.Vector3(-.06, -.07, -.36),
@@ -436,18 +432,28 @@ function buildLauncher(kit) {
 
 function buildPistol(kit) {
   const root = new THREE.Group();
-  const { panel, tube, group } = builder(root);
+  const { panel, mesh, group } = builder(root);
   // The body and the bolt are the Blender model, swapped in once loaded.
   const bolt = group();
   const slots = addSlotParts(root, kit, {
     barrel: { start: -.18, length: .03, radius: .012, y: .028, muzzleScale: 1 },
-    optic: { y: .058, z: -.02, width: .045, length: .08, scale: .62, scopeLift: .028, reflexLift: .018 },
+    optic: { y: .058, z: -.02, scale: .62, scopeLift: .042, reflexLift: .034 },
     receiver: { y: .0, z: -.06, width: .044, height: .036, length: .22 },
     magazine: { position: [0, -.13, .055], width: .036, height: .03, depth: .055, tilt: -.24 },
+    // Three-dot night sights, tall enough to look over the slide: two posts either side of a wide
+    // notch at the back, one blade between them at the front.
     ownSights(part) {
-      panel(.008, .01, .008, .002, kit.accent, 0, .063, -.18, part);
-      panel(.03, .012, .01, .002, kit.dark, 0, .064, .03, part);
-      return .066;
+      const y = .0735;
+      panel(.026, .008, .013, .0016, kit.dark, 0, .0605, .040, part);
+      for (const side of [-1, 1]) {
+        panel(.0075, .013, .011, .0012, kit.dark, side * .0092, .0685, .040, part);
+        const dot = mesh(new THREE.CylinderGeometry(.0016, .0016, .0012, 14), kit.accent, side * .0092, y - .0036, .0458, part);
+        dot.rotation.x = Math.PI / 2;
+      }
+      panel(.0058, .017, .012, .0012, kit.dark, 0, .0650, -.176, part);
+      const bead = mesh(new THREE.CylinderGeometry(.0021, .0021, .0012, 14), kit.accent, 0, y - .0032, -.1698, part);
+      bead.rotation.x = Math.PI / 2;
+      return y;
     },
   });
   return {
@@ -460,6 +466,10 @@ function buildPistol(kit) {
     hipOffset: new THREE.Vector3(-.065, .125, .08),
     // Aimed at arm's length, not pulled in to the cheek like the long guns.
     adsDepth: -.6,
+    // Held two-handed by the suit's own hands: the trigger hand high on the grip with its wrist
+    // level, the support hand closed round it from the left, both below the sights.
+    suitGrip: { position: new THREE.Vector3(.035, -.037, .060), turn: new THREE.Euler(-.434, -.060, .030) },
+    supportHold: { turn: new THREE.Euler(.145, .041, -1.422), shift: new THREE.Vector3(-.063, .041, .055) },
   };
 }
 
@@ -1058,6 +1068,10 @@ export function createArsenalView({ showHands = true } = {}) {
   let active = 'carbine';
   let current = normalizeWeaponLoadout(DEFAULT_WEAPON_LOADOUT);
   const supportRest = carbineSupport.clone();
+  // First person: the support hand comes up the near side of the fore-end, thumb over the top, where
+  // the shooter sees its back and knuckles, instead of lying hidden under it as the rig carries it.
+  const gloveHold = { turn: new THREE.Euler(), shift: new THREE.Vector3() };
+  const longGunHold = { turn: new THREE.Euler(0, .5, -.5), shift: new THREE.Vector3(-.02, .03, .03) };
   const hipOffset = new THREE.Vector3();
   // How far out the sight sits when aimed, where a weapon sets its own (see weapon-view.mjs).
   let adsDepth = null;
@@ -1067,13 +1081,12 @@ export function createArsenalView({ showHands = true } = {}) {
     active = next.weapon;
     carbine.setBodyVisible(active === 'carbine');
     for (const [kind, body] of Object.entries(bodies)) body.root.visible = kind === active;
-    carbine.placeGrip(bodies[active]?.gripRest ?? carbineGripRest);
-    carbine.setModelHandsAllowed(active !== 'pistol');
+    carbine.placeGrip(bodies[active]?.gripRest ?? carbineGripRest, bodies[active]?.suitGrip);
     let decor = carbineDecor;
     if (active === 'carbine') {
       carbine.setLoadout(next);
       carbine.setBodyVisible(true);
-      carbine.sight.position.copy(carbineSight);
+      carbine.sight.position.set(carbineSight.x, carbine.sight.position.y, carbineSight.z);
       supportRest.copy(carbineSupport);
       hipOffset.set(0, 0, 0);
       adsDepth = null;
@@ -1117,6 +1130,35 @@ export function createArsenalView({ showHands = true } = {}) {
     current = next;
   }
 
+  // Called every frame with how far the weapon is aimed (0..1) and where the shot will go, as the
+  // slope of the aim ray in the weapon camera's view (x right, y up; 0, 0 is the screen centre).
+  // The reticle is collimated, as a real one is: it stays on that ray while the housing sways and
+  // kicks around it, and goes out where the ray leaves the glass. A scope's lens clears.
+  const eye = new THREE.Vector3(), ray = new THREE.Vector3(), toModel = new THREE.Matrix4();
+  function aimSight(aim, slopeX = 0, slopeY = 0) {
+    const parts = (active === 'carbine' ? carbine : bodies[active]).aimParts[current.optic];
+    if (!parts) return;
+    const up = THREE.MathUtils.smoothstep(aim, .9, .995);
+    if (parts.lens) {
+      parts.lens.material.opacity = .95 * (1 - up);
+      parts.front.visible = up <= 0;
+    }
+    const { reticle } = parts;
+    if (!reticle) return;
+    const rest = reticle.userData.rest ??= reticle.position.clone();
+    const { x: halfX, y: halfY, round } = reticle.userData.reticle;
+    model.updateMatrix();
+    toModel.copy(model.matrix).invert();
+    eye.set(0, 0, 0).applyMatrix4(toModel);
+    ray.set(slopeX, slopeY, -1).transformDirection(toModel);
+    const reach = (rest.z - eye.z) / Math.min(ray.z, -1e-3);
+    const dx = (eye.x + ray.x * reach - rest.x) * aim, dy = (eye.y + ray.y * reach - rest.y) * aim;
+    const off = round ? Math.hypot(dx / halfX, dy / halfY) : Math.max(Math.abs(dx) / halfX, Math.abs(dy) / halfY);
+    reticle.visible = off < 1 && (!parts.lens || up > 0);
+    reticle.material.opacity = (parts.lens ? up : 1) * (1 - THREE.MathUtils.smoothstep(off, .7, 1));
+    if (reticle.visible) reticle.position.set(rest.x + dx, rest.y + dy, rest.z);
+  }
+
   // Swings the charm like a pendulum from the weapon's sway, movement and recoil.
   function update(dt, { swayX = 0, swayY = 0, movement = 0, recoil = 0, stride = 0, flash = 0 } = {}, ammo = 1) {
     const step = Math.min(dt, .05);
@@ -1147,6 +1189,7 @@ export function createArsenalView({ showHands = true } = {}) {
     poseHands: carbine.poseHands,
     setLoadout,
     update,
+    aimSight,
     get weapon() { return active; },
     get sight() { return carbine.sight; },
     get magazine() { return active === 'carbine' ? carbineMagazine : bodies[active].magazine; },
@@ -1155,6 +1198,8 @@ export function createArsenalView({ showHands = true } = {}) {
     },
     get bolt() { return active === 'carbine' ? carbineBolt : bodies[active].bolt; },
     get supportRest() { return supportRest; },
+    // How the first-person support hand is turned and moved from supportRest (weapon-view.mjs).
+    get supportHold() { return !carbine.suited ? gloveHold : bodies[active]?.supportHold ?? longGunHold; },
     get hipOffset() { return hipOffset; },
     get adsDepth() { return adsDepth; },
     get carbineGrip() { return carbineGrip; },
