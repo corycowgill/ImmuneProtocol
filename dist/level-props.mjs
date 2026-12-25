@@ -1,7 +1,7 @@
 import { arteryClotHeight } from './solids.mjs';
 import { ARTERY_VALVE } from './artery-vessels.mjs';
 import * as THREE from './vendor/three.module.js';
-import { chunkInstances, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
+import { chunkInstances, chunkParts, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
 import { floorLayout } from './floor-layout.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 
@@ -181,9 +181,13 @@ export function fingerGeometry(rows = 20, radial = 20) {
 
 // The rivers carry hundreds of cells overhead and beyond the walls, each a few pixels wide, so
 // the biconcave disc keeps its silhouette with a coarse profile.
-export function redCellGeometry(segments = 14) {
-  const profile = [[0, -.085], [.4, -.125], [.74, -.215], [.97, -.11], [1, 0],
-    [.97, .11], [.74, .215], [.4, .125], [0, .085]];
+const DRIFT_CELL = [[0, -.085], [.4, -.125], [.74, -.215], [.97, -.11], [1, 0], [.97, .11], [.74, .215], [.4, .125], [0, .085]];
+// The same disc for the cells packed in a clot, a metre across and met at arm's length.
+const CLOT_CELL = Array.from({ length: 17 }, (_, i) => {
+  const r = [0, .22, .42, .58, .72, .84, .93, .985, 1][i > 8 ? 16 - i : i], rim = Math.sqrt(1 - Math.max(0, (r - .72) / .28) ** 2);
+  return [r, (i > 8 ? 1 : -1) * (.085 + .13 * Math.sin(Math.min(1, r / .72) * Math.PI / 2) ** 2.4) * rim];
+});
+export function redCellGeometry(segments = 14, profile = DRIFT_CELL) {
   return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
 }
 
@@ -1226,8 +1230,8 @@ function organPillars(root, area, obstacles, random) {
       emissive: 0x2a0406, emissiveIntensity: .3 });
     const cell = bioMaterial('red-cell', [1, 1], { color: 0xc23a36, roughness: .34, clearcoat: .7, sheen: .6, sheenColor: 0xff9c8a,
       emissive: 0x3a0306, emissiveIntensity: .3 });
-    const fibrin = bioMaterial('neural', [1, 5], { color: 0xf0d2c0, roughness: .45, clearcoat: .5 });
-    const disc = redCellGeometry();
+    const fibrin = bioMaterial('neural', [1, 1], { color: 0xf0d2c0, roughness: .45, clearcoat: .5 });
+    const cells = new THREE.InstancedMesh(redCellGeometry(32, CLOT_CELL), cell, obstacles.length * 22), strands = [];
     for (const [index, [x, z, size]] of obstacles.entries()) {
       const mound = new THREE.Mesh(lumpySphere(4, .24, Math.round(x * 5 + z * 3)), clot);
       // Its height is shared with the simulation (solids.mjs), which lets a suit climb onto it.
@@ -1237,21 +1241,16 @@ function organPillars(root, area, obstacles, random) {
       mound.rotation.y = random() * TAU;
       root.add(mound);
       const height = mound.scale.y;
-      const cells = [];
       for (let i = 0; i < 22; i++) {
         const angle = random() * TAU;
         const lift = random() ** .7;
         const ring = Math.sqrt(Math.max(0, 1 - lift * lift)) * size * .97;
-        const piece = disc.clone();
         const scale = size * (.2 + random() * .14);
         tempE.set(random() * TAU, random() * TAU, random() * TAU);
         tempM.compose(tempA.set(x + Math.cos(angle) * ring, lift * height * .92 - .15, z + Math.sin(angle) * ring),
           tempQ.setFromEuler(tempE), tempS.set(scale, scale, scale));
-        piece.applyMatrix4(tempM);
-        cells.push(piece);
+        cells.setMatrixAt(index * 22 + i, tempM);
       }
-      root.add(new THREE.Mesh(mergeGeometries(cells), cell));
-      const strands = [];
       for (let i = 0; i < 8; i++) {
         const tilt = i / 8 * Math.PI + random() * .3;
         const points = [];
@@ -1261,10 +1260,15 @@ function organPillars(root, area, obstacles, random) {
           points.push([x + along * Math.cos(tilt) + Math.sin(k * 2.1 + i) * .2, Math.sin(a) * height * 1.04 - .1,
             z + along * Math.sin(tilt) + Math.cos(k * 1.7 + i) * .2]);
         }
-        strands.push(tube(points, .05 + random() * .04, 30, 5));
+        const thick = .05 + random() * .04, knots = random() * TAU;
+        // Thickest where it is stuck to the floor, drawn out thin over the top.
+        strands.push({ x, z, points, radius: t => thick * (1.25 - .5 * Math.sin(t * Math.PI) + .12 * Math.sin(t * 40 + knots)) });
       }
-      root.add(new THREE.Mesh(mergeGeometries(strands), fibrin));
     }
+    root.add(cells);
+    // Fine up close, coarse across the chamber. One patch to a clot: they stand far apart.
+    chunkInstances(cells, { cell: 12, pad: .1, lod: [[cells.geometry, 90], [redCellGeometry(22), 40], [redCellGeometry(), 0]] });
+    chunkParts(root, strands, parts => mergeGeometries(parts.map(({ points, radius }) => strand(points, { radius, segments: 56, radial: 6, ends: [.05, .05], tile: .7 }))), fibrin, { cell: 12, name: 'clot-fibrin' });
   } else if (area === 'lungs') {
     // Alveolar bunches: sacs budding off a bronchiole that climbs through the middle of them. All
     // the sacs are one shape, turned every way, so no two look alike and each bunch is one draw.
