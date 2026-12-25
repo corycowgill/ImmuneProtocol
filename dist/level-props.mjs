@@ -1045,9 +1045,10 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
   for (const [x, z, size] of obstacles) {
     body(tempA.set(x, size * .75, z), tempS.set(size * .7, size * 1.05, size * .7), 3, .1, Math.round(x * 13 + z));
     const top = new THREE.Vector3(x + (random() - .5) * 3, 19, z + (random() - .5) * 3);
-    // The soma draws up into it without a seam.
+    // The soma draws up into it without a seam: its foot flares, but stays inside the body, or its
+    // open rim would stand round the body like a lampshade.
     neuronParts.push(strand([[x, size * 1.1, z], [x + .3, 5.4, z - .3], [x + .6, 8, z - .4], [x - .4, 13, z + .5], top],
-      { radius: t => size * (.34 * (1 - t) ** 1.4 + .4 * Math.exp(-t * 11)) + .08, segments: 36, radial: 12, ends: [0, .3], tile: 0 }));
+      { radius: t => size * (.34 * (1 - t) ** 1.4 + .2 * Math.exp(-t * 11)) + .08, segments: 36, radial: 12, ends: [0, .3], tile: 0 }));
     for (let branch = 0; branch < 5; branch++) {
       const y = 6 + branch * 2.6;
       const angle = random() * TAU;
@@ -1065,9 +1066,10 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
     somas.push(new THREE.Vector3(x, size * .9, z), top);
   }
   for (let i = 0; i < 30; i++) body(somas[i], tempS.setScalar(.9 + random() * 1.3), 1, .18, 400 + i);
-  // A halo round each body that flares when a signal reaches it.
+  // A halo round each body that flares when a signal reaches it. It keeps clear of the ceiling, where
+  // the trunks end, which would slice it flat.
   const flashes = new Float32Array(somas.length);
-  const halos = haloBatch(glow, somas, index => index % 3 ? 0x9fc6ff : 0xd5a6ff);
+  const halos = haloBatch(glow, somas.map(({ x, y, z }) => new THREE.Vector3(x, Math.min(y, roofHeight(x, z, roofScale('brain')) - 4), z)), index => index % 3 ? 0x9fc6ff : 0xd5a6ff);
   root.add(halos);
   const fibres = [];
   const fibreParts = [];
