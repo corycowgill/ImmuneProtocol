@@ -520,9 +520,12 @@ const SHELL_GLSL = NO_TILE_GLSL + /* glsl */ `
     return textureLod(shellNoiseMap, (i + f * f * (3. - 2. * f) + .5) / NOISE_SIZE, 0.).r;
   }
   float shellFbm(vec3 p) {
-    float v = 0., a = .5;
-    for (int i = 0; i < 4; i++) { v += a * shellNoise(p); p = p * 2.07 + vec3(13.1, 7.3, 3.7); a *= .5; }
-    return v;
+    vec3 shift = vec3(13.1, 7.3, 3.7), q = p * 2.07 + shift;
+    float v = .5 * shellNoise(p) + .25 * shellNoise(q);
+    // Low detail stops at the two broad octaves, brought up to the same range.
+    if (shellDetail < .5) return v * 1.25;
+    q = q * 2.07 + shift;
+    return v + .125 * shellNoise(q) + .0625 * shellNoise(q * 2.07 + shift);
   }
   // Branching vessels: the crest lines of warped noise, kept to some stretches of the surface.
   float shellVessels(vec3 p) {
@@ -531,6 +534,7 @@ const SHELL_GLSL = NO_TILE_GLSL + /* glsl */ `
     if (present <= 0.) return 0.;
     vec3 warp = vec3(shellNoise(p * .5), shellNoise(p * .5 + 17.), shellNoise(p * .5 + 31.)) - .5;
     float ridge = 1. - abs(shellNoise(p + warp * 2.2) * 2. - 1.);
+    if (shellDetail < .5) return smoothstep(.93, .985, ridge) * present; // Low detail: the main branches.
     float fine = 1. - abs(shellNoise(p * 2.3 + warp * 3. + 5.) * 2. - 1.);
     return (smoothstep(.93, .985, ridge) + smoothstep(.95, .99, fine) * .55) * present;
   }
