@@ -271,6 +271,10 @@ const VIRUS_RECOVERY = 0.42;
 const FINALE_DELAY = 4;
 const FINALE_CACHE = Object.freeze({ x: 0, z: -17, apart: 6 });
 const VIRUS_RANGE = 3.6;
+// A pounce at a suit strikes `reach` metres short of its middle, but the pouncer's skin stays `clear`
+// of the visor, and then it bounces `rebound` metres back out before it gathers itself again: at arm's
+// length it can be seen and shot, where a body on top of the suit filled the view from the inside.
+const POUNCE = Object.freeze({ reach: .44, clear: .6, rebound: 1, ease: 8 });
 // Flying pathogens gain pace each wave, so the last wave is frantic.
 const WAVE_PACE = .3;
 // A swarmer closing on a suit coils (the pounce's warning), then darts in to pouncing range.
@@ -2415,7 +2419,7 @@ export class Simulation {
       const dx = enemy.x - target.x;
       const dz = enemy.z - target.z;
       const distance = Math.max(0.01, Math.hypot(dx, dz));
-      const offset = Math.min(distance, targetName === 'tissue' ? 1.3 : 0.44);
+      const offset = Math.min(distance, targetName === 'tissue' ? 1.3 : POUNCE.reach);
       enemy.attackPoint.x += dx * offset / distance;
       enemy.attackPoint.z += dz * offset / distance;
     }
@@ -2464,13 +2468,18 @@ export class Simulation {
       const progress = enemy.actionProgress;
       const from = enemy.attackOrigin;
       const to = enemy.attackPoint;
-      enemy.x = from.x + (to.x - from.x) * progress;
+      // The blow lands on the visor (the attack point), but the body behind it stops short of it. A
+      // Grip Phage goes all the way in: it holds on there.
+      const run = Math.max(.01, Math.hypot(to.x - from.x, to.z - from.z));
+      const short = enemy.actionTarget === 'player' && !spec.grip ? enemy.radius + POUNCE.clear - POUNCE.reach : 0;
+      const travel = progress * Math.max(0, 1 - short / run);
+      enemy.x = from.x + (to.x - from.x) * travel;
       enemy.y = from.y + (to.y - from.y) * progress + 0.52 * Math.sin(Math.PI * progress);
-      enemy.z = from.z + (to.z - from.z) * progress;
+      enemy.z = from.z + (to.z - from.z) * travel;
       if (!landed) return;
 
       const player = enemy.actionTarget === 'player' ? this.attackPlayer(enemy.actionPlayerId) : null;
-      const hitsSuit = !!player && player.health > 0 && Math.hypot(enemy.x - player.x, enemy.z - player.z) < 1.06 && clearSegment(this.obstacles, enemy.attackOrigin, player);
+      const hitsSuit = !!player && player.health > 0 && Math.hypot(to.x - player.x, to.z - player.z) < 1.06 && clearSegment(this.obstacles, enemy.attackOrigin, player);
       const hitsTissue = enemy.actionTarget === 'tissue' && enemy.node.health > 0;
       if (hitsSuit || hitsTissue) this.damageTarget(enemy, enemy.actionTarget, hitsSuit ? spec.suitDamage : spec.tissueDamage);
       this.attackEvent(enemy, hitsSuit || hitsTissue ? 'impact' : 'miss', enemy.actionTarget);
@@ -2479,11 +2488,30 @@ export class Simulation {
       this.setEnemyAction(enemy, 'virus-recover');
       return;
     }
-    if (this.advanceAction(enemy, dt, VIRUS_RECOVERY)) {
+    const recovered = this.advanceAction(enemy, dt, VIRUS_RECOVERY);
+    if (enemy.actionTarget === 'player') this.rebound(enemy, dt);
+    if (recovered) {
       enemy.attackCooldown = enemy.actionTarget === 'tissue' ? 0.12 : 0.34;
       this.setEnemyAction(enemy, 'idle');
       this.ai.director.release(enemy.id);
     }
+  }
+
+  // Having struck a suit, it bounces back off it the way it came, so the next pounce has a run-up and
+  // the suit can see what is on it.
+  rebound(enemy, dt) {
+    const player = this.attackPlayer(enemy.actionPlayerId);
+    if (!player) return;
+    const dx = enemy.x - player.x, dz = enemy.z - player.z, gap = Math.hypot(dx, dz);
+    const room = enemy.radius + POUNCE.clear + POUNCE.rebound - gap;
+    if (room <= 0) return;
+    // Fast off the suit, easing to a stop.
+    const step = room * (1 - Math.exp(-dt * POUNCE.ease));
+    const x = gap > .05 ? dx / gap : -Math.sin(enemy.heading), z = gap > .05 ? dz / gap : -Math.cos(enemy.heading);
+    const to = { x: enemy.x + x * step, z: enemy.z + z * step };
+    if (!clearSegment(this.obstacles, enemy, to, enemy.radius * .5)) return;
+    enemy.x = to.x; enemy.z = to.z;
+    this.confineToRim(enemy);
   }
 
   advanceSporeAttack(enemy, dt) {
