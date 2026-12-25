@@ -49,7 +49,7 @@ const PROFILES = {
     seed: 64151, floor: 0xc8c0ae, wall: 0x5470b0, ceiling: 0x3c5298,
     background: 0x080c1a, fog: 0x141c36, density: .024, back: 0xffe8cc, key: 0x6fa8ff,
     low: 0x16204a, accent: 0xffdcae, atmosphere: 0xcfe6ff, hazard: 0xbff7e2,
-    light: { sky: 0x6c94ff, ambient: .75, backlight: 1.15, fill: 1.4, warm: 145, side: 60, anatomy: 0xe0fae0 },
+    light: { sky: 0x6c94ff, ambient: .75, backlight: 1.15, fill: 1.4, warm: 170, side: 60, anatomy: 0xe0fae0 },
   },
   ear: {
     surfaces: ['leukocyte', 'leukocyte', 'leukocyte'],
