@@ -295,7 +295,9 @@ All pathogen models load while the startup screen prepares the arenas. A missing
 
 The nest is its own model: a mound of egg sacs bedded in dark tissue, some already torn open, gripping the floor with roots. `tools/enemies/build_nest.py` sculpts it in Blender from metaballs, spheres and tapered curves, and `blender -b -P tools/enemies/process.py -- nest` bakes it into `dist/assets/enemies/nest.glb` like the scanned pathogens.
 
-Each boss is its own model, sculpted in Blender by `tools/enemies/build_bosses.py` with the helpers in `tools/enemies/sculpt.py` and baked by `blender -b -P tools/enemies/process.py -- boss-thrombus` (and so on) the same way.
+Each boss is its own model, sculpted in Blender by `tools/enemies/build_bosses.py` with the helpers in `tools/enemies/sculpt.py` and baked by `blender -b -P tools/enemies/process.py -- boss-thrombus` (and so on) the same way. The Thrombus Titan is a dark clot: packed red cells bound by taut fibrin ropes round a hot core. The splits that show the core are painted into the alpha of its zone mask, and `"heat": true` in `enemies.json` bakes them into the blue channel of its ORM map, which no organism uses for metalness. `boss-motion.mjs` drives that heat (`coreHeat`, `dist/enemy-models.mjs`): an ember while the boss is armoured, stoked through a wind-up, and poured out, with a gold beat along the outline, whenever its `damageScale` is above 1. Bosses without a mask glow from their deepest baked occlusion instead.
+
+Boss warnings, shockwaves and dust (`dist/boss-fx.mjs`) lie on the drawn floor or on whatever stands on it (`World.groundUnder`), whichever is higher, so a zone climbs a shelf and is not buried in one. They are left off slopes too steep to stand on. A posed boss must stay on the sphere the simulation tests shots against: the Mega Nano Bot's sway is capped (`SWAY` in `dist/boss-motion.mjs`) because its pylons and brain are small targets of their own.
 
 ### Rogue Bot and Crawler
 

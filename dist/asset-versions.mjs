@@ -8,6 +8,8 @@ export const ASSET_VERSIONS = Object.freeze({
   // The weapon bodies and their weathering atlases (tools/weapons/build_weapons.py), rebaked with
   // the grime channel the weathering shader reads (weapon-skins.mjs).
   weapons: 'chamfer-1',
+  // The Thrombus Titan, sculpted again as a packed clot in fibrin (tools/enemies/build_bosses.py).
+  'boss-thrombus': 'clot-1',
 });
 
 // '?v=<version>' for an enemy type's model or portrait, or '' when it has never been rebuilt.
