@@ -13,7 +13,7 @@ import * as THREE from './vendor/three.module.js';
 import { PICTURE_ROWS, TAPER, chunkInstances, chunkParts } from './decor-chunks.mjs';
 import { ARENA_GROWTH, beyondRim, grow } from './arena-scale.mjs';
 import { wallMargin } from './arena-scene.mjs';
-import { behindStands, roofScale } from './landmarks.mjs';
+import { BRONCHUS_MOUTHS, BRONCHUS_REACH, behindStands, roofScale, sweepClear } from './landmarks.mjs';
 import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
 import { ball, colony, crater, films, joined, morphing, papillae, rooted, spreadPlatelet, swell, turned, withRoot } from './ground-growth.mjs';
 import { floorLayout } from './floor-layout.mjs';
@@ -440,21 +440,23 @@ function stomach(root, random, place, time) {
   const folds = [];
   for (let i = 0; i < 16; i++) {
     const start = random() * TAU, span = .35 + random() * .4, ring = 1 + random() * .06, height = random() * 5, thick = 1 + random() * .9;
-    // Just past the edge of the floor a suit can reach, and behind what stands there; each end runs
-    // on into the wall, however far off that is.
-    const at = (k, further) => {
-      const a = start + span * k / 10, y = height + Math.sin(k * 1.3 + i) * .8;
-      const [x, z] = behindStands(...beyondRim(Math.cos(a) * FLOOR_X * ring, Math.sin(a) * FLOOR_Z * ring, thick + .5 + further), y, thick);
-      return [x, y, z];
+    // Just past the edge of the floor a suit can reach, and behind what stands there.
+    const points = Array.from({ length: 21 }, (_, step) => {
+      const a = start + span * step / 20;
+      return [Math.cos(a) * FLOOR_X * ring, height + Math.sin(step * .65 + i) * .8, Math.sin(a) * FLOOR_Z * ring];
+    });
+    const swept = sweepClear(points, (x, y, z) => behindStands(...beyondRim(x, z, thick + .5), y, thick));
+    // Each end runs on into the wall, however far off that is.
+    const out = ([x, y, z], further) => {
+      const nx = x / FLOOR_X ** 2, nz = z / FLOOR_Z ** 2, length = Math.hypot(nx, nz);
+      return [x + nx / length * further, y, z + nz / length * further];
     };
-    const reach = [0, 10].map(k => {
+    const reach = [swept[0], swept[20]].map(end => {
       let further = 0;
-      while (further < 30 && wallMargin(...at(k, further)) * FLOOR_X > -thick - 1) further += .5;
+      while (further < 30 && wallMargin(...out(end, further)) * FLOOR_X > -thick - 1) further += .5;
       return further;
     });
-    const points = [];
-    for (let k = 0; k <= 10; k++) points.push(at(k, reach[k < 5 ? 0 : 1] * ([1, .42, .1][Math.min(k, 10 - k)] ?? 0)));
-    folds.push(tube(points, thick, 40, 9));
+    folds.push(tube(swept.map((point, step) => out(point, reach[step < 10 ? 0 : 1] * Math.max(0, 1 - Math.min(step, 20 - step) / 6) ** 2.2)), thick, 48, 10));
   }
   root.add(new THREE.Mesh(mergeGeometries(folds), bioMaterial('mucosa', [8, 1], { color: 0xd47a60, roughness: .3, clearcoat: .95 })));
   hangingStrands(root, random, 22, new THREE.MeshPhysicalMaterial(mucus), { drop: [4, 9] });

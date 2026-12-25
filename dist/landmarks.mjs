@@ -1214,6 +1214,11 @@ function lungs(root, random, time) {
   return updates;
 }
 
+// Where the two bronchi open in the wall of the lungs (organ-world.mjs), and how far out of the
+// middle of a mouth its widest ring of cartilage stands.
+export const BRONCHUS_MOUTHS = [-1, 1].map(side => beyondRim(side * grow(21.75), grow(-50.025), 1.63));
+export const BRONCHUS_REACH = 9.3;
+
 // Where the stomach's landmarks stand, past the edge of the floor a suit can reach: its vents,
 // and the geodes of acid crystal between them.
 function gastricStands(random) {
@@ -1247,6 +1252,30 @@ export function behindStands(x, z, y, thick) {
     if (near * (deep + thick - behind) > push) { push = near * (deep + thick - behind); away = inward; }
   }
   return push ? [x - away.x * push, z - away.z * push] : [x, z];
+}
+// A fold on its way round what it must keep clear of. `points` are its own from end to end, `clear`
+// moves one of them out of the way: each is moved as far as any within SWEEP metres of it must be,
+// eased over as many metres again. So the fold starts out of line well before what stands there and
+// comes back as slowly, and never bends on the spot.
+const SWEEP = 12;
+export function sweepClear(points, clear) {
+  const pushes = points.map(point => clear(...point).map((to, axis) => to - point[axis * 2]));
+  const along = [0];
+  for (let i = 1; i < points.length; i++) along.push(along[i - 1] + Math.hypot(...points[i].map((value, axis) => value - points[i - 1][axis])));
+  const near = (i, each) => { for (let k = 0; k < points.length; k++) if (Math.abs(along[k] - along[i]) < SWEEP) each(k, (along[k] - along[i]) / SWEEP); };
+  const furthest = pushes.map((push, i) => {
+    let most = push;
+    near(i, k => { if (Math.hypot(...pushes[k]) > Math.hypot(...most)) most = pushes[k]; });
+    return most;
+  });
+  return points.map(([x, y, z], i) => {
+    let moveX = 0, moveZ = 0, total = 0;
+    near(i, (k, off) => {
+      const weight = (1 - off * off) ** 2;
+      moveX += furthest[k][0] * weight; moveZ += furthest[k][1] * weight; total += weight;
+    });
+    return [x + moveX / total, y, z + moveZ / total];
+  });
 }
 
 function stomach(root, random, time, place) {

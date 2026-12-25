@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { createLevelProps, lumpySphere, mergeGeometries, rodGeometry, strand } from '../dist/level-props.mjs';
-import { behindStands, crystalShard, roofHeight, roofScale } from '../dist/landmarks.mjs';
+import { behindStands, crystalShard, roofHeight, roofScale, sweepClear } from '../dist/landmarks.mjs';
+import { createOrganEnvironment } from '../dist/organ-world.mjs';
+import { floorHeight } from '../dist/arena-scene.mjs';
+import { RIM, grow } from '../dist/arena-scale.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 import { cullDecor } from '../dist/decor-chunks.mjs';
-import { Simulation } from '../dist/simulation.mjs';
-import { terrainFootprints, terrainFor } from '../dist/terrain.mjs';
+import { Simulation, arenaObstacles } from '../dist/simulation.mjs';
+import { edgeDistance, terrainFootprints, terrainFor } from '../dist/terrain.mjs';
 
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
 
@@ -283,4 +286,45 @@ test('the glow round a neuron keeps clear of the ceiling that would slice it', (
   const { root } = createLevelProps('brain', { glow: null, floorHeight: () => 0, obstacles: new Simulation('brain').obstacles, nodes: [] });
   const { at } = root.getObjectByName('halos').geometry.attributes;
   for (let i = 0; i < at.count; i++) assert.ok(at.getY(i) <= roofHeight(at.getX(i), at.getZ(i), roofScale('brain')) - 3.9);
+});
+
+// The sharpest turn a strand of a merged mesh makes from one ring of corners to the next, in degrees.
+function sharpestTurn(mesh, strands) {
+  const { position, uv } = mesh.geometry.attributes, size = position.count / strands;
+  let ring = 1;
+  while (Math.abs(uv.getX(ring) - uv.getX(0)) < 1e-6) ring++;
+  let most = 0;
+  for (let strand = 0; strand < strands; strand++) {
+    const middles = Array.from({ length: size / ring }, (_, i) => {
+      const middle = new THREE.Vector3(), corner = new THREE.Vector3();
+      for (let k = 0; k < ring - 1; k++) middle.add(corner.fromBufferAttribute(position, strand * size + i * ring + k));
+      return middle.divideScalar(ring - 1).applyMatrix4(mesh.matrixWorld);
+    });
+    // (The rings of the rounded ends lie too close together to tell.)
+    for (let i = 5; i < middles.length - 5; i++) {
+      most = Math.max(most, middles[i].clone().sub(middles[i - 1]).angleTo(middles[i + 1].clone().sub(middles[i])) * 180 / Math.PI);
+    }
+  }
+  return most;
+}
+test('the folds of the stomach sweep round what stands in their way and never bend on the spot', () => {
+  const organ = createOrganEnvironment('stomach', { membraneMaps: () => ({}), floorHeight, glow: null, nodes: [] });
+  organ.root.updateMatrixWorld(true);
+  const great = organ.root.children[0].children[0];
+  assert.equal(great.geometry.attributes.position.count % 15, 0);
+  assert.ok(sharpestTurn(great, 15) < 28, `a great fold turns ${sharpestTurn(great, 15).toFixed(0)} degrees`);
+  const { root } = createLevelProps('stomach', { glow: null, floorHeight });
+  root.traverse(object => {
+    if (object.material?.color?.getHex() === 0xd47a60) assert.ok(sharpestTurn(object, 16) < 20, `a fold turns ${sharpestTurn(object, 16).toFixed(0)} degrees`);
+  });
+});
+
+test('a fold moved out of the way starts early, is out as far as it must be, and comes back', () => {
+  const line = Array.from({ length: 41 }, (_, i) => [i * 2 - 40, 3, 0]);
+  const swept = sweepClear(line, (x, y, z) => [x, z + (Math.abs(x) < 6 ? 5 : 0)]);
+  line.forEach(([x], i) => {
+    assert.ok(swept[i][2] >= (Math.abs(x) < 6 ? 5 - 1e-9 : 0) && swept[i][1] === 3 && swept[i][0] === x);
+    if (Math.abs(x) > 30) assert.equal(swept[i][2], 0);
+    if (i) assert.ok(Math.abs(swept[i][2] - swept[i - 1][2]) < 1, 'and never more than a step in two metres');
+  });
 });
