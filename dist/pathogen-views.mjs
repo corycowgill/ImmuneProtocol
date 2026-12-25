@@ -403,7 +403,7 @@ export function woundView(view, event, point, eye, fluid) {
   point = struck.set(point.x + (Math.random() - .5) * stray, point.y + (Math.random() - .5) * stray, point.z + (Math.random() - .5) * stray);
   const boss = enemy?.boss || enemy?.nest || enemy?.segmentOf, machine = MACHINES.has(view.type) || enemy?.boss === 'nanobot';
   return woundBody(view.skin, { point, eye, damage: Math.min(damage, 90), kind: machine ? 'machine' : view.rig ? 'suit' : boss ? 'boss' : 'flesh',
-    fluid, wide: boss ? .24 : view.rig ? .036 : machine ? .07 : .12, blow: boss ? .35 : view.rig ? 0 : 1 });
+    fluid, wide: boss ? .24 : view.rig ? .036 : machine ? .07 : .145, blow: boss ? .35 : view.rig ? 0 : 1 });
 }
 
 // The Shellback's armoured front is a gameplay tell, so the scanned capsid wears plates on the side
