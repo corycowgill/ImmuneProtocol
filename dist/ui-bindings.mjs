@@ -89,7 +89,7 @@ export class BrowserUiBindings {
     if (tag === 'PROGRESS' || el.getAttribute('role') === 'meter') return { kind: 'meter', text: el.getAttribute('aria-label') ?? '', value: el.value ?? Number(el.getAttribute('aria-valuenow')), max: el.max ?? Number(el.getAttribute('aria-valuemax') || 100) };
     if (/^H[1-6]$/.test(tag) || tag === 'LEGEND') return heading(this.text(el));
     if (tag === 'DL') {
-      if (el.classList.contains('controls-list')) return { kind: 'stack', children: [...el.children].map(row => ({ kind: 'keyrow', text: this.text(row.querySelector('dt')), detail: clean([...row.querySelector('dd').childNodes].map(n => n.nodeName === 'KBD' ? ' ' + n.textContent + ' ' : n.textContent).join('')), keys: [...row.querySelector('dd').childNodes].map(n => n.nodeName === 'KBD' ? { key: clean(n.textContent) } : { text: clean(n.textContent) }).filter(part => part.key || part.text) })) };
+      if (el.classList.contains('controls-list')) return { kind: 'stack', children: [...el.children].map(row => ({ kind: 'keyrow', text: this.text(row.querySelector('dt')), detail: clean([...row.querySelector('dd').childNodes].map(n => n.nodeName === 'KBD' ? ' ' + n.textContent + ' ' : n.textContent).join('')), keys: [...row.querySelector('dd').childNodes].map(n => n.nodeName !== 'KBD' ? { text: clean(n.textContent) } : n.dataset.icon ? { icon: n.dataset.icon } : { key: clean(n.textContent) }).filter(part => part.icon || part.key || part.text) })) };
       const children = [...el.children], stats = [];
       for (let i = 0; i < children.length; i++) {
         const child = children[i]; if (!this.shown(child)) continue;

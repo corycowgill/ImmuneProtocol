@@ -109,7 +109,9 @@ test('all dialog families use the same portable canvas contract and fixed action
   for (const id of ['mission-dialog', 'armory-dialog', 'guide-dialog', 'manual-dialog', 'settings-dialog', 'coop-dialog', 'pause-dialog', 'extraction-dialog', 'result-dialog', 'new-campaign-dialog']) for (const size of sizes) {
     const model = { id, type: 'dialog', title: 'Screen', body: [headingFixture(), ...Array.from({ length: 15 }, (_, i) => btn('body' + i))], footer: [btn('done', { primary: true })] };
     const scene = buildUiScreen(model, size, safe, state(), measure), done = scene.hits.find(h => h.id === 'done');
-    assert.ok(done.rect.y + done.rect.h <= size.h);
+    // The manual's footer only goes back, as the header does, so a sideways phone gives its room to the page.
+    if (id === 'manual-dialog' && size.h < 500) assert.ok(!done && scene.hits.some(h => h.id === '@back'));
+    else assert.ok(done.rect.y + done.rect.h <= size.h);
     assert.ok(scene.panes[0].max > 0);
     assert.ok(scene.hits.some(h => h.id === 'body14'));
     assert.doesNotThrow(() => JSON.stringify(scene));

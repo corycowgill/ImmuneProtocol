@@ -394,7 +394,9 @@ export class CanvasUiRenderer {
           c.beginPath(); c.arc(cx, cy, side / 2 + 2.5, 0, Math.PI * 2); c.stroke();
           c.globalAlpha = 1;
         }
-        this.box(r, item.alarm ? `rgba(120,24,16,${(.45 + .35 * beat).toFixed(3)})` : item.primary ? '#c8f79485' : active ? '#293127c0' : '#12171070', call ?? item.color ?? (focused ? t.green : ringed ? '#e9f3cc30' : '#e9f3cc85'), side / 2);
+        // Dark glass first, so Fire's pale sight reads over a white sleeve as well.
+        if (item.primary) this.box(r, '#0c120cb0', null, side / 2);
+        this.box(r, item.alarm ? `rgba(120,24,16,${(.45 + .35 * beat).toFixed(3)})` : item.primary ? '#c8f79461' : active ? '#293127c0' : '#12171070', call ?? item.color ?? (focused ? t.green : ringed ? '#e9f3cc30' : '#e9f3cc85'), side / 2);
         if (ringed) {
           c.strokeStyle = item.tint; c.lineWidth = 2.4;
           c.beginPath(); c.arc(cx, cy, side / 2 - .5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, item.charge)); c.stroke();
@@ -590,11 +592,17 @@ export class CanvasUiRenderer {
     if (kind === 'keyrow' && item.keys?.length) {
       // Bindings as keycaps, right-aligned, with any joining words muted between them.
       this.box({ x: r.x, y: r.y + r.h - 1, w: r.w, h: 1 }, t.line, null, 0);
-      this.text(item.text, { x: r.x, y: r.y + 12, w: r.w * .4, h: r.h - 12 }, 14, t.muted);
+      this.centred(item.text, { x: r.x, y: r.y, w: r.w * .44, h: r.h - 1 }, 14, '#cfdad8', 500);
       let x = r.x + r.w;
-      const y = r.y + 9;
+      const y = r.y + (r.h - 25) / 2;
       for (const part of [...item.keys].reverse()) {
-        if (part.key) {
+        if (part.icon) {
+          // The touch button as it looks in the fight.
+          x -= 32;
+          this.box({ x, y: r.y + (r.h - 33) / 2, w: 32, h: 32 }, part.icon === 'fire' ? '#c8f79433' : '#00000059', part.icon === 'fire' ? '#c8f79499' : '#e9f3cc66', 16);
+          this.touchIcon(part.icon, { x: x + 6, y: r.y + (r.h - 33) / 2 + 6, w: 20, h: 20 }, part.icon === 'fire' ? '#efffd8' : t.paper);
+          x -= 8;
+        } else if (part.key) {
           const width = Math.max(24, this.measure(part.key, 11, 700, 'mono') + 14);
           x -= width;
           this.box({ x, y: y + 2, w: width, h: 24 }, '#00000066', null, 4);
@@ -602,9 +610,9 @@ export class CanvasUiRenderer {
           this.text(part.key, { x, y: y + 5, w: width, h: 16 }, 11, t.paper, 700, 'center', 1, 1.3, 'mono');
           x -= 6;
         } else {
-          const width = this.measure(part.text, 12, 500) + 4;
+          const width = this.measure(part.text, 12.5, 500) + 4;
           x -= width;
-          this.text(part.text, { x, y: y + 5, w: width, h: 16 }, 12, t.faint, 500, 'left', 1);
+          this.label(part.text, { x, y: r.y, w: width, h: r.h - 1 }, 12.5, t.muted, 500);
           x -= 6;
         }
       }
@@ -1025,8 +1033,8 @@ export class CanvasUiRenderer {
     const x = r.x + 34, w = r.w - 44 - timeW, both = item.detail && !compact;
     if (time) this.label(time, { x: r.x + r.w - 10 - timeW, y: r.y, w: timeW, h: r.h - 3 }, timeSize, item.urgent ? '#ffd9c4' : color, 800, 'right');
     const title = upper(item.text), size = fitLine(title, w, this.measure, compact ? 11 : 12.5, 700, 8.5, .5);
-    const used = this.label(title, { x, y: r.y + (both ? 5 : 0), w, h: both ? 17 : r.h - 3 }, size, '#fff3e2', 700, 'left', { tracking: .5 }) ?? 0;
-    if (both) this.label(item.detail, { x, y: r.y + r.h - 21, w, h: 15 }, fitLine(item.detail, w, this.measure, 11.5, 600, 9), color, 600);
+    const used = this.label(title, { x, y: r.y + (both ? r.h < 40 ? 2 : 5 : 0), w, h: both ? 17 : r.h - 3 }, size, '#fff3e2', 700, 'left', { tracking: .5 }) ?? 0;
+    if (both) this.label(item.detail, { x, y: r.y + r.h - (r.h < 40 ? 19 : 21), w, h: 15 }, fitLine(item.detail, w, this.measure, 11.5, 600, 9), color, 600);
     // On one line the detail shows only whole.
     else if (item.detail && this.measure(item.detail, 11, 600) <= w - used - 8) this.label(item.detail, { x: x + used + 8, y: r.y, w: w - used - 8, h: r.h - 3 }, 11, color, 600);
     if (item.fraction != null) { this.box({ x: r.x + 3, y: r.y + r.h - 2, w: r.w - 3, h: 2 }, '#ffffff1f', null, 0); this.box({ x: r.x + 3, y: r.y + r.h - 2, w: (r.w - 3) * item.fraction, h: 2 }, color, null, 0); }

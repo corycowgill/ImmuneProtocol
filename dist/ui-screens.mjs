@@ -154,7 +154,9 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   if (model.canBack !== false) backButton(ui, area, 'Back', 'back');
   let y = Math.round(top + titleH + 38);
   ui.add({ kind: 'rule' }, { x, y: y - 8, w: area.w, h: 1 });
-  const footer = (model.footer ?? []).map(b => ({ ...polish(b), detail: null, align: 'center', ...(short ? { height: 44 } : {}) }));
+  // On a phone held sideways, a footer that only goes back would cost half the page; the header has it.
+  const spare = short && ['manual-dialog', 'achievements-dialog'].includes(model.id);
+  const footer = (spare ? [] : model.footer ?? []).map(b => ({ ...polish(b), detail: null, align: 'center', ...(short ? { height: 44 } : {}) }));
   // The main action stands at the far right on every screen.
   if (!phone) footer.sort((a, b) => !!a.primary - !!b.primary);
   let footerGrid = grid(footer, phone ? 145 : 160, 5), footerWidth = area.w;
@@ -323,7 +325,7 @@ function buildArmory(ui, model, area, state) {
   });
   const previewOnly = narrow && state.pages?.[model.id] === 'preview';
   if (!short) {
-    ui.add(heading(model.title, narrow ? 29 : 38), { x, y, w: narrow ? w - 112 : 180, h: 44 });
+    ui.add(heading(model.title, narrow ? 29 : 38), { x, y: narrow ? y + 6 : y, w: narrow ? w - 112 : 180, h: 44 });
     backButton(ui, { ...area, y }, state.pad ? padLabel(1) + '  Back' : 'Back', state.pad ? null : 'back');
     if (!narrow) {
       const horizontal = '← / →  ' + (model.parts.length ? 'Category' : 'Slot');
@@ -345,7 +347,7 @@ function buildArmory(ui, model, area, state) {
   if (compactSlots) {
     const controls = [choice('@armory-item', model.slots)];
     if (short && model.parts.length) controls.push(choice('@armory-part', model.parts));
-    if (short) controls.push(button('@back', 'Back'));
+    if (short) controls.push(button('@back', 'Back', { icon: 'back' }));
     row(controls, 48);
   } else row(model.slots.map(item => ({ ...item, variant: 'loadout' })), 62);
   y += (compactSlots ? 48 : 62) + gap;
