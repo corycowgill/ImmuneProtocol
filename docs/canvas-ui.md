@@ -66,6 +66,9 @@ this change does not automatically convert the Three.js game to that engine.
   repositions active text entry when the software keyboard changes the viewport.
 - Mobile UI pixel density is capped at 2 and live preview copies at 900 pixels
   on their longest side. Desktop retains host pixel density and preview size.
+- Menus are laid out for a window up to 1440×810 and drawn larger beyond that, up to
+  twice (`menuZoom` in [`ui-core.mjs`](../dist/ui-core.mjs)); the combat HUD scales on its
+  own rule in [`ui-combat.mjs`](../dist/ui-combat.mjs).
   UI does not allocate or upload a full-screen WebGL texture each frame. The
   existing mobile-only model/texture loading policy is unchanged.
 - A UI painting failure stops held input and shows a reload screen instead of

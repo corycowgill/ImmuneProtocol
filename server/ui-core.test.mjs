@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { UiLayout, UiPointers, lines, inside, intersect, hitTest, nextFocus, rangeValue, stickValue } from '../dist/ui-core.mjs';
+import { UiLayout, UiPointers, menuZoom, lines, inside, intersect, hitTest, nextFocus, rangeValue, stickValue } from '../dist/ui-core.mjs';
 import { buildUiScreen } from '../dist/ui-screens.mjs';
 import { GameUi } from '../dist/ui-browser.mjs';
 import { CanvasUiRenderer } from '../dist/ui-renderer.mjs';
@@ -177,6 +177,7 @@ test('long portrait screen titles reserve space before the content pane', () => 
 // What the game writes for a busy fight (hud-feed.mjs, through ui-bindings.mjs).
 const TOUCH = ['swap', 'turret', 'reload', 'repair', 'jump', 'dash', 'melee', 'grenade', 'stun', 'crouch'];
 const node = (name, value = 100, more) => ({ name, value, state: '', tone: '', critical: false, color: '#c8f794', ...more });
+const mate = (name, more) => ({ id: name, name, health: 82, downed: false, revived: 0, color: '#c86bff', ...more });
 const combat = (size, touch, hud = {}) => ({ id: 'game', type: 'combat', touch,
   actions: Object.fromEntries(['mute', 'pause', ...(touch ? TOUCH : [])].map(id => [id, btn('game:' + id)])),
   hud: { still: true, radar: { contacts: [] }, nodes: ['Core', 'Branch', 'Wall'].map(name => node(name)), markers: [], paths: [], special: null, dangers: [], hits: [],
@@ -206,7 +207,9 @@ test('nothing in the combat HUD covers anything else, on a phone or a monitor', 
     boss: { special: { kind: 'boss', title: 'Mega Nano Bot', health: 62, phase: 2, phases: 3, state: 'exposed', status: 'Core exposed', detail: 'Shoot the brain', seconds: 5 }, dangers: danger.slice(0, 1), banner: say, announcement: 2 },
     airway: { special: { kind: 'airway', title: 'Airway recovery', status: 'Reopen both bronchi', detail: 'Repair each blocked bronchus', seconds: 12, hold: 40, rows: [{ name: 'Left bronchus', value: 40, state: 'Blocked', tone: 'danger' }, { name: 'Right bronchus', value: 100, state: 'Open', tone: 'good' }] }, dangers: danger.slice(0, 1) },
     training: { training: { title: 'Shoot the attached pathogen', detail: 'Drag to aim and hold Fire.' } },
-    squad: { ally: 'Teammate: 100% · 2 operators connected', hint: { title: 'Dash', detail: 'Tap Dash to get clear of a swarm.' }, dangers: danger.slice(0, 1), banner: say, announcement: 2 },
+    squad: { ally: 'Bo reconnecting · 41s', squad: [mate('Bo', { health: 24 }), mate('Commander Ada'), mate('Quartermaster', { health: 0, downed: true, revived: .4 })],
+      score: { text: 'YOU 2,210', rows: ['Operator 1', 'Bo', 'Commander Ada', 'Quartermaster', 'Team'].map(name => ({ name, points: '12,400', killLabel: '140 kills', team: name === 'Team' })) },
+      hint: { title: 'Dash', detail: 'Tap Dash to get clear of a swarm.' }, dangers: danger.slice(0, 1), banner: say, announcement: 2 },
     supply: { lanes: [{ text: 'AMBER 0', count: 0 }, { text: 'TEAL 0', count: 0 }], dangers: danger.slice(1), banner: say, announcement: 2, forecast: { name: 'NEXT WAVE · Spore Crossfire', plan: 'Amber spore volley → Teal spore volley' }, supplyNote: 'Choose one support option.',
       supply: ['REINFORCE AMBER', 'REINFORCE TEAL', 'LOAD MAGAZINES'].map(text => btn('supply:' + text, { text, key: '1' })) },
     heart: { nodes: [node('Mitral', 87), node('Tricuspid', 87), node('Aortic', 87), node('Pulmonary', 30, { state: 'UNDER ATTACK', tone: 'danger', critical: true })], mode: 'MITRAL VALVE', wave: 'CLOSED', threats: 'OPENS IN 8s', fill: .4, notes: ['4 / 12 COLONIES · 3 BEHIND THIS VALVE'] },
@@ -259,6 +262,20 @@ test('the HUD keeps the same share of the view on a larger monitor', () => {
   const small = at({ w: 1280, h: 720 }), large = at({ w: 1920, h: 1080 });
   assert.equal(large.scale, 1.5);
   assert.ok(Math.abs(large.rect.h / 1080 - small.rect.h / 720) < .001);
+});
+
+test('menus grow with a large monitor and stay at their own size on anything smaller', () => {
+  for (const [w, h] of [[393, 852], [852, 393], [1280, 720], [1440, 810], [1920, 780]]) assert.equal(menuZoom(w, h), 1, w + 'x' + h);
+  assert.ok(Math.abs(menuZoom(1920, 1080) - 4 / 3) < 1e-9);
+  assert.equal(menuZoom(3840, 2160), 2);
+});
+
+test('a squad shows every suit whole, with who is down', () => {
+  const squad = [mate('Bo', { health: 24 }), mate('Commander Ada', { health: 0, downed: true, revived: .4 })];
+  for (const [size, touch] of screens) {
+    const rows = buildUiScreen(combat(size, touch, { squad }), size, safe, state(), measure).draw.filter(item => item.kind === 'node' && squad.some(ally => ally.name === item.text));
+    assert.deepEqual(rows.map(row => [row.text, row.detail, row.value, row.tone]), [['Bo', '24%', 24, ''], ['Commander Ada', 'Down', 40, 'danger']], JSON.stringify(size));
+  }
 });
 
 test('short landscape settings keep the first options visible and every option reachable', () => {

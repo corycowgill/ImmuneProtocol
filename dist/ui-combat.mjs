@@ -83,7 +83,7 @@ function layout(ui, model, view) {
   const blocked = [];
   const block = (r, by = 4) => { blocked.push(grow(r, by)); return r; };
   // How strongly a readout shows: full when it matters, quieter while nothing is wrong.
-  const presence = (key, awake, rest = .8) => glide(state, 'alpha:' + key, awake ? 1 : rest, awake ? 120 : 900);
+  const presence = (key, awake, rest = .88) => glide(state, 'alpha:' + key, awake ? 1 : rest, awake ? 120 : 900);
 
   // ---- top right: the mute and pause buttons, then the motion tracker with the score under it.
   // Desktop controls stay out of the fight: while the mouse is captured, Escape pauses instead.
@@ -135,8 +135,11 @@ function layout(ui, model, view) {
   const radar = d.radar ? block({ x: w - right - radarSize - (beside ? 100 : 0), y: compact && portrait ? nodeTop + nodeH + 6 : top + (buttonsShown && !beside ? 52 : 0), w: radarSize, h: radarSize }) : null;
   if (radar) ui.add({ kind: 'radar', ...d.radar, compact }, radar);
   if (!compact && d.score) {
-    const score = typeof d.score === 'string' ? d.score : d.score.text, scoreW = Math.min(420, measure(score, 11, 600) + score.length * .6 + 4);
-    ui.add(text(score, 11, '#d7e6e1', { align: 'right', tracking: .6, outline: true }), block({ x: w - right - scoreW, y: radar ? radar.y + radar.h + 8 : top + 54, w: scoreW, h: 18 }));
+    // One line alone; a squad's scores stand under each other, the team's total last.
+    const rows = d.score.rows?.length > 1 ? d.score.rows.map(row => ({ text: upper(row.name) + ' ' + row.points + ' · ' + upper(row.killLabel), color: row.team ? T.green : row.self ? '#f4fbf6' : '#c3d2cd' }))
+      : [{ text: typeof d.score === 'string' ? d.score : d.score.text, color: '#d7e6e1' }];
+    const scoreW = Math.min(300, Math.max(...rows.map(row => measure(row.text, 11, 600) + row.text.length * .6)) + 6), rect = block({ x: w - right - scoreW, y: radar ? radar.y + radar.h + 8 : top + 54, w: scoreW, h: rows.length * 16 + 2 });
+    rows.forEach((row, i) => ui.add(text(row.text, 11, row.color, { align: 'right', tracking: .6, outline: true }), { ...rect, y: rect.y + i * 16, h: 18 }));
   }
 
   // ---- under the wave: timed dangers, the most urgent first.
@@ -155,8 +158,24 @@ function layout(ui, model, view) {
 
   // ---- under the nodes: the squad, and a first-time hint. Portrait puts them in the middle column.
   let leftY = portrait ? stackBottom : nodeTop + nodeH + 7;
+  // On a wide phone they keep clear of the danger strips in the middle.
+  const leftW = portrait ? stripW : compact ? Math.min(nodeW, (w - stripW) / 2 - x - 8) : nodeW;
+  // A panel of the other suits: name, health, and who is down.
+  const squad = d.squad ?? [];
+  if (squad.length) {
+    const squadW = leftW, cellW = (squadW - 16 - (squad.length - 1) * 9) / squad.length;
+    const rect = block({ x, y: leftY, w: squadW, h: compact ? 32 : 11 + squad.length * 28 }), hurt = squad.some(mate => mate.downed);
+    ui.add({ ...panel(hurt ? DANGER : '#b2e8ff', 'left') }, rect);
+    squad.forEach((mate, i) => {
+      const color = mate.downed ? DANGER : mate.health <= LOW_SUIT ? '#ff977d' : mate.color, share = mate.downed ? mate.revived * 100 : mate.health;
+      ui.add({ kind: 'node', text: mate.name, detail: mate.downed ? 'Down' : mate.health + '%', tone: mate.downed ? 'danger' : '', pulse: mate.downed && !mate.revived, value: share,
+        trail: mate.downed ? 0 : trail(state, 'mate' + mate.id, share), color, size: compact ? 10 : 12, compact, stacked: compact && measure(mate.name, 10, 600) + measure(mate.downed ? 'Down' : '100%', 10, 700) + 10 > cellW },
+      compact ? { x: x + 8 + i * (cellW + 9), y: rect.y + 5, w: cellW, h: 23 } : { x: x + 12, y: rect.y + 7 + i * 28, w: squadW - 24, h: 24 });
+    });
+    leftY += rect.h + 6;
+  }
   if (d.ally) {
-    const allyW = portrait ? stripW : nodeW, rows = Math.min(2, lines(d.ally, allyW, measure, 11, 600).length);
+    const allyW = leftW, rows = Math.min(2, lines(d.ally, allyW, measure, 11, 600).length);
     ui.add(text(d.ally, 11, '#b2e8ff', { maxLines: 2, outline: true }), block({ x, y: leftY, w: allyW, h: rows * 15.4 + 1 }));
     leftY += rows * 15.4 + 6;
   }
@@ -174,7 +193,7 @@ function layout(ui, model, view) {
   // On a phone a tip waits until the announcement has gone.
   else if (d.hint && !(compact && (d.outro || d.banner || d.supply?.length))) {
     if (portrait) midY += card(d.hint, x, midY, area.w);
-    else leftY += card(d.hint, x, leftY, compact ? Math.min(250, nodeW, (w - stripW) / 2 - x - 8) : nodeW);
+    else leftY += card(d.hint, x, leftY, compact ? Math.min(250, leftW) : nodeW);
   }
 
   // ---- the supply choice between waves, or the centre announcement. Never both.
@@ -304,7 +323,7 @@ function centrePanel(ui, d, { compact, state, w, h, x, top }, { area, portrait, 
   const laneWidth = lanes.reduce((sum, lane) => sum + measure(lane.text, 10, 700) + 26, 0);
   const width = compact ? clamp(Math.max(measure(threats, 10, 700) + 26, laneWidth), 150, portrait ? area.w - 104 : 230) : Math.max(196, ...[threats, ...notes].map(line => measure(line, 11, 700) + 40));
   const extra = (lanes.length ? compact ? 15 : 24 : 0) + notes.length * 16 + (d.fill != null ? compact ? 3 : 8 : 0);
-  const r = place(width, (compact ? 45 : 92) + extra), alpha = presence('wave', !!d.lanes?.some(lane => lane.hot) || d.fill != null, .86);
+  const r = place(width, (compact ? 45 : 92) + extra), alpha = presence('wave', !!d.lanes?.some(lane => lane.hot) || d.fill != null);
   ui.add({ ...panel('#ffc888', left ? 'left' : 'centre'), alpha }, r);
   if (!compact) ui.add({ ...text(d.mode, 10, '#d2c4b0', { align: 'center', weight: 700, tracking: 1.4 }), alpha }, { x: r.x + 6, y: r.y + 9, w: width - 12, h: 16 });
   ui.add({ ...big(d.wave, compact ? 25 : 42, undefined, { align: 'center' }), alpha }, { x: r.x + 6, y: r.y + (compact ? 3 : 22), w: width - 12, h: 46 });
@@ -345,7 +364,7 @@ function weaponPanel(ui, d, { compact }, r, alpha) {
 }
 
 function abilityTiles(ui, a, { compact, x, y, w, block, presence }) {
-  const [gKey, sKey, dKey, bKey] = a.keys ?? [], spent = a.dash < 1 || a.bash < 1, alpha = presence('abilities', spent, .8);
+  const [gKey, sKey, dKey, bKey] = a.keys ?? [], spent = a.dash < 1 || a.bash < 1, alpha = presence('abilities', spent);
   if (compact) {
     ui.add(panel('#9dffd2', 'left'), block({ x, y, w, h: 26 }));
     const pips = (n, max) => '◆'.repeat(Math.max(0, n)) + '◇'.repeat(Math.max(0, max - n));
@@ -406,6 +425,8 @@ function worldLabels(ui, d, { compact, state, start, px, w, h, x, top, bottom },
   for (const marker of d.markers ?? []) {
     const { name, note = '' } = marker, size = (marker.danger ? 12 : 11) + (compact ? -.5 : 1);
     let mx = marker.x * px, my = marker.y * px, angle;
+    // A boss straight ahead with its head above the view is hard to miss: no tag across its body.
+    if (marker.above && marker.forward > 0 && mx > 16 && mx < w - 16 && my <= top + 130) continue;
     // A pin behind a panel counts as out of view: its tag shows beside the panel instead.
     const edge = !(marker.visible && mx > 16 && mx < w - 16 && my > top + 10 && my < viewBottom && !blocked.some(r => inside(r, mx, my)));
     if (edge ? marker.tag === false : marker.pin === false) continue;
@@ -419,7 +440,7 @@ function worldLabels(ui, d, { compact, state, start, px, w, h, x, top, bottom },
       const across = wide / 2 + 20, target = { x: mx, y: my, side: marker.side, forward: marker.forward };
       ({ x: mx, y: my, angle } = edgePoint(target, { x: Math.max(4, x - 14) + across, y: edgeTop + high / 2, w: w - 2 * (Math.max(4, x - 14) + across), h: Math.max(20, edgeBottom - edgeTop - high) }));
     }
-    const label = { id: marker.id ?? name, x: mx, y: my, w: wide, h: high, edge, angle, quiet, danger: marker.danger, marker, name, note, size, lineSize };
+    const label = { id: marker.id ?? name, x: mx, y: my, w: wide, h: high, edge, angle, quiet, danger: marker.danger, above: marker.above, marker, name, note, size, lineSize };
     placed.push(label);
     if (!edge) seen.push(label);
   }

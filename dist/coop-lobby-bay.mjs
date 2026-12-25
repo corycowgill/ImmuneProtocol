@@ -272,7 +272,7 @@ export function createLobbyBay(canvas, softMask = radialMask()) {
     }), [0, 1.3, 0], null, pedestal);
     const turntable = new THREE.Group();
     pedestal.add(turntable);
-    const rig = createTeammate(softMask, { marker: false });
+    const rig = createTeammate(softMask);
     rig.root.traverse(part => { if (part.isMesh) part.castShadow = true; });
     turntable.add(rig.root);
     const actor = {
@@ -399,7 +399,7 @@ export function createLobbyBay(canvas, softMask = radialMask()) {
     const back = new THREE.DirectionalLight(0x7fe9ff, 2.6);
     back.position.set(3, 2.5, 3);
     booth.add(back);
-    const rig = createTeammate(softMask, { marker: false });
+    const rig = createTeammate(softMask);
     rig.root.rotation.y = .5;
     booth.add(rig.root);
     rig.update({ id: 'portrait-' + suit, x: 0, z: 0, yaw: .5, pitch: -.1, suit, connected: true, atEase: true }, 0, 0, true);

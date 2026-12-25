@@ -46,6 +46,7 @@ export function edgePoint(target, band) {
 // { id, x, y, w, h, edge } where x,y is the target's pin in view, or the centre of an edge tag.
 //   keepOut  rectangles of the panels and controls
 //   bounds   the area a label may use
+// `above` keeps a label's text over its pin: under it is the target's own body.
 //   memory   Map of id -> last vertical nudge, so a label holds its place instead of hopping
 // Each label gets `rect` (its text, or null when nothing near it is free) and, in view, the pin
 // stays on the target while only the text moves.
@@ -76,7 +77,7 @@ export function placeLabels(labels, { keepOut = [], bounds, memory }) {
     // In view the text stays within reach of its pin, up and down and to the side.
     const reach = label.edge ? Infinity : label.danger ? 110 : 58, slip = label.edge ? Infinity : w / 2;
     for (const py of ys) {
-      if (py < bounds.y || py > bottom || Math.abs(py - home) > reach) continue;
+      if (py < bounds.y || py > bottom || Math.abs(py - home) > reach || (label.above && !label.edge && py + h > label.y)) continue;
       for (const px of xs) {
         if (px < left || px > right || Math.abs(px - x) > slip) continue;
         // An edge tag steps sideways before it drops far, a label in view up or down; both would
@@ -92,15 +93,4 @@ export function placeLabels(labels, { keepOut = [], bounds, memory }) {
     taken.push(room(label.rect.x, label.rect.y));
   }
   return labels;
-}
-
-export class EncounterNotice {
-  update(encounter, clock = 0) {
-    if (!encounter) { this.key = null; return false; }
-    const key = encounter.id + ':' + encounter.stage + ':' + !!encounter.reroute + ':' +
-      (encounter.pattern === 'feint' && encounter.spawned >= 3);
-    if (this.key !== key || clock < this.since) { this.key = key; this.since = clock; }
-    if (encounter.stage === 'warning' || encounter.stage === 'holding') return true;
-    return clock - this.since < (encounter.stage === 'clear' ? 1.8 : 2.5);
-  }
 }

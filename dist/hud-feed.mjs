@@ -17,6 +17,10 @@ export const hudFeed = {
   still: false,
   // Tissue nodes: [{ name, value, state, tone, color }]; tone is '', 'warn' or 'danger'.
   nodes: [],
+  // Co-op: the other suits, [{ id, name, health, downed, revived, color }], and what the squad needs to
+  // know beyond them (someone reconnecting, waiting to rejoin).
+  squad: [],
+  squadNote: '',
   // Everything marked in the world, most important first (hud.mjs drawMarkers). The layout decides
   // which show in view and which become screen-edge tags.
   markers: [],

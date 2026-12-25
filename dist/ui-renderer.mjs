@@ -33,11 +33,12 @@ export class CanvasUiRenderer {
   }
   // The bundled fonts have loaded: widths measured with a stand-in no longer hold.
   forgetWidths() { this.widths.clear(); this.middles.clear(); }
-  resize(w, h, ratio) {
+  // `zoom`: how many screen pixels one layout pixel takes (menus on a large screen).
+  resize(w, h, ratio, zoom = 1) {
     ratio = Math.max(1, ratio || 1);
     const width = Math.max(1, Math.round(w * ratio)), height = Math.max(1, Math.round(h * ratio));
     if (this.canvas.width !== width || this.canvas.height !== height) { this.canvas.width = width; this.canvas.height = height; }
-    this.ratio = ratio; this.w = w; this.h = h;
+    this.ratio = ratio * zoom; this.w = w / zoom; this.h = h / zoom;
   }
   font(size = 14, weight = 500, face) { this.c.font = `${weight} ${size}px ${uiFace(weight, face)}`; }
   box(r, fill, stroke, radius = 2) {
@@ -272,7 +273,11 @@ export class CanvasUiRenderer {
       c.fillStyle = floor; c.fillRect(0, this.h * .62, this.w, this.h * .38);
       const ceiling = c.createLinearGradient(0, 0, 0, this.h * .16); ceiling.addColorStop(0, '#080e13a0'); ceiling.addColorStop(1, '#080e1300');
       c.fillStyle = ceiling; c.fillRect(0, 0, this.w, this.h * .16);
-    } else if (scene.modal) { c.fillStyle = '#080e13e8'; c.fillRect(0, 0, this.w, this.h); }
+    } else if (scene.modal) {
+      // Over a mission the arena shows through, faint at the top where the title stands.
+      const scrim = c.createLinearGradient(0, 0, 0, this.h); scrim.addColorStop(0, '#080e13f0'); scrim.addColorStop(.3, '#080e13d8'); scrim.addColorStop(1, '#080e13b0');
+      c.fillStyle = scrim; c.fillRect(0, 0, this.w, this.h);
+    }
     else if (scene.type === 'intro') { c.fillStyle = '#000'; c.fillRect(0, 0, this.w, this.h); }
     // A pane with more content below fades its last 24 px out, so text never stops mid-glyph.
     // Its items draw on a layer whose bottom edge is erased with a gradient, then composite.
@@ -350,7 +355,7 @@ export class CanvasUiRenderer {
         c.stroke();
         c.fillStyle = '#ff5a4a'; c.beginPath(); c.arc(r.x + 22, r.y + 22, 3, 0, Math.PI * 2); c.fill();
         this.text('LIVE', { x: r.x + 30, y: r.y + 16, w: 120, h: 14 }, 10, t.paper, 700, 'left', 1, 1.2, 'mono');
-        this.text(item.rotateHint ?? 'DRAG TO ROTATE', { x: r.x + 12, y: r.y + r.h - 22, w: r.w - 24, h: 16 }, 10, t.muted, 500, 'right', 1, 1.3, 'mono');
+        this.text(item.rotateHint ?? 'DRAG TO ROTATE', { x: r.x + 28, y: r.y + r.h - 29, w: r.w - 56, h: 16 }, 10, '#c5d0cf', 500, 'right', 1, 1.3, 'mono');
       }
       return;
     }
@@ -442,7 +447,7 @@ export class CanvasUiRenderer {
         const on = upper(toggle[2]) === 'ON';
         this.box(r, active ? '#1b2a31' : '#101b23e8', focused ? t.green : t.line);
         if (active) this.box({ x: r.x, y: r.y, w: 4, h: r.h }, t.green, null, 0);
-        this.text(toggle[1], { x: r.x + 14, y: r.y + (r.h - 22) / 2, w: r.w - 90, h: 22 }, 15, t.paper, 600, 'left', 1);
+        this.label(toggle[1], { x: r.x + 14, y: r.y, w: r.w - 90, h: r.h }, 15, t.paper, 600);
         const sw = { x: r.x + r.w - 58, y: r.y + r.h / 2 - 11, w: 42, h: 22 };
         this.box(sw, on ? '#c8f794' : '#ffffff1a', on ? null : '#ffffff40', 11);
         c.fillStyle = on ? '#142015' : '#a8b7bf'; c.beginPath(); c.arc(on ? sw.x + sw.w - 11 : sw.x + 11, sw.y + 11, 8, 0, Math.PI * 2); c.fill();
@@ -498,7 +503,7 @@ export class CanvasUiRenderer {
         // The value in the interface's own face, with tabular figures so it does not jitter while dragged.
         this.figures(item.display ?? String(item.value), { x: r.x + 14, y: y + 5, w: r.w - 28, h: 18 }, 13, t.paper, 600);
       } else {
-        this.text(kind === 'choice' ? (item.options?.find(o => o.value === item.value)?.text ?? item.text) : String(item.value || item.placeholder || ''), { x: r.x + 12, y: y + 13, w: r.w - 45, h: 25 }, 14, t.paper, 500, 'left', 1);
+        this.label(kind === 'choice' ? (item.options?.find(o => o.value === item.value)?.text ?? item.text) : String(item.value || item.placeholder || ''), { x: r.x + 12, y, w: r.w - (kind === 'choice' ? 45 : 24), h: box.h }, 14, kind === 'field' && !item.value ? t.muted : t.paper, 500);
         if (kind === 'choice') this.icon('down', { x: r.x + r.w - 29, y: y + 14, w: 17, h: 17 }, t.muted);
       }
       return;
@@ -567,6 +572,7 @@ export class CanvasUiRenderer {
     if (kind === 'stat') {
       this.box(r, '#142028c9', null);
       this.text(upper(item.text), { x: r.x + 12, y: r.y + 10, w: r.w - 24, h: 16 }, 10, t.muted, 600);
+      if (item.note) { const noteH = lines(item.note, r.w - 24, this.measure, 12).length * 16; this.text(item.note, { x: r.x + 12, y: r.y + r.h - 7 - noteH, w: r.w - 24, h: noteH }, 12, t.muted, 500, 'left', 9, 16 / 12); }
       if (item.bar == null) return this.text(item.detail, { x: r.x + 12, y: r.y + 28, w: r.w - 24, h: r.h - 30 }, fitSize(item.detail, r.w - 24, this.measure), item.color ?? t.paper, 800, 'left', Infinity, 1.04);
       // An Armory stat: value, the change a previewed part would make, and a bar that fills toward
       // "better", with the gain in green or the loss in red on top of it.
@@ -612,7 +618,7 @@ export class CanvasUiRenderer {
     if (kind === 'icon-label') {
       this.box(r, '#14141ab8', t.line);
       this.image(item.src, { x: r.x + 5, y: r.y + 5, w: 38, h: r.h - 10 });
-      return this.text(item.text, { x: r.x + 50, y: r.y + 12, w: r.w - 58, h: r.h - 16 }, 11, t.paper, 500, 'left', 2);
+      return this.centred(item.text, { x: r.x + 50, y: r.y + 4, w: r.w - 56, h: r.h - 8 }, 11, t.paper, 600);
     }
     if (kind === 'stick') {
       const x = r.x + r.w / 2, y = r.y + r.h / 2;
@@ -946,8 +952,8 @@ export class CanvasUiRenderer {
     const c = this.c, accent = item.accent ?? '#c8f794', centre = item.fade === 'centre';
     const from = item.fade === 'right' ? r.x + r.w : r.x, to = item.fade === 'right' ? r.x : r.x + r.w;
     const g = c.createLinearGradient(from, 0, to, 0), ink = item.alert ? '26,5,6' : '7,12,14';
-    if (centre) { g.addColorStop(0, `rgba(${ink},.3)`); g.addColorStop(.2, `rgba(${ink},.74)`); g.addColorStop(.8, `rgba(${ink},.74)`); g.addColorStop(1, `rgba(${ink},.3)`); }
-    else { g.addColorStop(0, `rgba(${ink},.82)`); g.addColorStop(.6, `rgba(${ink},.66)`); g.addColorStop(1, `rgba(${ink},.4)`); }
+    if (centre) { g.addColorStop(0, `rgba(${ink},.44)`); g.addColorStop(.2, `rgba(${ink},.82)`); g.addColorStop(.8, `rgba(${ink},.82)`); g.addColorStop(1, `rgba(${ink},.44)`); }
+    else { g.addColorStop(0, `rgba(${ink},.88)`); g.addColorStop(.6, `rgba(${ink},.78)`); g.addColorStop(1, `rgba(${ink},.54)`); }
     this.box(r, g, null, 3);
     if (item.alert) this.box(r, `rgba(255,70,50,${(.06 + .14 * this.beat(1.4)).toFixed(3)})`, null, 3);
     if (centre) this.box({ x: r.x + r.w * .3, y: r.y, w: r.w * .4, h: 2 }, accent, null, 1);

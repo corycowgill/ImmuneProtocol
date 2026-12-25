@@ -28,6 +28,19 @@ function pane(ui, id, nodes, r, label) {
   ui.pane(id, nodes.filter(Boolean), { x: r.x + pad, y: r.y + (label ? 48 : padY), w: r.w - pad * 2, h: Math.max(24, r.h - (label ? 61 : padY * 2)) });
 }
 
+// How tall that pane is with everything in it, up to `r`: a short page does not stand in a tall
+// empty frame.
+function paneHeight(ui, nodes, r, label) {
+  const pad = r.w < 220 ? 10 : 16, padY = r.h < 320 ? 8 : 14, inner = r.w - pad * 2;
+  const content = nodes.filter(Boolean).reduce((sum, node, i) => sum + ui.height(node, inner) + (i ? 12 : 0), 0);
+  return Math.min(r.h, content + (label ? 61 : padY * 2));
+}
+// The way back, its words ending on the page's right margin. Wide enough in every language.
+function backButton(ui, area, label, icon) {
+  const w = Math.max(76, Math.ceil(ui.measure(upper(label), 14, 700) + label.length * .5 + (icon ? 31 : 0) + 26));
+  ui.add(button('@back', label, { variant: 'ghost', ...(icon ? { icon } : {}) }), { x: area.x + area.w - w + 12, y: area.y, w, h: 44 });
+}
+
 // Plain models and resource keys; no browser layout or platform-specific input.
 export function buildUiScreen(model, size, safe, state, measure) {
   const ui = new UiLayout(measure, state.scroll), { w, h } = size;
@@ -48,8 +61,10 @@ export function buildUiScreen(model, size, safe, state, measure) {
     const title = heading(model.title, compact ? 38 : 64), titleH = ui.height(title, width);
     ui.add(title, { x, y: y + 44, w: width, h: titleH });
     ui.add(text(model.detail, compact ? 14 : 16, T.muted), { x, y: y + 56 + titleH, w: width, h: 64 });
-    const py = Math.max(y + titleH + 126, h - bottom - (model.failed ? 139 : 110));
-    ui.flow([text(model.status, 13, T.muted), { kind: 'meter', text: model.failed ? 'PREPARATION INTERRUPTED' : 'PREPARING INSERTION', value: model.progress, detail: model.progress + '%', color: model.failed ? T.hot : T.green, thick: 5, glowHead: true }, ...(model.failed ? [button('loading:retry', 'Retry loading', { primary: true, icon: 'reset' })] : [text(model.quote, 12, T.muted)])], { x, y: py, w: width, h: h - py - bottom }, full);
+    const progress = [text(model.status, 13, T.muted), { kind: 'meter', text: model.failed ? 'PREPARATION INTERRUPTED' : 'PREPARING INSERTION', value: model.progress, detail: model.progress + '%', color: model.failed ? T.hot : T.green, thick: 5, glowHead: true }, ...(model.failed ? [button('loading:retry', 'Retry loading', { primary: true, icon: 'reset' })] : [text(model.quote, 12, T.muted)])];
+    // It stands on the bottom margin however many lines it takes.
+    const progressH = ui.height({ kind: 'stack', children: progress }, width), py = Math.max(y + titleH + 126, h - Math.max(bottom, compact ? 12 : 28) - progressH);
+    ui.flow(progress, { x, y: py, w: width, h: progressH }, full);
   } else if (model.type === 'menu') buildMenu(ui, model, area, full, size);
   else if (model.type === 'combat') buildCombat(ui, model, area, full, size, state);
   else if (['new-campaign-dialog', 'profile-delete-dialog', 'ui-recovery'].includes(model.id)) buildConfirmation(ui, model, area, full, size);
@@ -67,7 +82,7 @@ export function buildUiScreen(model, size, safe, state, measure) {
     pane(ui, 'popup', options, { x: px, y: contentY, w: pw, h: Math.max(40, h - bottom - contentY) });
     scene.accessDraw = ui.draw.slice(start);
   }
-  scene.toast = ui.toast;
+  scene.toast = ui.toast; scene.footerTop = ui.footerTop;
   return scene;
 }
 
@@ -81,7 +96,7 @@ function buildMenu(ui, model, area, full, size) {
     ui.add({ ...model.profile, kind: 'profile-chip', compact: phone }, { x: x + area.w - 104 - chipW, y: top, w: chipW, h: 44 });
     brandRoom = chipW + 8;
   }
-  ui.add({ ...text(phone ? 'HALLUCINATED GAMES' : 'HALLUCINATED GAMES / NANO RESPONSE', 10, T.muted), tracking: 1.1, ...(model.brand ? { id: model.brand.id, action: model.brand.action, label: 'Visit Hallucinated Games' } : {}) }, { x: x + 40, y: top + 7, w: Math.max(100, area.w - 152 - brandRoom), h: 44 });
+  ui.add({ ...text(phone ? 'HALLUCINATED GAMES' : 'HALLUCINATED GAMES / NANO RESPONSE', 10, T.muted), tracking: 1.1, ...(model.brand ? { id: model.brand.id, action: model.brand.action, label: 'Visit Hallucinated Games' } : {}) }, { x: x + 40, y: top + 12, w: Math.max(100, area.w - 152 - brandRoom), h: 32 });
   ui.add({ ...model.mute, icon: model.mute?.selected ? 'muted' : 'volume', iconOnly: true, text: '' }, { x: x + area.w - 96, y: top, w: 44, h: 44 });
   ui.add({ ...model.settings, icon: 'settings', iconOnly: true, text: '' }, { x: x + area.w - 44, y: top, w: 44, h: 44 });
   ui.add({ kind: 'rule' }, { x, y: top + 51, w: area.w, h: 1 });
@@ -134,13 +149,14 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   const widestWord = Math.max(1, ...model.title.split(/\s+/).map(word => measure(word, nominalSize, 800)));
   const titleSize = Math.max(24, Math.min(nominalSize, nominalSize * titleWidth / widestWord));
   const titleH = lines(model.title, titleWidth, measure, titleSize, 800).length * titleSize * 1.04;
-  ui.add({ ...text(model.kicker || 'IMMUNE PROTOCOL / FIELD SYSTEMS', 10, T.muted), tracking: 1.2 }, { x, y: top + 1, w: area.w - 112, h: 15 });
-  ui.add(heading(model.title, titleSize), { x, y: top + 22, w: titleWidth, h: titleH });
-  // Wide enough for "Back" in every language (Zurück, Atrás, Retour).
-  if (model.canBack !== false) ui.add(button('@back', 'Back', { icon: 'back', variant: 'ghost' }), { x: x + area.w - 120, y: top, w: 120, h: 44 });
+  ui.add({ ...text(upper(model.kicker || 'IMMUNE PROTOCOL / FIELD SYSTEMS'), 10, T.muted), tracking: 1.2 }, { x, y: top + 1, w: area.w - 112, h: 15 });
+  ui.add({ ...heading(model.title, titleSize), color: model.tone === 'good' ? T.green : model.tone === 'bad' ? '#ff977d' : undefined }, { x, y: top + 22, w: titleWidth, h: titleH });
+  if (model.canBack !== false) backButton(ui, area, 'Back', 'back');
   let y = Math.round(top + titleH + 38);
   ui.add({ kind: 'rule' }, { x, y: y - 8, w: area.w, h: 1 });
   const footer = (model.footer ?? []).map(b => ({ ...polish(b), detail: null, align: 'center', ...(short ? { height: 44 } : {}) }));
+  // The main action stands at the far right on every screen.
+  if (!phone) footer.sort((a, b) => !!a.primary - !!b.primary);
   let footerGrid = grid(footer, phone ? 145 : 160, 5), footerWidth = area.w;
   if (!phone && footer.length && footer.length <= 4) footerWidth = Math.min(area.w, footer.length * 205 + (footer.length - 1) * 10);
   const columns = ui.columns(footerGrid, footerWidth);
@@ -152,7 +168,12 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   const body = model.body.map(polish).map(compactOperators), left = model.left?.map(polish), sidebar = model.sidebar?.map(b => ({ ...polish(b), src: model.id === 'guide-dialog' ? b.src : null, detail: b.disabled ? b.detail : null, size: 14, thumbnail: 40, height: b.disabled && b.detail ? undefined : model.id === 'guide-dialog' ? 56 : 48 }));
   if (model.id === 'pause-dialog' && model.pauseActions) {
     if (phone) pane(ui, 'body', [...body, section('Mission controls'), ...model.pauseActions.map(polish)], r);
-    else { const aw = Math.min(330, r.w * .36); pane(ui, 'pause-actions', model.pauseActions.map(polish).map(n => short ? { ...n, height: 44 } : n), { ...r, w: aw }, short ? null : 'Mission controls'); pane(ui, 'body', body, { ...r, x: x + aw + 24, w: r.w - aw - 24 }, 'Mission status'); }
+    else {
+      const aw = Math.min(330, r.w * .36), actions = model.pauseActions.map(polish).map(n => short ? { ...n, height: 44 } : n), label = short ? null : 'Mission controls';
+      const left = { ...r, w: aw }, right = { ...r, x: x + aw + 24, w: r.w - aw - 24 };
+      left.h = right.h = Math.max(paneHeight(ui, actions, left, label), paneHeight(ui, body, right, 'Mission status'));
+      pane(ui, 'pause-actions', actions, left, label); pane(ui, 'body', body, right, 'Mission status');
+    }
   } else if (model.id === 'settings-dialog') {
     const groups = model.settingsGroups?.map(g => ({ ...g, nodes: g.nodes.map(polish) }));
     if (groups && short) {
@@ -191,9 +212,17 @@ function buildDialog(ui, model, area, full, size, state, measure) {
     else { ui.add({ kind: 'choice', id: '@sidebar', action: '@sidebar', text: model.selection, value: '', options: model.sidebar.map(n => ({ value: n.action, text: n.text, disabled: n.disabled })), label: '' }, { ...r, h: 48 }); content.y += 60; content.h -= 60; }
     // "Provoke" is the stage's one action: an accent button with an icon, centred under it at its own width.
     const provoke = n => ({ ...n, primary: true, icon: 'bolt', height: 44, fitWidth: Math.ceil(measure(upper(n.text), 14, 700) + .5 * String(n.text).length + 24 + 31 + 12) });
-    const specimen = model.specimen.map(polish).map(n => n.kind === 'preview' ? { ...n, height: Math.max(160, Math.min(400, content.h - 110)), cover: true } : n.kind === 'button' ? provoke(n) : n), intel = model.intel.map(polish);
+    const specimen = model.specimen.map(polish).map(n => n.kind === 'preview' ? { ...n, height: Math.max(120, Math.min(w >= 1100 ? 520 : 400, content.h - (w >= 1100 ? 117 : content.h - 54 < 320 ? 126 : 138))), cover: true } : n.kind === 'button' ? provoke(n) : n), intel = model.intel.map(polish);
     if (w >= 1100) { const cw = (content.w - 20) * .56; pane(ui, 'body', specimen, { ...content, w: cw }, 'Live specimen'); pane(ui, 'intel', intel, { ...content, x: content.x + cw + 20, w: content.w - cw - 20 }, 'Field intelligence'); }
     else { const views = [{ id: 'specimen', text: 'Specimen', body: specimen }, { id: 'intel', text: 'Intel', body: intel }], current = selectedView(model, state, views); tabsFor(ui, views, current.id, content, full); pane(ui, 'body', current.body, { ...content, y: content.y + 54, h: Math.max(35, content.h - 54) }); }
+  } else if (model.id === 'result-dialog' && left?.length) {
+    // The report beside the mission's own picture, both as tall as the report needs.
+    if (phone) pane(ui, 'body', [...left.map(n => ({ ...n, height: Math.min(170, r.h * .3), cover: true })), ...body], r);
+    else {
+      const artW = Math.min(680, r.w * .48), side = { ...r, x: x + artW + 24, w: r.w - artW - 24 };
+      side.h = Math.max(Math.min(r.h, artW * 9 / 16), paneHeight(ui, body, side));
+      ui.add({ ...left[0], cover: true }, { ...r, w: artW, h: side.h }); pane(ui, 'body', body, side);
+    }
   } else if (left?.length && !phone) {
     const leftW = Math.min(720, r.w * .57), content = { ...r, x: x + leftW + 24, w: r.w - leftW - 24 };
     const displayLeft = short && model.id === 'coop-dialog' ? [left[0], { ...text(model.squadText, 11, T.muted), height: 36, maxLines: 2 }] : left;
@@ -207,11 +236,13 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   } else if (sidebar?.length && !phone) {
     const sw = Math.min(230, r.w * .25); pane(ui, 'sidebar', sidebar, { ...r, w: sw }); pane(ui, 'body', body, { ...r, x: x + sw + 24, w: r.w - sw - 24 });
   } else {
-    const max = ['result-dialog', 'extraction-dialog'].includes(model.id) ? 1040 : model.id === 'coop-dialog' ? 900 : 1100;
-    pane(ui, 'body', body, { ...r, x: x + Math.max(0, (r.w - max) / 2), w: Math.min(max, r.w) });
+    const max = model.id === 'extraction-dialog' ? 1040 : model.id === 'coop-dialog' ? 900 : 1100;
+    const page = { ...r, x: x + Math.max(0, (r.w - max) / 2), w: Math.min(max, r.w) };
+    pane(ui, 'body', body, { ...page, h: paneHeight(ui, body, page) });
   }
   if (footer.length) {
     const fy = h - (h - top - area.h) - footerH;
+    ui.footerTop = fy;
     ui.add({ kind: 'panel', color: '#0b131bf5', border: '#0000' }, { x: 0, y: fy - 3, w, h: h - fy + 3 });
     ui.add({ kind: 'rule' }, { x, y: fy - 3, w: area.w, h: 1 });
     ui.flow([footerGrid], { x: x + area.w - footerWidth, y: fy + 10, w: footerWidth, h: footerH }, full);
@@ -232,7 +263,7 @@ function buildSquadLobby(ui, model, area, full, size) {
 
   ui.add({ ...text(model.kicker, 10, T.green), tracking: 1.4 }, { x, y: top + 1, w: area.w - 140, h: 15 });
   ui.add(heading(model.title, 46), { x, y: top + 20, w: area.w - 140, h: 48 });
-  if (model.canBack !== false) ui.add(button('@back', 'Back', { icon: 'back', variant: 'ghost' }), { x: x + area.w - 120, y: top, w: 120, h: 44 });
+  if (model.canBack !== false) backButton(ui, area, 'Back', 'back');
 
   // The footer: ready count and status on the left, the room's actions and a large ready button on the right.
   const readyH = 60, fy = top + area.h - readyH;
@@ -293,7 +324,7 @@ function buildArmory(ui, model, area, state) {
   const previewOnly = narrow && state.pages?.[model.id] === 'preview';
   if (!short) {
     ui.add(heading(model.title, narrow ? 29 : 38), { x, y, w: narrow ? w - 112 : 180, h: 44 });
-    ui.add(button('@back', state.pad ? padLabel(1) + '  Back' : 'Back', { variant: 'ghost' }), { x: x + w - 102, y, w: 102, h: 44 });
+    backButton(ui, { ...area, y }, state.pad ? padLabel(1) + '  Back' : 'Back', state.pad ? null : 'back');
     if (!narrow) {
       const horizontal = '← / →  ' + (model.parts.length ? 'Category' : 'Slot');
       const hints = state.pad ? [

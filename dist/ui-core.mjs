@@ -92,6 +92,9 @@ export function nextFocus(items, currentId, direction) {
   return result;
 }
 
+// Menus are drawn for screens up to 1440 x 810 and grow with anything larger, up to twice.
+export const menuZoom = (w, h) => clamp(Math.min(w / 1440, h / 810), 1, 2);
+
 export class UiLayout {
   constructor(measure, scroll = {}) { this.measure = measure; this.scroll = scroll; this.draw = []; this.hits = []; this.panes = []; }
   add(node, rect, clip, pane) {
@@ -109,7 +112,7 @@ export class UiLayout {
       for (let i = 0; i < node.children.length; i += cols) height += Math.max(...node.children.slice(i, i + cols).map(n => this.height(n, cw))) + gap;
       return Math.max(0, height - gap);
     }
-    if (node.kind === 'stack') return Math.max(0, node.children.reduce((h, n) => h + this.height(n, width) + 12, -12));
+    if (node.kind === 'stack') return Math.max(0, node.children.reduce((h, n) => h + this.height(n, width) + (node.gap ?? 12), -(node.gap ?? 12)));
     if (node.kind === 'image' || node.kind === 'preview') return node.height ?? Math.min(260, width * .57);
     if (node.kind === 'spacer') return node.height ?? 12;
     if (node.kind === 'slider' || node.kind === 'field' || node.kind === 'choice') return node.kind === 'choice' && !node.label ? 48 : node.compact ? 64 : 76;
@@ -119,7 +122,7 @@ export class UiLayout {
     if (node.kind === 'keyrow') return Math.max(44, 24 + Math.max(lines(node.text, width * .4, this.measure, 14).length * 19.6, lines(node.detail, width * .56, this.measure, 13).length * 18.2));
     if (node.kind === 'stat') {
       const size = fitSize(node.detail, width - 24, this.measure);
-      return Math.max(66, 30 + lines(node.detail, width - 24, this.measure, size, 800).length * (size + 1));
+      return Math.max(66, 30 + lines(node.detail, width - 24, this.measure, size, 800).length * (size + 1) + (node.note ? lines(node.note, width - 24, this.measure, 12).length * 16 + 4 : 0));
     }
     const pad = node.kind === 'button' ? 12 : 0;
     const size = node.size ?? (node.kind === 'heading' ? 21 : 14);
@@ -129,11 +132,11 @@ export class UiLayout {
     return Math.max(node.kind === 'button' ? 48 : 0, node.thumbHeight ? node.thumbHeight + 12 : 0, title + detail + pad * 2);
   }
   columns(node, width) { return node.kind === 'row' ? Math.max(1, node.children.length) : Math.max(1, Math.min(node.children.length, node.maxColumns ?? 6, Math.floor((width + (node.gap ?? 10)) / (node.minColumn ?? 170)))); }
-  flow(nodes, rect, clip = rect, pane) {
+  flow(nodes, rect, clip = rect, pane, spacing = 12) {
     let y = rect.y;
     for (const node of nodes.filter(Boolean)) {
       const h = Math.max(0, this.height(node, rect.w));
-      if (node.kind === 'stack') this.flow(node.children, { x: rect.x, y, w: rect.w, h }, clip, pane);
+      if (node.kind === 'stack') this.flow(node.children, { x: rect.x, y, w: rect.w, h }, clip, pane, node.gap);
       else if (node.kind === 'grid' || node.kind === 'row') {
         const cols = this.columns(node, rect.w), gap = node.gap ?? 10, cw = (rect.w - gap * (cols - 1)) / cols;
         let gy = y;
@@ -151,9 +154,9 @@ export class UiLayout {
         const fw = Math.min(rect.w, Math.max(120, node.fitWidth));
         this.add(node, { x: rect.x + (rect.w - fw) / 2, y, w: fw, h }, clip, pane);
       } else this.add(node, { x: rect.x, y, w: rect.w, h }, clip, pane);
-      y += h + 12;
+      y += h + spacing;
     }
-    return Math.max(0, y - rect.y - 12);
+    return Math.max(0, y - rect.y - spacing);
   }
   pane(id, nodes, rect) {
     const start = this.draw.length, hitStart = this.hits.length;

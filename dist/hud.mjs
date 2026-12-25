@@ -198,6 +198,15 @@ function drawNodes() {
 }
 
 // The suit's throwables and how soon its dash and bash are ready.
+// The other suits still in the match.
+const allies = sim => session.onlineRun ? (sim.players ?? []).filter(player => player.id !== sim.player.id && player.linked !== false) : [];
+const allyColor = ally => SUITS[ally.suit]?.accent ?? '#b2e8ff';
+const allyName = ally => ally.name || 'Teammate';
+function drawSquad() {
+  hudFeed.squad = allies(session.sim).map(ally => ({ id: ally.id, name: allyName(ally), health: ally.downed ? 0 : Math.ceil(ally.health),
+    downed: !!ally.downed, revived: ally.downed ? ally.reviveProgress ?? 0 : 0, color: allyColor(ally) }));
+}
+
 function drawAbilities() {
   const state = session.sim.ability;
   if (!state || session.sim.tutorial) { hudFeed.abilities = null; return; }
@@ -412,6 +421,7 @@ export function drawHud() {
   hudFeed.suit.critical = hudFeed.suit.value <= LOW_SUIT;
   hudFeed.score = scoreSnapshot(hudFeed.score, sim, session.onlineRun, language(), translate);
   drawNodes();
+  drawSquad();
   drawWaveOutro();
   drawTurretHud();
   drawAbilities();
@@ -557,6 +567,8 @@ function mark(kind, id, target, height, name, note, { priority = 0, color, dange
   view.side = dx * c - dz * s; view.forward = -dx * s - dz * c;
   view.priority = priority; view.color = color; view.danger = danger; view.pulse = pulse; view.quiet = quiet;
   view.pin = pin; view.tag = tag;
+  // A boss is named above its body or not at all: the bar at the top has its name as well.
+  view.above = kind === 'boss';
   view.covered = pin && point.visible && covered(kind, target);
   return view;
 }
@@ -583,6 +595,7 @@ export function drawMarkers() {
   markGastricValve();
   markField();
   markBossTargets();
+  markSquad();
   markInlets();
   const { boss, turret } = session.sim;
   if (turret && metres(turret) >= 4) mark('turret', 'turret', turret, turret.y + 1.75, 'AUTO TURRET', metres(turret) + ' m', { priority: 5, color: LANE_COLORS.right, tag: false });
@@ -619,6 +632,17 @@ function markGastricValve() {
   const target = currentGastricValve();
   if (!target || session.sim.nearGastricValve === target) return;
   mark('gastric', 'gastric', target, target.y + 1.8, target === session.sim.gastric.intake ? 'Close intake' : 'Open drain', metres(target) + ' m', { priority: 90, color: '#ffd58a' });
+}
+
+// Teammates carry their name; one who is down is a call for help, with an arrow when out of view.
+function markSquad() {
+  for (const ally of allies(session.sim)) {
+    // Within reach, the prompt names them.
+    if (ally.downed && session.sim.revive?.id === ally.id) continue;
+    const distance = metres(ally), floor = ally.feet ?? (ally.y ?? 1.25) - 1.25;
+    mark('ally', 'ally' + ally.id, ally, floor + (ally.downed ? .95 : 2.2), allyName(ally), join(ally.downed && 'Down', distance + ' m'), {
+      priority: ally.downed ? 97 : 45, color: ally.downed ? DANGER : allyColor(ally), danger: ally.downed, pulse: ally.downed, tag: ally.downed });
+  }
 }
 
 // The Mega Nano Bot's weak points.
