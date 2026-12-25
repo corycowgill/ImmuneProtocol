@@ -328,7 +328,8 @@ export function strand(points, { radius = .1, segments = 24, radial = 8, ends = 
   if (tail) for (let i = cap.length - 1; i >= 0; i--) rings.push(length - cap[i] * tail);
   const thickness = rings.map(at => {
     const close = Math.min(head ? at / head : 1, tail ? (length - at) / tail : 1);
-    return radiusAt(at / length) * (close < 1 ? Math.sqrt(Math.max(0, 1 - (1 - close) ** 2)) : 1);
+    // Rounding can put the last ring a hair past the end, where a radius like (1 - t) ** 1.2 is no number.
+    return radiusAt(Math.min(1, at / length)) * (close < 1 ? Math.sqrt(Math.max(0, 1 - (1 - close) ** 2)) : 1);
   });
   let mean = 0;
   for (let i = 0; i <= 8; i++) mean += radiusAt(i / 8) / 9;

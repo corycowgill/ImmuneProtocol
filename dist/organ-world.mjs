@@ -778,11 +778,11 @@ function makeBrain(root, skin, lobe, random, glow) {
       const points = [top, out];
       for (let k = 1; k <= 4; k++) {
         const t = k / 5, sway = stray * t * 1.6;
-        points.push([THREE.MathUtils.lerp(out[0], foot[0], t ** .8) + Math.sin(wave + k * 1.9) * sway, THREE.MathUtils.lerp(out[1], foot[1], t),
-          THREE.MathUtils.lerp(out[2], foot[2], t ** .8) + Math.cos(wave * 1.7 + k * 2.3) * sway]);
+        points.push([THREE.MathUtils.lerp(out[0], foot[0], t ** .8) + Math.sin(wave + k * 1.2) * sway, THREE.MathUtils.lerp(out[1], foot[1], t),
+          THREE.MathUtils.lerp(out[2], foot[2], t ** .8) + Math.cos(wave * 1.7 + k * 1.5) * sway]);
       }
       points.push(foot);
-      dendrites.push(tube(points, t => root * (1 - t) ** 1.2 + .022 + .2 * Math.exp(-t * 14), 24, 7, { ends: [0, 0] }));
+      dendrites.push(tube(points, t => root * (1 - t) ** 1.2 + .022 + .2 * Math.exp(-t * 14), 44, 6, { ends: [0, 0] }));
     }
   }
   // Spikes of charge running the length of each axon.

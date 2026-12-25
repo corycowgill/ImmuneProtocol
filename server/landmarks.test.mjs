@@ -117,6 +117,15 @@ test('strands are closed at the ends, face outward and carry their texture by th
   assert.ok(Math.abs(tiles(10) - 5) < .01 && Math.abs(tiles(20) - 10) < .02);
 });
 
+test('a strand that thins to nothing at its end holds only real numbers, whatever its length', () => {
+  for (let i = 0; i < 400; i++) {
+    const metres = 3 + i * .0371;
+    const { position, normal } = strand([[0, 0, 0], [metres * .3, metres * .5, 1], [metres, 0, 0]],
+      { radius: t => .2 * (1 - t) ** 1.2 + .02, segments: 24, radial: 3 }).attributes;
+    assert.ok(position.array.every(Number.isFinite) && normal.array.every(Number.isFinite), `${metres} m`);
+  }
+});
+
 test('lumpy bodies are closed and evenly faceted, with nothing pinched at a pole', () => {
   for (const detail of [0, 1, 2, 3]) {
     const geometry = lumpySphere(detail, .15, 7), body = anatomyOf(geometry);
