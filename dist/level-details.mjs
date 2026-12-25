@@ -353,7 +353,7 @@ function lungs(root, random, place, time) {
   // Alveoli: grape bunches of air sacs climbing the walls.
   const sac = bioMaterial('leukocyte', [1, 1], { color: 0xffc2cc, roughness: .28, clearcoat: .95, clearcoatRoughness: .12, sheen: 1,
     sheenColor: 0xffeef2, emissive: 0x5a1a28, emissiveIntensity: .32 });
-  const sacs = [];
+  const bunches = [];
   for (let bunch = 0; bunch < 34; bunch++) {
     const [cx, cz] = place.rim(.96, 1.08);
     const count = 10 + Math.floor(random() * 10), grown = [];
@@ -373,9 +373,24 @@ function lungs(root, random, place, time) {
       grown.push({ x, y, z, ry: random() * TAU, sx: s, sy: s * (.9 + random() * .2), color: tint(random, 1, .22) });
     }
     // Against the wall, all of it past the edge of the floor a suit can reach.
-    const [bx, bz] = beyondRim(cx, cz, Math.max(...grown.map(({ x, z, sx }) => Math.hypot(x, z) + sx * 1.07)) + .4);
-    for (const one of grown) sacs.push({ ...one, x: bx + one.x, z: bz + one.z });
+    const wide = Math.max(...grown.map(({ x, z, sx }) => Math.hypot(x, z) + sx * 1.07));
+    bunches.push({ grown, wide, angle: Math.atan2(cz / FLOOR_Z, cx / FLOOR_X), at: beyondRim(cx, cz, wide + .4) });
   }
+  // Those that would stand in the mouth of a bronchus are moved along the wall to the nearest place
+  // that is free of it and of the other bunches.
+  const far = ([x, z], [ox, oz]) => Math.hypot(ox - x, oz - z);
+  const inMouth = (at, wide) => BRONCHUS_MOUTHS.some(mouth => far(at, mouth) < BRONCHUS_REACH + wide);
+  for (const bunch of bunches) {
+    if (!inMouth(bunch.at, bunch.wide)) continue;
+    for (let step = 1; step < 200; step++) {
+      const angle = bunch.angle + (step % 2 ? -1 : 1) * step * .01;
+      const at = beyondRim(Math.cos(angle) * FLOOR_X, Math.sin(angle) * FLOOR_Z, bunch.wide + .4);
+      if (inMouth(at, bunch.wide) || bunches.some(other => other !== bunch && far(at, other.at) < bunch.wide + other.wide)) continue;
+      bunch.at = at;
+      break;
+    }
+  }
+  const sacs = bunches.flatMap(({ grown, at: [bx, bz] }) => grown.map(one => ({ ...one, x: bx + one.x, z: bz + one.z })));
   instanced(root, [[lumpySphere(1, .07, 31), 90], [lumpySphere(.5, .07, 31), 40], [lumpySphere(0, .07, 31), 0]], sac, sacs, { name: 'alveoli', cell: 30 });
   // Cilia carpets: patches of fine brushes that beat in waves.
   const hair = rooted(new THREE.MeshPhysicalMaterial({ color: 0xf2c8cc, roughness: .42, clearcoat: .4 }), { own: .55, lift: 1.6, sway: .4, time });

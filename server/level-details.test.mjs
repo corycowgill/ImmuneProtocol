@@ -285,6 +285,28 @@ test('the hair-fine lines on the floor know how thick they are, so none is drawn
   }
 });
 
+test('no air sac stands in the mouth of a bronchus', () => {
+  const nodes = nodesOf('lungs'), obstacles = arenaObstacles('lungs');
+  const organ = createOrganEnvironment('lungs', { membraneMaps: () => ({}), floorHeight, glow: null, nodes });
+  const props = createLevelProps('lungs', { glow: null, floorHeight, nodes, obstacles });
+  organ.root.updateMatrixWorld(true);
+  const rings = [], matrix = new THREE.Matrix4();
+  organ.root.traverse(({ isMesh, isInstancedMesh, geometry, matrixWorld }) => {
+    // The eight rings of cartilage of each mouth, 9 round by 45 along.
+    if (!isMesh || isInstancedMesh || geometry.attributes.position.count !== 8 * 10 * 46) return;
+    const { position } = geometry.attributes;
+    for (let i = 0; i < position.count; i++) rings.push(new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(matrixWorld));
+  });
+  assert.equal(rings.length, 2 * 3680);
+  props.root.getObjectByName('alveoli').traverse(mesh => {
+    for (let i = 0; mesh.isInstancedMesh && i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      const at = new THREE.Vector3().setFromMatrixPosition(matrix), r = Math.hypot(...matrix.elements.slice(0, 3));
+      assert.ok(rings.every(point => point.y < 0 || point.distanceTo(at) > r), `a sac at ${at.toArray().map(value => value.toFixed(1))} cuts through a ring`);
+    }
+  });
+});
+
 test('what grows from the floor is drawn before everything else seen through, and never through raised ground', () => {
   for (const area of ['artery', 'junction', 'intestines']) {
     const raised = terrainFor(area).filter(piece => piece.kind !== 'mound');

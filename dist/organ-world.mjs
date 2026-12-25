@@ -205,7 +205,7 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
   for (const side of [-1, 1]) {
     // The mouth of a bronchus: it opens in the wall, square to it, and runs back through it.
     const airway = new THREE.Group();
-    const [mouthX, mouthZ] = outside(side * 15, -34.5, .6);
+    const [mouthX, mouthZ] = BRONCHUS_MOUTHS[side < 0 ? 0 : 1].map(value => value / WIDE);
     airway.position.set(mouthX, 1.1, mouthZ);
     airway.rotation.y = -Math.atan2(mouthX * RIM.z ** 2, -mouthZ * RIM.x ** 2);
     root.add(airway);
