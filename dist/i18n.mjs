@@ -147,6 +147,9 @@ function lookup(text, depth = 0) {
     const translated = parts.map((part, index) => lookup(part, depth + 1) ?? withMark(part, separator.trim(), index > 0, index < parts.length - 1, depth + 1));
     if (translated.some(part => part != null)) return parts.map((part, index) => translated[index] ?? part).join(separator);
   }
+  // A callsign with a known remark after it ("Bertram (you)" in a squad's report); the callsign stays.
+  const remark = / (\([^()]+\))$/u.exec(text), said = remark && (table.strings.get(remark[1]) ?? table.upper.get(remark[1]));
+  if (said) return text.slice(0, remark.index) + ' ' + said;
   // A name and its value ("Reload: R"), when the name is one the table knows.
   const named = /^([^:]+): (.+)$/su.exec(text);
   if (named) {

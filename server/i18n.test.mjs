@@ -152,3 +152,11 @@ test('a named value ("Reload: R") translates by its name', () => {
   assert.equal(translate('Someone: W'), 'Someone: W');
   useLocale('en', null);
 });
+
+test('a callsign keeps its spelling and only the remark after it is translated', () => {
+  useLocale('de', { strings: { '(you)': '(du)', Ready: 'Bereit' }, templates: {} });
+  assert.equal(translate('Bertram (you)'), 'Bertram (du)');
+  assert.equal(translate('Ready (you)'), 'Ready (du)');
+  assert.equal(translate('Bertram (away)'), 'Bertram (away)');
+  useLocale('en', null);
+});
