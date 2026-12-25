@@ -79,7 +79,7 @@ export const MISSION_TUNING = Object.freeze({
     // Still harder than Medium (full waves, faster), but its tissue damage is eased so it can be won.
     colon: Object.freeze({ extra: 0, cadence: 1.35, suitDamage: 1, tissueDamage: .72 }),
     // The Screamer's pulse alone takes most of a suit.
-    ear: Object.freeze({ suitDamage: 1, extra: 0 }),
+    ear: Object.freeze({ suitDamage: .9, extra: 0, cadence: 1.1 }),
     // The finale is pushed on Medium, so Hard pushes it further rather than less.
     brain: Object.freeze({ extra: 4, enemyHealth: 1.2, cadence: .7, tissueDamage: 1.2 }),
   }),

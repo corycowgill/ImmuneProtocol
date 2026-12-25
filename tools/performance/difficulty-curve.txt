@@ -1,43 +1,46 @@
-Difficulty curve, measured with the balance bot (npm run balance) after the 2026-11-26 tuning.
+Difficulty curve, measured with the balance bot (npm run balance) on 2026-12-25.
 Wins per runs for the anchor and rover strategies, then the average of each run's lowest tissue
-node integrity. Missions in campaign order. Losses to the suit failing: 0 on Medium and Easy.
+node integrity. Missions in campaign order. Runs are not seeded, so a cell moves by a win or two
+between recordings.
+Losses to the suit failing: 8 of 160 runs on Medium, 0 of 80 on Easy, 29 of 104 on Hard.
 
 Medium, 8 runs per strategy
-artery            8/8  23%       8/8  91%
-junction          8/8  65%       8/8  96%
-heart             8/8  59%       4/8   7%
-lungs             4/8   9%       6/8  52%
-stomach           4/8   4%       8/8  33%
-intestines        3/8   7%       8/8  38%
-colon             3/8   7%       6/8  28%
-lymph             8/8  25%       8/8  49%
-ear               8/8  37%       8/8  48%
-brain             5/8  16%       8/8  54%
+artery            6/8   15%       8/8   76%
+junction          8/8   51%       8/8   87%
+heart             8/8   32%       1/8    1%
+lungs             5/8    8%       8/8   70%
+stomach           2/8    4%       7/8   35%
+intestines        3/8    7%       8/8   34%
+colon             3/8    6%       5/8   12%
+lymph             8/8   21%       6/8   25%
+ear               8/8   25%       6/8   20%
+brain             4/8   13%       4/8   67%
 
 Easy, 4 runs per strategy
-artery            4/4  91%       4/4  97%
-junction          4/4  94%       4/4  97%
-heart             4/4  78%       4/4  38%
-lungs             4/4  57%       4/4  79%
-stomach           4/4  72%       4/4  77%
-intestines        4/4  34%       4/4  61%
-colon             4/4  36%       4/4  27%
-lymph             4/4  86%       4/4  88%
-ear               4/4  86%       4/4  93%
-brain             4/4  93%       4/4  96%
+artery            4/4   80%       4/4   96%
+junction          4/4   82%       4/4   96%
+heart             4/4   73%       4/4   37%
+lungs             4/4   59%       4/4   84%
+stomach           4/4   44%       4/4   63%
+intestines        4/4   45%       4/4   62%
+colon             4/4   28%       3/4   31%
+lymph             4/4   72%       3/4   54%
+ear               3/4   61%       4/4   86%
+brain             4/4   89%       4/4   89%
 
-Hard, 4 runs per strategy (Intestinal Bend and Colonic Reservoir re-measured with 6 after easing their tissue damage)
-artery            4/4  21%       4/4  73%
-junction          4/4  45%       4/4  89%
-heart             4/4  51%       1/4   1%
-lungs             0/4   0%       3/4  21%
-stomach           2/4   2%       4/4  22%
-intestines        0/6   0%       5/6  13%
-colon             0/6   0%       3/6   5%
-lymph             3/4   5%       2/4  21%
-ear               2/4  19%       4/4  46%
-brain             1/4   0%       3/4  42%
+Hard, 4 runs per strategy (8 in Arterial Core, Intestinal Bend and Inner Ear)
+artery            5/8    4%       4/8   61%
+junction          4/4   26%       4/4   93%
+heart             4/4   24%       1/4    1%
+lungs             0/4    0%       4/4   61%
+stomach           1/4    1%       1/4   23%
+intestines        1/8    3%       1/8   31%
+colon             0/4    2%       1/4    7%
+lymph             1/4   22%       3/4   13%
+ear               2/8   10%       1/8   10%
+brain             0/4   10%       2/4   61%
 
-Before the tuning (bot that did not dodge hazards or boss attacks), Medium: 38/80 wins, 32 losses to the suit.
-With the hazard-aware bot and before the tuning, Medium: 95/120 wins; Intestinal Bend 5/12, Colonic Reservoir 2/12,
-Inner Ear and Neural Cortex 12/12.
+The recording before this one (after the 2026-11-26 tuning) had 131/160 on Medium. Scenery that stops
+shots, pathogens that lunge and a suit that accelerates came after it, and the same bot then won
+20/60 on Medium, 27 of its losses to the suit, mostly to soldiers' rifles. Since then soldiers take
+turns and warn first, and the bot hides from the Screamer's pulse, which it did not do before.
