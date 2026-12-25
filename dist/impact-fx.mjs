@@ -72,7 +72,8 @@ function markTexture(kind) {
 // Charred ground under blasts. A mark metres wide cannot be one flat quad: every rise in the floor
 // cuts it off along a hard line. Each of these is a small grid laid over whatever the ground does,
 // all of them in one draw, their colour and fade in the vertices.
-const CHARS = 12, CELLS = 12, ROW = CELLS + 1;
+const CHARS = 8, CELLS = 24, ROW = CELLS + 1;
+const heights = new Float32Array(ROW * ROW);
 class CharMarks {
   constructor(scene) {
     const count = CHARS * ROW * ROW, geometry = new THREE.BufferGeometry(), uv = new Float32Array(count * 2), normal = new Float32Array(count * 3), index = [];
@@ -104,7 +105,7 @@ class CharMarks {
 
   clear() {
     this.born = new Float32Array(CHARS).fill(-1e9);
-    this.next = 0;
+    this.next = this.used = 0;
     this.color.array.fill(0);
     this.color.needsUpdate = true;
     this.mesh.visible = false;
@@ -116,15 +117,25 @@ class CharMarks {
     this.next = (slot + 1) % CHARS;
     this.born[slot] = clock;
     this.tint.setHex(wound);
-    const middle = ground(x, z, y);
+    const middle = ground(x, z, y), steep = size / CELLS * .8;
+    const across = (i, j) => { const u = (i / CELLS - .5) * size, v = (j / CELLS - .5) * size; return [x + c * u - s * v, z + s * u + c * v, u, v]; };
     for (let j = 0; j < ROW; j++) for (let i = 0; i < ROW; i++) {
-      const at = slot * ROW * ROW + j * ROW + i, u = (i / CELLS - .5) * size, v = (j / CELLS - .5) * size;
-      const px = x + c * u - s * v, pz = z + s * u + c * v, out = Math.min(1, Math.hypot(u, v) / size * 2.4), height = ground(px, pz, y);
-      // The far side of a ledge is another surface: the mark ends at the lip.
-      const same = Math.abs(height - middle) < .9;
-      this.position.setXYZ(at, px, (same ? height : middle) + .03, pz);
+      const [px, pz] = across(i, j);
+      heights[j * ROW + i] = ground(px, pz, y);
+    }
+    for (let j = 0; j < ROW; j++) for (let i = 0; i < ROW; i++) {
+      const at = slot * ROW * ROW + j * ROW + i, height = heights[j * ROW + i], [px, pz, u, v] = across(i, j);
+      const out = Math.min(1, Math.hypot(u, v) / size * 2.4);
+      // It ends at a step, up or down: a cell from the foot of a ridge to its top would stand in
+      // front of it as a dark wedge.
+      const step = Math.max(Math.abs(height - heights[j * ROW + Math.max(0, i - 1)]), Math.abs(height - heights[j * ROW + Math.min(CELLS, i + 1)]),
+        Math.abs(height - heights[Math.max(0, j - 1) * ROW + i]), Math.abs(height - heights[Math.min(CELLS, j + 1) * ROW + i]));
+      const same = step < steep && Math.abs(height - middle) < .9;
+      this.position.setXYZ(at, px, height + .03, pz);
       this.color.setXYZW(at, this.char.r + (this.tint.r * .6 - this.char.r) * out, this.char.g + (this.tint.g * .6 - this.char.g) * out, this.char.b + (this.tint.b * .6 - this.char.b) * out, same ? 1 : 0);
     }
+    this.used = Math.max(this.used, slot + 1);
+    this.mesh.geometry.setDrawRange(0, this.used * CELLS * CELLS * 6);
     this.position.needsUpdate = this.color.needsUpdate = true;
     this.mesh.visible = true;
   }
@@ -143,6 +154,7 @@ class CharMarks {
       this.color.needsUpdate = true;
     }
     this.mesh.visible = shown;
+    if (!shown) this.next = this.used = 0;
   }
 }
 
