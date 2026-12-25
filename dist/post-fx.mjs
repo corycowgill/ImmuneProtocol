@@ -79,20 +79,20 @@ export const LOOKS = Object.freeze({
   // The darkest: maroon, so the stent's cyan and the nerves' orange carry the picture.
   junction: { ...BASE, exposure: 1.12, saturation: 1.02, contrast: 1.22, tint: [.98, .99, 1], lift: [.002, .0017, .004], mist: [.52, .24, .25], mistDensity: 0.016, shadowTone: [0, .0016, .004] },
   heart: { ...BASE, exposure: 1.05, bloom: .62, saturation: 1, contrast: 1.24, tint: [1, .99, 1], lift: [.005, .001, .001], gain: [1.04, .95, .94], mist: [.6, .18, .2], mistDensity: 0.019 },
-  // Airy rose with cool breath in it, the brightest and the least saturated of the reds.
-  lungs: { ...BASE, exposure: .85, bloom: .55, saturation: .9, contrast: 1.35, tint: [.97, .985, 1.05], lift: [.001, .001, .003], gain: [1.03, 1.01, 1.03], mist: [.78, .6, .66], mistDensity: 0.012, mistHeight: 1.7, mistReach: 36, shadowTone: [0, .002, .0055] },
+  // Airy rose with cool breath in it. Bright, so it takes strong contrast to keep its depth.
+  lungs: { ...BASE, exposure: .8, bloom: .55, saturation: .98, contrast: 1.45, tint: [.97, .985, 1.05], lift: [0, 0, .002], gain: [1.03, 1.01, 1.03], mist: [.78, .6, .66], mistDensity: 0.012, mistHeight: 1.7, mistReach: 36, shadowTone: [0, .001, .003] },
   // Bile: olive air and amber light over the red wall.
-  stomach: { ...BASE, exposure: .92, saturation: .88, contrast: 1.3, tint: [.97, 1.06, .86], lift: [.003, .003, 0], gain: [1.04, 1.02, .92], mist: [.62, .5, .26], mistDensity: 0.019, shadowTone: [.0004, .003, 0] },
+  stomach: { ...BASE, exposure: .86, saturation: .98, contrast: 1.45, tint: [.97, 1.06, .86], lift: [.001, .001, 0], gain: [1.02, 1.01, .92], mist: [.62, .5, .26], mistDensity: 0.019, shadowTone: [.0002, .0014, 0] },
   // Peach and coral.
-  intestines: { ...BASE, exposure: .8, saturation: .8, contrast: 1.38, tint: [.98, 1.05, .95], lift: [.002, .001, .0015], mist: [.72, .4, .38], mistDensity: 0.017, shadowTone: [.0002, .0014, .003] },
+  intestines: { ...BASE, exposure: .76, saturation: .85, contrast: 1.48, tint: [.98, 1.05, .95], lift: [.001, .0005, .001], mist: [.72, .4, .38], mistDensity: 0.017, shadowTone: [0, .0008, .002] },
   // Murky olive and copper, with the mint caps for its lights.
-  colon: { ...BASE, saturation: .9, contrast: 1.28, tint: [1, 1.06, .87], lift: [.0025, .0027, 0], gain: [1, 1.02, .92], mist: [.5, .44, .26], mistDensity: 0.020, shadowTone: [.0004, .0022, .0008] },
+  colon: { ...BASE, exposure: .94, saturation: .98, contrast: 1.4, tint: [1, 1.06, .87], lift: [.001, .001, 0], gain: [1, 1.02, .92], mist: [.5, .44, .26], mistDensity: 0.020, shadowTone: [.0002, .0012, .0004] },
   // Clear cool blue around ivory, against brain's violet and ear's teal.
-  lymph: { ...BASE, exposure: .95, saturation: .96, contrast: 1.32, tint: [.92, 1, 1.1], lift: [.0005, .0017, .004], gain: [.98, 1, 1.06], mist: [.5, .56, .7], mistDensity: 0.016, mistHeight: 1.6, shadowTone: [0, .0022, .006] },
+  lymph: { ...BASE, exposure: .9, saturation: 1.02, contrast: 1.42, tint: [.9, .99, 1.13], lift: [0, .001, .0045], gain: [.98, 1, 1.06], mist: [.5, .56, .7], mistDensity: 0.016, mistHeight: 1.6, shadowTone: [0, .001, .0055] },
   // Cold teal and slate.
-  ear: { ...BASE, exposure: .95, saturation: 1, contrast: 1.32, tint: [.89, 1.05, 1.01], lift: [.0005, .0022, .003], gain: [.98, 1.02, 1.01], mist: [.46, .58, .66], mistDensity: 0.016, shadowTone: [0, .0032, .004] },
+  ear: { ...BASE, exposure: .9, saturation: 1.14, contrast: 1.42, tint: [.89, 1.05, 1.01], lift: [0, .0014, .004], gain: [.98, 1.02, 1.01], mist: [.46, .58, .66], mistDensity: 0.016, shadowTone: [0, .0018, .005] },
   // Violet, held back a little so the pathogens' own colours stand out from it.
-  brain: { ...BASE, bloom: .68, saturation: .96, tint: [1, .97, 1.07], lift: [.002, .0005, .004], gain: [1.02, .97, 1.05], mist: [.48, .34, .64], mistDensity: 0.017, shadowTone: [.0006, .0008, .005] },
+  brain: { ...BASE, contrast: 1.3, bloom: .68, saturation: .98, tint: [1, .97, 1.07], lift: [.001, .0003, .0025], gain: [1.02, .97, 1.05], mist: [.48, .34, .64], mistDensity: 0.017, shadowTone: [.0003, .0004, .003] },
 });
 
 // The reflection march: Ultra takes finer steps.
@@ -396,7 +396,7 @@ export class PostFX {
         // Depth of field: the far side of the chamber softens like a lens focused on the fight.
         // Alpha carries the blur size to the finish pass; the weapon in hand stays sharp.
         float coc = smoothstep(focusFar, focusFar * 2.6, z * length(viewPos(vUv, 1.)));
-        gl_FragColor = vec4(color, coc * (1. - cover) * (1. - weapon.a));
+        gl_FragColor = vec4(color, coc * max(0., 1. - 2. * cover) * (1. - weapon.a)); // half covered already looks near
       }
     `, {
       ...camera,
