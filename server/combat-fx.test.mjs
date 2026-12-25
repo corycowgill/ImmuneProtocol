@@ -222,3 +222,46 @@ test('what falls comes to rest on a clot, on a shelf and under an arch it passes
   assert.ok(arch, 'the artery has vessels overhead');
   assert.ok(world.groundUnder(arch.x, arch.z, 9) > world.groundUnder(arch.x, arch.z, 1) + 1.5);
 });
+
+// One pathogen shot dead, its body played out: `each` sees the model every frame.
+function die(type, { eye = 40, each = () => {} } = {}) {
+  let seed = 3;
+  const sprites = [], random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const world = { scene: new THREE.Scene(), clock: 0, random, burst() {}, groundUnder: () => 0, releaseEnemyView() {}, camera: new THREE.PerspectiveCamera(),
+    explosions: { glow: 'glow', flare: 'flare', sprite: (kind, at, options) => sprites.push({ kind, ...options }) } };
+  world.camera.position.set(0, 1.7, eye);
+  const deaths = new DeathFX(world), model = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshStandardMaterial());
+  body.name = 'attack-membrane';
+  model.add(body);
+  model.position.set(0, 1.6, 0);
+  model.rotation.order = 'YXZ';
+  const view = { model, shadow: new THREE.Object3D(), type, enemy: { id: 7, type, radius: .9, x: 0, y: 1.6, z: 0 }, attackMembrane: body.material };
+  world.scene.add(model);
+  deaths.note([{ type: 'kill', id: 7 }], { x: 0, y: 1.7, z: eye });
+  assert.ok(deaths.claim(7, view));
+  for (let i = 0; i < 300 && deaths.corpses.length; i++) {
+    deaths.update(1 / 60, false);
+    if (deaths.corpses.length) model.updateMatrixWorld(true), each(model, i);
+  }
+  return { sprites };
+}
+
+test('a body that melts ends as a low mound, whichever way up it lies', () => {
+  for (const type of ['bacillus', 'guard', 'filovirus', 'amoeba']) {
+    const box = new THREE.Box3(), size = new THREE.Vector3();
+    die(type, { each: model => box.setFromObject(model, true) });
+    box.getSize(size);
+    assert.ok(size.y < .8 && size.y < .5 * Math.min(size.x, size.z), `${type}: ${size.toArray().map(n => n.toFixed(2)).join(' x ')} m`);
+  }
+});
+
+test('a body that bursts hands over to a flash its own width, and is thrown clear of the eye as it swells', () => {
+  let widest = 0;
+  const { sprites } = die('virus', { each: model => { widest = Math.max(widest, model.scale.x * 2); } });
+  const flash = sprites.find(sprite => sprite.kind === 'glow');
+  assert.ok(flash.size > widest * .8 && flash.size < widest * 1.6, `${flash.size.toFixed(1)} m of light for ${widest.toFixed(1)} m of body`);
+  die('virus', { eye: 1.5, each: model => {
+    assert.ok(Math.hypot(model.position.x, model.position.z - 1.5) > model.scale.x, 'the eye is outside it');
+  } });
+});

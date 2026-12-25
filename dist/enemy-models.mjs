@@ -11,22 +11,25 @@ import { buildLods, lodsReady } from './mesh-lod.mjs';
 // Its Idle clip loops the Breathe and SwayA-C morph targets; the renderer
 // drives the Clench target from each attack windup. Until a model arrives, or
 // if it fails to load, world.mjs shows a plain placeholder.
+// `flare`: how far Clench may be driven backwards (1 when not given). Thin parts flared past it turn
+// inside out and show the dark or white backs of their skin. `closed`: a body whose skin has a second
+// wall inside, drawn from the front only so that wall never shows through.
 export const ENEMY_MODELS = Object.freeze({
   virus: { size: .9, glow: 0x4a160c },
   spore: { size: .82, glow: 0x3c1240 },
   // Brightened so its gold body holds up under the arenas' cooler fill and split toning.
-  bacillus: { size: 1, glow: 0x4a3a0c, brighten: 1.45 },
+  bacillus: { size: 1, glow: 0x4a3a0c, brighten: 1.45, flare: .4 },
   splitter: { size: 1, glow: 0x5a1a6a, brighten: 1.7 },
   guard: { size: 1.05, glow: 0x0c3434 },
-  colony: { size: 1.4, glow: 0x1c2a0c },
-  phage: { size: .98, glow: 0x2c1648 },
+  colony: { size: 1.4, glow: 0x1c2a0c, flare: .2 },
+  phage: { size: .98, glow: 0x2c1648, flare: .4 },
   // The Grip Phage wears the phage's scan, stained a sickly green with longer, splayed fibres.
-  latcher: { size: .92, glow: 0x1e3a0c, file: 'phage', tint: 0x9fe07a },
-  flagellate: { size: 1, glow: 0x24103c },
-  blister: { size: .92, glow: 0x461410 },
+  latcher: { size: .92, glow: 0x1e3a0c, file: 'phage', tint: 0x9fe07a, flare: .4 },
+  flagellate: { size: 1, glow: 0x24103c, flare: .4 },
+  blister: { size: .92, glow: 0x461410, flare: .5 },
   filovirus: { size: 1.2, glow: 0x46100a },
-  amoeba: { size: 1.12, glow: 0x24204a },
-  rogue: { size: 1.15, glow: 0x46120e },
+  amoeba: { size: 1.12, glow: 0x24204a, flare: .3, closed: true },
+  rogue: { size: 1.15, glow: 0x46120e, flare: .5 },
   // Hard-surface medical drone, built and texture-baked in Blender.
   'rogue-bot': { size: 1, glow: 0xffffff },
   // Its eight-legged ground sibling (tools/enemies/build_crawler.py); legs are separate nodes.
@@ -38,15 +41,15 @@ export const ENEMY_MODELS = Object.freeze({
   nest: { size: 1, glow: 0x4a1608 },
   // Level bosses (level-bosses.mjs), sculpted by tools/enemies/build_bosses.py.
   // Bodies whose feet the scan leaves above or below the floor are lifted onto it (in body lengths).
-  'boss-thrombus': { size: .87, glow: 0x4a0c0a, lift: .077 },
-  'boss-leech': { size: 1, glow: 0x3a2206 },
+  'boss-thrombus': { size: .87, glow: 0x4a0c0a, lift: .077, flare: .3 },
+  'boss-leech': { size: 1, glow: 0x3a2206, flare: .1 },
   'boss-bloom': { size: 1, glow: 0x0c3a30 },
   // Dark and cold against the stomach, which is every shade of red and orange, its tip in the floor.
   'boss-drill': { size: 1, glow: 0x2a1a3a, tint: 0x74688c, lift: -.09 },
-  'boss-tapeworm': { size: 1, glow: 0x4a3a18, tint: 0xf0cf9c },
-  'boss-colossus': { size: 1, glow: 0x343a08 },
-  'boss-macrophage': { size: 1, glow: 0x34204a, lift: -.06 },
-  'boss-screamer': { size: 1, glow: 0x1c2e4a },
+  'boss-tapeworm': { size: 1, glow: 0x4a3a18, tint: 0xf0cf9c, flare: .3 },
+  'boss-colossus': { size: 1, glow: 0x343a08, flare: .15 },
+  'boss-macrophage': { size: 1, glow: 0x34204a, lift: -.06, flare: .3 },
+  'boss-screamer': { size: 1, glow: 0x1c2e4a, flare: .3 },
   // The finale's second boss, a war machine built in Blender by tools/enemies/build_nanobot.py.
   'boss-nanobot': { size: 1, glow: 0xffffff },
 });
@@ -276,7 +279,7 @@ export function cloneEnemyModel(template) {
 
 function prepare(type, gltf) {
   if (ENEMY_MODELS[type].humanoid) return prepareHumanoid(type, gltf);
-  const { size, glow, brighten = 1, tint, lift = 0 } = ENEMY_MODELS[type];
+  const { size, glow, brighten = 1, tint, lift = 0, flare = 1, closed } = ENEMY_MODELS[type];
   // gltfpack keeps the named node as a dequantisation wrapper around the mesh,
   // so the name and the clip's track targets move onto the mesh itself.
   const node = gltf.scene.getObjectByName('attack-membrane');
@@ -288,6 +291,7 @@ function prepare(type, gltf) {
   mesh.name = 'attack-membrane';
   mesh.material.emissive.setHex(glow);
   mesh.material.emissiveIntensity = .7;
+  if (closed) mesh.material.side = THREE.FrontSide;
   if (brighten !== 1) mesh.material.color.multiplyScalar(brighten);
   if (tint != null) {
     mesh.material = mesh.material.clone();
@@ -316,6 +320,7 @@ function prepare(type, gltf) {
   gltf.scene.traverse(part => { if (part.isMesh) [part.material].flat().forEach(material => addPathogenRim(material, boss)); });
   const root = new THREE.Group();
   root.name = type + ' pathogen';
+  root.userData.flare = flare;
   gltf.scene.scale.setScalar(size);
   gltf.scene.position.y += lift;
   root.add(gltf.scene);
@@ -359,7 +364,7 @@ export function pathogenMotion(model) {
   const mixer = new THREE.AnimationMixer(model);
   const action = mixer.clipAction(clip).play();
   action.time = Math.random() * clip.duration;
-  return { mixer, influences: mesh.morphTargetInfluences, clench: mesh.morphTargetDictionary.Clench };
+  return { mixer, influences: mesh.morphTargetInfluences, clench: mesh.morphTargetDictionary.Clench, flare: model.userData.flare ?? 1 };
 }
 
 // Advances the idle loop and applies the attack clench (-1 flared to 1 coiled).
@@ -367,5 +372,9 @@ export function animatePathogen(motion, dt, clench = 0) {
   if (!motion) return;
   if (motion.humanoid) { motion.update(dt); return; }
   motion.mixer.update(dt * (1 + Math.abs(clench) * 1.6));
-  if (motion.clench !== undefined) motion.influences[motion.clench] = clench;
+  setClench(motion, clench);
+}
+
+export function setClench(motion, clench) {
+  if (motion?.clench !== undefined) motion.influences[motion.clench] = Math.max(-motion.flare, Math.min(1, clench));
 }
