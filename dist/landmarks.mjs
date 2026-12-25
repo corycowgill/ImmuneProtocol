@@ -168,7 +168,7 @@ export function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0
       ...(cells ? { cellMap: { value: cells } } : {}) },
     vertexShader: /* glsl */ `
       varying vec3 vNormal; varying vec3 vView; varying vec3 vLocal;
-      ${cells ? 'varying vec2 vUv; varying vec3 vEye;' : ''}
+      ${cells ? 'varying vec2 vShift; varying vec3 vEye;' : ''}
       void main() {
         vLocal = position;
         #ifdef USE_INSTANCING
@@ -179,14 +179,20 @@ export function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0
         vec4 world = placed * vec4(position, 1.0);
         vNormal = normalize(mat3(placed) * normal);
         vView = normalize(cameraPosition - world.xyz);
-        ${cells ? 'vUv = uv + placed[3].xz * .37; vEye = transpose(mat3(placed)) * (cameraPosition - world.xyz);' : ''}
+        ${cells ? 'vShift = placed[3].xz * .37; vEye = transpose(mat3(placed)) * (cameraPosition - world.xyz);' : ''}
         gl_Position = projectionMatrix * viewMatrix * world;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float time, opacity; uniform vec3 core, rim;
       varying vec3 vNormal; varying vec3 vView; varying vec3 vLocal;
-      ${cells ? 'uniform sampler2D cellMap; varying vec2 vUv; varying vec3 vEye;' : ''}
+      ${cells ? `uniform sampler2D cellMap; varying vec2 vShift; varying vec3 vEye;
+      // The cells at a point in a ball of radius 1, from whichever sides it faces, so no seam shows.
+      float cellsAt(vec3 at, vec3 facing, float tiles, vec2 shift) {
+        vec3 side = pow(abs(facing), vec3(8.0));
+        return dot(vec3(texture2D(cellMap, at.zy * tiles + shift).g, texture2D(cellMap, at.xz * tiles + shift).g,
+          texture2D(cellMap, at.xy * tiles + shift).g), side / (side.x + side.y + side.z));
+      }` : ''}
       void main() {
         vec3 normal = normalize(vNormal), view = normalize(vView);
         float facing = abs(dot(normal, view));
@@ -196,11 +202,10 @@ export function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0
         vec3 color = mix(core, edgeColor, edge);
         float alpha = opacity + edge * (${rimAlpha.toFixed(2)} - opacity);
         ${cells ? `
-        // Where the sight line passes two shells inside the ball, as shifts across its texture.
-        vec3 east = normalize(vec3(-vLocal.z, .0001, vLocal.x)), eye = normalize(vEye);
-        vec2 slant = vec2(dot(eye, east), dot(eye, cross(normalize(vLocal), east))) / (.35 + facing) * vec2(-.055, -.11);
-        float near = texture2D(cellMap, vUv * vec2(1.1, .55) + slant + time * vec2(.004, .002)).g;
-        float deep = texture2D(cellMap, vUv * vec2(1.7, .85) + slant * 2.6 - time * vec2(.003, .004) + .4).g;
+        // Two shells inside the ball, where the line of sight passes them.
+        vec3 around = normalize(vLocal), inward = normalize(vEye) / -(.35 + facing);
+        float near = cellsAt(around + inward * .34, around, .175, vShift + time * vec2(.004, .002));
+        float deep = cellsAt(around + inward * .53, around, .27, vShift - time * vec2(.003, .004) + .4);
         float crowd = smoothstep(.10, .25, near) * .75 + smoothstep(.10, .25, deep) * .45;
         color = mix(core * (.25 + 1.5 * crowd * crowd), edgeColor, edge);
         // Deepest in the middle, where the line of sight crosses the most of it.
