@@ -1637,7 +1637,7 @@ function brain(root, random, time, place) {
     const y = floorAt(place, spot.x, spot.z) + 2.5 + random() * 2.5;
     const center = new THREE.Vector3(spot.x, y, spot.z);
     focus.push([spot.x, y + 3, spot.z]);
-    pool(spot.x + spot.inward.x * 2, spot.z + spot.inward.z * 2, 8, 0x8a7aff, .9);
+    pool(spot.x + spot.inward.x * 2, spot.z + spot.inward.z * 2, 8, 0xffa060, .9);
     const soma = lumpySphere(1, .16, Math.floor(random() * 1e5));
     soma.scale(radius, radius * .85, radius);
     soma.translate(center.x, center.y, center.z);
@@ -1668,22 +1668,12 @@ function brain(root, random, time, place) {
     }
     parts.push(limb(points, .32, .32, 0, 90, 60, 7));
   }
-  const material = pulsing(bioMaterial('neural', [1, 1], {
-    color: 0xb08ae0, emissive: 0x2a1052, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
-  }), time, { color: 0x7ad0ff, speed: 10, spacing: 18, tail: 4, strength: 2.4, sweep: STORM }, 'neuron');
-  root.add(new THREE.Mesh(mergeGeometries([...parts, ...somas]), material));
-  // Nuclei glowing inside the somas.
-  const nuclei = [];
-  for (const soma of somas) {
-    soma.computeBoundingSphere();
-    const sphere = new THREE.SphereGeometry(soma.boundingSphere.radius * .55, 16, 12);
-    sphere.translate(soma.boundingSphere.center.x, soma.boundingSphere.center.y, soma.boundingSphere.center.z);
-    nuclei.push(sphere);
-  }
-  const glowCore = glassy(time, { core: 0x3a80d0, rim: 0x9ad8ff, opacity: .18, rimPower: 1.6, additive: true });
-  const cores = new THREE.Mesh(mergeGeometries(nuclei), glowCore);
-  cores.renderOrder = 4;
-  root.add(cores);
+  const nerve = (color, emissive, pulse) => pulsing(bioMaterial('neural', [1, 1], {
+    color, emissive, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
+  }), time, { color: pulse, speed: 10, spacing: 18, tail: 4, strength: 2.4, sweep: STORM }, 'neuron');
+  root.add(new THREE.Mesh(mergeGeometries(parts), nerve(0xb08ae0, 0x2a1052, 0x7ad0ff)));
+  // The cell bodies glow amber and flare as they fire: the warm lights of a violet and blue chamber.
+  root.add(new THREE.Mesh(mergeGeometries(somas), nerve(0xffb48a, 0xa83c0c, 0xff9a48)));
   // The storm's wave across the floor, ahead of it lighting the neurons.
   ripples(root, time, place, { ...STORM, strength: .5 });
   return updates;
@@ -1695,8 +1685,8 @@ const focus = [];
 const MIST = {
   artery: { color: 0xa83a3a, opacity: .16 }, junction: { color: 0xa03a40, opacity: .16 }, heart: { color: 0xb04030, opacity: .14 },
   lungs: { color: 0xffd0dc, opacity: .2 }, stomach: { color: 0xd8c060, opacity: .2 }, intestines: { color: 0xffb08a, opacity: .14 },
-  colon: { color: 0x9aa858, opacity: .2 }, lymph: { color: 0xb8c4ff, opacity: .18 }, ear: { color: 0x8ac8ff, opacity: .15 },
-  brain: { color: 0x8a64e8, opacity: .16 },
+  colon: { color: 0x9aa858, opacity: .2 }, lymph: { color: 0x8aa8ff, opacity: .1 }, ear: { color: 0x8ac8ff, opacity: .15 },
+  brain: { color: 0x6a5ae8, opacity: .1 },
 };
 
 const AREAS = { artery: bloodstream, junction: bloodstream, heart: bloodstream, lungs, stomach, intestines, colon, lymph, ear, brain };

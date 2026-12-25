@@ -11,6 +11,10 @@ import { bioTexture } from './bio-textures.mjs';
 const TAU = 2 * Math.PI;
 const UP = new THREE.Vector3(0, 1, 0);
 
+// light, where given, is an organ's own balance of light instead of the shared one (world.mjs
+// setArea): the colour of the sky and of the key light where they differ from `back`, each light's
+// strength, and what is left of the anatomy's own colours (`anatomy`), so that what stands
+// at the far side can sink into shadow while the floor stays lit.
 const PROFILES = {
   lungs: {
     surfaces: ['leukocyte', 'mucosa', 'mucosa'],
@@ -38,21 +42,24 @@ const PROFILES = {
   },
   lymph: {
     surfaces: ['leukocyte', 'leukocyte', 'neural'],
-    seed: 64151, floor: 0xc7a7b0, wall: 0xd8bcc6, ceiling: 0xc6a8ba,
-    background: 0x16192a, fog: 0x3a4058, density: .026, back: 0xd6e4ff, key: 0x9fe4d2,
-    low: 0x4a3b5c, accent: 0xf0d6e0, atmosphere: 0xcfe6ff, hazard: 0xbff7e2,
+    seed: 64151, floor: 0xc8c0ae, wall: 0x5470b0, ceiling: 0x3c5298,
+    background: 0x080c1a, fog: 0x141c36, density: .024, back: 0xffe8cc, key: 0x6fa8ff,
+    low: 0x16204a, accent: 0xffdcae, atmosphere: 0xcfe6ff, hazard: 0xbff7e2,
+    light: { sky: 0x6c94ff, ambient: .75, backlight: 1.15, fill: 1.4, warm: 170, side: 60, anatomy: 0xe0fae0 },
   },
   ear: {
     surfaces: ['leukocyte', 'leukocyte', 'leukocyte'],
-    seed: 57839, floor: 0x9e8797, wall: 0xb5a7ba, ceiling: 0xc9b2c0,
-    background: 0x221e2a, fog: 0x3f4255, density: .026, back: 0xded2ec, key: 0x87c7de,
-    low: 0x4e435d, accent: 0xe5c6be, atmosphere: 0xadcce5, hazard: 0x8fe9ea,
+    seed: 57839, floor: 0x8a98a4, wall: 0x4c7080, ceiling: 0x3e6478,
+    background: 0x061016, fog: 0x0e2430, density: .024, back: 0xfff2dc, key: 0x58c8e0,
+    low: 0x0c2430, accent: 0xffe0b8, atmosphere: 0xadcce5, hazard: 0x8fe9ea,
+    light: { sky: 0x60a8d0, ambient: .64, backlight: 1.6, fill: 1.1, warm: 280, anatomy: 0xaaceda },
   },
   brain: {
     surfaces: ['neural', 'neural', 'neural'],
-    seed: 90119, floor: 0xb99bab, wall: 0xbaa2bd, ceiling: 0xa287b8,
-    background: 0x1e142c, fog: 0x343a58, density: .025, back: 0xc7a5fa, key: 0x8ac5ef,
-    low: 0x5d3c73, accent: 0xd3b2d1, atmosphere: 0xb69fef, hazard: 0xdcadff,
+    seed: 90119, floor: 0x9490c8, wall: 0x7a68b0, ceiling: 0x5a50a8,
+    background: 0x0c0a1c, fog: 0x1a1b3c, density: .024, back: 0xd8b4f4, key: 0x6ab0ff,
+    low: 0x241a48, accent: 0xffa468, atmosphere: 0xb69fef, hazard: 0xdcadff,
+    light: { sky: 0x8c88ff, sun: 0xffb8a8, ambient: .75, backlight: 1.75, fill: 1.5, warm: 460, anatomy: 0xc0bcee },
   },
 };
 
@@ -845,8 +852,9 @@ export function createOrganEnvironment(area, { membraneMaps, floorHeight, glow, 
   const root = new THREE.Group();
   // The anatomy is made of what the walls are made of, so it wears their tissue.
   const maps = bioSurface(profile.surfaces[1]);
+  const cast = new THREE.Color(profile.light?.anatomy ?? 0xffffff);
   const skin = (color, overrides = {}) => new THREE.MeshPhysicalMaterial({
-    ...maps, color, roughness: .4, clearcoat: .5, clearcoatRoughness: .25,
+    ...maps, color: new THREE.Color(color).multiply(cast), roughness: .4, clearcoat: .5, clearcoatRoughness: .25,
     normalScale: new THREE.Vector2(.9, .9), ...overrides,
   });
   const lobe = tissueLobe(6);

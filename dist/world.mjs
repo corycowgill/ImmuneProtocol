@@ -40,10 +40,13 @@ import { DEFAULT_WEAPON_LOADOUT, WEAPON_ORDER, WEAPON_SLOTS, loadoutWithWeapon }
 import { Simulation, arenaObstacles, JUNCTION_GASH_SITES, JUNCTION_INLETS, OBJECTIVE, SPECIES, TISSUE_NODES } from './simulation.mjs';
 import { ENEMY_MODELS, animatePathogen, loadEnemyModels, pathogenMotion, setMachineGrime, setPathogenRim } from './enemy-models.mjs';
 
-// The pathogen rim light per arena: a colour that contrasts with the arena's dominant hue.
-const PATHOGEN_RIMS = {
-  artery: [0xb8d8f0, .42], junction: [0xb8d8f0, .4], heart: [0xb8d4f0, .4], lungs: [0xfff0e0, .35], stomach: [0xb0e0f0, .35],
-  intestines: [0xb8e0f0, .38], colon: [0xc0e0f0, .35], lymph: [0xffe0b8, .3], ear: [0xffdcc0, .3], brain: [0xd8f8c0, .32],
+// The rim light per arena, on pathogens and on the weapon in hand: a colour neither the arena's lit
+// ground nor its shadow has, so both outlines stand clear of whatever is behind them. Ice in the
+// red and amber organs (their shadows turn violet), candlelight in the blue ones. The number is its
+// strength on pathogens.
+const RIM_LIGHTS = {
+  artery: [0xa8e4ff, .5], junction: [0xa8e4ff, .5], heart: [0xa8e4ff, .48], lungs: [0xc8f0ff, .42], stomach: [0xa0e8ff, .45],
+  intestines: [0xa8e8ff, .45], colon: [0xa8e0ff, .45], lymph: [0xffd09c, .5], ear: [0xffd0a0, .5], brain: [0xffdca4, .5],
 };
 import { presets, qualityFor } from './graphics-presets.mjs';
 import { RenderScale } from './render-scale.mjs';
@@ -527,6 +530,7 @@ export class World {
       setTerrainArea(this.area);
       shapeFloor(this.room.floor.geometry);
     }
+    this.areaLights.ambient.intensity = .93; // Unless the arena sets its own, below.
     const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels, growths, cilia } = this.room;
     arteryDetails.visible = this.area === 'artery';
     junctionDetails.visible = junction;
@@ -621,10 +625,18 @@ export class World {
     const { cells, motes } = this.atmosphere;
     cells.visible = !profile;
     motes.material.color.setHex(profile?.atmosphere ?? 0xffffff);
+    if (profile?.light) {
+      const { sky, sun, ...strength } = profile.light;
+      if (sky != null) ambient.color.setHex(sky);
+      if (sun != null) backlight.color.setHex(sun);
+      for (const name in this.areaLights) this.areaLights[name].intensity = strength[name] ?? this.areaLights[name].intensity;
+    }
     this.deaths?.clear();
     this.post?.setArea(this.area);
     this.renderScale?.newScene();
-    setPathogenRim(...(PATHOGEN_RIMS[this.area] ?? PATHOGEN_RIMS.artery));
+    const [rimColor, rimStrength] = RIM_LIGHTS[this.area] ?? RIM_LIGHTS.artery;
+    setPathogenRim(rimColor, rimStrength);
+    this.weaponRim.color.setHex(rimColor);
     // Drone grime takes on the arena's own fluid: a darker, more saturated cut of its fog.
     { const fog = this.scene.fog.color, hsl = {}; fog.getHSL(hsl); setMachineGrime(new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 1.4 + .15), .1).getHex()); }
     // The weapon picks up the arena: sky from its mist, ground and bounce from its fog and floor,

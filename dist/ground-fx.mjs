@@ -42,9 +42,9 @@ export const GROUND = Object.freeze({
   stomach: { inner: [.3, .13, .03], vein: [.6, .3, .2], stain: [.86, .72, .42], second: [1.1, 1, .7], surface: 'biofilm', wet: .65, veins: 50 },
   intestines: { inner: [.34, .15, .04], vein: [.5, .17, .3], stain: [.72, .5, .6], second: [.78, .58, .7], surface: 'leukocyte', wet: .55, veins: 70 },
   colon: { inner: [.2, .12, .03], vein: [.5, .34, .2], stain: [.62, .64, .36], second: [.86, .8, .56], surface: 'neural', wet: .55, veins: 50 },
-  lymph: { inner: [.08, .11, .24], vein: [.55, .5, .76], stain: [.82, .82, .96], second: [1, 1, 1.08], surface: 'neural', wet: .3, veins: 60 },
-  ear: { inner: [.03, .13, .19], vein: [.48, .58, .8], stain: [.82, .9, 1], second: [.96, 1, 1.1], surface: 'neural', wet: .3, veins: 60, glow: [.015, .12, .18] },
-  brain: { inner: [.36, .11, .1], vein: [.46, .36, .86], stain: [.72, .72, 1], second: [1, .84, .86], surface: 'leukocyte', wet: .35, veins: 90, glow: [.2, .06, .34] },
+  lymph: { inner: [.02, .055, .19], vein: [.55, .5, .76], stain: [.82, .82, .96], second: [1, 1, 1.08], surface: 'neural', wet: .3, veins: 60 },
+  ear: { inner: [.014, .07, .11], vein: [.48, .58, .8], stain: [.82, .9, 1], second: [.96, 1, 1.1], surface: 'neural', wet: .3, veins: 60, glow: [.015, .12, .18] },
+  brain: { inner: [.04, .035, .2], vein: [.46, .36, .86], stain: [.72, .72, 1], second: [.86, .8, 1], surface: 'leukocyte', wet: .35, veins: 90, glow: [.2, .06, .34] },
 });
 
 function seeded(seed) {
