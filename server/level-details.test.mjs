@@ -6,7 +6,7 @@ import { arenaObstacles, TISSUE_NODES } from '../dist/simulation.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 import { chunkInstances, cullDecor, TAPER } from '../dist/decor-chunks.mjs';
 import { presets } from '../dist/graphics-presets.mjs';
-import { floorHeight } from '../dist/arena-scene.mjs';
+import { floorHeight, wallMargin } from '../dist/arena-scene.mjs';
 import { colony } from '../dist/ground-growth.mjs';
 
 const nodesOf = area => TISSUE_NODES[area] ?? ORGAN_MISSIONS[area]?.nodes ?? [];
@@ -181,4 +181,18 @@ test('no air sac hangs loose: each touches another on the way down to one that s
     for (const other of sacs) if (!other.held && other.at.distanceTo(sac.at) < (other.r + sac.r) * .86) { other.held = true; held.push(other); }
   }
   assert.equal(sacs.filter(sac => !sac.held).length, 0);
+});
+
+test('the folds along the stomach wall run out of the wall and back into it', () => {
+  const { root } = createLevelProps('stomach', { glow: null, floorHeight });
+  let folds;
+  root.traverse(object => { if (object.material?.color?.getHex() === 0xd47a60) folds = object.geometry.attributes.position; });
+  const size = folds.count / 16;
+  for (let fold = 0; fold < 16; fold++) {
+    // The tip's own vertices, at either end of the strand.
+    for (let i = 0; i < 9; i++) for (const vertex of [fold * size + i, (fold + 1) * size - 1 - i]) {
+      const margin = wallMargin(folds.getX(vertex), folds.getY(vertex), folds.getZ(vertex));
+      assert.ok(margin < 0, `an end of fold ${fold} hangs ${(margin * 55).toFixed(1)} m short of the wall`);
+    }
+  }
 });

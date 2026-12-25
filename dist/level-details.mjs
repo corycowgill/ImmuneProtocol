@@ -12,6 +12,7 @@
 import * as THREE from './vendor/three.module.js';
 import { TAPER, chunkInstances, chunkParts } from './decor-chunks.mjs';
 import { ARENA_GROWTH, beyondRim, grow } from './arena-scale.mjs';
+import { wallMargin } from './arena-scene.mjs';
 import { behindStands, roofScale } from './landmarks.mjs';
 import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
 import { colony, crater, films, papillae, rooted, spreadPlatelet, swell, withRoot } from './ground-growth.mjs';
@@ -437,16 +438,20 @@ function stomach(root, random, place, time) {
   const folds = [];
   for (let i = 0; i < 16; i++) {
     const start = random() * TAU, span = .35 + random() * .4, ring = 1 + random() * .06, height = random() * 5, thick = 1 + random() * .9;
+    // Just past the edge of the floor a suit can reach, and behind what stands there; each end runs
+    // on into the wall, however far off that is.
+    const at = (k, further) => {
+      const a = start + span * k / 10, y = height + Math.sin(k * 1.3 + i) * .8;
+      const [x, z] = behindStands(...beyondRim(Math.cos(a) * FLOOR_X * ring, Math.sin(a) * FLOOR_Z * ring, thick + .5 + further), y, thick);
+      return [x, y, z];
+    };
+    const reach = [0, 10].map(k => {
+      let further = 0;
+      while (further < 30 && wallMargin(...at(k, further)) * FLOOR_X > -thick - 1) further += .5;
+      return further;
+    });
     const points = [];
-    for (let k = 0; k <= 10; k++) {
-      const a = start + span * k / 10;
-      const y = height + Math.sin(k * 1.3 + i) * .8;
-      // Just past the edge of the floor a suit can reach, and behind what stands there; each end
-      // runs out into the wall.
-      const into = [13, 5, 1][Math.min(k, 10 - k)] ?? 0;
-      const [x, z] = behindStands(...beyondRim(Math.cos(a) * FLOOR_X * ring, Math.sin(a) * FLOOR_Z * ring, thick + .5 + into), y, thick);
-      points.push([x, y, z]);
-    }
+    for (let k = 0; k <= 10; k++) points.push(at(k, reach[k < 5 ? 0 : 1] * ([1, .42, .1][Math.min(k, 10 - k)] ?? 0)));
     folds.push(tube(points, thick, 40, 9));
   }
   root.add(new THREE.Mesh(mergeGeometries(folds), bioMaterial('mucosa', [8, 1], { color: 0xd47a60, roughness: .3, clearcoat: .95 })));
