@@ -245,10 +245,14 @@ test('a boss open to fire pours heat from its clefts, and a sealed one does not'
   const heat = extra => {
     const world = fakeWorld(), view = bossView();
     view.attackMembrane.coreHeat = { value: new THREE.Color(0, 0, 0) };
+    view.attackMembrane.attackHeat = { value: new THREE.Color(0, 0, 0) };
+    view.attackMembrane.color = new THREE.Color(1, 1, 1); view.membraneColor = new THREE.Color(1, 1, 1);
     for (let i = 0; i < 60; i++) { world.clock += 1 / 60; poseBoss(world, boss(extra), view, 1 / 60, true); }
-    return view.attackMembrane.coreHeat.value.r;
+    return { core: view.attackMembrane.coreHeat.value.r, rim: view.attackMembrane.attackHeat.value.r, skin: view.attackMembrane.color.r };
   };
   const sealed = heat({ boss: 'thrombus', damageScale: .4 }), open = heat({ boss: 'thrombus', damageScale: 1.7, state: 'stunned' });
-  assert.ok(open > sealed * 4, `${open} against ${sealed}`);
-  assert.equal(heat({ damageScale: 1 }), 0, 'the rest stay dark until they open');
+  assert.ok(open.core > sealed.core * 4, `${open.core} against ${sealed.core}`);
+  assert.ok(open.rim > .2 && open.skin < .7, 'its edge beats gold over a dulled skin');
+  assert.deepEqual([sealed.rim, sealed.skin], [0, 1]);
+  assert.equal(heat({ damageScale: 1 }).core, 0, 'the rest stay dark until they open');
 });

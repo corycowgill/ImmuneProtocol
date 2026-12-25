@@ -296,8 +296,10 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     if (view.hit > 0) membrane.emissive.lerp(HIT_FLASH, view.hit * .55);
     membrane.emissiveIntensity = (view.membraneIntensity ?? 1) + view.clench / limit * .9 + exposed + glow + view.hit * 1.4 + roar * 1.2;
     // Its outline burns as the blow nears, as the smaller pathogens' does (pathogen-views.mjs), and
-    // beats gold while it is open to fire, which reads on the bodies with no cleft to glow from.
-    const rim = motion.open * (.12 + .4 * beat);
+    // beats gold while it is open to fire, which reads on the bodies with no cleft to glow from. Its
+    // skin dulls under that light, or the pale ones (the White Cell, the Tapeworm) would hide it.
+    const rim = motion.open * (.25 + .6 * beat);
+    if (view.membraneColor) membrane.color.copy(view.membraneColor).multiplyScalar(1 - .4 * motion.open);
     const heat = head ? windup ** 3 : 0;
     membrane.attackHeat?.value.setRGB(WINDUP.r * heat + OPEN.r * rim, WINDUP.g * heat + OPEN.g * rim, WINDUP.b * heat + OPEN.b * rim);
     if (membrane.coreHeat) {

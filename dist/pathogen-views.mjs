@@ -407,6 +407,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
         attackMembrane: membrane?.material,
         clonedMembrane,
         membraneGlow: membrane?.material.emissive.clone(),
+        membraneColor: membrane?.material.color.clone(),
         membraneIntensity: membrane?.material.emissiveIntensity,
         spikes: model.getObjectByName('virus-spikes'),
         fringe: model.getObjectByName('spore-fringe'),
