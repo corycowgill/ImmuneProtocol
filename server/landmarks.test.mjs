@@ -328,3 +328,19 @@ test('a fold moved out of the way starts early, is out as far as it must be, and
     if (i) assert.ok(Math.abs(swept[i][2] - swept[i - 1][2]) < 1, 'and never more than a step in two metres');
   });
 });
+
+test('no crystal at the wall hangs where a suit can walk its eye into it, nor over a foot of the stent', () => {
+  for (const area of ['artery', 'junction']) {
+    const { root } = createLevelProps(area, { glow: null, floorHeight, obstacles: arenaObstacles(area) });
+    const { position } = root.getObjectByName('cholesterol-crystals').geometry.attributes, a = new THREE.Vector3(), b = new THREE.Vector3(), at = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      a.fromBufferAttribute(position, i);
+      b.fromBufferAttribute(position, i % 3 < 2 ? i + 1 : i - 2);
+      for (let k = 0; k < 6; k++) {
+        const { x, y, z } = at.lerpVectors(a, b, k / 6);
+        if (y > .5 && y < 3.2) assert.ok(Math.hypot(x / RIM.x, z / RIM.z) > 1, `${area}: a plate at ${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}`);
+      }
+      if (area === 'junction') assert.ok(Math.hypot(Math.abs(a.x) - 52.8, Math.abs(a.z) - grow(17)) > 3, `a plate at the stent's foot at ${a.x.toFixed(1)}, ${a.z.toFixed(1)}`);
+    }
+  }
+});

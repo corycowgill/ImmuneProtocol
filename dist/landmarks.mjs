@@ -615,12 +615,26 @@ function cholesterolGlass(time) {
   return reactive(glass, time, 'cholesterol', 0xffe2b8);
 }
 
-function cholesterolPlaques(root, random, spots, time) {
+// Where the sides of a plate's triangles start and end between the floor and `top`, as [x, z].
+function withinReach({ attributes: { position } }, top) {
+  const ends = [];
+  for (let i = 0; i < position.count; i++) {
+    const j = i % 3 < 2 ? i + 1 : i - 2, from = position.getY(i), rise = position.getY(j) - from;
+    const [enter, leave] = Math.abs(rise) < 1e-6 ? [0, from > 0 && from < top ? 1 : -1] : [-from / rise, (top - from) / rise].sort((a, b) => a - b);
+    if (Math.max(enter, 0) > Math.min(leave, 1)) continue;
+    for (const t of [Math.max(enter, 0), Math.min(leave, 1)]) {
+      ends.push([position.getX(i) + (position.getX(j) - position.getX(i)) * t, position.getZ(i) + (position.getZ(j) - position.getZ(i)) * t]);
+    }
+  }
+  return ends;
+}
+
+function cholesterolPlaques(root, random, spots, time, place) {
   const plates = [], mounds = [];
   const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), spin = new THREE.Quaternion(), tilt = new THREE.Quaternion();
   for (const [index, spot] of spots.entries()) {
-    const cx = spot.x + spot.inward.x * 1.5, cz = spot.z + spot.inward.z * 1.5, floor = spot.y ?? 0;
-    contact(cx, cz, 4.8, .6);
+    // Built round the spot, then put down as one.
+    const firstPlate = plates.length, firstMound = mounds.length;
     // The plaque: a few swollen, glistening lobes of fatty tissue heaped against the wall.
     const radius = 2.4 + random() * 1;
     for (let lobe = 0; lobe < 4; lobe++) {
@@ -628,7 +642,7 @@ function cholesterolPlaques(root, random, spots, time) {
       const mound = lumpySphere(lobe ? 1 : 2, .28, 4100 + index * 7 + lobe);
       mound.scale(size, size * (.3 + random() * .16), size * (.75 + random() * .3));
       mound.rotateY(random() * TAU);
-      mound.translate(cx + Math.cos(angle) * off, floor - size * .12, cz + Math.sin(angle) * off);
+      mound.translate(Math.cos(angle) * off, -size * .12, Math.sin(angle) * off);
       mounds.push(mound);
     }
     const count = 10 + Math.floor(random() * 6);
@@ -644,7 +658,7 @@ function cholesterolPlaques(root, random, spots, time) {
       tilt.setFromUnitVectors(up, dir);
       spin.setFromAxisAngle(up, random() * TAU);
       const reach = random() * radius * .55;
-      const bx = cx + Math.cos(azimuth) * reach, bz = cz + Math.sin(azimuth) * reach, by = floor - .3 - random() * .5;
+      const bx = Math.cos(azimuth) * reach, bz = Math.sin(azimuth) * reach, by = -.3 - random() * .5;
       for (let layer = 0; layer < layers; layer++) {
         const scale = layer ? .5 + random() * .3 : 1;
         const plate = cholesterolPlate(width * scale, height * scale, thickness, !lath && random() < .45 ? .15 + random() * .2 : 0);
@@ -661,6 +675,15 @@ function cholesterolPlaques(root, random, spots, time) {
         plates.push(plate);
       }
     }
+    // Nothing here is solid, so it stands just so far out that no plate comes over the floor a suit
+    // can walk low enough to meet its eye, even in a jump.
+    const own = plates.slice(firstPlate), low = own.flatMap(plate => withinReach(plate, 3.4));
+    const [bx, bz] = beyondRim(spot.x, spot.z, 0);
+    let out = -1.5;
+    while (low.some(([x, z]) => Math.hypot((bx + x - spot.inward.x * out) / (RIM.x + .3), (bz + z - spot.inward.z * out) / (RIM.z + .3)) < 1)) out += .25;
+    const cx = bx - spot.inward.x * out, cz = bz - spot.inward.z * out, floor = floorAt(place, cx, cz);
+    contact(cx, cz, 4.8, .6);
+    for (const piece of [...own, ...mounds.slice(firstMound)]) piece.translate(cx, floor, cz);
   }
   const plaque = new THREE.Mesh(mergeGeometries(mounds), bioMaterial('leukocyte', [3, 2], {
     color: 0xf6dea2, roughness: .4, clearcoat: .9, clearcoatRoughness: .12, sheen: .4, sheenColor: 0xc8903e,
@@ -1001,8 +1024,10 @@ function schools(root, random, { geometry, color, glow, strength = .6, schoolCou
 
 // An arch of a giant medical stent spanning the arena from wall to wall at `z`: two rails braced
 // by a zigzag lattice, with a chase of running lights.
+const STENT_ARCHES = [-grow(17), grow(17)];
+const stentHalf = z => FLOOR_X * Math.sqrt(Math.max(0, 1 - (z / FLOOR_Z) ** 2)) * 1.01;
 function stentArch(root, time, z, place) {
-  const half = FLOOR_X * Math.sqrt(Math.max(0, 1 - (z / FLOOR_Z) ** 2)) * 1.01;
+  const half = stentHalf(z);
   const height = Math.min(roofHeight(0, z) - 2, 21);
   const at = (theta, offset) => new THREE.Vector3(Math.cos(theta) * half, Math.sin(theta) * height - .6, z + offset);
   const rails = [], struts = [], lights = [];
@@ -1060,16 +1085,16 @@ function bloodstream(root, random, time, place, area) {
   // Cholesterol crystals erupting from fatty plaques at the walls (the heart's walls hold its valves).
   if (!heart) {
     // They keep clear of the great valve and of every vessel low enough to meet one in the artery, of
-    // the two tunnels and the feet of the veins over them in the junction.
+    // the two tunnels, the feet of the veins over them and those of the stent's arches in the junction.
     const avoid = area === 'artery' ? [[0, grow(-57), 18], ...arteryVesselFootprints(7, 4.6)]
-      : Object.values(JUNCTION_INLETS).flatMap(({ x, z }) => [[4, -1, 10.5], [14, -11, 10], [11, 26.6, 6]].map(([dx, dz, r]) => [x + Math.sign(x) * dx, z + dz, r]));
+      : [...Object.values(JUNCTION_INLETS).flatMap(({ x, z }) => [[4, -1, 10.5], [14, -11, 10], [11, 26.6, 6]].map(([dx, dz, r]) => [x + Math.sign(x) * dx, z + dz, r])),
+        ...STENT_ARCHES.flatMap(z => [-1, 1].map(side => [side * stentHalf(z), z, 9]))];
     const spots = wallSpots(random, area, 7, { min: .97, max: 1.02, avoid });
-    for (const spot of spots) spot.y = floorAt(place, spot.x, spot.z);
-    cholesterolPlaques(root, random, spots, time);
+    cholesterolPlaques(root, random, spots, time, place);
   }
   // The great vessels stand in their own shade where they come up out of the floor.
   if (area === 'artery') for (const [x, z, r] of arteryVesselFeet()) contact(x, z, r * 2.1, .85);
-  if (area === 'junction') for (const z of [-grow(17), grow(17)]) stentArch(root, time, z, place);
+  if (area === 'junction') for (const z of STENT_ARCHES) stentArch(root, time, z, place);
   if (heart) {
     // The pacemaker: a knot of wound fibres at the top of the roof that lights up with every beat,
     // hottest in the middle and along its strands, dark again in between.
