@@ -51,7 +51,10 @@ export const ENEMY_MODELS = Object.freeze({
 
 // A fresnel rim light shared by every pathogen material, so silhouettes separate from tissue of
 // the same hue, plus a faint shadow-side lift. world.mjs sets the colour and strength per arena (setPathogenRim).
+// Both grow with distance: up close the body's own texture and light carry it, while at 20 m it is a
+// few dozen pixels of dark red on dark red, and its outline is all there is to read.
 const RIM = { pathogenRim: { value: new THREE.Color(0x9fd8ff) }, pathogenRimStrength: { value: .9 } };
+export const PATHOGEN_RIM = Object.freeze({ range: [8, 22], far: 2.6, lift: [.05, .5] });
 export function setPathogenRim(color, strength) {
   RIM.pathogenRim.value.setHex(color);
   RIM.pathogenRimStrength.value = strength;
@@ -59,18 +62,24 @@ export function setPathogenRim(color, strength) {
 export function addPathogenRim(material) {
   if (!material || material.userData.pathogenRim || !('emissive' in material)) return material;
   material.userData.pathogenRim = true;
+  // The attack glow (pathogen-views.mjs), each body's own: light along its outline, so a wind-up
+  // reads as a burning edge whatever the body's own colour.
+  const attackHeat = material.attackHeat = { value: new THREE.Color(0, 0, 0) };
+  const { range, far, lift } = PATHOGEN_RIM;
   const previous = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     previous?.call(material, shader, renderer);
-    Object.assign(shader.uniforms, RIM);
+    Object.assign(shader.uniforms, RIM, { attackHeat });
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform vec3 pathogenRim;\nuniform float pathogenRimStrength;\nvoid main() {')
+      .replace('void main() {', 'uniform vec3 pathogenRim, attackHeat;\nuniform float pathogenRimStrength;\nvoid main() {')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float rimFacing = 1. - saturate(dot(normalize(normal), normalize(vViewPosition)));
-        totalEmissiveRadiance += pathogenRim * pathogenRimStrength * rimFacing * rimFacing * rimFacing;
+        float rimFar = smoothstep(${range[0].toFixed(1)}, ${range[1].toFixed(1)}, length(vViewPosition));
+        totalEmissiveRadiance += pathogenRim * pathogenRimStrength * mix(1., ${far.toFixed(2)}, rimFar) * rimFacing * rimFacing * rimFacing;
         // Shadow-side lift: light scattered through the membrane, tinted by the rim colour, with an
         // albedo floor so dark-shelled species keep their form instead of crushing to black.
-        totalEmissiveRadiance += max(diffuseColor.rgb, vec3(.03)) * pathogenRim * .05;`);
+        totalEmissiveRadiance += max(diffuseColor.rgb, vec3(.03)) * pathogenRim * mix(${lift[0].toFixed(2)}, ${lift[1].toFixed(2)}, rimFar);
+        totalEmissiveRadiance += attackHeat * (.06 + rimFacing * rimFacing);`);
   };
   const key = material.customProgramCacheKey?.bind(material);
   material.customProgramCacheKey = () => (key ? key() : '') + '|pathogen-rim';
@@ -191,7 +200,7 @@ function prepareHumanoid(type, gltf) {
 
 // A placed copy of a template: skinned models need their own skeleton.
 export function cloneEnemyModel(template) {
-  return template?.userData.humanoid ? Object.assign(cloneSkinned(template), { userData: template.userData }) : template.clone();
+  return template?.userData.humanoid ? cloneSkinned(template) : template.clone();
 }
 
 function prepare(type, gltf) {

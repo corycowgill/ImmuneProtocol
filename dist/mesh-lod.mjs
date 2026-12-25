@@ -85,3 +85,67 @@ export function useLods(model) {
     part.onAfterRender = after;
   });
 }
+
+// Draws a model built from many small parts as one mesh per material. Takes every mesh shown under
+// `root`, bakes where it stands into its vertices and returns the fused meshes, in root's own space;
+// `leave(object)` keeps a branch out of it (whatever moves, blinks or is switched on its own).
+const place = new THREE.Matrix4(), toRoot = new THREE.Matrix4(), turn = new THREE.Matrix3(), point = new THREE.Vector3();
+export function fuse(root, leave = () => false) {
+  root.updateWorldMatrix(true, true);
+  toRoot.copy(root.matrixWorld).invert();
+  const batches = new Map();
+  (function gather(object) {
+    if (object !== root && (!object.visible || leave(object))) return;
+    if (object.isMesh && !object.isSkinnedMesh && !object.isInstancedMesh && !Array.isArray(object.material)) {
+      if (!batches.has(object.material)) batches.set(object.material, []);
+      batches.get(object.material).push(object);
+    }
+    object.children.forEach(gather);
+  })(root);
+  return [...batches].map(([material, parts]) => {
+    // Every attribute any part has: one without it reads zeroes.
+    const sizes = new Map();
+    let vertices = 0, indices = 0;
+    for (const { geometry } of parts) {
+      for (const [name, attribute] of Object.entries(geometry.attributes)) sizes.set(name, Math.max(sizes.get(name) ?? 0, attribute.itemSize));
+      vertices += geometry.attributes.position.count;
+      indices += geometry.index?.count ?? geometry.attributes.position.count;
+    }
+    const data = new Map([...sizes].map(([name, size]) => [name, new Float32Array(vertices * size)]));
+    const order = new Uint32Array(indices);
+    let vertex = 0, index = 0;
+    for (const part of parts) {
+      const { attributes, index: own } = part.geometry, count = attributes.position.count;
+      place.multiplyMatrices(toRoot, part.matrixWorld);
+      turn.getNormalMatrix(place);
+      for (const [name, size] of sizes) {
+        const from = attributes[name], to = data.get(name);
+        if (!from) continue;
+        for (let i = 0; i < count; i++) {
+          const at = (vertex + i) * size;
+          if (name === 'position' || name === 'normal') {
+            point.fromBufferAttribute(from, i);
+            if (name === 'position') point.applyMatrix4(place); else point.applyMatrix3(turn).normalize();
+            point.toArray(to, at);
+          } else for (let k = 0; k < from.itemSize; k++) to[at + k] = from.getComponent(i, k);
+        }
+      }
+      // A mirrored part's triangles are wound the other way round.
+      const flip = place.determinant() < 0, total = own?.count ?? count;
+      for (let i = 0; i < total; i++) {
+        const corner = flip ? i - i % 3 + (2 - i % 3) : i;
+        order[index++] = vertex + (own ? own.getX(corner) : corner);
+      }
+      vertex += count;
+    }
+    const geometry = new THREE.BufferGeometry();
+    for (const [name, size] of sizes) geometry.setAttribute(name, new THREE.BufferAttribute(data.get(name), size));
+    geometry.setIndex(new THREE.BufferAttribute(vertices > 65535 ? order : Uint16Array.from(order), 1));
+    geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.castShadow = parts.some(part => part.castShadow);
+    mesh.receiveShadow = parts.some(part => part.receiveShadow);
+    mesh.renderOrder = parts[0].renderOrder;
+    return mesh;
+  });
+}

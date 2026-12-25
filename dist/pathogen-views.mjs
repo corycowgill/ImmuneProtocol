@@ -16,6 +16,9 @@ import { TAU, UP, floorHeight, groundLevel, baseFloorHeight, addMesh } from './a
 
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const HIT_FLASH = new THREE.Color(0xfff0e0);
+const WHITE_HOT = new THREE.Color(0xfff2d8);
+const { clamp, damp, lerp, smoothstep } = THREE.MathUtils;
+const shortest = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
 // Scratch vectors for a machine's laser beam, reused every frame.
 const LASER_FROM = new THREE.Vector3(), LASER_TO = new THREE.Vector3(), LASER_DIRECTION = new THREE.Vector3();
 
@@ -30,6 +33,10 @@ function placeShadow(world, enemy, view, spread, lift = .1) {
   view.shadow.scale.setScalar(radius * spread * (1 + height * .16));
   view.shadow.material.opacity = world.shadowMaterial.opacity * Math.exp(-height / 3);
 }
+
+// A strike at tissue (world.mjs sets view.strike): how long it lasts and how far it reaches.
+export const STRIKE_TIME = .23;
+const LUNGE_REACH = .35;
 
 const ATTACK_GLOW = {
   virus: new THREE.Color(0xde653b),
@@ -46,6 +53,7 @@ const ATTACK_GLOW = {
   'rogue-bot': new THREE.Color(0xff5b35),
   crawler: new THREE.Color(0xff6a2a),
   latcher: new THREE.Color(0x9cff5a),
+  colony: new THREE.Color(0xd8ff4a),
 };
 
 // The Crawler runs on eight legs. Each leg is its own node pivoted at the hip; two alternating
@@ -87,13 +95,146 @@ function updateCrawlerView(world, enemy, view, dt, reduceMotion, charge) {
   }
 }
 
+// Which way a scan points, as the turn from its own +Z to its front. A rod or a worm leads with an
+// end but swims well aslant, so its length, which is all that tells it from a ball, shows head on.
+const FRONT = { bacillus: .9 - .8, filovirus: .93 - .85, flagellate: -.55 };
+// Round bodies have no front: they roll slowly as they drift.
+const ROUND = new Set(['virus', 'splitter', 'spore', 'blister']);
+const TURN = { rate: 6, limit: 4.5, attackRate: 14, attackLimit: 14 };
+
+// Turns a body toward where it is going (or toward what it is attacking) at a rate a body of its
+// size could turn, and leans it into its travel and its turns. `dt` runs slow while it is stunned.
+export function steerBody(enemy, view, dt, frameDt) {
+  const body = view.body ??= { x: enemy.x, z: enemy.z, vx: 0, vz: 0, yawRate: 0, sway: 0, roll: 0, tense: 0, pull: 0 };
+  const dx = enemy.x - body.x, dz = enemy.z - body.z;
+  body.x = enemy.x; body.z = enemy.z;
+  // A jump of metres in one frame is a new place, not travel.
+  const travelled = frameDt > 0 && Math.hypot(dx, dz) < 2;
+  body.vx = damp(body.vx, travelled ? dx / frameDt : 0, 8, frameDt);
+  body.vz = damp(body.vz, travelled ? dz / frameDt : 0, 8, frameDt);
+  const speed = Math.hypot(body.vx, body.vz), attacking = enemy.action !== 'idle';
+  const heading = enemy.heading ?? 0;
+  const want = !attacking && speed > .3 ? Math.atan2(body.vx, body.vz) : heading;
+  view.facing ??= want;
+  const { rate, limit } = attacking ? { rate: TURN.attackRate, limit: TURN.attackLimit } : TURN;
+  const turn = clamp(shortest(want - view.facing) * (1 - Math.exp(-rate * dt)), -limit * dt, limit * dt);
+  view.facing = shortest(view.facing + turn);
+  if (dt > 0) body.yawRate = damp(body.yawRate, turn / dt, 6, dt);
+  body.sway += dt * .9;
+  // A round body squares up to its target before it strikes.
+  if (ROUND.has(enemy.type)) body.roll = attacking ? damp(body.roll, 0, 9, dt) : shortest(body.roll + dt * .22);
+  body.forward = body.vx * Math.sin(view.facing) + body.vz * Math.cos(view.facing);
+  return body;
+}
+
+// A hit's weight: each hit's push (world.mjs adds it to view.knock) kicks a spring, so the body is
+// driven back and tipped away from the shot, rocks past its rest and settles. Heavy bodies move less.
+// Returns the offset; the tilt it brings is read from it in the body's own frame.
+const REEL = { stiffness: 190, damping: 15, kick: 26, speed: 6 };
+export function reelBody(enemy, view, dt) {
+  const reel = view.reel ??= { offset: new THREE.Vector3(), velocity: new THREE.Vector3() };
+  if (view.knock) {
+    const weight = clamp(95 / (45 + (enemy.maxHealth ?? 60)), .3, 1.1);
+    reel.velocity.addScaledVector(view.knock, REEL.kick * weight).clampLength(0, REEL.speed);
+    view.knock.set(0, 0, 0);
+  }
+  const { offset, velocity } = reel;
+  for (let left = Math.min(dt, .1); left > 1e-4; left -= 1 / 60) {
+    const step = Math.min(left, 1 / 60);
+    velocity.addScaledVector(offset, -REEL.stiffness * step).multiplyScalar(Math.exp(-REEL.damping * step));
+    offset.addScaledVector(velocity, step);
+  }
+  return offset;
+}
+
+// A round turned by the Shellback's plates: a short, hard shove straight back from where it struck
+// and a jolt of the shield. Not a strike: sustained fire rocks it in place.
+export function blockShot(view, event) {
+  const body = view.model.position, dx = body.x - event.x, dz = body.z - event.z, length = Math.hypot(dx, dz) || 1;
+  view.block = .22;
+  if ((view.reel?.velocity.length() ?? 0) < 1) (view.knock ??= new THREE.Vector3()).set(dx / length * .24, 0, dz / length * .24);
+}
+
+// How bright a wind-up burns, 0 to about 3, from how far through it is and how long it lasts: a slow
+// smoulder that climbs steeply into the strike, with one beat, dark then bright, in its last moments
+// (none under reduced motion). Bloom picks it up only near the end, so the brightest body on the
+// screen is the one about to strike.
+const WINDUPS = { 'virus-windup': .5, 'virus-coil': .3, 'spore-windup': .55, 'bacillus-windup': .45, 'laser-windup': .95 };
+const BEAT = .18;
+export function attackHeat(action, progress, reduceMotion = false) {
+  const lasts = WINDUPS[action];
+  if (lasts) {
+    const heat = .5 * smoothstep(progress, 0, .3) + 2.5 * progress ** 3;
+    const left = (1 - progress) * lasts, beat = Math.min(BEAT, lasts * .4);
+    return reduceMotion || left > beat ? heat : heat * (.62 + .38 * Math.cos(left / beat * TAU));
+  }
+  switch (action) {
+    case 'virus-dash': return 1.5;
+    case 'virus-pounce': return 3 * (1 - smoothstep(progress, .3, 1));
+    case 'spore-recover': return 2.2 * (1 - progress) ** 4;
+    case 'bacillus-tear': return 2.4 * (1 - progress) ** 2;
+    case 'laser-fire': return 2.4;
+    default: return 0;
+  }
+}
+
+// The light a wind-up throws: the body's outline burns (the rim shader's attackHeat) and a glow
+// builds behind it, so it stands out as a dark shape against its own light at any range and on every
+// quality tier. The glow is drawn wider far off, where the body itself is only a few pixels.
+const tellColor = new THREE.Color(), away = new THREE.Vector3();
+function showHeat(world, enemy, view, heat) {
+  const membrane = view.attackMembrane, tint = ATTACK_GLOW[enemy.type] ?? WHITE_HOT;
+  tellColor.copy(tint).lerp(WHITE_HOT, smoothstep(heat, .6, 2.6) * .6);
+  membrane?.attackHeat?.value.copy(tellColor).multiplyScalar(heat);
+  const strength = enemy.action === 'cling' ? 0 : smoothstep(heat, .3, 2.6);
+  if (strength > .01 && !view.tell) {
+    view.tell = new THREE.Sprite(new THREE.SpriteMaterial({ map: world.glow, color: 0xffffff, transparent: true,
+      depthWrite: false, blending: THREE.AdditiveBlending }));
+    view.tell.renderOrder = 1;
+    world.scene.add(view.tell);
+  }
+  if (!view.tell) return;
+  view.tell.visible = strength > .01 && view.model.visible;
+  if (!view.tell.visible) return;
+  const radius = enemy.radius ?? 1;
+  away.copy(view.model.position).sub(world.camera.position);
+  const distance = away.length() || 1, far = smoothstep(distance, 5, 20);
+  view.tell.position.copy(view.model.position).addScaledVector(away, radius * .7 / distance);
+  view.tell.scale.setScalar(radius * lerp(3.1, 5.2, far) * (.55 + .45 * strength));
+  view.tell.material.color.copy(tellColor);
+  view.tell.material.opacity = lerp(.4, 1, far) * strength;
+}
+
+// Turns a body to a yaw, with its pitch and roll about the way it faces rather than about its scan's
+// own axes (FRONT). The model's rotation order is yaw first.
+function orient(model, yaw, pitch, roll, front = 0) {
+  const cos = Math.cos(front), sin = Math.sin(front);
+  model.rotation.set(pitch * cos + roll * sin, yaw - front, roll * cos - pitch * sin);
+}
+
+// Tips a body away from what pushed it, about its own axes.
+function tipBack(view, push, yaw, amount) {
+  const along = push.x * Math.sin(yaw) + push.z * Math.cos(yaw), across = push.x * Math.cos(yaw) - push.z * Math.sin(yaw);
+  view.model.rotation.x += clamp(along * amount, -.5, .5);
+  view.model.rotation.z -= clamp(across * amount, -.5, .5);
+}
+
 function updateBotView(world, enemy, view, dt, reduceMotion) {
   view.hit = Math.max(0, view.hit - dt * 7);
   const crawler = enemy.type === 'crawler';
-  if (!crawler) view.model.rotation.set(0, enemy.heading || 0, reduceMotion ? 0 : Math.sin(world.clock * 1.7 + view.phase) * .025);
+  const push = reduceMotion ? null : reelBody(enemy, view, dt);
+  if (!crawler) {
+    view.model.rotation.order = 'YXZ';
+    view.model.rotation.set(0, enemy.heading || 0, reduceMotion ? 0 : Math.sin(world.clock * 1.7 + view.phase) * .025);
+  }
   view.model.scale.setScalar(1 + view.hit * .025);
   const charge = enemy.action === 'laser-windup' ? enemy.actionProgress : enemy.action === 'laser-fire' ? 1 : 0;
   if (crawler) updateCrawlerView(world, enemy, view, dt, reduceMotion, charge);
+  if (push) {
+    view.model.position.add(push);
+    tipBack(view, push, view.model.rotation.y, crawler ? .5 : 1.1);
+  }
+  if (enemy.action?.startsWith('laser') || view.tell?.visible) showHeat(world, enemy, view, attackHeat(enemy.action, charge, reduceMotion));
   if (!reduceMotion) animatePathogen(view.motion, dt, enemy.action === 'laser-fire' ? 1 : charge * .25);
   if (view.attackMembrane) view.attackMembrane.emissiveIntensity = view.membraneIntensity + charge * 1.6 + view.hit;
   if (!view.laser) {
@@ -176,7 +317,9 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
         view.model.visible = view.shadow.visible = true;
         view.hit = view.strike = view.clench = 0;
         view.bossMotion = null;
-        view.lastPosition = view.facing = null;
+        view.lastPosition = view.facing = view.body = view.reel = null;
+        view.block = view.heat = 0;
+        view.model.scale.setScalar(1);
         view.knock?.set(0, 0, 0);
         view.phase = world.random() * TAU;
         view.motion?.mixer?.setTime(0);
@@ -252,6 +395,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       view.model.scale.set(1 + throb + view.hit * .07 - view.clench * .03, stretch, 1 + throb + view.hit * .07 - view.clench * .03);
       if (view.attackMembrane) view.attackMembrane.emissiveIntensity = view.membraneIntensity + view.clench * .9 + view.hit * .5;
       if (!reduceMotion) animatePathogen(view.motion, dt, view.clench);
+      showHeat(world, enemy, view, view.clench * 1.8);
       placeShadow(world, enemy, view, 1.6, .06);
       continue;
     }
@@ -270,27 +414,6 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       placeShadow(world, enemy, view, 1.3);
       continue;
     }
-    if (enemy.boss || enemy.segmentOf) {
-      // A boss faces where it is going, towers at its own scale, and glows hotter while it winds
-      // up an attack or lies stunned. Burrowed, it is not drawn at all.
-      view.model.visible = view.shadow.visible = !enemy.hidden;
-      view.hit = Math.max(0, view.hit - dt * 7);
-      const floats = BOSS_FLOATS.includes(enemy.boss);
-      const telegraph = enemy.warning ? 1 : 0;
-      view.clench = THREE.MathUtils.damp(view.clench, telegraph, 6, dt);
-      const pulse = reduceMotion ? 0 : Math.sin(world.clock * (2 + telegraph * 6) + view.phase) * (.018 + telegraph * .03);
-      view.model.position.y = enemy.y + (floats ? 0 : floorHeight(enemy.x, enemy.z));
-      view.model.rotation.set(0, enemy.heading || 0, floats && !reduceMotion ? Math.sin(world.clock * .7 + view.phase) * .06 : 0);
-      view.model.scale.set(1 + pulse + view.hit * .02, 1 - pulse - view.hit * .03, 1 + pulse + view.hit * .02).multiplyScalar(enemy.scale);
-      if (view.attackMembrane) {
-        const exposed = enemy.damageScale > 1 ? .6 + Math.sin(world.clock * 9) * .3 : 0;
-        view.attackMembrane.emissiveIntensity = view.membraneIntensity + view.clench * .9 + exposed + view.hit * .5;
-      }
-      if (!reduceMotion) animatePathogen(view.motion, dt, view.clench);
-      if (enemy.boss === 'nanobot') dressNanobot(world, enemy, view, dt, reduceMotion, enemies);
-      placeShadow(world, enemy, view, floats ? 1.3 : 1.8);
-      continue;
-    }
     if (enemy.nest) {
       // A brood nest sits rooted to the floor, swollen, and throbs faster as it is shot.
       view.hit = Math.max(0, view.hit - dt * 7);
@@ -306,33 +429,44 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       placeShadow(world, enemy, view, 1.9);
       continue;
     }
-    const angle = view.phase + world.clock * (enemy.type === 'virus' ? .64 : .9);
-    view.model.rotation.set(
-      reduceMotion ? 0 : Math.sin(angle * .74) * .24,
-      reduceMotion ? enemy.heading || 0 : angle,
-      reduceMotion ? 0 : Math.sin(angle * .66) * .22,
-    );
-    view.strike = Math.max(0, view.strike - dt);
-    if (view.strike > 0 && !enemy.latched && !reduceMotion) {
-      const thrust = Math.sin(view.strike / .23 * Math.PI);
-      view.model.position.lerp(enemy.node ?? OBJECTIVE, thrust * .10);
-      view.model.rotation.z += thrust * .15;
-    }
-    view.hit = Math.max(0, view.hit - dt * 7);
+    const body = steerBody(enemy, view, dt, frameDt);
+    const angle = view.phase + body.sway;
+    const swim = reduceMotion ? 0 : Math.min(1, Math.abs(body.forward) / 3);
+    // Yaw last, so pitch and roll are about the body's own axes whichever way it faces.
+    view.model.rotation.order = 'YXZ';
+    orient(view.model, view.facing + (reduceMotion ? 0 : body.roll + Math.sin(angle * 3.1) * .18 * swim),
+      reduceMotion ? 0 : clamp(body.forward * .05, -.1, .22) + Math.sin(angle * .74) * .09,
+      reduceMotion ? 0 : clamp(-body.yawRate * .12, -.35, .35) + Math.sin(angle * .66) * .1, FRONT[enemy.type]);
+    view.hit = Math.max(0, view.hit - frameDt * 7);
     const pulse = 1 + (reduceMotion ? 0 : Math.sin(angle * 3) * .045 + view.hit * .13);
     view.model.scale.set(pulse, pulse - view.hit * .18, pulse);
-    world.poseEnemyAttack(enemy, view, reduceMotion);
+    // The Shellback's plates must face exactly where the simulation blocks shots from.
+    if (view.guard) view.model.rotation.set(reduceMotion ? 0 : Math.sin(angle * 3) * .042, enemy.heading, 0);
+    world.poseEnemyAttack(enemy, view, reduceMotion, dt);
     // A hit flashes the membrane white-hot for an instant.
     if (view.hit > 0 && view.attackMembrane) {
       view.attackMembrane.emissive.lerp(HIT_FLASH, view.hit * .45);
       view.attackMembrane.emissiveIntensity += view.hit * 1.3;
     }
-    if (!reduceMotion) animatePathogen(view.motion, dt, view.clench);
+    // It balls up around the wound as it is hit.
+    if (!reduceMotion) animatePathogen(view.motion, dt, clamp(view.clench + view.hit * .5, -1, 1));
     if (enemy.latched) world.updateTethers(enemy, view, angle, reduceMotion);
-    if (view.guard && !enemy.latched) {
-      view.model.rotation.set(reduceMotion ? 0 : Math.sin(angle * 3) * .042, enemy.heading, 0);
+    // Tearing at tissue, it lunges at the node: a short thrust, however far off the node is.
+    view.strike = Math.max(0, view.strike - frameDt);
+    if (view.strike > 0 && !enemy.latched && !reduceMotion) {
+      const node = enemy.node ?? OBJECTIVE, thrust = Math.sin(view.strike / STRIKE_TIME * Math.PI);
+      const dx = node.x - enemy.x, dz = node.z - enemy.z, distance = Math.hypot(dx, dz);
+      const reach = Math.min(LUNGE_REACH, distance * .1) * thrust / Math.max(.01, distance);
+      view.model.position.x += dx * reach; view.model.position.z += dz * reach;
+      view.model.rotation.x += thrust * .15;
     }
-    if (view.guard) view.guard.rotation.x = view.strike > 0 && !reduceMotion ? Math.sin(view.strike / .23 * Math.PI) * .22 : 0;
+    view.block = Math.max(0, (view.block ?? 0) - frameDt);
+    if (view.guard) view.guard.rotation.x = view.block > 0 && !reduceMotion ? Math.sin(view.block / .22 * Math.PI) * .12 : 0;
+    // Winding up it draws back from its target.
+    if (Math.abs(body.pull) > .002) {
+      view.model.position.x -= Math.sin(enemy.heading) * body.pull;
+      view.model.position.z -= Math.cos(enemy.heading) * body.pull;
+    }
     if (!reduceMotion && view.sacs.length) {
       view.sacs.forEach((sac, index) => {
         const swell = 1 + Math.sin(angle * 7 + index * Math.PI) * .085;
@@ -340,16 +474,20 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       });
     }
     if (enemy.fragment) view.model.scale.multiplyScalar(.62);
-    if (view.knock && !reduceMotion) {
-      view.model.position.add(view.knock);
-      view.knock.multiplyScalar(Math.exp(-dt * 9));
-    }
+    if (!reduceMotion && enemy.action !== 'cling') {
+      const push = reelBody(enemy, view, frameDt);
+      view.model.position.add(push);
+      tipBack(view, push, view.model.rotation.y, 1.5);
+    } else view.knock?.set(0, 0, 0);
+    showHeat(world, enemy, view, view.heat);
     dressElite(world, enemy, view, reduceMotion);
     placeShadow(world, enemy, view, 1.6);
   }
   for (const [id, view] of world.enemyViews) {
     if (view.present) continue;
     if (view.eliteMark) view.eliteMark.visible = false;
+    if (view.tell) view.tell.visible = false;
+    view.attackMembrane?.attackHeat?.value.setRGB(0, 0, 0);
     hideNanobot(view);
     world.enemyViews.delete(id);
     // A pathogen that was killed plays its death before its model goes back to the pool.
@@ -372,6 +510,7 @@ export function releaseEnemyView(world, view) {
     if (view.tethers) world.scene.remove(...view.tethers);
     view.clonedMembrane?.dispose();
     view.eliteHalo?.material.dispose();
+    if (view.tell) { world.scene.remove(view.tell); view.tell.material.dispose(); }
     releaseNanobot(world, view);
     if (view.eliteMark) { world.scene.remove(view.eliteMark); view.eliteMark.material.dispose(); }
     view.motion?.mixer?.uncacheRoot(view.model);
@@ -382,45 +521,53 @@ export function releaseEnemyView(world, view) {
   }
 }
 
-export function poseEnemyAttack(world, enemy, view, reduceMotion) {
+// The body language of an attack: each action says how the body is pitched, how far it draws back
+// from its target, its proportions, and how its spikes and tendrils coil (positive) or flare
+// (negative). The body eases into the pose from however it was drifting, and out of it again.
+export function poseEnemyAttack(world, enemy, view, reduceMotion, dt = 1 / 60) {
   const { model, attackMembrane, spikes, fringe } = view;
   const progress = enemy.actionProgress ?? 0;
   const motion = reduceMotion ? .55 : 1;
-  let glow = 0;
-  // Scanned models coil (positive) or flare (negative) their spikes and tendrils.
+  const body = view.body ??= { pull: 0, tense: 0, sway: 0 };
+  let glow = 0, pitch = null, pull = 0, tremble = 0;
   view.clench = 0;
   if (spikes) spikes.scale.setScalar(1);
   if (fringe) fringe.scale.set(1, 1, 1);
+  // Anticipation: quickly into the coil, then held and trembling, deepening again just before it goes.
+  const coil = 1 - (1 - Math.min(1, progress / .55)) ** 3, brace = coil * .85 + progress ** 4 * .15;
   switch (enemy.action) {
     case 'virus-coil': // a lunge's warning: the same coil, quicker
     case 'virus-windup':
-      model.rotation.set(-.27 * progress * motion, enemy.heading, 0);
-      model.scale.x *= 1 + .18 * progress * motion;
-      model.scale.y *= 1 - .36 * progress * motion;
-      model.scale.z *= 1 - .24 * progress * motion;
-      spikes?.scale.setScalar(1 - .22 * progress * motion);
-      view.clench = progress * motion;
+      pitch = -.42 * brace;
+      pull = .34 * brace;
+      tremble = progress ** 2;
+      model.scale.x *= 1 + .2 * brace * motion;
+      model.scale.y *= 1 - .3 * brace * motion;
+      model.scale.z *= 1 - .3 * brace * motion;
+      spikes?.scale.setScalar(1 - .22 * brace * motion);
+      view.clench = brace * motion;
       glow = .32 + .68 * progress;
       break;
     case 'virus-dash': // darting in to pouncing range, stretched along its run
-      model.rotation.set(.3 * motion, enemy.heading, 0);
+      pitch = .3;
       model.scale.set(1 - .14 * motion, 1 - .12 * motion, 1 + .4 * motion);
       view.clench = -.5 * motion;
-      glow = .75;
+      glow = .9;
       break;
     case 'virus-pounce': {
       const thrust = Math.sin(progress * Math.PI);
-      model.rotation.set((.42 - progress * .84) * motion, enemy.heading, 0);
+      pitch = .42 - progress * .84;
       model.scale.set(1 - .17 * thrust * motion, 1 - .16 * thrust * motion, 1 + .52 * thrust * motion);
       spikes?.scale.setScalar(1 + .11 * thrust * motion);
       view.clench = -.8 * thrust * motion;
-      glow = .9;
+      glow = 1;
       break;
     }
     case 'cling': {
       // Clamped onto the visor: legs splayed and gripping, the body heaving as it drains the suit,
       // with a quick shudder each time it feeds.
       const feed = reduceMotion ? 0 : Math.sin(world.clock * 9 + view.phase);
+      view.facing = enemy.heading;
       model.rotation.set(-.55 + feed * .05, enemy.heading, feed * .08);
       // Drawn smaller than it is out in the arena so the near side stays in front of the lens.
       model.scale.set(.62 + feed * .03, .52 - feed * .03, .62 + feed * .03);
@@ -430,33 +577,38 @@ export function poseEnemyAttack(world, enemy, view, reduceMotion) {
     }
     case 'virus-recover': {
       const recoil = Math.sin(progress * Math.PI) * motion;
-      model.rotation.set(-.46 * recoil, enemy.heading, 0);
+      pitch = -.46 * Math.sin(progress * Math.PI);
       model.scale.set(1 + .23 * recoil, 1 - .34 * recoil, 1 + .18 * recoil);
       view.clench = .4 * recoil;
       glow = (1 - progress) * .42;
       break;
     }
     case 'spore-windup':
-      model.rotation.set(-.20 * progress * motion, enemy.heading, 0);
-      model.scale.x *= 1 + .30 * progress * motion;
-      model.scale.y *= 1 - .23 * progress * motion;
-      model.scale.z *= 1 + .30 * progress * motion;
-      fringe?.scale.set(1 - .20 * progress * motion, 1 - .36 * progress * motion, 1 - .20 * progress * motion);
-      view.clench = progress * motion;
+      pitch = -.34 * brace;
+      pull = .22 * brace;
+      tremble = progress ** 2 * .8;
+      model.scale.x *= 1 + .3 * brace * motion;
+      model.scale.y *= 1 - .23 * brace * motion;
+      model.scale.z *= 1 + .3 * brace * motion;
+      fringe?.scale.set(1 - .20 * brace * motion, 1 - .36 * brace * motion, 1 - .20 * brace * motion);
+      view.clench = brace * motion;
       glow = .34 + .66 * progress;
       break;
     case 'spore-recover': {
       const expel = Math.pow(1 - progress, 3) * motion;
-      model.rotation.set(.36 * expel, enemy.heading, 0);
+      pitch = .4 * (1 - progress) ** 3;
+      pull = .2 * (1 - progress) ** 3;
       model.scale.set(1 - .28 * expel, 1 + .35 * expel, 1 - .28 * expel);
       fringe?.scale.set(1 + .29 * expel, 1 + .27 * expel, 1 + .29 * expel);
       view.clench = -expel;
       glow = (1 - progress) * .48;
       break;
     }
+    // Latched onto tissue: updateTethers leans it back and drives it in.
     case 'bacillus-windup':
-      model.scale.y *= 1 + .29 * progress * motion;
-      view.clench = progress * motion;
+      tremble = progress ** 2 * .7;
+      model.scale.y *= 1 + .29 * brace * motion;
+      view.clench = brace * motion;
       glow = .23 + .65 * progress;
       break;
     case 'bacillus-tear':
@@ -465,13 +617,29 @@ export function poseEnemyAttack(world, enemy, view, reduceMotion) {
       glow = .76 * (1 - progress);
       break;
   }
+  // Into the pose fast, out of it slower; the strike itself snaps forward out of the pull-back.
+  body.tense = damp(body.tense, pitch == null ? 0 : 1, pitch == null ? 9 : 24, dt);
+  if (pitch != null) body.pitch = pitch * motion;
+  if (body.tense > .001 && enemy.action !== 'cling') {
+    model.rotation.x = lerp(model.rotation.x, body.pitch ?? 0, body.tense);
+    model.rotation.z *= 1 - body.tense;
+  }
+  body.pull = damp(body.pull, pull * motion, pull * motion < body.pull ? 26 : 16, dt);
+  if (tremble > .01 && !reduceMotion) {
+    const amount = .035 * tremble * (enemy.radius ?? 1);
+    model.position.x += (world.random() - .5) * amount * 2;
+    model.position.y += (world.random() - .5) * amount;
+    model.position.z += (world.random() - .5) * amount * 2;
+  }
+  view.heat = attackHeat(enemy.action, progress, reduceMotion);
   if (attackMembrane) {
-    attackMembrane.emissive.copy(view.membraneGlow).lerp(ATTACK_GLOW[enemy.type], glow * .58);
-    attackMembrane.emissiveIntensity = view.membraneIntensity + glow * .66;
-    // An elite's membrane burns in its mutation's colour.
+    attackMembrane.emissive.copy(view.membraneGlow).lerp(ATTACK_GLOW[enemy.type], Math.min(1, glow * .58 + view.heat * .25));
+    attackMembrane.emissiveIntensity = view.membraneIntensity + glow * .66 + view.heat * .2;
+    // An elite's membrane burns in its mutation's colour, until it is about to strike.
     if (view.eliteColor) {
-      attackMembrane.emissive.lerp(view.eliteColor, .65);
-      attackMembrane.emissiveIntensity += .55 + .25 * Math.sin(world.clock * 4 + view.phase);
+      const calm = 1 - Math.min(1, view.heat * .5);
+      attackMembrane.emissive.lerp(view.eliteColor, .65 * calm);
+      attackMembrane.emissiveIntensity += (.55 + .25 * Math.sin(world.clock * 4 + view.phase)) * calm;
     }
   }
 }
@@ -531,11 +699,17 @@ function dressElite(world, enemy, view, reduceMotion) {
   // The glyph bobs over the body, upright whatever the body is doing; not over one on a visor.
   const bob = reduceMotion ? 0 : Math.sin(world.clock * 2.4 + view.phase) * .08;
   view.eliteMark.visible = enemy.action !== 'cling';
-  view.eliteMark.position.set(view.model.position.x, view.model.position.y + (enemy.radius ?? 1) * 1.5 + .25 + bob, view.model.position.z);
+  // A soldier's origin is at its feet, not its middle: the glyph rides over its head, through every
+  // crouch and dodge, and the halo wraps the whole body.
+  if (view.rig?.bones.head) view.rig.bones.head.getWorldPosition(view.eliteMark.position).y += .55 + bob;
+  else view.eliteMark.position.set(view.model.position.x, view.model.position.y + (enemy.radius ?? 1) * 1.5 + .25 + bob, view.model.position.z);
   view.eliteMark.scale.setScalar(.62);
   // The model's own scale already carries the species' size; the halo wraps its body.
   const breathe = reduceMotion ? 1 : 1 + .08 * Math.sin(world.clock * 3 + view.phase);
-  view.eliteHalo.scale.setScalar((enemy.radius ?? 1) * 4.6 * breathe / Math.max(.2, view.model.scale.x));
+  if (view.rig) {
+    view.eliteHalo.position.y = 1;
+    view.eliteHalo.scale.set(2.2 * breathe, 3.2 * breathe, 1);
+  } else view.eliteHalo.scale.setScalar((enemy.radius ?? 1) * 4.6 * breathe / Math.max(.2, view.model.scale.x));
   view.eliteHalo.material.opacity = .6 + (reduceMotion ? 0 : .12 * Math.sin(world.clock * 5 + view.phase));
   // An armoured elite is visibly bulkier.
   if (kind === 'armoured') view.model.scale.multiplyScalar(1.12);
@@ -557,7 +731,11 @@ export function updateTethers(world, enemy, view, angle, reduceMotion) {
   const motion = reduceMotion ? .55 : 1;
   const lean = view.guard ? .65 : 1;
   const pull = (.58 + (reduceMotion ? 0 : Math.sin(angle * 3) * .06) - windup * .44 * motion + tear * .69 * motion) * lean;
-  view.model.rotation.set(z * pull, Math.atan2(x, z), -x * pull);
+  // Leaning in toward what it holds, about its own right axis (the order is yaw first).
+  const toward = Math.atan2(x, z);
+  view.facing = toward;
+  if (view.guard) view.model.rotation.set(pull, enemy.heading, 0);
+  else orient(view.model, toward, pull, 0, FRONT[enemy.type]);
   view.model.position.x -= x * (windup * .23 - tear * .18) * motion;
   view.model.position.z -= z * (windup * .23 - tear * .18) * motion;
   view.tethers.forEach((tether, index) => {

@@ -5,7 +5,8 @@
 // low-ready carry, hiding behind cover and reloading. On top, the spine is turned each frame so
 // the barrel points exactly where the simulation aims it, and shots kick it back.
 import * as THREE from './vendor/three.module.js';
-import { createArsenalView } from './arsenal-models.mjs';
+import { createArsenalView, weaponModelsReady } from './arsenal-models.mjs';
+import { buildLods, fuse, useLods } from './mesh-lod.mjs';
 
 // Bones that belong to the legs' layer; everything else is the upper body's.
 const LOWER = new Set(['root', 'Hips', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot', 'LeftToeBase', 'RightToeBase']);
@@ -42,9 +43,15 @@ const CARBINE_SCALE = .68;
 const CARBINE_OFFSET = new THREE.Vector3(-.026, .051, .078);
 const UP = new THREE.Vector3(0, 1, 0);
 
-// Clones a skinned template with its own skeleton (Object3D.clone shares the original's bones).
+// Clones a skinned template with its own skeleton (Object3D.clone shares the original's bones). The
+// copy shares the template's userData: Object3D.copy would pass every keyframe of every clip in it
+// through JSON, some 50 ms in the middle of a fight.
 export function cloneSkinned(source) {
-  const clone = source.clone();
+  const { userData } = source;
+  source.userData = {};
+  let clone;
+  try { clone = source.clone(); } finally { source.userData = userData; }
+  clone.userData = userData;
   const sources = new Map(), clones = new Map();
   (function walk(a, b) {
     sources.set(b, a); clones.set(a, b);
@@ -60,19 +67,36 @@ export function cloneSkinned(source) {
   return clone;
 }
 
-function split(clip, keep) {
-  const tracks = clip.tracks.filter(track => keep(track.name.split('.')[0]));
-  return new THREE.AnimationClip(clip.name, clip.duration, tracks);
+// Which tracks of a clip each layer plays. A cut clip is made once and shared by every rig: mixers
+// only read clips, and a mission fields a new soldier in the middle of a fight.
+const LAYERS = {
+  lower: name => LOWER.has(name.split('.')[0]),
+  upper: name => !LOWER.has(name.split('.')[0]),
+  still: name => name !== 'Hips.position',
+};
+const cuts = new WeakMap();
+function split(clip, layer, name = clip.name) {
+  if (!cuts.has(clip)) cuts.set(clip, new Map());
+  const made = cuts.get(clip), key = layer + ':' + name;
+  if (!made.has(key)) made.set(key, new THREE.AnimationClip(name, clip.duration, clip.tracks.filter(track => LAYERS[layer](track.name))));
+  return made.get(key);
 }
 
-let carbineTemplate = null;
+// The soldiers' carbine: one arsenal view builds it, and its shown parts are fused into a mesh per
+// material that every Nanonaut shares. The arsenal itself carries every weapon and every optional part
+// (hundreds of hidden objects), which no soldier needs. Until the weapon models have loaded a soldier
+// carries what is there, and the next one built gets the finished gun.
+let carbineTemplate = null, modelled = false;
+weaponModelsReady.then(() => { modelled = true; carbineTemplate = null; });
 function carbine() {
-  // One arsenal view builds the carbine; every Nanonaut carries a clone of it (shared geometry).
   if (!carbineTemplate) {
     const arsenal = createArsenalView({ showHands: false });
     arsenal.setLoadout();
-    arsenal.model.updateMatrixWorld(true);
-    carbineTemplate = { model: arsenal.model, muzzle: arsenal.muzzle.position.clone() };
+    const model = new THREE.Group();
+    model.name = 'soldier-carbine';
+    model.add(...fuse(arsenal.model));
+    if (modelled) model.children.forEach(part => buildLods(part.geometry));
+    carbineTemplate = { model, muzzle: arsenal.muzzle.position.clone() };
   }
   return carbineTemplate;
 }
@@ -99,6 +123,20 @@ export function retime(clips) {
   }
 }
 
+// A skinned body's bounds move with its pose, and working them out per pose costs more than drawing
+// it, so it gets one sphere that holds every clip, a fall that carries it two metres included, and is
+// culled by that when it is behind the camera.
+const REACH = 3.2;
+function boundBody(model) {
+  model.updateWorldMatrix(true, true);
+  model.traverse(part => {
+    if (!part.isSkinnedMesh) return;
+    const toLocal = temp.m.copy(part.matrixWorld).invert().multiply(model.matrixWorld);
+    part.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), REACH).applyMatrix4(toLocal);
+    part.frustumCulled = true;
+  });
+}
+
 export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle = null, support = null } = {}) {
   const clips = new Map((model.userData.clips ?? []).map(clip => [clip.name, clip]));
   retime(clips);
@@ -114,36 +152,36 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
     action.play();
     actions[name] = action;
   };
-  for (const name of LOWER_CLIPS) add(name, clips.get(name) && split(clips.get(name), bone => LOWER.has(bone)));
+  for (const name of LOWER_CLIPS) add(name, clips.get(name) && split(clips.get(name), 'lower'));
   // The reload is Meshy's captured magazine change (MReload, rifle lowered, the left hand at the
   // magazine well) where the rig has it, else the Kimodo take.
   const upperSource = name => name === 'Reload' ? clips.get('MReload') ?? clips.get('Reload') : clips.get(name);
-  for (const name of UPPER_CLIPS) add(name, upperSource(name) && split(upperSource(name), bone => !LOWER.has(bone)), name !== 'Reload');
+  for (const name of UPPER_CLIPS) add(name, upperSource(name) && split(upperSource(name), 'upper'), name !== 'Reload');
   // A second copy of the crouch-walk's legs, held at one frame: both knees deeply bent, the shape of
   // a tuck in the air and of a landing squat.
-  add('Tuck', clips.get('CrouchWalk') && split(clips.get('CrouchWalk'), bone => LOWER.has(bone)));
+  add('Tuck', clips.get('CrouchWalk') && split(clips.get('CrouchWalk'), 'lower', 'Tuck'));
   if (actions.Tuck) { actions.Tuck.timeScale = 0; actions.Tuck.time = clips.get('CrouchWalk').duration * .25; }
   // The rifle-butt bash (motion capture), on the upper body so the legs keep moving through it.
-  add('BashUpper', clips.get('Bash') && split(clips.get('Bash'), bone => !LOWER.has(bone)), false);
+  add('BashUpper', clips.get('Bash') && split(clips.get('Bash'), 'upper'), false);
   actions.BashUpper?.stop();
   // The dash's lunge on the legs (the rifle stays up), each clip scrubbed through its burst.
   for (const name of Object.keys(DASH_SPAN)) {
-    add(name, clips.get(name) && split(clips.get(name), bone => LOWER.has(bone)), false);
+    add(name, clips.get(name) && split(clips.get(name), 'lower'), false);
     if (actions[name]) { actions[name].stop(); actions[name].timeScale = 0; }
   }
   // A sprint's arms: the rifle carried low in the right hand, the left arm pumping (the Sprint
   // clip's upper body, kept in step with its legs).
-  add('SprintUpper', clips.get('Sprint') && split(clips.get('Sprint'), bone => !LOWER.has(bone)));
+  add('SprintUpper', clips.get('Sprint') && split(clips.get('Sprint'), 'upper'));
   // The captured climb, whole body, scrubbed by the mantle's own progress (MANTLE_SPAN of the take).
   // The game lifts the body up the ledge itself, so the take's own hip travel is left out.
   const mantle = clips.get('Mantle');
-  add('Mantle', mantle && new THREE.AnimationClip('Mantle', mantle.duration, mantle.tracks.filter(t => t.name !== 'Hips.position')), false);
+  add('Mantle', mantle && split(mantle, 'still', 'Mantle'), false);
   if (actions.Mantle) { actions.Mantle.timeScale = 0; }
   // The captured vault (hand planted, legs swung over), scrubbed the same way through VAULT_SPAN.
   // Meshy's vault with the rifle kept shouldered (MVault, the whole take) where the rig has it.
   const vault = clips.get('MVault') ?? clips.get('Vault');
   const vaultSpan = clips.has('MVault') ? MVAULT_SPAN : VAULT_SPAN;
-  add('Vault', vault && new THREE.AnimationClip('Vault', vault.duration, vault.tracks.filter(t => t.name !== 'Hips.position')), false);
+  add('Vault', vault && split(vault, 'still', 'Vault'), false);
   if (actions.Vault) { actions.Vault.timeScale = 0; }
   for (const name of FULL_CLIPS) add(name, clips.get(name), false);
   for (const name of FULL_CLIPS) actions[name]?.stop();
@@ -162,7 +200,8 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   // Carbine forward is -Z and up +Y; the bone's barrel axis is +Y and up +Z.
   gun.rotation.x = Math.PI / 2;
   gun.position.copy(CARBINE_OFFSET);
-  gun.traverse(part => { if (part.isMesh) { part.castShadow = true; part.frustumCulled = false; } });
+  gun.traverse(part => { if (part.isMesh) part.castShadow = true; });
+  if (!ownGun) useLods(gun);
   bones.weapon?.add(gun);
   const muzzle = new THREE.Object3D();
   muzzle.position.copy(muzzlePoint);
@@ -174,6 +213,7 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
   flash.position.z = -.24;
   flash.visible = false;
   muzzle.add(flash);
+  boundBody(model);
   const weights = Object.fromEntries(Object.keys(actions).map(name => [name, 0]));
   return { mixer, actions, weights, bones, gun, muzzle, flash, recoil: 0, flashTime: 0, flinch: new THREE.Vector3(), phase: Math.random(), vaultSpan,
     lastPosition: null, full: null, facing: null, lean: 0,
@@ -182,7 +222,7 @@ export function createNanonautRig(model, { gun: ownGun = null, muzzle: ownMuzzle
     tuck: 0, squat: 0, wasAirborne: false, fallSpeed: 0, tuckLift: null, ik: 1, slide: 0, air: 0, legs: null };
 }
 
-const temp = { q: new THREE.Quaternion(), p: new THREE.Quaternion(), v: new THREE.Vector3(), w: new THREE.Vector3(), d: new THREE.Vector3() };
+const temp = { m: new THREE.Matrix4(), q: new THREE.Quaternion(), p: new THREE.Quaternion(), v: new THREE.Vector3(), w: new THREE.Vector3(), d: new THREE.Vector3() };
 
 // Turns a bone by a world-space rotation, keeping its children with it.
 function turnWorld(bone, axis, angle) {
@@ -854,7 +894,8 @@ export function flinchNanonaut(rig, from, model, heavy) {
   rig.flinch.z += side * kick;
 }
 
-// The game's view of one Nanonaut, each frame (called from pathogen-views.mjs).
+// The game's view of one Nanonaut, each frame (called from pathogen-views.mjs). Its scale is set too:
+// an armoured elite is drawn larger on top of it.
 export function updateNanonautView(world, enemy, view, dt, reduceMotion, floor) {
   const rig = view.rig;
   const s = enemy.soldier ?? {};
@@ -875,14 +916,29 @@ export function updateNanonautView(world, enemy, view, dt, reduceMotion, floor) 
   const speed = Math.hypot(rig.vx, rig.vz);
   view.model.position.set(enemy.x, (enemy.feet ?? 0) + floor, enemy.z);
   view.model.rotation.set(0, rig.facing, 0);
+  view.model.scale.setScalar(1);
   view.hit = Math.max(0, view.hit - dt * 7);
-  const aimingStates = new Set(['strafe', 'peek', 'push', 'backoff', 'search']);
+  // A soldier far off is posed every second or fourth frame, with the time it missed: it is a few
+  // dozen pixels tall there. Seen through a scope it is as near as it looks.
+  rig.owed = (rig.owed ?? 0) + dt;
+  rig.turnTaken = (rig.turnTaken ?? 0) + 1;
+  if (rig.turnTaken < posePeriod(world.camera, view.model.position) && rig.flashTime <= 0) return;
+  dt = rig.owed;
+  rig.owed = rig.turnTaken = 0;
   poseNanonaut(rig, view.model, {
-    local: { forward, right, speed }, stance: s.stance, aiming: aimingStates.has(s.state) || (s.state === 'advance' && speed < 2.6),
+    local: { forward, right, speed }, stance: s.stance, aiming: AIMING_STATES.has(s.state) || (s.state === 'advance' && speed < 2.6),
     hidden: s.state === 'cover' || s.state === 'to-cover' && speed < 1, reloading: s.state === 'reload', reloadTime: 2.2,
     dodge: s.state === 'dodge', dodgeDir: s.dodgeDir, stagger: enemy.stunRemaining > 0,
     aimYaw: rig.facing, aimPitch: s.aimPitch ?? 0,
   }, dt, reduceMotion);
+}
+
+const AIMING_STATES = new Set(['strafe', 'peek', 'push', 'backoff', 'search']);
+const REST_ZOOM = Math.tan(THREE.MathUtils.degToRad(40));
+export function posePeriod(camera, position) {
+  if (!camera) return 1;
+  const seen = camera.position.distanceTo(position) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / REST_ZOOM;
+  return seen > 38 ? 4 : seen > 20 ? 2 : 1;
 }
 
 // The guide's turntable: it stands aiming, and "provoke" plays its reload.
@@ -900,8 +956,14 @@ export function createNanonautDisplay(model) {
   };
 }
 
-// A death: the soldier falls the way the shot that killed it pushed it, and lies there.
-export function dieNanonaut(rig, model, corpse, dt) {
+// A death: the soldier falls the way the shot that killed it pushed it, and lies there. `floorAt(x, z)`
+// is the ground's height. The captured falls carry the body up to two metres from where it stood and
+// end lying a hand's breadth in the air, so as the fall ends the body is let down until its lowest
+// joint rests on the ground under it. Returns where the body lies: { x, z, yaw, still } for its
+// shadow and the pool it leaves (death-fx.mjs).
+const JOINT_DEPTH = { hips: .13, head: .11, chest: .13, footL: .06, footR: .06, handL: .04, handR: .04, legL: .06, legR: .06 };
+const lying = { x: 0, z: 0, yaw: 0, still: false };
+export function dieNanonaut(rig, model, corpse, dt, floorAt = () => 0) {
   if (!corpse.humanDeath) {
     const facing = model.rotation.y;
     const along = corpse.dir.x * Math.sin(facing) + corpse.dir.z * Math.cos(facing);
@@ -912,7 +974,29 @@ export function dieNanonaut(rig, model, corpse, dt) {
     rig.full = null;
     playFull(rig, corpse.humanDeath);
     rig.flash.visible = false;
+    corpse.settled = 0;
   }
   blend(rig, { [corpse.humanDeath]: 1 }, dt, 18);
   rig.mixer.update(dt);
+  const { hips, head } = rig.bones, action = rig.actions[corpse.humanDeath];
+  model.position.y = corpse.position.y;
+  if (!hips || !head || !action) return Object.assign(lying, { x: model.position.x, z: model.position.z, yaw: model.rotation.y, still: true });
+  model.updateMatrixWorld(true);
+  const at = hips.getWorldPosition(temp.v), { x, z } = at, y = at.y;
+  head.getWorldPosition(temp.w);
+  const yaw = Math.hypot(temp.w.x - x, temp.w.z - z) > .15 ? Math.atan2(temp.w.x - x, temp.w.z - z) : lying.yaw;
+  const part = action.time / Math.max(.01, action.getClip().duration);
+  // Knocked off a clot or ledge it stays at the height it stood at.
+  const ground = floorAt(x, z), floor = corpse.position.y - ground < .8 ? ground : corpse.position.y;
+  let lowest = Infinity;
+  for (const [name, depth] of Object.entries(JOINT_DEPTH)) {
+    if (rig.bones[name]) lowest = Math.min(lowest, rig.bones[name].getWorldPosition(temp.w).y - depth);
+  }
+  const drop = THREE.MathUtils.clamp(lowest - floor, -.3, .6) * THREE.MathUtils.smoothstep(part, .45, .8);
+  model.position.y -= drop;
+  // Down once its hips are near the ground and have stopped falling.
+  corpse.hipsY ??= y;
+  const falling = dt > 0 ? Math.abs(y - corpse.hipsY) / dt : 0;
+  corpse.hipsY = y;
+  return Object.assign(lying, { x, z, yaw, still: y - floor < .5 && falling < .3 });
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../dist/vendor/three.module.js';
-import { buildLods, chooseLod, lodsReady, useLods } from '../dist/mesh-lod.mjs';
+import { buildLods, chooseLod, fuse, lodsReady, useLods } from '../dist/mesh-lod.mjs';
 
 const lods = [{ start: 0, count: 300, error: 0, below: Infinity }, { start: 300, count: 150, error: .005, below: 90 }, { start: 450, count: 60, error: .05, below: 45 }];
 
@@ -73,5 +73,34 @@ test('the full-screen passes with branches name their mip level', () => {
     assert.ok(start > 0, pass);
     const glsl = source.slice(start, source.indexOf('`, {', start));
     assert.ok(!/texture2D\(|texture\(/.test(glsl), `${pass} reads textures with textureLod or texelFetch`);
+  }
+});
+
+test('a model of many parts is fused into one mesh per material, standing where they stood', () => {
+  const steel = new THREE.MeshStandardMaterial(), skin = new THREE.MeshStandardMaterial();
+  const root = new THREE.Group(), arm = new THREE.Group();
+  root.position.set(5, 0, 0);
+  arm.position.set(0, 2, 0); arm.scale.set(-1, 1, 1);
+  const box = new THREE.BoxGeometry(1, 1, 1);
+  const a = new THREE.Mesh(box, steel), b = new THREE.Mesh(box, steel), c = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), skin);
+  const hidden = new THREE.Mesh(box, steel), lamp = new THREE.Mesh(box, steel);
+  b.position.x = 3; hidden.visible = false; lamp.name = 'lamp'; a.castShadow = true;
+  arm.add(b); root.add(a, arm, c, hidden, lamp);
+  const parts = fuse(root, part => part.name === 'lamp');
+  assert.equal(parts.length, 2);
+  const [metal] = parts;
+  assert.equal(metal.material, steel);
+  assert.equal(metal.castShadow, true);
+  assert.equal(metal.geometry.index.count, box.index.count * 2, 'the hidden part and the one kept out are not in it');
+  metal.geometry.computeBoundingBox();
+  const { min, max } = metal.geometry.boundingBox;
+  assert.deepEqual([min.x, max.x, max.y], [-3.5, .5, 2.5], 'in the model\'s own space');
+  // The mirrored part still faces out: every triangle's winding agrees with its normal.
+  const { position, normal } = metal.geometry.attributes, index = metal.geometry.index;
+  const p = [0, 1, 2].map(() => new THREE.Vector3()), n = new THREE.Vector3();
+  for (let i = 0; i < index.count; i += 3) {
+    p.forEach((v, k) => v.fromBufferAttribute(position, index.getX(i + k)));
+    n.fromBufferAttribute(normal, index.getX(i));
+    assert.ok(p[1].sub(p[0]).cross(p[2].sub(p[0])).dot(n) > 0);
   }
 });
