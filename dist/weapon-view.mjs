@@ -42,6 +42,7 @@ const carryTurn = new THREE.Quaternion();
 // Where the sniper's bolt handle ends, shut, and how the trigger hand takes it.
 const KNOB = new THREE.Vector3(.125, .008, .03);
 export const BOLT_HOLD = { finger: new THREE.Vector3(-.3, .25, -.9), palm: new THREE.Vector3(-.9, -.35, .2), along: .35 };
+const knobNow = new THREE.Vector3();
 const cycle = { bolt: 0, hand: 0, rx: 0, rz: 0, y: 0 };
 
 export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
@@ -244,9 +245,9 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     restGrip();
     if (onBolt) {
       gripHand.quaternion.slerp(turnHand(hands.frames.Right, BOLT_HOLD.finger, BOLT_HOLD.palm, carryTurn), onBolt);
-      target.copy(KNOB);
-      target.z += bolt.position.z;
-      gripHand.position.lerp(palmTo(hands, 'Right', target, gripHand.quaternion, BOLT_HOLD.along, target), onBolt);
+      knobNow.copy(KNOB);
+      knobNow.z += bolt.position.z;
+      gripHand.position.lerp(palmTo(hands, 'Right', knobNow, gripHand.quaternion, BOLT_HOLD.along, target), onBolt);
     }
     pose.onBolt = onBolt > 0;
   }

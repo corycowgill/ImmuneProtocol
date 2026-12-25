@@ -165,6 +165,9 @@ test('debris and puddles are one draw per shape, land on shelves and come back t
   assert.deepEqual(deaths.chunkMeshes.map(mesh => mesh.count), [10, 10, 10]);
   assert.equal(deaths.splatMesh.count, 2);
   assert.ok(Math.abs(deaths.splats[0].position.y - 1) < .1 && deaths.splats[1].position.y < .1);
+  const [wide, lip] = [deaths.splat(6, 0, 0x803020, 3, { from: 2 }), deaths.splat(1.5, 0, 0x803020, 3, { from: 2 })];
+  assert.equal(wide.size, 3);
+  assert.ok(lip.size < 1.3, 'a puddle near the edge of a shelf does not hang out over it');
   run(dt => deaths.updateChunks(dt), 1);
   assert.ok(deaths.chunks.every(item => item.mesh.position.y >= 1), 'they lie on the shelf, not under it');
   run(dt => { deaths.updateChunks(dt); deaths.updateSplats(dt); }, 8);

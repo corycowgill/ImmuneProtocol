@@ -368,12 +368,13 @@ export function turnHand(frame, finger, palm, out = new THREE.Quaternion()) {
   return out.setFromRotationMatrix(to.multiply(from.transpose()));
 }
 
+const palmOff = new THREE.Vector3();
 // Where a set's hand anchor belongs so that, turned by `turn`, the hand closes on `at`: in its palm,
 // or `along` further toward the fingertips. In the tool's space, like the anchors.
 export function palmTo({ frames, supportRest, gripRest }, side, at, turn, along = 0, out = new THREE.Vector3()) {
   const { wrist, finger, palm, size } = frames[side];
-  out.copy(finger).multiplyScalar(size * (.8 + along)).addScaledVector(palm, size * .32).applyQuaternion(turn);
-  return out.subVectors(at, out).sub(wrist).add(side === 'Left' ? supportRest : gripRest);
+  palmOff.copy(finger).multiplyScalar(size * (.8 + along)).addScaledVector(palm, size * .32).applyQuaternion(turn);
+  return out.copy(at).sub(palmOff).sub(wrist).add(side === 'Left' ? supportRest : gripRest);
 }
 
 async function gripPose(template, support) {
