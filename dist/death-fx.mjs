@@ -392,9 +392,12 @@ export class DeathFX {
     return item;
   }
 
+  // With reduced motion it is a dim swell of the colour, with no white in it: a boss's death alone
+  // sets off a dozen, one after another.
   flash(point, color, size, life = .2) {
-    this.fx?.sprite(this.fx.glow, point, { size: size * 1.2, grow: size * 9, life, color, opacity: 1 });
-    this.fx?.sprite(this.fx.flare, point, { size: size * .8, grow: size * 5, life: life * .7, color: 0xffffff, opacity: .9 });
+    const calm = this.reduceMotion;
+    this.fx?.sprite(this.fx.glow, point, { size: size * 1.2, grow: size * (calm ? 3 : 9), life: calm ? life * 2 : life, color, opacity: calm ? .3 : 1, fadeIn: calm ? .08 : 0 });
+    if (!calm) this.fx?.sprite(this.fx.flare, point, { size: size * .8, grow: size * 5, life: life * .7, color: 0xffffff, opacity: .9 });
   }
 
   mist(point, color, size, count, { rise = .5, life = 1.2, opacity = .5 } = {}) {
@@ -773,8 +776,9 @@ export class DeathFX {
       this.fragment(point, corpse.skin, recipe.gore, { size: .7 + .4 * k, speed: 3.4, up: 4.4, life: 2.8, heat: recipe.flash });
       if (this.random() < .4) this.mist(point, recipe.gore, 1.6, 2, { rise: .6, life: 1.2, opacity: .45 });
     }
-    this.glow(view.attackMembrane, view, recipe.flash, (.8 + Math.max(0, Math.sin(corpse.t * 30))) * (1 + k * 2));
-    return Math.sin(corpse.t * 30);
+    const beat = reduceMotion ? 0 : Math.sin(corpse.t * 30);
+    this.glow(view.attackMembrane, view, recipe.flash, (.8 + Math.max(0, beat)) * (1 + k * 2));
+    return beat;
   }
 
   // The Mega Nano Bot comes down: the brain flares and flickers out, the dome bursts, the

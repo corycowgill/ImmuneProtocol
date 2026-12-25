@@ -114,9 +114,9 @@ function textures() {
 // Each gun's flash: how far the jet reaches, how wide it is, how big the star is, and how many
 // sparks it spits (those fly in the arena, see MuzzleHeat).
 const FLASHES = {
-  carbine: { jet: 1, wide: 1, star: 1 },
-  sniper: { jet: 1.9, wide: 1.15, star: 1.15 },
-  shotgun: { jet: 1.35, wide: 1.9, star: 1.35 },
+  carbine: { jet: 1.2, wide: 1.25, star: 1.2 },
+  sniper: { jet: 2.1, wide: 1.25, star: 1.2 },
+  shotgun: { jet: 1.35, wide: 2, star: 1.35 },
   launcher: { jet: 1.5, wide: 3, star: 2.3 },
   pistol: { jet: .72, wide: .85, star: .82 },
 };
@@ -160,16 +160,18 @@ export function createMuzzleFlash() {
   flash.userData.fire = (random, weapon = 'carbine', aim = 0) => {
     const { jet, wide, star: size } = FLASHES[weapon] ?? FLASHES.carbine;
     front.rotation.z = random() * TAU;
-    front.scale.setScalar(size * (.55 + random() * .7));
+    // Aimed, a big gun's flash would cover what it is shooting at.
+    const spread = 1 - aim * (weapon === 'shotgun' || weapon === 'launcher' ? .45 : .15);
+    front.scale.setScalar(size * (.55 + random() * .7) * spread);
     // Down the sights the star sits just above the muzzle, clear of the sight picture.
     front.position.y = .02 * aim;
     petalRoot.rotation.z = random() * TAU;
     petals.forEach((p, i) => {
-      p.scale.set(jet * (.65 + random() * .7), wide * (.75 + random() * .5), 1);
+      p.scale.set(jet * (.65 + random() * .7), wide * (.75 + random() * .5) * spread, 1);
       // The first petal always burns, so every shot has a jet.
       p.visible = !i || random() > .25;
     });
-    glow.scale.setScalar(size * (.85 + random() * .3));
+    glow.scale.setScalar(size * (.85 + random() * .3) * spread);
     flash.userData.burn(1);
   };
   return flash;
@@ -442,7 +444,7 @@ export class TracerPool {
     const spark = this.sparkPool.pop();
     if (!spark) return;
     spark.position.set(x, y, z); spark.velocity.set(vx, vy, vz);
-    Object.assign(spark, { rgb, life, remaining: life, width, fresh: true });
+    Object.assign(spark, { rgb, life, remaining: life, width, fresh: true, flown: 0 });
     this.sparks.push(spark);
   }
 
@@ -479,9 +481,9 @@ export class TracerPool {
         spark.remaining -= dt;
         velocity.multiplyScalar(drag);
         velocity.y -= 11 * dt;
-        position.addScaledVector(velocity, dt);
       }
       spark.fresh = false;
+      position.addScaledVector(velocity, dt);
       if (spark.remaining <= 0) { this.sparkPool.push(spark); continue; }
       this.sparks[count++] = spark;
       if (velocity.y < 0) {
@@ -493,7 +495,8 @@ export class TracerPool {
       }
       const age = 1 - spark.remaining / spark.life, heat = (1 - age) ** 1.5 * 8, [r, g, b] = spark.rgb;
       // As long as it moves while the shutter is open, and never a mere dot.
-      const speed = velocity.length() + .001, trail = Math.max(.035, speed * .036);
+      // Its trail starts where it did: longer, it would reach back out of a gun's muzzle over the barrel.
+      const speed = velocity.length() + .001, trail = Math.max(.035, Math.min(speed * .036, spark.flown += speed * dt));
       tail.copy(position).addScaledVector(velocity, -trail / speed);
       const width = Math.max(spark.width, this.view.subVectors(position, batch.eye).length() * .0019);
       // It reddens as it cools.

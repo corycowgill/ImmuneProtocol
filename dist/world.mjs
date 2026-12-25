@@ -558,7 +558,7 @@ export class World {
         burst: (...args) => this.burst(...args),
         shockwave: (...args) => this.bossFx.shockwave(...args),
         jolt: (...args) => this.bossFx.jolt(...args),
-        explode: (x, y, z, radius) => { this.explosions.explode(x, y, z, radius, false); this.props?.react(x, y, z, radius); },
+        explode: (x, y, z, radius) => { this.explosions.explode(x, y, z, radius, this.deaths?.reduceMotion ?? false); this.props?.react(x, y, z, radius); },
       });
       this.scene.add(this.megaVirus.root);
     }

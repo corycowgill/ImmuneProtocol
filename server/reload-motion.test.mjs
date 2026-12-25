@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reloadPose, RELOAD_STYLES, scalePose } from '../dist/reload-motion.mjs';
+import { cyclePose, reloadPose, RELOAD_STYLES, scalePose } from '../dist/reload-motion.mjs';
 
 const WEAPONS = Object.keys(RELOAD_STYLES);
 const flat = pose => [...Object.entries(pose.gun), ...Object.entries(pose.hand).map(([k, v]) => ['hand.' + k, v]), ['bolt', pose.bolt]]
@@ -47,4 +47,20 @@ test('the magazine actually leaves and comes back on magazine-fed weapons', () =
   }
   assert.ok(reloadPose('shotgun', .8).bolt > .03, 'shotgun racks its pump');
   assert.equal(Math.abs(scalePose(reloadPose('carbine', .5), 0).gun.rz), 0);
+});
+
+test('the pump and the bolt are open as the case leaves, and shut well before the next shot', () => {
+  const at = (weapon, t) => ({ ...cyclePose(weapon, t, {}) });
+  for (const [weapon, leaves, next] of [['shotgun', .24, .78], ['sniper', .34, 1.05]]) {
+    assert.ok(at(weapon, leaves).bolt > .07, `${weapon} is open when its case is thrown`);
+    for (const t of [0, next - .05, 9]) for (const [key, value] of Object.entries(at(weapon, t))) assert.equal(Math.abs(value), 0, `${weapon} ${key} at ${t}`);
+    let previous = at(weapon, 0);
+    for (let t = 1 / 120; t < next; t += 1 / 120) {
+      const now = at(weapon, t);
+      assert.ok(Math.abs(now.bolt - previous.bolt) < .025 && Math.abs(now.hand - previous.hand) < .25, `${weapon} at ${t.toFixed(3)}`);
+      previous = now;
+    }
+  }
+  assert.ok(at('sniper', .34).hand === 1 && at('sniper', .5).hand === 1, 'the hand is on the bolt while it moves');
+  assert.equal(at('carbine', .1).bolt, 0);
 });

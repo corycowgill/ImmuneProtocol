@@ -1188,6 +1188,8 @@ export function createArsenalView({ showHands = true } = {}) {
     muzzle: carbine.muzzle,
     flash: carbine.flash,
     supportHand: carbine.supportHand,
+    gripHand: carbine.gripHand,
+    restGrip: carbine.restGrip,
     poseHands: carbine.poseHands,
     setLoadout,
     update,
@@ -1202,6 +1204,7 @@ export function createArsenalView({ showHands = true } = {}) {
     get supportRest() { return supportRest; },
     // How the first-person support hand is turned and moved from supportRest (weapon-view.mjs).
     get supportHold() { return !carbine.suited ? gloveHold : bodies[active]?.supportHold ?? longGunHold; },
+    get suitHands() { return carbine.suitHands; },
     get hipOffset() { return hipOffset; },
     get adsDepth() { return adsDepth; },
     get carbineGrip() { return carbineGrip; },

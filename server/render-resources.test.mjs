@@ -178,3 +178,26 @@ test('direct rendering skips depth clear and weapon draw while spectating', () =
   assert.deepEqual(calls, [scene, 'clear', weaponScene]);
   assert.equal(renderer.autoClear, true);
 });
+
+test('a blast in the face is thinner and shorter than one across the room, and calmer with reduced motion', () => {
+  const blast = (away, reduce = false) => {
+    const fx = effects();
+    fx.update(0, { position: new THREE.Vector3(0, 1.7, 0), rotation: { z: 0 } });
+    fx.explode(0, 1, -away, 5, reduce);
+    const fire = fx.sprites.filter(item => item.fuel && !item.delay), smoke = fx.sprites.filter(item => item.fuel && item.delay);
+    const mean = (list, key) => list.reduce((sum, item) => sum + item[key], 0) / list.length;
+    return { fire: mean(fire, 'opacity'), smoke: mean(smoke, 'opacity'), life: mean(smoke, 'life'), count: fx.sprites.length, shake: fx.shake,
+      light: Math.max(...fx.lights.map(light => light.intensity)), bright: Math.max(...fx.sprites.map(item => item.r)), fx };
+  };
+  const near = blast(1.5), far = blast(14), calm = blast(14, true);
+  assert.ok(near.fire < far.fire * .7 && near.smoke < far.smoke * .4 && near.life < far.life * .7);
+  assert.ok(near.shake > far.shake, 'but it is felt more');
+  assert.ok(calm.light < far.light * .5 && calm.bright < far.bright * .5 && calm.count < far.count && calm.shake === 0);
+  // The gun in hand is lit by the blast nearest it, and by none once they have burnt out.
+  const { fx } = far, eye = new THREE.Vector3(0, 1.7, 0), first = fx.brightest(eye);
+  fx.explode(2, 1, -4);
+  assert.ok(fx.brightest(eye).level > first.level * 3);
+  assert.equal(fx.brightest(eye).light.position.x, 2);
+  for (let i = 0; i < 60; i++) fx.update(1 / 60);
+  assert.equal(fx.brightest(eye), null);
+});

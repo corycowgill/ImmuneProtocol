@@ -40,3 +40,27 @@ test('marks recycle the oldest when a pool fills, and fade away after their life
   impacts.clear();
   assert.equal(pool.mesh.count, 0);
 });
+
+test('a blast chars the ground it is over, following every rise, in one draw, and fades', () => {
+  const impacts = fx();
+  // A shelf 2 m high beyond x = 4, and ground that slopes gently before it.
+  impacts.world.groundUnder = x => x > 4 ? 2 : x * .1;
+  const { mesh, position, color } = impacts.chars, corners = 13 * 13;
+  assert.equal(mesh.visible, false, 'nothing is drawn before the first blast');
+  impacts.blast(new THREE.Vector3(0, 9, 0), 5);
+  assert.equal(mesh.visible, false, 'a blast high in the air marks nothing');
+  impacts.blast(new THREE.Vector3(1, .4, 0), 5);
+  assert.equal(mesh.visible, true);
+  let hidden = 0;
+  for (let i = 0; i < corners; i++) {
+    const x = position.getX(i), y = position.getY(i);
+    if (x > 4) { hidden++; assert.equal(color.getW(i), 0, 'the mark ends at the lip'); continue; }
+    assert.ok(Math.abs(y - x * .1 - .03) < 1e-5, 'it lies on the ground everywhere else');
+    assert.equal(color.getW(i), 1);
+  }
+  assert.ok(hidden > 5 && hidden < corners / 2);
+  for (let i = 0; i < 50; i++) impacts.blast(new THREE.Vector3(1, .4, 0), 5);
+  assert.equal(position.count, corners * 12, 'the pool never grows');
+  for (let i = 0; i < 40 && mesh.visible; i++) impacts.update(1);
+  assert.equal(mesh.visible, false, 'faded marks cost nothing');
+});

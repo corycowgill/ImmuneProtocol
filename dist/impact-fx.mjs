@@ -2,7 +2,7 @@
 // on to the end of its range. Here each shot's ray is marched against the floor, the chamber wall
 // and the solid obstacles to find the surface it would really strike, and that surface takes a
 // mark: a puncture wound from bullets, a wet splash of a pathogen's fluid behind one it passed
-// through, a scorch ring from a rocket. Marks lie on the surface they hit, fade after a while, and
+// through, charred ground from a blast. Marks lie on the surface they hit, fade after a while, and
 // share fixed pools (the oldest mark gives way). Each strike also flashes light, sprays mist and
 // sparks, and heavy rounds chip fragments.
 import * as THREE from './vendor/three.module.js';
@@ -12,7 +12,7 @@ import { deathRecipe } from './death-fx.mjs';
 const TAU = Math.PI * 2;
 const LIFE = 26;
 const FADE = 6;
-const POOLS = { puncture: 180, splash: 120, scorch: 24 };
+const POOLS = { puncture: 180, splash: 120 };
 // Wound colours per arena: the tissue a puncture opens and the stain a splash leaves around it.
 const WOUNDS = {
   artery: 0x2a0306, junction: 0x2a0306, heart: 0x240206, lungs: 0x5a1424, stomach: 0x3a1408, intestines: 0x4a0c12,
@@ -54,11 +54,96 @@ function markTexture(kind) {
       radial(c + Math.cos(a) * d, c + Math.sin(a) * d * .8, r, [[0, 'rgba(255,255,255,.9)'], [1, 'rgba(255,255,255,0)']]);
     }
   } else {
-    radial(c, c, 60, [[0, 'rgba(255,255,255,.95)'], [.45, 'rgba(255,255,255,.7)'], [1, 'rgba(255,255,255,0)']]);
+    // Burnt ground: soot in the middle, thrown outward in ragged tongues and flecks.
+    radial(c, c, 34, [[0, 'rgba(255,255,255,.85)'], [.55, 'rgba(255,255,255,.6)'], [1, 'rgba(255,255,255,0)']]);
+    for (let i = 0; i < 46; i++) {
+      const a = random() * TAU, from = 12 + random() * 12, d = from + 8 + random() * 28 * random();
+      for (let k = 0; k < 5; k++) {
+        const at = from + (d - from) * k / 4;
+        radial(c + Math.cos(a) * at, c + Math.sin(a) * at, (5.5 - k) * (.6 + random() * .7), [[0, `rgba(255,255,255,${.34 - k * .05})`], [1, 'rgba(255,255,255,0)']]);
+      }
+    }
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
+}
+
+// Charred ground under blasts. A mark metres wide cannot be one flat quad: every rise in the floor
+// cuts it off along a hard line. Each of these is a small grid laid over whatever the ground does,
+// all of them in one draw, their colour and fade in the vertices.
+const CHARS = 12, CELLS = 12, ROW = CELLS + 1;
+class CharMarks {
+  constructor(scene) {
+    const count = CHARS * ROW * ROW, geometry = new THREE.BufferGeometry(), uv = new Float32Array(count * 2), normal = new Float32Array(count * 3), index = [];
+    for (let c = 0; c < CHARS; c++) for (let j = 0; j < ROW; j++) for (let i = 0; i < ROW; i++) {
+      const at = c * ROW * ROW + j * ROW + i;
+      uv.set([i / CELLS, j / CELLS], at * 2);
+      normal[at * 3 + 1] = 1;
+      if (i < CELLS && j < CELLS) index.push(at, at + ROW, at + 1, at + 1, at + ROW, at + ROW + 1);
+    }
+    this.position = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+    this.color = new THREE.BufferAttribute(new Float32Array(count * 4), 4);
+    geometry.setAttribute('position', this.position);
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geometry.setAttribute('color', this.color);
+    geometry.setIndex(index);
+    this.mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+      map: typeof document === 'undefined' ? null : markTexture('scorch'), vertexColors: true, transparent: true, depthWrite: false,
+      roughness: .62, metalness: 0, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    }));
+    this.mesh.name = 'impact-scorch';
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    scene.add(this.mesh);
+    this.char = new THREE.Color(0x120a08);
+    this.tint = new THREE.Color();
+    this.clear();
+  }
+
+  clear() {
+    this.born = new Float32Array(CHARS).fill(-1e9);
+    this.next = 0;
+    this.color.array.fill(0);
+    this.color.needsUpdate = true;
+    this.mesh.visible = false;
+  }
+
+  // Lays one `size` metres across at (x, z), its rim in the colour of the torn tissue around it.
+  lay(x, y, z, size, wound, clock, ground) {
+    const slot = this.next, turn = Math.random() * TAU, c = Math.cos(turn), s = Math.sin(turn);
+    this.next = (slot + 1) % CHARS;
+    this.born[slot] = clock;
+    this.tint.setHex(wound);
+    const middle = ground(x, z, y);
+    for (let j = 0; j < ROW; j++) for (let i = 0; i < ROW; i++) {
+      const at = slot * ROW * ROW + j * ROW + i, u = (i / CELLS - .5) * size, v = (j / CELLS - .5) * size;
+      const px = x + c * u - s * v, pz = z + s * u + c * v, out = Math.min(1, Math.hypot(u, v) / size * 2.4), height = ground(px, pz, y);
+      // The far side of a ledge is another surface: the mark ends at the lip.
+      const same = Math.abs(height - middle) < .9;
+      this.position.setXYZ(at, px, (same ? height : middle) + .03, pz);
+      this.color.setXYZW(at, this.char.r + (this.tint.r * .6 - this.char.r) * out, this.char.g + (this.tint.g * .6 - this.char.g) * out, this.char.b + (this.tint.b * .6 - this.char.b) * out, same ? 1 : 0);
+    }
+    this.position.needsUpdate = this.color.needsUpdate = true;
+    this.mesh.visible = true;
+  }
+
+  update(dt, clock) {
+    if (!this.mesh.visible) return;
+    let shown = false;
+    for (let slot = 0; slot < CHARS; slot++) {
+      const age = clock - this.born[slot];
+      if (age > LIFE + 1) continue;
+      shown = true;
+      if (age < LIFE - FADE) continue;
+      // Fading by a constant share a second keeps the lip's hidden vertices hidden.
+      const before = Math.min(1, Math.max(1e-4, (LIFE - age + dt) / FADE)), left = Math.max(0, LIFE - age) / FADE, { array } = this.color;
+      for (let at = slot * ROW * ROW * 4 + 3, end = at + ROW * ROW * 4; at < end; at += 4) array[at] *= left / before;
+      this.color.needsUpdate = true;
+    }
+    this.mesh.visible = shown;
+  }
 }
 
 export class ImpactFX {
@@ -80,7 +165,7 @@ export class ImpactFX {
     for (const [kind, count] of Object.entries(POOLS)) {
       const material = new THREE.MeshStandardMaterial({
         map: typeof document === 'undefined' ? null : markTexture(kind), transparent: true, depthWrite: false,
-        roughness: kind === 'scorch' ? .9 : .18, metalness: 0, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+        roughness: .18, metalness: 0, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
         side: THREE.DoubleSide,
       });
       const mesh = new THREE.InstancedMesh(plane, material, count);
@@ -92,6 +177,8 @@ export class ImpactFX {
       this.scene.add(mesh);
       this.pools[kind] = { mesh, next: 0, used: 0, born: new Float32Array(count).fill(-1e9), size: new Float32Array(count), transforms: Array.from({ length: count }, () => new THREE.Matrix4()) };
     }
+    this.chars = new CharMarks(this.scene);
+    this.ground = (x, z, y) => this.world.groundUnder?.(x, z, y) ?? floorHeight(x, z);
     this.lights = Array.from({ length: 2 }, () => {
       const light = new THREE.PointLight(0xffb27a, 0, 7, 2);
       light.userData.remaining = 0;
@@ -114,6 +201,7 @@ export class ImpactFX {
       pool.used = pool.next = 0;
       pool.mesh.count = 0;
     }
+    this.chars.clear();
     for (const light of this.lights) light.intensity = light.userData.remaining = 0;
   }
 
@@ -122,6 +210,7 @@ export class ImpactFX {
     if (!on) { this.clear(); return; }
     const up = new THREE.Vector3(0, 1, 0);
     for (const kind of Object.keys(this.pools)) this.mark(kind, new THREE.Vector3(at.x, floorHeight(at.x, at.z), at.z), up, .5, 0x502020);
+    this.chars.lay(at.x, 0, at.z, 1, 0x502020, this.clock, this.ground);
   }
 
   // Marches a ray to the first solid surface it meets: the floor, the chamber wall or an obstacle.
@@ -133,7 +222,7 @@ export class ImpactFX {
     for (let t = step; t <= reach; t += step) {
       const x = origin.x + direction.x * t, y = origin.y + direction.y * t, z = origin.z + direction.z * t;
       let kind = null;
-      if (y <= floorHeight(x, z)) kind = 'floor';
+      if (y <= this.ground(x, z)) kind = 'floor';
       else if (wallMargin(x, y, z) <= 0) kind = 'wall';
       else {
         for (const [ox, oz, radius] of obstacles) {
@@ -146,7 +235,7 @@ export class ImpactFX {
       for (let i = 0; i < 6; i++) {
         const mid = (low + high) / 2;
         const mx = origin.x + direction.x * mid, my = origin.y + direction.y * mid, mz = origin.z + direction.z * mid;
-        const solid = kind === 'floor' ? my <= floorHeight(mx, mz) : kind === 'wall' ? wallMargin(mx, my, mz) <= 0
+        const solid = kind === 'floor' ? my <= this.ground(mx, mz) : kind === 'wall' ? wallMargin(mx, my, mz) <= 0
           : obstacles.some(([ox, oz, radius]) => my < radius * 1.6 && Math.hypot(mx - ox, mz - oz) < radius * .92);
         if (solid) high = mid; else low = mid;
       }
@@ -154,8 +243,8 @@ export class ImpactFX {
       const normal = new THREE.Vector3();
       if (kind === 'floor') {
         const e = .2;
-        normal.set(floorHeight(point.x - e, point.z) - floorHeight(point.x + e, point.z), 2 * e,
-          floorHeight(point.x, point.z - e) - floorHeight(point.x, point.z + e)).normalize();
+        normal.set(this.ground(point.x - e, point.z) - this.ground(point.x + e, point.z), 2 * e,
+          this.ground(point.x, point.z - e) - this.ground(point.x, point.z + e)).normalize();
       } else if (kind === 'wall') normal.set(-point.x / 66 ** 2, 0, -point.z / 92 ** 2).normalize();
       else {
         const [ox, oz] = obstacles.find(([ox, oz, radius]) => Math.hypot(point.x - ox, point.z - oz) < radius * 1.05) ?? [point.x, point.z - 1];
@@ -220,18 +309,10 @@ export class ImpactFX {
     }
   }
 
-  // A rocket's blast scorches whatever it burst against.
+  // A blast chars the ground under it, whatever that is: floor, mound or the top of a shelf.
   blast(point, radius) {
-    let target = point, normal = new THREE.Vector3(0, 1, 0);
-    const ground = floorHeight(point.x, point.z);
-    if (point.y - ground < radius * .6) target = new THREE.Vector3(point.x, ground, point.z);
-    else {
-      const hit = this.surfaceHit(point, new THREE.Vector3(0, -1, 0), radius);
-      if (!hit) return;
-      target = hit.point; normal = hit.normal;
-    }
-    this.mark('scorch', target, normal, radius * .9, 0x1a0e0a);
-    this.mark('splash', target, normal, radius * 1.2, WOUNDS[this.area] ?? WOUNDS.artery);
+    if (point.y - this.ground(point.x, point.z, point.y + .5) > radius * .7) return;
+    this.chars.lay(point.x, point.y + .5, point.z, radius * 1.25, this.wound, this.clock, this.ground);
   }
 
   // A pathogen hit: fluid sprays through and spatters the surface behind it.
@@ -296,6 +377,7 @@ export class ImpactFX {
       }
       if (dirty) pool.mesh.instanceMatrix.needsUpdate = true;
     }
+    this.chars.update(dt, this.clock);
     for (const light of this.lights) {
       const data = light.userData;
       data.remaining = Math.max(0, data.remaining - dt);
