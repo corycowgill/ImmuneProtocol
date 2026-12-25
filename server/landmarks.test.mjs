@@ -143,6 +143,21 @@ test('lumpy bodies are closed and evenly faceted, with nothing pinched at a pole
   }
 });
 
+test('the texture on a lumpy body meets itself at every edge between its patches', () => {
+  for (const detail of [-1 / 3, 0, 1, 4]) {
+    const { position, uv } = lumpySphere(detail, .2, 9).attributes, places = new Map();
+    let shared = 0;
+    for (let i = 0; i < position.count; i++) {
+      const place = [position.getX(i), position.getY(i), position.getZ(i)].map(value => value.toFixed(4) * 1 || 0).join();
+      const there = places.get(place);
+      if (!there) { places.set(place, [uv.getX(i), uv.getY(i)]); continue; }
+      shared++;
+      assert.ok(Math.hypot(uv.getX(i) - there[0], uv.getY(i) - there[1]) < 1e-6, `at ${place} one patch shows ${there}, the next ${uv.getX(i)}, ${uv.getY(i)}`);
+    }
+    assert.ok(shared > 12 * Math.round(3 + detail * 3), 'the edges were found');
+  }
+});
+
 test('a rod carries its texture evenly over shaft and caps', () => {
   for (const [radius, length, cap, sides] of [[.16, .62, 2, 7], [.16, .62, 1, 4], [.32, 1.3, 6, 12]]) {
     const { position, uv } = rodGeometry(radius, length, cap, sides).attributes, rings = new Map();

@@ -108,7 +108,9 @@ export function addMembrane(material, time, reach, key) {
 // is round from every side. `n` squares along each cube edge (4n round its waist, 12n² triangles).
 // shape(x, y, z, gradient) returns how far the surface stands from the centre in that direction and
 // fills in the gradient of that distance, from which the normals are exact across the patches' seams.
-// The texture goes round the waist once and up from pole to pole once, as on a globe.
+// The texture is laid as on a globe, once round the waist and once from pole to pole, but it turns
+// back on itself at each of the waist's four corners, and each cap carries on from the nearest side.
+// So the two patches at an edge show the same thing along it, and no line runs round the ball.
 const FACES = [[0, 0, 1, 1, 0, 0], [1, 0, 0, 0, 0, -1], [0, 0, -1, -1, 0, 0], [-1, 0, 0, 0, 0, 1], [0, 1, 0, 1, 0, 0], [0, -1, 0, 1, 0, 0]];
 export function quiltedBall(n, shape) {
   const side = n + 1, count = 6 * side * side;
@@ -132,11 +134,21 @@ export function quiltedBall(n, shape) {
         const a = x * (reach + outward) - gradient[0], b = y * (reach + outward) - gradient[1], c = z * (reach + outward) - gradient[2];
         const length = 1 / Math.sqrt(a * a + b * b + c * c);
         normal[v * 3] = a * length; normal[v * 3 + 1] = b * length; normal[v * 3 + 2] = c * length;
-        uv[v * 2] = ((face < 4 ? face : 0) + i / n) / 4;
-        uv[v * 2 + 1] = (face === 4 ? .75 : face === 5 ? -.25 : .25) + j / n / 2;
+        // How far along the nearest side it lies, and how far in from that side's edge.
+        let near = face, along = i / n, rise = .25 + j / n / 2;
+        if (face > 3) {
+          const across = i / n, back = face === 4 ? j / n : 1 - j / n, inward = Math.min(back, 1 - across, 1 - back, across);
+          near = inward === back ? 0 : inward === 1 - across ? 1 : inward === 1 - back ? 2 : 3;
+          along = [across, back, 1 - across, 1 - back][near];
+          rise = face === 4 ? .75 + inward / 2 : .25 - inward / 2;
+        }
+        uv[v * 2] = (near % 2 ? 1 - along : along) / 4;
+        uv[v * 2 + 1] = rise;
         if (!i || !j) continue;
-        index[k++] = v - side - 1; index[k++] = v - side; index[k++] = v;
-        index[k++] = v - side - 1; index[k++] = v; index[k++] = v - 1;
+        // A cap's squares are cut along its diagonals, where the texture turns from one side's to the next.
+        const under = v - side, back = v - side - 1;
+        index.set(face > 3 && (2 * i - 1 - n) * (2 * j - 1 - n) < 0 ? [back, under, v - 1, under, v, v - 1] : [back, under, v, back, v, v - 1], k);
+        k += 6;
       }
     }
   });
