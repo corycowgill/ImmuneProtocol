@@ -2,7 +2,8 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { COOP_HEALTH_PATH, COOP_PATH, COOP_PROTOCOL_VERSION, COOP_SERVICE } from '../dist/coop-protocol.mjs';
+import { CAMPAIGN_AREAS, COOP_HEALTH_PATH, COOP_PATH, COOP_PROTOCOL_VERSION, COOP_SERVICE } from '../dist/coop-protocol.mjs';
+import { Simulation } from '../dist/simulation.mjs';
 import { CoopRooms } from './rooms.mjs';
 import { serveStatic } from './static.mjs';
 
@@ -151,6 +152,8 @@ export function createCoopServer(options = {}) {
 if (fileURLToPath(import.meta.url) === resolve(process.argv[1] ?? '')) {
   const port = Number(process.env.PORT ?? 8017);
   const host = process.env.HOST ?? (process.env.RENDER ? '0.0.0.0' : '127.0.0.1');
+  // One process steps every room, so the arenas' routes are worked out before anyone connects.
+  for (const area of CAMPAIGN_AREAS) new Simulation(area).prepareRoutes();
   const server = createCoopServer();
   server.http.listen(port, host, () => console.log(`Immune Protocol listening on http://${host}:${server.http.address().port}`));
   process.once('SIGINT', () => server.close());

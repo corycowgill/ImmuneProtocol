@@ -7,9 +7,10 @@
 // and routes; nanonaut-view.mjs animates it from the state recorded on enemy.soldier.
 import { clearSegment } from './ai-navigation.mjs';
 import { raySolids } from './solids.mjs';
+import { VIEW, aimedAt } from './tactical-ai.mjs';
 
 export const NANONAUT_SPEC = Object.freeze({ behavior: 'rifle', radius: .5, y: 1.05, health: 120, speed: 4.4,
-  suitDamage: 14, tissueDamage: 0, score: 280, humanoid: true });
+  suitDamage: 10, tissueDamage: 0, score: 280, humanoid: true });
 
 // `engage` is how far it opens fire from: beyond it, it closes in rather than plinking from across
 // the arena, the way shooter infantry fight at mid range. `range` is how far a round flies.
@@ -17,6 +18,10 @@ export const RIFLE = Object.freeze({
   range: 40, engage: 28, interval: .1, burst: [3, 6], burstRest: [.45, 1], magazine: 26, reload: 2.2,
   // Accuracy: the chance a round lands, before distance, movement and suppression.
   accuracy: .62, firstShotDelay: .38, settle: 1.4,
+  // A burst's opening round always cracks past beside the visor. The first burst at a suit in
+  // `fresh` seconds then holds for `beat`, so nobody is hit before they know they are shot at.
+  // Out of the suit's view, a soldier is a poorer shot.
+  opening: [.4, .65], fresh: 4, beat: .3, unseen: .55,
   muzzle: { stand: 1.46, crouch: .98 }, height: { stand: 1.84, crouch: 1.22 }, head: .17, body: .31,
 });
 
@@ -33,7 +38,7 @@ const dist2 = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 export function createSoldier(enemy) {
   enemy.soldier = { state: 'patrol', stance: 'stand', timer: 0, next: 0, mag: RIFLE.magazine, reload: 0,
     burst: 0, shotTimer: 0, rest: 0, aimTime: 0, cover: null, strafe: 1, strafeTimer: 0, dodge: 0, dodgeDir: 1, dodgeRest: 0,
-    suppressed: 0, aimYaw: enemy.heading, aimPitch: 0, moving: 0, shots: 0, targetId: null };
+    suppressed: 0, aimYaw: enemy.heading, aimPitch: 0, moving: 0, shots: 0, targetId: null, opening: false, firedAt: null, firedLast: 0 };
   enemy.feet = 0;
   return enemy.soldier;
 }
@@ -73,13 +78,22 @@ function coverFor(sim, enemy) {
   return sim.obstacles.filter(o => !sim.lowObstacles.has(o) || Math.hypot(enemy.x - o[0], enemy.z - o[1]) >= o[2]);
 }
 
+// The low scenery a line of fire can clip, worked out once per arena (asked several times a second).
+function lowCover(sim) {
+  const kept = sim.lowCover;
+  if (kept?.solids === sim.shotSolids && kept.obstacles === sim.obstacles) return kept.list;
+  const list = (sim.shotSolids ?? []).filter(solid => solid.kind === 'tube' ||
+    (solid.kind !== 'pillar' && sim.obstacles.includes(sim.obstacleOf?.get(solid))));
+  sim.lowCover = { solids: sim.shotSolids, obstacles: sim.obstacles, list };
+  return list;
+}
+
 // Whether a straight line of fire is open: the obstacle footprints, and in 3D the low scenery and
 // the artery's vessels (solids.mjs), as the drones' lasers check it.
 export function lineOfFire(sim, from, to) {
   if (!clearSegment(sim.obstacles, from, to, .05)) return false;
   const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z, length = Math.hypot(dx, dy, dz) || 1;
-  const solids = (sim.shotSolids ?? []).filter(solid => solid.kind === 'tube' ||
-    (solid.kind !== 'pillar' && sim.obstacles.includes(sim.obstacleOf?.get(solid))));
+  const solids = lowCover(sim);
   return !solids.length || raySolids(solids, from, { x: dx / length, y: dy / length, z: dz / length }, length) >= length - .05;
 }
 
@@ -137,7 +151,7 @@ function setState(sim, enemy, state, timer = 0) {
 // One round: whether it lands depends on range, how long it has held its aim, whether either is
 // moving and whether it is being shot at. A miss still flies (its tracer passes close by), and
 // cover in the way stops it.
-function fireRound(sim, enemy, target, spec, controller) {
+function fireRound(sim, enemy, target, spec, controller, opening) {
   const s = enemy.soldier;
   const muzzleY = (enemy.feet ?? 0) + RIFLE.muzzle[s.stance === 'crouch' ? 'crouch' : 'stand'];
   const from = { x: enemy.x + Math.sin(s.aimYaw) * .55 - Math.cos(s.aimYaw) * .08, y: muzzleY, z: enemy.z + Math.cos(s.aimYaw) * .55 + Math.sin(s.aimYaw) * .08 };
@@ -155,11 +169,15 @@ function fireRound(sim, enemy, target, spec, controller) {
   if (s.moving > .5) chance *= .75;
   if (s.stance === 'crouch' && s.moving < .2) chance *= 1.15;
   if (sim.clock < s.suppressed) chance *= .6;
-  const hit = sim.ai.random() < Math.min(.9, chance);
+  if (!aimedAt(target, enemy, 0, VIEW)) chance *= RIFLE.unseen;
+  const hit = sim.ai.random() < Math.min(.9, chance) && !opening;
   // Aim: the chest of a hit; a near miss passes within a metre or so.
   const aimY = (target.feet ?? (target.y - 1.6)) + (target.crouched ? .85 : 1.25);
   let to = { x: target.x, y: aimY, z: target.z };
-  if (!hit) {
+  if (opening) {
+    const side = (sim.ai.random() < .5 ? -1 : 1) * rand(sim, ...RIFLE.opening) / (range || 1);
+    to = { x: to.x + (to.z - from.z) * side, y: (target.y ?? aimY) - .05, z: to.z - (to.x - from.x) * side };
+  } else if (!hit) {
     const angle = sim.ai.random() * Math.PI * 2, miss = rand(sim, .45, 1.3);
     to = { x: to.x + Math.cos(angle) * miss, y: to.y + Math.sin(angle) * miss * .6, z: to.z + Math.sin(angle) * miss };
   }
@@ -215,9 +233,9 @@ export function stepNanonaut(sim, enemy, dt, spec, speedFactor, controller) {
   }
   if (target && s.dodgeRest <= 0 && s.state !== 'reload' && s.state !== 'cover' && sim.clock >= (s.nextAimCheck ?? 0)) {
     s.nextAimCheck = sim.clock + .25;
-    if (aimedAt(target, enemy) && sim.ai.random() < controller.profile.evasion) s.wantDodge = true;
+    if (dist2(target, enemy) >= 2 && aimedAt(target, enemy, RIFLE.body, .06) && sim.ai.random() < controller.profile.evasion) s.wantDodge = true;
   }
-  // (The shared perception's own crosshair flag is not used: it reads the suit's yaw the other way round.)
+  // (The shared perception's flinch is a floating pathogen's; a soldier dives aside on its own terms.)
   enemy.dodge = 0;
   if (s.wantDodge && s.dodgeRest <= 0 && target && s.state !== 'reload' && s.state !== 'cover') {
     s.wantDodge = false;
@@ -304,28 +322,22 @@ export function stepNanonaut(sim, enemy, dt, spec, speedFactor, controller) {
   s.rest = Math.max(0, s.rest - dt);
   if (canFire && s.burst === 0 && s.rest === 0 && s.aimTime >= RIFLE.firstShotDelay * (sim.ai.difficulty.reaction ?? 1) &&
       lineOfFire(sim, { x: enemy.x, y: (enemy.feet ?? 0) + 1.45, z: enemy.z }, { x: target.x, y: target.y - .3, z: target.z }) &&
-      sim.ai.director.acquire(enemy, 'player', 1.1)) {
+      sim.ai.director.takeAim(enemy, target, 1.4)) {
     s.burst = Math.round(rand(sim, ...RIFLE.burst));
+    s.opening = true;
   }
   if (s.burst > 0 && s.shotTimer === 0) {
     if (!canFire) { s.burst = 0; sim.ai.director.release(enemy.id); }
     else {
-      fireRound(sim, enemy, target, spec, controller);
+      fireRound(sim, enemy, target, spec, controller, s.opening);
       s.burst--;
-      s.shotTimer = RIFLE.interval * (enemy.cooldownScale ?? 1);
+      const fresh = s.opening && (s.firedAt !== target.id || sim.clock - s.firedLast > RIFLE.fresh);
+      s.shotTimer = fresh ? RIFLE.beat : RIFLE.interval * (enemy.cooldownScale ?? 1);
+      s.opening = false; s.firedAt = target.id; s.firedLast = sim.clock;
       if (s.burst === 0) { s.rest = rand(sim, ...RIFLE.burstRest); sim.ai.director.release(enemy.id); }
     }
   }
   finishStep(sim, enemy, target, s, dt, threat);
-}
-
-// Whether a suit's view is lined up on it: the suit looks along (-sin yaw, -cos yaw).
-function aimedAt(suit, enemy) {
-  const dx = enemy.x - suit.x, dz = enemy.z - suit.z, d = Math.hypot(dx, dz);
-  if (d < 2 || suit.yaw == null) return false;
-  const bearing = Math.atan2(-dx, -dz);
-  const off = Math.abs(Math.atan2(Math.sin(bearing - suit.yaw), Math.cos(bearing - suit.yaw)));
-  return off < .06 + RIFLE.body / d;
 }
 
 function decide(sim, enemy, controller, target, threat, s) {

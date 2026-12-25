@@ -7,7 +7,7 @@ export const ABILITIES = Object.freeze({
   // 5.4 m in a fifth of a second. Hits that land in the guard window are dodged outright.
   dash: Object.freeze({ speed: 27, time: .2, cooldown: 1.1, guard: .3 }),
   // A little over a metre of air: hop a crawler, a low ridge, or onto a plaque shelf.
-  jump: Object.freeze({ velocity: 6.6, gravity: 19, airControl: .85 }),
+  jump: Object.freeze({ velocity: 6.76, gravity: 19, airControl: .85 }),
   melee: Object.freeze({ cooldown: .72, reach: 3.2, arc: Math.cos(1.05), damage: 36, push: 4.4, stagger: 1.15, tissueReach: 4.2, strike: .1 }),
   grenade: Object.freeze({ carry: 2, max: 3, fuse: 1.45, radius: 6, damage: 150, speed: 17, lift: 3.2 }),
   stun: Object.freeze({ carry: 1, max: 2, fuse: 1, radius: 7, time: 3.2, damage: 12, speed: 15, lift: 3 }),
@@ -52,7 +52,7 @@ export function knockBack(sim, enemy, dt) {
   enemy.knockVZ *= keep;
   if (Math.hypot(enemy.knockVX, enemy.knockVZ) < .2) enemy.knockVX = enemy.knockVZ = 0;
   sim.skirtObstacles?.(enemy);
-  sim.confineToArena(enemy);
+  sim.confineToRim(enemy);
 }
 const REST_HEIGHT = .14;
 
@@ -188,7 +188,8 @@ export function settleOnTerrain(sim, suit, fromX, fromZ, dt) {
   const floor = footing(player.x, player.z);
   if (!state.airborne && !state.slide && player.health > 0) stride(sim, suit, state, Math.hypot(player.x - fromX, player.z - fromZ), floor, dt);
   if (state.airborne) {
-    state.feet += state.vy * dt;
+    // The exact fall over the step, so a jump clears the same ledge at any frame rate.
+    state.feet += (state.vy - ABILITIES.jump.gravity * dt * .5) * dt;
     state.vy -= ABILITIES.jump.gravity * dt;
     if (state.feet <= floor && state.vy <= 0) {
       sim.events.push({ type: 'land', playerId: player.id, speed: -state.vy, x: player.x, y: state.eye + floor, z: player.z });

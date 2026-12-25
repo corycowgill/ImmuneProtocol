@@ -5,7 +5,8 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const playerKey = player => 'player:' + (player.id ?? 'solo');
 const point = p => ({ x: p.x, y: p.y ?? 1.7, z: p.z });
-const majorBossAttacks = new Set(['charge', 'slam', 'eruption', 'pull', 'pulse']);
+const majorBossAttacks = new Set(['charge', 'slam', 'eruption', 'pull', 'pulse', 'salvo', 'sweep']);
+const windingUp = boss => boss.telegraph?.remaining > 0 && majorBossAttacks.has(boss.telegraph.kind);
 const ordinary = e => !e.boss && !e.segmentOf && !e.nest && !e.tutorial && e.type !== 'colony';
 
 export class EnemyMemory {
@@ -17,7 +18,7 @@ export class EnemyMemory {
       ? { x: clamp((position.x - previous.x) / elapsed, -12, 12), z: clamp((position.z - previous.z) / elapsed, -12, 12) }
       : { x: 0, z: 0 };
     const record = { ...point(position), key, kind, source, confidence, visible, health, seenAt: now,
-      acquiredAt: previous?.acquiredAt ?? now, velocity };
+      acquiredAt: previous?.acquiredAt ?? now, velocity, aimed: previous?.aimed ?? false };
     this.targets.set(key, record);
     return record;
   }
@@ -34,6 +35,7 @@ export class EncounterDirector {
     this.world = world; this.next = 0; this.intensity = 0; this.recentDamage = 0;
     this.lastMajorEvent = 0; this.deaths = 0; this.active = 0; this.composition = {};
     this.pressure = new Map(); this.nextAttack = 0; this.limit = 4; this.tissueLimit = 3;
+    this.rifles = 1; this.lulls = new Map();
   }
   update(dt) {
     const { sim, config, difficulty } = this.world, now = sim.clock;
@@ -48,34 +50,60 @@ export class EncounterDirector {
     // Health and damage are never changed here. Only attack opportunities are paced.
     this.limit = Math.min(config.maxPressure, Math.max(2, difficulty.pressure - Number(relief)));
     this.tissueLimit = Math.min(config.maxTissuePressure, tissue < 22 ? 2 : 5);
+    this.rifles = Math.max(1, difficulty.rifles - Number(relief));
     this.active = sim.enemies.length;
     this.composition = {};
     for (const enemy of sim.enemies) this.composition[enemy.type] = (this.composition[enemy.type] ?? 0) + 1;
     this.intensity = clamp(this.pressure.size / Math.max(1, this.limit) * .65 + this.recentDamage / 50);
     this.aggression = relief ? .72 : 1;
   }
-  acquire(enemy, target, duration = 1.5) {
+  // A slot for an attack on 'tissue' or on a 'player'. Given the suit it is aimed at, attacks from
+  // where that suit cannot see them coming are held back: most of its trouble is in front of it.
+  acquire(enemy, target, duration = 1.5, suit = null) {
     const now = this.world.sim.clock;
     if (this.pressure.has(enemy.id)) return true;
+    const behind = !!suit && !aimedAt(suit, enemy, 0, VIEW);
+    if (behind) {
+      let others = 0;
+      for (const slot of this.pressure.values()) if (slot.behind && slot.suit === playerKey(suit)) others++;
+      if (others >= this.world.difficulty.behind) return false;
+    }
     let scripted = 0;
     for (const e of this.world.sim.enemies) {
       if (!(e.boss || e.type === 'colony') || e.health <= 0) continue;
       // A heart colony only presses the squad while its valve is open.
       if (e.type === 'colony' && this.world.sim.colonyExposed?.(e) === false) continue;
       const active = (e.boss === 'thrombus' && e.state === 'charge') || (e.boss === 'macrophage' && e.state === 'pull');
-      scripted += active || (e.telegraph?.remaining > 0 && majorBossAttacks.has(e.telegraph.kind)) ? 2 : 1;
+      scripted += active || windingUp(e) ? 2 : 1;
     }
     const brain = this.world.sim.boss;
     if (brain && brain.state !== 'defeated') scripted += brain.state === 'warning' ? 2 : 1;
     const tissue = [...this.pressure.values()].filter(s => s.target === 'tissue').length;
     if (now < this.nextAttack || this.pressure.size + Math.min(2, scripted) >= this.limit ||
         (target === 'tissue' && tissue >= this.tissueLimit)) return false;
-    this.pressure.set(enemy.id, { target, until: now + duration });
+    this.pressure.set(enemy.id, { target, until: now + duration, suit: suit ? playerKey(suit) : null, behind });
     this.nextAttack = now + (this.aggression < 1 ? .25 : .12);
     this.lastMajorEvent = now;
     return true;
   }
-  release(id) { this.pressure.delete(id); }
+  // A soldier's turn to fire on a suit. Rounds arrive the moment they are fired, so these turns
+  // are shared more tightly than other attacks: only so many soldiers fire on one suit together,
+  // and when a burst ends the next waits a moment. However many are out, there are gaps to move in.
+  // Nobody opens fire while a boss winds up a major attack: that warning is the suit's to run on.
+  takeAim(enemy, suit, duration) {
+    const key = playerKey(suit);
+    for (const e of this.world.sim.enemies) if (e.boss && windingUp(e)) return false;
+    let firing = 0;
+    for (const slot of this.pressure.values()) if (slot.rifle && slot.suit === key) firing++;
+    if (firing >= this.rifles || this.world.sim.clock < (this.lulls.get(key) ?? 0) || !this.acquire(enemy, 'player', duration, suit)) return false;
+    this.pressure.get(enemy.id).rifle = true;
+    return true;
+  }
+  release(id) {
+    const slot = this.pressure.get(id);
+    if (slot?.rifle) this.lulls.set(slot.suit, this.world.sim.clock + this.world.difficulty.lull);
+    this.pressure.delete(id);
+  }
 }
 
 export class SquadCoordinator {
@@ -157,10 +185,13 @@ export class EnemyAIController {
       const record = this.memory.observe(key, target, now, { visible: true, health: target.health });
       // Far targets take longer to acquire. Damage/hearing can alert, but never bypass LOS.
       record.visible = now - record.acquiredAt >= p.reaction * world.difficulty.reaction * (.65 + d / p.sight);
-      if (record.visible && p.evasion >= .2 && (enemy.dodgeRest ?? 0) <= 0 && !(enemy.dodge > 0) && d > 2) {
-        const bearing = Math.atan2(-dx, -dz);
-        const angle = Math.abs(Math.atan2(Math.sin(bearing - target.yaw), Math.cos(bearing - target.yaw)));
-        if (angle < .07 + enemy.radius / d && world.random() < p.evasion) {
+      if (record.visible && p.evasion >= .2 && d > 2) {
+        // One chance to flinch each time a crosshair settles on it, not one per look: rolled every
+        // tick it was aimed at, any evasion at all would mean a dodge every time. An attack it has
+        // already wound up for, it goes through with.
+        const noticed = record.aimed;
+        record.aimed = aimedAt(target, enemy, enemy.radius, .07);
+        if (record.aimed && !noticed && enemy.action === 'idle' && (enemy.dodgeRest ?? 0) <= 0 && !(enemy.dodge > 0) && world.random() < p.evasion * world.difficulty.evasion) {
           enemy.dodge = .42; enemy.dodgeRest = 2.1;
           this.dangerUntil = now + .42; this.nextDecision = now;
         }
@@ -380,9 +411,12 @@ export class EnemyAIController {
     const clearance = enemy.radius * .5;
     if (nav.inside(proposed) && nav.clear(enemy, proposed, clearance)) { enemy.x = proposed.x; enemy.z = proposed.z; }
     else {
-      const projected = nav.project(enemy);
-      if (nav.inside(projected) && (distance(enemy, projected) < 2 || !nav.clear(enemy, enemy, clearance))) {
-        enemy.x = projected.x; enemy.z = projected.z;
+      // Shouldered against a solid or out over the rim: it backs off to open floor, at a hurry
+      // rather than in one jump.
+      const open = nav.project(enemy), off = distance(enemy, open);
+      if (off > 0 && nav.inside(open) && (off < 2 || !nav.clear(enemy, enemy, clearance))) {
+        const back = Math.min(1, speed * dt * 2 / off);
+        enemy.x += (open.x - enemy.x) * back; enemy.z += (open.z - enemy.z) * back;
       }
     }
     if (distance(this.lastMove, enemy) < speed * dt * .1) this.stuck += dt;
@@ -417,6 +451,16 @@ export class EnemyAIController {
   }
 }
 
+// How far to either side of its crosshair a suit sees something coming (radians).
+export const VIEW = 1.1;
+// Whether a suit's crosshair is on something `radius` wide (give or take `slack` radians): a suit
+// looks along (-sin yaw, -cos yaw).
+export function aimedAt(suit, enemy, radius, slack) {
+  if (suit.yaw == null) return false;
+  const dx = suit.x - enemy.x, dz = suit.z - enemy.z, off = Math.atan2(dx, dz) - suit.yaw;
+  return Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < slack + radius / Math.hypot(dx, dz);
+}
+
 // Who follows a suit up onto a clot or mound: floating pathogens, flying bots and crawlers.
 function climbsAfterPerched(enemy) {
   return ['virus', 'spore', 'laser'].includes(enemy.behavior);
@@ -426,9 +470,13 @@ function perchedTarget(world, key) {
   return !!key?.startsWith('player:') && (world.players.find(player => playerKey(player) === key)?.feet ?? 0) > .3;
 }
 
+// The spatial hash behind AIWorld.nearby: 8 m floor cells, keyed by one whole number.
+const CELL = 8;
+const cellKey = (x, z) => (x + 512) * 1024 + z + 512;
+
 export class AIWorld {
-  // Crawlers walk the floor, so their routes also avoid raised ground. Built on first use: a
-  // chamber full of islands makes a large graph, and most missions have no crawlers.
+  // Crawlers walk the floor, so their routes also avoid raised ground. A chamber full of islands
+  // makes a large graph, so missions build it behind the loading screen (Simulation.prepareRoutes).
   get groundNavigation() {
     if (!this.groundRoutes) {
       const footprints = this.sim.terrainFootprints ?? [];
@@ -438,7 +486,7 @@ export class AIWorld {
   }
 
   // Floating pathogens fly over low scenery (clots, mounds: solids.mjs) to reach a suit up on it,
-  // so their routes avoid only the walls. Built on first use.
+  // so their routes avoid only the walls.
   get airNavigation() {
     if (!this.airRoutes) {
       const walls = this.sim.suitWalls;
@@ -451,7 +499,7 @@ export class AIWorld {
     this.sim = sim; this.config = { ...AI_CONFIG, ...options }; this.seed = options.seed ?? 0x1a11ce;
     this.navigation = new NavigationSystem(sim.obstacles, sim.area);
     this.groundRoutes = null;
-    this.controllers = new Map(); this.entities = new Map(); this.cells = new Map(); this.players = [];
+    this.controllers = new Map(); this.entities = new Map(); this.cells = new Map(); this.close = []; this.players = [];
     this.noises = []; this.noiseSequence = 0;
     this.director = new EncounterDirector(this); this.squads = new SquadCoordinator(this);
     this.telemetry = { samples: 0, averageMs: 0, peakMs: 0, lastMs: 0, rays: 0, paths: 0 };
@@ -472,11 +520,15 @@ export class AIWorld {
   }
   playerFor(key) { return this.players.find(p => playerKey(p) === key && p.health > 0) ?? null; }
   sight(a, b) { if (this.rayBudget <= 0) return false; this.rayBudget--; return clearSegment(this.sim.obstacles, a, b); }
-  nearby(entity, radius) {
-    const result = [], size = 8;
-    for (let x = Math.floor((entity.x - radius) / size); x <= Math.floor((entity.x + radius) / size); x++) {
-      for (let z = Math.floor((entity.z - radius) / size); z <= Math.floor((entity.z + radius) / size); z++) {
-        for (const other of this.cells.get(x + ':' + z) ?? []) if (distance(entity, other) <= radius) result.push(other);
+  // Everything within `radius` of a point. Crowds ask for each pathogen every step, so the list
+  // is one that is reused: read it before asking again, or pass your own.
+  nearby(entity, radius, result = this.close) {
+    result.length = 0;
+    const toX = Math.floor((entity.x + radius) / CELL), toZ = Math.floor((entity.z + radius) / CELL);
+    for (let x = Math.floor((entity.x - radius) / CELL); x <= toX; x++) {
+      for (let z = Math.floor((entity.z - radius) / CELL); z <= toZ; z++) {
+        const cell = this.cells.get(cellKey(x, z));
+        if (cell) for (let i = 0; i < cell.length; i++) if (distance(entity, cell[i]) <= radius) result.push(cell[i]);
       }
     }
     return result;
@@ -484,12 +536,12 @@ export class AIWorld {
   begin(dt) {
     this.startedAt = performance.now(); this.rayBudget = this.config.sightBudget; this.pathBudget = this.config.pathsPerStep;
     this.players = (this.sim.players ?? [this.sim.player]).filter(p => p.health > 0 && p.linked !== false);
-    this.entities.clear(); this.cells.clear();
+    this.entities.clear();
+    for (const cell of this.cells.values()) cell.length = 0;
     for (const enemy of this.sim.enemies) {
       this.entities.set(enemy.id, enemy);
-      const key = Math.floor(enemy.x / 8) + ':' + Math.floor(enemy.z / 8);
-      if (!this.cells.has(key)) this.cells.set(key, []);
-      this.cells.get(key).push(enemy);
+      const key = cellKey(Math.floor(enemy.x / CELL), Math.floor(enemy.z / CELL)), cell = this.cells.get(key);
+      if (cell) cell.push(enemy); else this.cells.set(key, [enemy]);
       if (ordinary(enemy) && !this.controllers.has(enemy.id)) {
         this.controllers.set(enemy.id, new EnemyAIController(this, enemy)); this.squads.next = 0;
       }
@@ -508,12 +560,12 @@ export class AIWorld {
     const c = this.controllers.get(id); if (c) c.dispose();
     this.controllers.delete(id); this.entities.delete(id); this.director.release(id); this.squads.reservations.delete(id);
     for (const other of this.controllers.values()) other.memory.allies = other.memory.allies.filter(ally => ally !== id);
-    for (const [key, entries] of this.cells) { const kept = entries.filter(e => e.id !== id); if (kept.length) this.cells.set(key, kept); else this.cells.delete(key); }
+    for (const cell of this.cells.values()) { const index = cell.findIndex(e => e.id === id); if (index >= 0) cell.splice(index, 1); }
     this.squads.next = 0;
   }
   dispose() {
     for (const c of this.controllers.values()) c.dispose();
-    this.controllers.clear(); this.entities.clear(); this.cells.clear(); this.players.length = 0;
+    this.controllers.clear(); this.entities.clear(); this.cells.clear(); this.close.length = 0; this.players.length = 0;
     this.noises.length = 0; this.director.pressure.clear(); this.squads.reservations.clear(); this.sim = null;
   }
 }

@@ -5,6 +5,7 @@ import { ARENA, withinHazard } from '../../dist/simulation.mjs';
 import { HAZARD_CLEARANCE, groundHeight, terrainFor } from '../../dist/terrain.mjs';
 import { HEART_VALVES } from '../../dist/heart-chamber.mjs';
 import { grippedBy } from '../../dist/grip-phage.mjs';
+import { clearSegment } from '../../dist/ai-navigation.mjs';
 
 // Solid scenery in the current arena; the bot walks around it instead of pushing into it.
 let obstacles = [];
@@ -62,8 +63,9 @@ function highGround(area) {
 }
 
 // Reads a boss's telegraphed attack the way a player would: sidesteps a charge lane (dashing
-// when it is close), backs out of a slam, crush, swipe, bite or pulse circle, and shoots the
-// Rogue Macrophage while it pulls the suit in, which is how a pull is broken.
+// when it is close), backs out of a slam, crush, swipe or bite, gets a pillar between it and the
+// Screamer's pulse, and shoots the Rogue Macrophage while it pulls the suit in, which is how a pull
+// is broken.
 export function dodgeBoss(sim, input) {
   const player = sim.player;
   for (const boss of sim.enemies) {
@@ -92,6 +94,18 @@ export function dodgeBoss(sim, input) {
       continue;
     }
     if (sign.kind === 'sweep') continue;
+    if (sign.kind === 'pulse') {
+      input.repair = false;
+      if (!clearSegment(obstacles, boss, player)) { delete input.moveX; delete input.moveZ; continue; }
+      let cover = null;
+      for (const [x, z, size] of obstacles) {
+        const gap = Math.hypot(x - boss.x, z - boss.z) || 1, reach = size + 1.2;
+        const spot = { x: x + (x - boss.x) / gap * reach, z: z + (z - boss.z) / gap * reach };
+        if (Math.hypot(spot.x / ARENA.x, spot.z / ARENA.z) < .97 && !(cover && distance(cover, player) <= distance(spot, player))) cover = spot;
+      }
+      if (cover) steer(player, cover.x, cover.z, input, true);
+      continue;
+    }
     if (sign.kind === 'charge') {
       const dx = sign.toX - sign.x, dz = sign.toZ - sign.z, length = Math.hypot(dx, dz) || 1;
       const ux = dx / length, uz = dz / length;

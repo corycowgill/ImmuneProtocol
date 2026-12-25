@@ -69,7 +69,7 @@ export function startBotLaser(sim, enemy, target, targetName) {
       !clearSegment(cover, enemy, target)) return false;
   enemy.heading = Math.atan2(target.x - enemy.x, target.z - enemy.z);
   const from = { x: enemy.x + Math.sin(enemy.heading) * rules.muzzle, y: enemy.y + rules.muzzleHeight, z: enemy.z + Math.cos(enemy.heading) * rules.muzzle };
-  if (!clearSegment(cover, enemy, from, .04) || !sim.ai.director.acquire(enemy, 'player', 1.9)) return false;
+  if (!clearSegment(cover, enemy, from, .04) || !sim.ai.director.acquire(enemy, 'player', 1.9, target)) return false;
   const length = Math.max(.001, Math.hypot(target.x - from.x, target.y - from.y, target.z - from.z));
   const to = { x: from.x + (target.x - from.x) / length * rules.range,
     y: from.y + (target.y - from.y) / length * rules.range, z: from.z + (target.z - from.z) / length * rules.range };
@@ -131,7 +131,7 @@ export function stepRogueBot(sim, enemy, dt, spec, speedFactor, controller) {
   }
   enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt);
   // The drone hovers clear of raised ground, and rises to meet a suit standing on it.
-  if (enemy.type !== 'crawler') enemy.y = spec.y + Math.sin(sim.clock * 2 + enemy.id) * rules.hover + (sim.hoverLift?.(enemy, dt) ?? 0);
+  if (enemy.type !== 'crawler') sim.hover(enemy, spec.y, 2, enemy.id, rules.hover, dt);
   const target = controller.targetKey?.startsWith('player:') ? controller.attackTarget() : null;
   const defensive = ['retreat', 'cover', 'evade', 'investigate', 'idle', 'patrol'].includes(controller.action);
   if (!defensive && target && enemy.attackCooldown === 0 && startBotLaser(sim, enemy, target, 'player')) return;

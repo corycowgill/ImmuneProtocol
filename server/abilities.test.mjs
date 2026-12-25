@@ -149,3 +149,12 @@ test('co-op suits each have their own dash, bash and throwables, and snapshots c
   assert.equal(snapshot.ability.grenades, ABILITIES.grenade.carry - 1);
   assert.ok(Array.isArray(snapshot.throwables));
 });
+
+test('a jump reaches the same height at any frame rate', () => {
+  for (const fps of [20, 30, 60, 144, 240]) {
+    const sim = field(), start = sim.player.y;
+    let top = 0;
+    for (let i = 0; i < fps; i++) { sim.events = []; sim.clock += 1 / fps; sim.movePlayer(1 / fps, { jump: i === 0 }); top = Math.max(top, sim.player.y - start); }
+    assert.ok(Math.abs(top - 1.2) < .015, `${top.toFixed(3)} m at ${fps} fps`);
+  }
+});

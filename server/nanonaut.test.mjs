@@ -211,3 +211,81 @@ test('it fights at mid range: it holds fire beyond its engagement range and clos
   // Its preferred band and accuracy suit close quarters: it would rather be under 20 m.
   assert.ok(SOLDIER.band[1] <= 20 && AI_PROFILES.soldier.preferredDistance <= 14);
 });
+
+// Several soldiers in a row, all with a clear line to the suit, for some seconds.
+function squad(count, { yaw = 0, seconds = 20, difficulty = 'medium' } = {}) {
+  const f = fixture({ suit: { x: 0, z: 14 } });
+  f.sim.difficulty = difficulty;
+  Object.assign(f.sim, { terrain: [], lowScenery: [] }); // open floor: no mound for a round to stop at
+  f.suit.yaw = yaw;
+  for (let i = 1; i < count; i++) {
+    const other = f.sim.createEnemy('nanonaut', (i % 2 ? 1 : -1) * 3 * Math.ceil(i / 2), 0);
+    other.heading = other.soldier.aimYaw = 0;
+    f.sim.enemies.push(other);
+  }
+  const bursts = new Map(), log = [], waits = [], { director } = f.sim.ai, { takeAim, release } = director;
+  let most = 0, ended = -Infinity;
+  // How long after the last burst ended each turn to fire was given.
+  director.takeAim = (...args) => { const given = takeAim.apply(director, args); if (given) waits.push(f.sim.clock - ended); return given; };
+  director.release = id => { if (director.pressure.get(id)?.rifle) ended = f.sim.clock; release.call(director, id); };
+  run(f, seconds, clock => {
+    f.suit.x = 0; f.suit.z = 14; f.suit.health = 100;
+    for (const e of rounds(f.sim)) {
+      if (e.seen) continue;
+      e.seen = true;
+      const last = bursts.get(e.id);
+      const opening = !last || clock - last.at > RIFLE.beat + .02;
+      if (opening) log.push({ id: e.id, at: clock, first: !last, rounds: [e] }); else last.burst.rounds.push(e);
+      const burst = opening ? log.at(-1) : last.burst;
+      burst.until = clock; bursts.set(e.id, { at: clock, burst });
+    }
+    most = Math.max(most, [...f.sim.ai.director.pressure.values()].filter(slot => slot.rifle).length);
+  });
+  return { ...f, log, most, waits };
+}
+
+test('a burst opens with a round that cracks past the visor, and the first one waits a beat', () => {
+  for (const yaw of [0, Math.PI]) {
+    const { log, suit } = squad(3, { yaw });
+    assert.ok(log.length > 10, `${log.length} bursts`);
+    for (const { rounds: [first] } of log) {
+      assert.equal(first.hit, false, 'the opening round never lands');
+      // It passes beside the visor: near enough to hear and see, too wide to have been a hit.
+      const dx = first.to.x - first.x, dy = first.to.y - first.y, dz = first.to.z - first.z, length = Math.hypot(dx, dy, dz);
+      const along = ((suit.x - first.x) * dx + (suit.y - first.y) * dy + (suit.z - first.z) * dz) / length;
+      const off = Math.hypot(first.x + dx / length * along - suit.x, first.y + dy / length * along - suit.y, first.z + dz / length * along - suit.z);
+      assert.ok(length > along && off > .3 && off < .8, `it passed ${off.toFixed(2)} m from the visor`);
+    }
+    for (const burst of log.filter(entry => entry.first && entry.rounds.length > 1)) {
+      const hit = burst.rounds.find(round => round.hit);
+      assert.ok(!hit || burst.until - burst.at >= RIFLE.beat - 1e-6, 'nobody is hit in the beat after the first warning');
+    }
+  }
+});
+
+test('soldiers take turns: only so many fire on a suit at once, with a pause after each burst', () => {
+  for (const [difficulty, rifles, lull] of [['easy', 1, .9], ['medium', 2, .5], ['hard', 3, .45]]) {
+    const { log, most, waits } = squad(5, { difficulty });
+    assert.ok(most <= rifles, `${difficulty}: ${most} at once`);
+    assert.ok(log.length > 6);
+    assert.ok(Math.min(...waits) >= lull - 1e-6, `${difficulty}: a turn was given ${Math.min(...waits).toFixed(2)} s after the last burst`);
+  }
+});
+
+test('a suit is pressed from in front: attacks from behind it come one at a time, and rifles there shoot worse', () => {
+  const { most } = squad(5, { yaw: Math.PI });
+  assert.equal(most, 1, 'one soldier fires from behind');
+  const landed = yaw => { const all = squad(1, { yaw, seconds: 90 }).log.flatMap(burst => burst.rounds.slice(1)); return all.filter(round => round.hit).length / all.length; };
+  const seen = landed(0), unseen = landed(Math.PI);
+  assert.ok(unseen < seen * .8, `${unseen.toFixed(2)} from behind, ${seen.toFixed(2)} in front`);
+});
+
+test('soldiers hold their fire while a boss winds up a major attack', () => {
+  const f = fixture({ suit: { x: 0, z: 14 } }), director = f.sim.ai.director;
+  f.suit.yaw = 0;
+  const boss = { id: 900, boss: 'screamer', type: 'screamer', health: 1, x: 0, z: -9, telegraph: { kind: 'pulse', remaining: 1 } };
+  f.sim.enemies.push(boss);
+  assert.equal(director.takeAim(f.soldier, f.suit, 1), false);
+  boss.telegraph.remaining = 0;
+  assert.equal(director.takeAim(f.soldier, f.suit, 1), true);
+});

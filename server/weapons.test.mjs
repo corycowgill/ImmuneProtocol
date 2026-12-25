@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createArsenalView } from '../dist/arsenal-models.mjs';
+import { Simulation, TURRET_INTERVAL } from '../dist/simulation.mjs';
 import {
   DEFAULT_WEAPON_LOADOUT, WEAPON_CHARMS, WEAPON_DECALS, WEAPON_ORDER, WEAPON_SKINS, loadoutWithBuild,
   loadoutWithWeapon, normalizeWeaponBuild, weaponStats,
@@ -71,5 +72,39 @@ test('weathering noise tiles seamlessly and stays in range', async () => {
     assert.ok(Math.abs(lattice(0, t) - lattice(1, t)) < 1e-6 && Math.abs(lattice(t, 0) - lattice(t, 1)) < 1e-6, 'lattice tiles');
     assert.ok(Math.abs(fractal(0, t) - fractal(1, t)) < 1e-6, 'fractal tiles');
     for (const value of [lattice(t, t * .7), fractal(t * .3, t)]) assert.ok(value >= 0 && value <= 1, 'in range');
+  }
+});
+
+test('a held trigger keeps the rated fire at any frame rate, and letting go banks nothing', () => {
+  for (const weapon of ['carbine', 'pistol']) {
+    const weaponLoadout = loadoutWithWeapon(DEFAULT_WEAPON_LOADOUT, 'primary', weapon);
+    for (const fps of [30, 45, 60, 144]) {
+      const sim = new Simulation('lymph', { weaponLoadout, ai: { seed: 1 }, encounterSeed: 1 }); sim.start();
+      let shots = 0;
+      for (let i = 0; i < fps * 6; i++) {
+        sim.player.ammo = 30; sim.player.health = 100; sim.enemies.length = 0;
+        sim.step(1 / fps, { fire: true });
+        shots += sim.events.filter(event => event.type === 'shot').length;
+      }
+      const rated = 6 / sim.weapon.interval;
+      assert.ok(Math.abs(shots - rated) <= 1.5, `${weapon} at ${fps} fps fired ${shots} of ${rated.toFixed(1)}`);
+      // Trigger up through the end of the pause: the next shot starts a full one.
+      sim.step(1 / fps, {}); for (let i = 0; i < fps; i++) sim.step(1 / fps, {});
+      sim.enemies.length = 0; sim.player.ammo = 30; sim.step(1 / fps, { fire: true });
+      assert.equal(sim.fireCooldown, sim.weapon.interval);
+    }
+  }
+});
+
+test('the turret keeps its rated fire at any frame rate too', () => {
+  for (const fps of [30, 60, 144]) {
+    const sim = new Simulation('lymph', { ai: { seed: 1 }, encounterSeed: 1 }); sim.start();
+    const target = sim.createEnemy('guard', 0, 0, sim.nodes[0]);
+    Object.assign(target, { type: 'bacillus', health: 1e9 });
+    sim.enemies = [target]; sim.obstacles = [];
+    const turret = { x: 0, y: 0, z: 8, yaw: 0, pitch: 0, cooldown: 0 };
+    let shots = 0;
+    for (let i = 0; i < fps * 12; i++) { sim.events = []; sim.fireTurret(turret, 1 / fps); shots += sim.events.filter(event => event.stage === 'fire').length; }
+    assert.ok(Math.abs(shots - 12 / TURRET_INTERVAL) <= 1.01, `${shots} at ${fps} fps`);
   }
 });

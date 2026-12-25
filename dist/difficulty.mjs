@@ -47,8 +47,8 @@ export const DEFAULT_DIFFICULTY = 'medium';
 // arenas already stretch one suit thin, so applyDifficulty never raises their tissue damage.
 export const MISSION_TUNING = Object.freeze({
   // Medium is tuned with the balance bot (npm run balance) so the campaign climbs toward its finale:
-  // the opening missions are the easiest, the middle ones no longer spike, and the last two press
-  // hardest. Measured win rates are in tools/performance/difficulty-curve.txt.
+  // the opening missions are the easiest, the middle ones no longer spike, and the finale is among
+  // the hardest. Measured win rates are in tools/performance/difficulty-curve.txt.
   medium: Object.freeze({
     // The longest final wave in the campaign, three nodes far apart, and the Biofilm Colossus at
     // the end of it: the campaign's spike, eased to sit below the last missions.
@@ -56,10 +56,15 @@ export const MISSION_TUNING = Object.freeze({
     colon: Object.freeze({ cadence: 1.5, tissueDamage: .55, suitDamage: .85, drop: 5 }),
     // Pressure waves sweep the bend while the five-fold waves pile onto its nodes.
     intestines: Object.freeze({ cadence: 1.3, tissueDamage: .62, drop: 6 }),
-    // The last two missions should be the hardest, not among the easiest: faster waves that hit
-    // tissue harder, and in the cortex a few more pathogens.
-    ear: Object.freeze({ cadence: .9, tissueDamage: 1.2 }),
-    brain: Object.freeze({ cadence: .75, tissueDamage: 1.6, enemyHealth: 1.15, extra: 5 }),
+    // Two nodes far apart. Faster swarmers and scenery that stops shots cost both arenas a suit's
+    // margin, so what reaches the tissue tears it a little less.
+    lungs: Object.freeze({ tissueDamage: .85 }),
+    stomach: Object.freeze({ tissueDamage: .8 }),
+    // The Screamer's pulses land now that it fights in the open; the rest of the ear eases for it.
+    ear: Object.freeze({ tissueDamage: .9, suitDamage: .85 }),
+    // The finale should be the hardest, not among the easiest: faster waves that hit tissue harder,
+    // with a few more pathogens.
+    brain: Object.freeze({ cadence: .75, tissueDamage: 1.1, enemyHealth: 1.15, extra: 5 }),
   }),
   hard: Object.freeze({
     // The drained basin already sends six flankers and two counterattacks into the final wave.
@@ -67,14 +72,16 @@ export const MISSION_TUNING = Object.freeze({
     artery: Object.freeze({ suitDamage: 1 }),
     stomach: Object.freeze({ extra: 0, tissueDamage: 1, cadence: 1.15 }),
     // Pressure waves sweep the bend while the five-fold waves pile onto its nodes.
-    intestines: Object.freeze({ extra: 0, tissueDamage: .78, cadence: 1.2 }),
+    intestines: Object.freeze({ extra: 0, tissueDamage: .78, cadence: 1.2, suitDamage: 1 }),
     // The Rogue Macrophage punishes a suit that is caught; Hard's extra suit damage made it a one-mistake fight.
     lymph: Object.freeze({ suitDamage: 1, extra: 0, tissueDamage: 1 }),
     // Three nodes more than fifty metres apart and a squeeze that sweeps the whole chamber.
     // Still harder than Medium (full waves, faster), but its tissue damage is eased so it can be won.
     colon: Object.freeze({ extra: 0, cadence: 1.35, suitDamage: 1, tissueDamage: .72 }),
+    // The Screamer's pulse alone takes most of a suit.
+    ear: Object.freeze({ suitDamage: .9, extra: 0, cadence: 1.1 }),
     // The finale is pushed on Medium, so Hard pushes it further rather than less.
-    brain: Object.freeze({ extra: 4, enemyHealth: 1.3, cadence: .68, tissueDamage: 1.75 }),
+    brain: Object.freeze({ extra: 4, enemyHealth: 1.2, cadence: .7, tissueDamage: 1.2 }),
   }),
 });
 

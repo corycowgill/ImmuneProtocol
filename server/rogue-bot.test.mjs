@@ -14,7 +14,8 @@ function fixture(coop = false, obstacles = []) {
   const sim = coop ? new CoopSimulation([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }]) : new Simulation();
   sim.start(); sim.ai.dispose(); sim.obstacles = obstacles; sim.ai = new AIWorld(sim, { seed: 17 });
   const players = sim.players ?? [sim.player];
-  players.forEach((p, i) => Object.assign(p, { x: i ? 15 + i * 3 : 0, y: 1.7, z: 14, yaw: 0, health: 100 }));
+  // Looking the other way, so the drone is not dodging a crosshair.
+  players.forEach((p, i) => Object.assign(p, { x: i ? 15 + i * 3 : 0, y: 1.7, z: 14, yaw: Math.PI, health: 100 }));
   const bot = sim.createEnemy('rogue-bot', 0, 0); bot.heading = 0; bot.attackCooldown = 0; sim.enemies = [bot];
   sim.ai.begin(DT);
   const c = sim.ai.controllers.get(bot.id);

@@ -300,15 +300,30 @@ test('every arena has reachable tissue routes and a finite 40-enemy combat simul
   }
 });
 
-test('crosshair evasion requires direct sight and has a recovery period', () => {
-  const open = fixture('virus'); open.sim.player.yaw = Math.PI;
+test('crosshair evasion answers a suit aiming at it, once per aim, and has a recovery period', () => {
+  // The suit stands at z = 8 and looks along (-sin yaw, -cos yaw): yaw 0 faces the pathogen at the origin.
+  const open = fixture('virus'); open.sim.player.yaw = 0;
+  open.sim.ai.random = () => 0;
   sense(open.sim, open.c, .8);
   assert.ok(open.enemy.dodge > 0); assert.ok(open.enemy.dodgeRest > 0);
   for (let i = 0; i < 30; i++) open.c.tick(DT);
   assert.equal(open.enemy.dodge, 0); assert.ok(open.enemy.dodgeRest > 0);
-  const hidden = fixture('virus', [[0, 4, 2]]); hidden.sim.player.yaw = Math.PI;
+  // A crosshair held on it through the recovery earns no second dodge; taken off and put back, it does.
+  open.enemy.dodgeRest = 0; sense(open.sim, open.c, .5);
+  assert.equal(open.enemy.dodge, 0);
+  open.sim.player.yaw = 1; sense(open.sim, open.c, .3);
+  open.sim.player.yaw = 0; sense(open.sim, open.c, .3);
+  assert.ok(open.enemy.dodge > 0);
+  // Facing away, it is left alone; so is one that cannot see the suit, or whose nerve holds.
+  const away = fixture('virus'); away.sim.player.yaw = Math.PI; away.sim.ai.random = () => 0;
+  sense(away.sim, away.c, .8);
+  assert.equal(away.enemy.dodge, undefined);
+  const hidden = fixture('virus', [[0, 4, 2]]); hidden.sim.player.yaw = 0; hidden.sim.ai.random = () => 0;
   sense(hidden.sim, hidden.c, .8);
   assert.equal(hidden.enemy.dodge, undefined);
+  const steady = fixture('virus'); steady.sim.player.yaw = 0; steady.sim.ai.random = () => .99;
+  sense(steady.sim, steady.c, 3);
+  assert.equal(steady.enemy.dodge, undefined);
 });
 
 test('a launched tissue projectile keeps its original objective when its owner retargets', () => {
@@ -320,4 +335,39 @@ test('a launched tissue projectile keeps its original objective when its owner r
   enemy.node = other; enemy.nodeId = other.id;
   for (let i = 0; i < 60; i++) sim.advanceProjectiles(DT);
   assert.ok(original.health < 100); assert.equal(other.health, 100);
+});
+
+test('nothing is stranded at the rim: every point along the wall has a route, in every arena', () => {
+  for (const area of CAMPAIGN_AREAS) {
+    const sim = new Simulation(area, { ai: { seed: 17 }, encounterSeed: 17 });
+    for (const nav of [sim.ai.navigation, sim.ai.groundNavigation, sim.ai.airNavigation]) {
+      for (let i = 0; i < 240; i++) {
+        const angle = i * Math.PI / 120, reach = [.985, 1][i % 2];
+        const wall = nav.project({ x: Math.cos(angle) * 55 * reach, z: Math.sin(angle) * 77 * reach });
+        assert.ok(nav.inside(wall) && nav.clear(wall, wall), `${area}: ${wall.x.toFixed(2)}, ${wall.z.toFixed(2)}`);
+      }
+    }
+  }
+  // Pathogens left between the rim and the wall (a bash, a split) walk back in.
+  const { sim } = fixture(); sim.enemies = [];
+  for (let i = 0; i < 48; i++) {
+    const angle = i * Math.PI / 24 + .01;
+    sim.enemies.push(sim.createEnemy('virus', Math.cos(angle) * 54.7, Math.sin(angle) * 76.7, sim.nodes[0]));
+  }
+  sim.ai.config.pathsPerStep = 8;
+  const from = sim.enemies.map(e => ({ x: e.x, z: e.z }));
+  advance(sim, 12);
+  sim.enemies.forEach((e, i) => assert.ok(Math.hypot(e.x - from[i].x, e.z - from[i].z) > 2, `virus ${i} never left the wall`));
+});
+
+test('an arena\'s routes are built once: a retry and the next room share the graph, a changed arena does not', () => {
+  const first = new Simulation('stomach', { ai: { seed: 1 } }); first.prepareRoutes();
+  const again = new Simulation('stomach', { ai: { seed: 2 } });
+  assert.equal(again.ai.groundNavigation.graph, first.ai.groundNavigation.graph);
+  assert.equal(again.ai.navigation.graph, first.ai.navigation.graph);
+  assert.notEqual(first.ai.groundNavigation.graph, first.ai.navigation.graph);
+  assert.notEqual(new NavigationSystem([...first.obstacles, [0, 0, 1]], 'stomach').graph, first.ai.navigation.graph);
+  // Nor does a search's result hand out anything the next one shares.
+  const path = first.ai.groundNavigation.path({ x: -30, z: 40 }, { x: 30, z: -40 }); path[0].x += 100;
+  assert.deepEqual(again.ai.groundNavigation.path({ x: -30, z: 40 }, { x: 30, z: -40 }).slice(1), path.slice(1));
 });

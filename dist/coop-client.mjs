@@ -4,7 +4,7 @@ import { attachLobby } from './coop-lobby.mjs';
 import { savedSuit } from './suits.mjs';
 import { COOP_PATH, COOP_HEALTH_PATH, COOP_PROTOCOL_VERSION, COOP_RECONNECT_MS, COOP_SERVICE, COOP_TICK_RATE } from './coop-protocol.mjs';
 import { terrainFor } from './terrain.mjs';
-import { movementStandIn, shotStandIn } from './simulation.mjs';
+import { cooled, movementStandIn, shotStandIn } from './simulation.mjs';
 
 // One-frame presses held until the next input packet, so a quick tap is never lost.
 const TAPS = ['jump', 'dash', 'melee', 'grenade', 'stun', 'crouch', 'ping'];
@@ -374,14 +374,14 @@ export class CoopClient extends EventTarget {
   // the magazine holds less the shots still unconfirmed. Rockets are left to the server.
   predictShot(packet) {
     const { input, seq } = packet;
-    this.fireCooldown = Math.max(0, this.fireCooldown - INPUT_TICK);
+    this.fireCooldown = cooled(this.fireCooldown, INPUT_TICK);
     if (input.swap || input.reload) this.blockedUntil = seq;
     const state = this.latest?.state, player = state?.player, weapon = state?.weapon;
     if (!input.fire || !player || !weapon || weapon.projectileSpeed || this.fireCooldown > 0 || this.ack < this.blockedUntil) return;
     if (player.downed || player.health <= 0 || player.mantling || state.reloading > 0 || state.switching > 0) return;
     if (state.repairing || (input.repair && state.canRepair) || !['combat', 'intermission'].includes(state.phase)) return;
     if (player.ammo - this.predicted.length <= 0) return;
-    this.fireCooldown = weapon.interval;
+    this.fireCooldown = Math.min(0, this.fireCooldown) + weapon.interval;
     this.predicted.push({ seq });
     this.queuedShots.push({ aim: !!input.aim });
   }

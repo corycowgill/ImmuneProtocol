@@ -329,6 +329,9 @@ export async function prepareMission(world, sim, onProgress = () => {}) {
   onProgress(5, 'Setting up the insertion site');
   await nextTask();
   world.setArea(sim.area);
+  // The pathogens' routes, worked out here rather than when the first soldier or crawler moves.
+  // (In co-op the server moves them, and `sim` is only a snapshot.)
+  sim.prepareRoutes?.();
   // Exercise mission-specific hazards and effects without advancing the live simulation.
   const makeFixture = () => {
     const fixture = new Simulation(sim.area, { weaponLoadout: sim.weaponLoadout, bossPractice: !!sim.boss });

@@ -3,14 +3,14 @@ import { grow, growPoint } from './arena-scale.mjs';
 import { arteryVesselFootprints } from './artery-vessels.mjs';
 import { AIWorld } from './tactical-ai.mjs';
 import { clearSegment } from './ai-navigation.mjs';
-import { bossDamageThreat, telegraph } from './boss-tactics.mjs';
+import { bossDamageThreat, bossNavigation, telegraph } from './boss-tactics.mjs';
 import { planEncounters, stepEncounters, ENCOUNTER_RULES } from './encounters.mjs';
 import { CRAWLER_SPEC, ROGUE_BOT_SPEC, startBotLaser, stepRogueBot } from './rogue-bot.mjs';
 import { NANONAUT_SPEC, createSoldier, humanoidHit, stepNanonaut } from './nanonaut.mjs';
 import { GRIP_SPEC, advanceCling, grippedBy, releaseCling, startCling } from './grip-phage.mjs';
 import { maybeElite } from './elites.mjs';
 import { advanceNest, planFieldObjectives, stepFieldObjectives } from './field-objectives.mjs';
-import { spawnLevelBoss, stepBossArrival, stepLevelBoss } from './level-bosses.mjs';
+import { LEVEL_BOSSES, spawnLevelBoss, stepBossArrival, stepLevelBoss } from './level-bosses.mjs';
 import { NANOBOT } from './nanobot-boss.mjs';
 import { createBrainBoss, stepBrainBoss, traceBrainBoss, hitBrainBoss } from './brain-boss.mjs';
 import { FIELD_UPGRADES } from './loadouts.mjs';
@@ -274,6 +274,15 @@ const VIRUS_RANGE = 3.6;
 const WAVE_PACE = .3;
 // A swarmer closing on a suit coils (the pounce's warning), then darts in to pouncing range.
 const LUNGE = { range: 7.5, coil: .3, dash: .6, speed: 9, cooldown: 3.5, max: 2 };
+// How quickly a floating pathogen's height follows the ground under it (rates per second up and
+// down, and a top speed in m/s), and how far ahead it looks for the next rise (m).
+const HOVER = Object.freeze({ rise: 7, sink: 3.5, speed: 6, ahead: .8 });
+const AHEAD = { x: 0, z: 0 };
+function ahead(enemy) {
+  AHEAD.x = enemy.x + Math.sin(enemy.heading) * HOVER.ahead;
+  AHEAD.z = enemy.z + Math.cos(enemy.heading) * HOVER.ahead;
+  return AHEAD;
+}
 // How fast steering in the air bends a jump's momentum (per second).
 const AIR_CONTROL = 2.6;
 // Ground acceleration and deceleration (exponential rates, per second): see movePlayer.
@@ -300,6 +309,12 @@ const TURRET_SLOW_FACTOR = .48;
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
+
+// Counts a gun's pause between shots down by a step. The step that ends it leaves the part it did
+// not need as a negative remainder, which the next shot's pause starts from (Math.min(0, cooldown)
+// + interval): held down, a gun keeps its rated fire at any frame rate. A step later it is plain
+// zero, so letting go or waiting earns nothing.
+export const cooled = (cooldown, dt) => cooldown > 0 ? cooldown - dt : 0;
 
 export function chamberRadius(x, z) {
   return Math.hypot(x / RULES.arenaX, z / RULES.arenaZ);
@@ -359,7 +374,8 @@ export function shotStandIn(state, enemies = state.enemies) {
 
 // Moves an actor out of any of the circles [x, z, radius] it stands in.
 function pushOutOf(actor, circles) {
-  for (const [x, z, size] of circles) {
+  for (let i = 0; i < circles.length; i++) {
+    const x = circles[i][0], z = circles[i][1], size = circles[i][2];
     const dx = actor.x - x;
     const dz = actor.z - z;
     const distance = Math.hypot(dx, dz);
@@ -393,6 +409,7 @@ const LOW_SCENERY_CELL = 4;
 const BACILLUS_DEFENSIVE = ['retreat', 'cover', 'regroup', 'protect'];
 const DRIFTER_DEFENSIVE = ['retreat', 'cover', 'evade', 'regroup', 'investigate', 'idle'];
 const CIRCLING = ['flank', 'strafe'];
+const CLIMBS = ['virus', 'spore', 'laser', 'bacillus'];
 // How many viruses are coiling for or darting into a lunge.
 function lunging(enemies) {
   let count = 0;
@@ -689,6 +706,7 @@ export class Simulation {
     this.events = [];
     this.organCycle = 0;
     this.organNextDamage = 0;
+    this.nanonautCover = null;
     this.boss = null;
     this.finale = null;
     this.airway = null;
@@ -907,6 +925,15 @@ export class Simulation {
     this.phase = outcome;
     this.projectiles.length = 0;
     this.events.push({ type: 'mission', outcome, reason, nodeId: this.failedNode?.id });
+  }
+
+  // Builds the routes this arena's pathogens will ask for (tactical-ai.mjs, boss-tactics.mjs),
+  // which every later mission here reuses. The loading screen and the co-op server call it, so no
+  // fight stops to work them out.
+  prepareRoutes() {
+    const boss = LEVEL_BOSSES[this.area];
+    if (boss) bossNavigation(this, boss.radius);
+    return [this.ai.groundNavigation, this.ai.airNavigation];
   }
 
   activeSuits() {
@@ -1527,6 +1554,13 @@ export class Simulation {
     confineToChamber(actor, null);
   }
 
+  // Pathogens keep to the navigation rim, a metre inside the wall a suit can touch: whatever moves
+  // one outside its own steering (a bash, a split) leaves it where it can carry on from.
+  confineToRim(enemy) {
+    const radius = Math.hypot(enemy.x / (RULES.arenaX - 1), enemy.z / (RULES.arenaZ - 1));
+    if (radius > 1) { enemy.x /= radius; enemy.z /= radius; }
+  }
+
   // Tissue nodes are solid: a suit walks or dashes around one, not through it. Only the nodes the
   // arena is showing count (the world hides them during the airway objective, and all but the
   // first during training).
@@ -1629,7 +1663,7 @@ export class Simulation {
     this.advanceRockets(suit);
     if (input.swap) this.swapWeapon(suit);
     const { player, magazineSize, weapon } = suit;
-    suit.fireCooldown = Math.max(0, suit.fireCooldown - dt);
+    suit.fireCooldown = cooled(suit.fireCooldown, dt);
     if (suit.switching > 0) {
       suit.switching = Math.max(0, suit.switching - dt);
       suit.reloadHeld = Boolean(input.reload);
@@ -1725,7 +1759,7 @@ export class Simulation {
   }
 
   fireTurret(turret, dt) {
-    turret.cooldown = Math.max(0, turret.cooldown - dt);
+    turret.cooldown = cooled(turret.cooldown, dt);
     if (turret.carried) return;
     // An EMP (the Mega Nano Bot's) knocks it offline for a while.
     const knocked = (turret.empUntil ?? 0) > this.clock;
@@ -1762,7 +1796,7 @@ export class Simulation {
     turret.pitch = Math.atan2(dy, Math.hypot(dx, dz));
     if (turret.cooldown > 0) return;
 
-    turret.cooldown = stats.interval;
+    turret.cooldown = Math.min(0, turret.cooldown) + stats.interval;
     target.slowRemaining = this.turretSlowDuration * stats.slow / TURRET_SLOW_TIME;
     const stagger = this.clock >= (target.turretStaggerAt ?? -Infinity);
     if (target.boss || target.segmentOf || !stagger) {
@@ -1786,7 +1820,7 @@ export class Simulation {
     const { player, weapon } = suit;
     this.ai.emit('gunfire', player, { key: 'player:' + (player.id ?? 'solo'), radius: 38 });
     player.ammo -= 1;
-    suit.fireCooldown = weapon.interval;
+    suit.fireCooldown = Math.min(0, suit.fireCooldown) + weapon.interval;
     const spread = aiming ? weapon.aimSpread : weapon.hipSpread;
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this.aimRay(player, this.tutorial ? 0 : spread);
@@ -2047,9 +2081,10 @@ export class Simulation {
       const fragment = this.createEnemy('virus', enemy.x + direction * Math.cos(enemy.heading) * .85,
         enemy.z - direction * Math.sin(enemy.heading) * .85, enemy.node, FRAGMENT);
       fragment.fragment = true;
+      fragment.y = enemy.y;
       if (enemy.encounterOrder) fragment.encounterOrder = { ...enemy.encounterOrder,
         approach: { ...enemy.encounterOrder.approach }, reached: true, fragment: true };
-      this.confineToArena(fragment);
+      this.confineToRim(fragment);
       this.enemies.push(fragment);
     }
   }
@@ -2096,7 +2131,9 @@ export class Simulation {
   createEnemy(type, x, z, node = this.objective, spec = SPECIES[type]) {
     const enemy = {
       id: this.nextEnemyId++,
-      type, behavior: spec.behavior ?? type, x, y: spec.y, z, node, nodeId: node.id,
+      type, behavior: spec.behavior ?? type, x, z, node, nodeId: node.id,
+      // Whatever floats or climbs starts above raised ground, not inside it.
+      y: spec.y + (CLIMBS.includes(spec.behavior ?? type) ? this.groundUnder({ x, z }) : 0),
       radius: spec.radius,
       health: spec.health,
       maxHealth: spec.health,
@@ -2161,13 +2198,12 @@ export class Simulation {
       }
       if (Math.hypot(anchor.x - enemy.x, anchor.z - enemy.z) > LATCH_RANGE + .04 ||
           !clearSegment(this.obstacles, enemy, anchor)) {
-        enemy.y = spec.y + Math.sin(this.clock * 3.2 + enemy.id * 1.7) * 0.08;
+        this.hover(enemy, spec.y, 3.2, enemy.id * 1.7, .08, dt, this.groundAhead(enemy));
         return;
       }
       enemy.latched = true;
       enemy.attackingTissue = true;
       enemy.node.underAttack = true;
-      enemy.y = anchor.y + 0.13;
       enemy.attackCooldown = LATCH_WINDUP;
       if (controller && !this.ai.director.acquire(enemy, 'tissue', spec.period + .7)) {
         this.setEnemyAction(enemy, 'idle');
@@ -2179,6 +2215,8 @@ export class Simulation {
       return;
     }
 
+    // It settles onto the tissue as it takes hold.
+    enemy.y += (anchor.y + .13 - enemy.y) * (1 - Math.exp(-12 * dt));
     if (enemy.action === 'bacillus-tear' && this.advanceAction(enemy, dt, LATCH_TEAR)) {
       this.setEnemyAction(enemy, 'idle');
     }
@@ -2303,7 +2341,7 @@ export class Simulation {
       }
       // A swift elite recovers from its attacks sooner.
       enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt / (enemy.cooldownScale ?? 1));
-      enemy.y = spec.y + Math.sin(this.clock * 3.2 + enemy.id * 1.7) * .24 + this.hoverLift(enemy, dt);
+      this.hover(enemy, spec.y, 3.2, enemy.id * 1.7, .24, dt);
       const target = controller.attackTarget();
       const attacksSuit = controller.targetKey?.startsWith('player:');
       const distance = target ? Math.hypot(target.x - enemy.x, target.z - enemy.z) : Infinity;
@@ -2325,7 +2363,7 @@ export class Simulation {
       enemy.attackingTissue = !defensive && !attacksSuit && distance <= range + .04;
       enemy.node.underAttack ||= enemy.attackingTissue;
       if (!defensive && !tooClose && target && distance <= range + .04 && enemy.attackCooldown === 0 &&
-          clearSegment(this.obstacles, enemy, target) && this.ai.director.acquire(enemy, attacksSuit ? 'player' : 'tissue', enemy.behavior === 'spore' ? 3 : 1.6)) {
+          clearSegment(this.obstacles, enemy, target) && this.ai.director.acquire(enemy, attacksSuit ? 'player' : 'tissue', enemy.behavior === 'spore' ? 3 : 1.6, attacksSuit ? target : null)) {
         this.startEnemyAttack(enemy, target, attacksSuit ? 'player' : 'tissue');
       } else {
         const stop = !defensive && !tooClose && target && !CIRCLING.includes(controller.action) ? Math.max(0, range - .2) : 0;
@@ -2338,16 +2376,17 @@ export class Simulation {
   // Pathogens flow around solid scenery instead of drifting through it.
   skirtObstacles(enemy) {
     const base = (enemy.y ?? 0) - (SPECIES[enemy.type]?.y ?? 0);
-    for (const [index, [x, z, size]] of this.obstacles.entries()) {
+    for (let index = 0; index < this.obstacles.length; index++) {
+      const obstacle = this.obstacles[index], x = obstacle[0], z = obstacle[1];
+      const dx = enemy.x - x;
+      const dz = enemy.z - z;
+      const gap = Math.hypot(dx, dz);
+      const reach = obstacle[2] + enemy.radius * .5;
+      if (gap >= reach || gap < 1e-4) continue;
       // A pathogen up on (or floating over) a low obstacle, a clot or a mound, moves across it:
       // crawlers walk its surface and floating pathogens drift over the top.
       const solid = this.solids?.[index];
       if (solid && climbable(solid) && base >= solidTopAt([solid], enemy.x, enemy.z) - .3) continue;
-      const dx = enemy.x - x;
-      const dz = enemy.z - z;
-      const gap = Math.hypot(dx, dz);
-      const reach = size + enemy.radius * .5;
-      if (gap >= reach || gap < 1e-4) continue;
       // Slide along the surface on the side it was already heading for.
       const side = dx * Math.cos(enemy.heading) - dz * Math.sin(enemy.heading) >= 0 ? -1 : 1;
       enemy.x = x + dx / gap * reach + dz / gap * side * .04;
@@ -2491,16 +2530,30 @@ export class Simulation {
     return Math.max(terrain, this.overLowScenery(point));
   }
 
-  // How far a hovering pathogen sits above its usual height: over raised ground it floats clear
-  // of the top instead of sinking into it, and near a perched suit it rises to meet it.
+  // How far a hovering pathogen wants to sit above its usual height: over raised ground it floats
+  // clear of the top instead of sinking into it, and near a perched suit it rises to meet it. It
+  // looks a little way ahead too, so it starts to climb before it reaches a shelf's edge.
   hoverLift(enemy, dt) {
-    const perch = this.perchLift(enemy, dt);
+    const top = Math.max(this.overLowScenery(enemy), this.overLowScenery(ahead(enemy)));
     // Over a clot or mound it floats clear of the top.
-    const top = this.overLowScenery(enemy);
     const clear = top ? top + (enemy.radius ?? .6) * .7 + .15 - (SPECIES[enemy.type]?.y ?? 1.4) : 0;
-    // groundUnder(enemy), reusing the scenery top found above.
-    const terrain = this.terrain?.length ? groundHeight(this.terrain, enemy.x, enemy.z, this.clock) : 0;
-    return Math.max(perch, Math.max(terrain, top), clear);
+    return Math.max(this.perchLift(enemy, dt), this.groundAhead(enemy), top, clear);
+  }
+
+  // The higher of the raised ground under a pathogen and that just ahead of it.
+  groundAhead(enemy) {
+    if (!this.terrain?.length) return 0;
+    const next = ahead(enemy);
+    return Math.max(groundHeight(this.terrain, enemy.x, enemy.z, this.clock), groundHeight(this.terrain, next.x, next.z, this.clock));
+  }
+
+  // Floats a pathogen at `rest` metres, bobbing `sway` metres either way, above whatever is under
+  // it. Its height is only ever eased, from wherever it is now: over a shelf's sheer edge, off a
+  // pounce that ended at a suit's visor or out of a stun, it drifts to its place and never snaps.
+  hover(enemy, rest, pace, phase, sway, dt, lift = this.hoverLift(enemy, dt)) {
+    const now = enemy.y - rest - Math.sin((this.clock - dt) * pace + phase) * sway;
+    const step = (lift - now) * (1 - Math.exp(-dt * (lift > now ? HOVER.rise : HOVER.sink)));
+    enemy.y = rest + Math.sin(this.clock * pace + phase) * sway + now + clamp(step, -HOVER.speed * dt, HOVER.speed * dt);
   }
 
   // The top of the low scenery (a clot, a mound) under a point, or 0.
