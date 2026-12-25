@@ -224,6 +224,10 @@ export class CoopRooms {
       case 'supply':
         if (room.phase === 'playing') room.simulation.selectJunctionSupply(message.choice);
         break;
+      // A player's pick of the boosts their own suit is offered.
+      case 'boost':
+        if (room.phase === 'playing' && typeof message.id === 'string') room.simulation.takeBoostFor(player.id, message.id);
+        break;
       case 'leave':
         this.leave(connection, now);
         break;

@@ -638,6 +638,14 @@ export class GameAudio {
       case 'stun':
         this.playSample('suit/stun', .95 / (1 + (event.distance ?? 0) * .03), { pan: this.spatialPan(event) });
         break;
+      case 'boost': {
+        if (event.stage === 'take') { this.playSample('weapon/reload-complete', .5, { rate: 1.3 }); break; }
+        // The specials borrow the sounds nearest to what they do, higher and well under a shot.
+        const [name, volume, rate] = { cytotoxic: ['weapon/explosion', .34, 1.55], arc: ['suit/stun', .24, 1.6], cytokine: ['suit/stun', .5, .9],
+          phagocyte: ['field/repair-pulse', .26, 1.4], lysozyme: ['field/engulf', .42, 1.45], complement: ['suit/stun', .22, 1.3] }[event.id] ?? [];
+        if (name) this.playSample(name, volume / (1 + (event.distance ?? 0) * .05), { pan: this.spatialPan(event), rate: rate * (.94 + Math.random() * .12) });
+        break;
+      }
       case 'shot': {
         // Shotgun pellets and rocket bursts share one report per trigger pull.
         if (event.pellet || event.blast) break;

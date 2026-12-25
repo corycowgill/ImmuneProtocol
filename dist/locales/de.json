@@ -165,7 +165,6 @@
   "Arenas": "Arenen",
   "Armored front blocks shots": "Gepanzerte Front blockt Schüsse",
   "Armory": "Waffenkammer",
-  "Armory opens in": "Waffenkammer öffnet in",
   "Armory sections": "Bereiche der Waffenkammer",
   "Armory Weapons, parts, skins, decals and charms": "Waffenkammer Waffen, Teile, Skins, Decals und Anhänger",
   "Armour leads tissue attackers. Get an angle on the colony behind it.": "Panzerung führt die Gewebeangreifer an. Such dir einen Winkel auf die Kolonie dahinter.",
@@ -1991,7 +1990,23 @@
   "throwing arm": "Wurfarm",
   "Tools": "Werkzeuge",
   "View models": "Modelle ansehen",
-  "You can change it at any time in Settings or Operators.": "Du kannst sie jederzeit unter Einstellungen oder Operatoren ändern."
+  "You can change it at any time in Settings or Operators.": "Du kannst sie jederzeit unter Einstellungen oder Operatoren ändern.",
+  "Antibody arc": "Antikörperbogen",
+  "Choose a boost": "Wähle eine Verstärkung",
+  "Complement cascade": "Komplementkaskade",
+  "Critical kills burst and hurt what is near them.": "Kritische Abschüsse platzen und verletzen, was in der Nähe ist.",
+  "Cytokine pulse": "Zytokinpuls",
+  "Cytotoxic rounds": "Zytotoxische Munition",
+  "Dash through pathogens to burn them and throw them aside.": "Dashe durch Erreger, um sie zu verätzen und beiseitezuwerfen.",
+  "Each repair pulse strikes the pathogens nearest the tissue.": "Jeder Reparaturimpuls trifft die Erreger, die dem Gewebe am nächsten sind.",
+  "Every third hit arcs on to the nearest pathogen.": "Jeder dritte Treffer springt auf den nächsten Erreger über.",
+  "Kills at close range mend your suit.": "Abschüsse aus der Nähe flicken deinen Anzug.",
+  "Lasts until the mission ends.": "Hält bis zum Ende der Mission.",
+  "Left": "Links",
+  "Lysozyme dash": "Lysozym-Dash",
+  "Phagocyte": "Phagozyt",
+  "Reloading an empty magazine stuns everything around you.": "Das Nachladen eines leeren Magazins betäubt alles um dich herum.",
+  "Right": "Rechts"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} VON 4 OFFEN",
@@ -2176,6 +2191,7 @@
   "EXTRACT IN {0}s": "EXTRAKTION IN {0} S",
   "NEXT WAVE IN {0}s": "NÄCHSTE WELLE IN {0} S",
   "OPENS IN {0}s": "ÖFFNET IN {0} S",
-  "TEAL {0}": "TÜRKIS {0}"
+  "TEAL {0}": "TÜRKIS {0}",
+  "{0} · {1} of {2} unlocked": "{0} · {1} von {2} freigeschaltet"
  }
 }

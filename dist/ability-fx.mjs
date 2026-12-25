@@ -7,6 +7,7 @@ import { baseFloorHeight, floorHeight } from './arena-scene.mjs';
 import { groundRing, layRing, softRing } from './ground-ring.mjs';
 import { RibbonBatch } from './shot-fx.mjs';
 import { leavesCover } from './post-fx.mjs';
+import { BOOSTS } from './boosts.mjs';
 
 const JADE = 0x6dffc1;
 const VOLT = 0x7fd8ff;
@@ -71,6 +72,15 @@ export function stunModel() {
 
 // Lightning, brightest in the channel (linear colours past 1, so it blooms).
 const CHANNEL = [3.4, 5.6, 7.5], HALO = [.12, .45, 1.1];
+// The boosts' own bolts and sparks (boosts.mjs), in the colours of their cards.
+const BOOST_LIGHT = {
+  cytotoxic: { channel: [7.5, 3.6, 1.6], halo: [1.1, .34, .08], spark: [1, .5, .2] },
+  arc: { channel: CHANNEL, halo: HALO, spark: [.45, .8, 1] },
+  phagocyte: { channel: [1.4, 5.2, 2.4], halo: [.1, .8, .28], spark: [.35, 1, .55] },
+  cytokine: { channel: [5, 4, 7.5], halo: [.5, .28, 1.1], spark: [.7, .55, 1] },
+  lysozyme: { channel: [7, 5.4, 1.8], halo: [.95, .6, .08], spark: [1, .82, .3] },
+  complement: { channel: [2, 6.6, 5], halo: [.1, .95, .6], spark: [.4, 1, .8] },
+};
 const TAU = Math.PI * 2;
 // The most points along one bolt: midpoints are put in four times over.
 const JOINTS = 17;
@@ -84,6 +94,7 @@ class Lightning {
     this.batch = new RibbonBatch(scene, 1400);
     this.batch.mesh.name = 'lightning';
     this.batch.mesh.renderOrder = 6;
+    this.tint(CHANNEL, HALO);
     // One path per depth of branching, as a branch is drawn part way through its parent.
     this.paths = Array.from({ length: 2 }, () => ({
       points: Array.from({ length: JOINTS }, () => new THREE.Vector3()), edges: Array.from({ length: JOINTS }, () => new THREE.Vector3()),
@@ -91,6 +102,9 @@ class Lightning {
     this.along = new THREE.Vector3();
     this.tip = new THREE.Vector3();
   }
+
+  // The colour of the bolts that follow.
+  tint(channel, halo) { this.channel = channel; this.halo = halo; }
 
   bolt(from, to, width, level, branches = 0, steps = 16, depth = 0) {
     const { random, batch, along } = this, { points, edges } = this.paths[depth];
@@ -113,7 +127,7 @@ class Lightning {
       along.subVectors(points[Math.min(steps, i + 1)], points[Math.max(0, i - 1)]);
       edges[i].copy(batch.edge(points[i], along, thick(i)));
     }
-    const [r, g, b] = CHANNEL;
+    const [r, g, b] = this.channel, { halo } = this;
     for (let i = 0; i < steps; i++) {
       const fade = level * (1 - .55 * (i / steps) ** 2);
       batch.quad(points[i], edges[i], points[i + 1], edges[i + 1], .9, .9, r * fade, g * fade, b * fade);
@@ -121,7 +135,7 @@ class Lightning {
     if (depth) return;
     // The glow of the air around the main channel, in longer pieces.
     for (let i = 0; i <= steps; i += 4) edges[i].multiplyScalar(5);
-    for (let i = 0; i < steps; i += 4) batch.quad(points[i], edges[i], points[i + 4], edges[i + 4], .9, .9, HALO[0] * level, HALO[1] * level, HALO[2] * level);
+    for (let i = 0; i < steps; i += 4) batch.quad(points[i], edges[i], points[i + 4], edges[i + 4], .9, .9, halo[0] * level, halo[1] * level, halo[2] * level);
     for (let i = 0; i < branches; i++) {
       const at = 2 + Math.floor(random() * (steps - 5)), start = points[at], reach = from.distanceTo(to) * (.18 + random() * .22);
       along.subVectors(points[at + 2], points[at - 2]).normalize();
@@ -211,6 +225,7 @@ export class AbilityFX {
         this.spark(at.x, at.y, at.z, Math.cos(turn) * speed, 1 + this.random() * 5, Math.sin(turn) * speed, [.45, .8, 1], .25 + this.random() * .5, .012);
       }
     }
+    if (event.type === 'boost') this.boost(event, reduceMotion);
     if (event.type === 'melee' && event.hits) {
       for (const target of event.targets ?? []) {
         const { x, y, z } = this.struck(target);
@@ -222,13 +237,72 @@ export class AbilityFX {
     }
   }
 
+  // A boost taken, or one of the specials going off: rings, sprites, sparks and bolts there are already,
+  // in the colour of its card. Smaller than a grenade or a stun charge, as they come far more often.
+  boost(event, reduceMotion) {
+    const { id, x, y, z, targets = [] } = event, light = BOOST_LIGHT[id], ground = floorHeight(x, z) + .06, calm = reduceMotion ? .3 : 1;
+    if (event.stage === 'take') {
+      this.ring(x, ground, z, parseInt(BOOSTS[id]?.color.slice(1) ?? 'c8f794', 16), 2.6, .5);
+      return;
+    }
+    if (!light) return;
+    const color = parseInt(BOOSTS[id].color.slice(1), 16), at = { x, y, z };
+    const flare = (point, size, power) => {
+      this.fx.sprite(this.fx.flare, point, { size, grow: size * 5, life: .06, color: light.spark, power: power * calm });
+      this.fx.sprite(this.fx.glow, point, { size: size * 2.4, grow: size * 2, life: .26, color: light.halo, power: 1.1 * calm });
+    };
+    const sparks = (point, count, fast) => {
+      for (let i = 0; i < (reduceMotion ? 0 : count); i++) {
+        const turn = this.random() * TAU, speed = fast * (.4 + this.random());
+        this.spark(point.x, point.y, point.z, Math.cos(turn) * speed, 1 + this.random() * fast, Math.sin(turn) * speed, light.spark, .22 + this.random() * .4, .012);
+      }
+    };
+    if (id === 'cytotoxic') {
+      flare(at, 1.1, 5);
+      sparks(at, 16, 6);
+      this.ring(x, y, z, color, event.radius * .62, .26, false).facing = true;
+      this.ring(x, ground, z, color, event.radius, .4);
+      for (const target of targets) flare(target, .5, 3);
+      this.flash(x, y, z, color, reduceMotion ? 8 : 26, .25);
+    } else if (id === 'cytokine') {
+      this.ring(x, ground, z, color, event.radius, .5);
+      this.shocks.push({ x, y, z, life: SHOCK * .8, targets, light, strays: 5 });
+      this.flash(x, y, z, color, reduceMotion ? 8 : 24, .35);
+    } else if (id === 'lysozyme') {
+      // At arm's length, where a burst of the usual size would fill the view.
+      flare(at, .45, 2);
+      sparks(at, 14, 5);
+      this.ring(x, y, z, color, .9, .2, false).facing = true;
+      this.flash(x, y, z, color, reduceMotion ? 3 : 7, .2);
+    } else if (id === 'phagocyte') {
+      // What the suit takes in: motes that fly from the kill to its chest, under the crosshair.
+      const [suit] = targets, life = .42;
+      for (let i = 0; suit && i < (reduceMotion ? 2 : 6); i++) {
+        const from = { x: x + (this.random() - .5) * .9, y: y + (this.random() - .5) * .9, z: z + (this.random() - .5) * .9 };
+        this.fx.sprite(this.fx.glow, from, { size: .6, grow: -.7, life, delay: i * .04, drag: 0, color: light.spark, power: 3.2 * calm,
+          vx: (suit.x - from.x) / life * .8, vy: (suit.y - .7 - from.y) / life * .8, vz: (suit.z - from.z) / life * .8 });
+      }
+      this.ring(x, y, z, color, .8, .22, false).facing = true;
+    } else {
+      // Bolts from the body that was hit, or from the tissue under the sealer, to each one they reach:
+      // from the near side of one to the near side of the other, as both would hide its ends.
+      const start = this.struck(at, 1, .2), ends = targets.map(target => this.struck(target, 1, .1));
+      this.shocks.push({ ...start, life: SHOCK * .6, targets: ends, light, strays: 0, exact: true });
+      flare(start, .5, 3);
+      for (const end of ends) { flare(end, .7, 4); sparks(end, 7, 4); }
+      this.flash(x, y, z, color, reduceMotion ? 5 : 12, .2);
+      if (id === 'complement') this.ring(x, ground, z, color, 2.4, .35);
+    }
+    this.arcClock = 0;
+  }
+
   // Where a bash is seen to land: on the near side of the body, over the weapon swung across it,
   // which hid the point itself.
-  struck(target) {
+  struck(target, metres = .35, lift = .16) {
     const { eye } = this.fx;
     if (!eye) return target;
-    const dx = eye.x - target.x, dy = eye.y - target.y, dz = eye.z - target.z, near = Math.min(.35, .3 * Math.hypot(dx, dy, dz)) / Math.max(.01, Math.hypot(dx, dy, dz));
-    return { x: target.x + dx * near, y: target.y + dy * near + .16, z: target.z + dz * near };
+    const dx = eye.x - target.x, dy = eye.y - target.y, dz = eye.z - target.z, near = Math.min(metres, .3 * Math.hypot(dx, dy, dz)) / Math.max(.01, Math.hypot(dx, dy, dz));
+    return { x: target.x + dx * near, y: target.y + dy * near + lift, z: target.z + dz * near };
   }
 
   // A bash that connects: a hot spark-spitting flash where the butt met the body.
@@ -306,14 +380,15 @@ export class AbilityFX {
     lightning.batch.begin(camera);
     for (const shock of this.shocks) {
       const base = floorHeight(shock.x, shock.z), left = shock.life / SHOCK;
-      from.set(shock.x, base + .4, shock.z);
+      from.set(shock.x, shock.exact ? shock.y : base + .4, shock.z);
+      lightning.tint(shock.light?.channel ?? CHANNEL, shock.light?.halo ?? HALO);
       for (const target of shock.targets) {
         // Reaches every pathogen at first; the later strokes find only some of them.
-        if (random() > .35 + left) continue;
+        if (!shock.exact && random() > .35 + left) continue;
         to.set(target.x, target.y, target.z);
-        lightning.bolt(from, to, .075, calm * (.35 + .65 * left) * (.7 + random() * .5), reduceMotion ? 0 : 2);
+        lightning.bolt(from, to, shock.exact ? .1 : .075, calm * (.35 + .65 * left) * (.7 + random() * .5), reduceMotion ? 0 : 2);
       }
-      const strays = Math.round((reduceMotion ? 3 : 9) * (.3 + .7 * left));
+      const strays = Math.round((reduceMotion ? 3 : 9) / 9 * (shock.strays ?? 9) * (.3 + .7 * left));
       for (let i = 0; i < strays; i++) {
         const angle = (i + random()) / strays * TAU, reach = 1.2 + random() * 3.8;
         const x = shock.x + Math.cos(angle) * reach, z = shock.z + Math.sin(angle) * reach;
@@ -321,6 +396,7 @@ export class AbilityFX {
         lightning.bolt(from, to, .05, calm * (.25 + .6 * left) * (.5 + random() * .6), i % 3 ? 0 : 1);
       }
     }
+    lightning.tint(CHANNEL, HALO);
     for (const enemy of sim.enemies ?? []) {
       if (!(enemy.stunRemaining > 0)) continue;
       const center = enemyViews?.get(enemy.id)?.model?.position ?? this.center.set(enemy.x, enemy.y, enemy.z);
@@ -346,6 +422,7 @@ export class AbilityFX {
     this.update(sim, { quaternion: new THREE.Quaternion() }, .016, false, null);
     this.note({ type: 'stun', x: at.x, y: at.y, z: at.z, radius: 3, stunned: [{ x: at.x, y: at.y + 1, z: at.z - 1 }] }, false);
     this.note({ type: 'melee', hits: 1, targets: [{ x: at.x, y: at.y, z: at.z }] }, false);
+    for (const id of Object.keys(BOOST_LIGHT)) this.note({ type: 'boost', stage: 'trigger', id, radius: 3, ...at, targets: [{ x: at.x, y: at.y + 1, z: at.z - 1 }] }, false);
     this.crackle(sim, null, .016, false, null);
   }
 

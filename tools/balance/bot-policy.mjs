@@ -1,4 +1,4 @@
-// How the scripted players decide what to do: aiming, steering, dodging hazards and boss attacks,
+// How the scripted players decide what to do, and how well their hands do it: aiming, steering, dodging hazards and boss attacks,
 // and going to objectives. Shared by the headless balance runs (balance-bot.mjs) and the browser
 // playthrough check (tools/performance/soak.mjs), which is why it has no Node-only imports.
 import { ARENA, TISSUE_SOLID_RADIUS, withinHazard } from '../../dist/simulation.mjs';
@@ -349,4 +349,74 @@ export function think(sim, rover, memory, clock) {
     input.fire = false;
   }
   return input;
+}
+
+// How well a scripted player's hands follow what think() decides. `stock` hands are perfect: they snap
+// onto a target in one step and react at once, which hides most of what a person finds hard. The others
+// turn at a limited rate (radians a second), take `react` seconds to start toward a new target, hold an
+// aim that wanders off it, fire only when nearly on target (`window` radians), and miss some of the
+// warnings (`miss`, a share of them).
+export const HANDS = Object.freeze({
+  stock: null,
+  good: Object.freeze({ turn: 8, react: .18, wander: .008, window: .06, miss: 0 }),
+  average: Object.freeze({ turn: 4.5, react: .28, wander: .016, window: .07, miss: .1 }),
+  novice: Object.freeze({ turn: 2.6, react: .5, wander: .03, window: .09, miss: .35 }),
+});
+
+const wrap = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+
+// One decision for a player with the given hands: think(), the dodges, then what the hands make of it.
+// `state` is theirs to keep between steps (start with {}), `dodge: false` leaves warnings unheeded.
+export function play(sim, rover, memory, clock, step, hands = null, state = {}, dodge = true) {
+  const { player } = sim, { yaw, pitch } = player;
+  if (!hands) {
+    const input = think(sim, rover, memory, clock);
+    if (dodge) { dodgeHazard(sim, input, memory); dodgeBoss(sim, input); }
+    return input;
+  }
+  // A person shoots back at whoever is shooting at them: a soldier that has just hit this suit.
+  for (const event of sim.events ?? []) {
+    if (event.type !== 'damage' || event.target !== 'player') continue;
+    if (sim.enemies.some(enemy => enemy.id === event.id && enemy.type === 'nanonaut')) { state.shotBy = event.id; state.shotUntil = clock + 2.5; }
+  }
+  const everyone = sim.enemies, shooter = clock < (state.shotUntil ?? 0) ? everyone.find(enemy => enemy.id === state.shotBy) : null;
+  if (shooter && distance(shooter, player) < 30) sim.enemies = [shooter];
+  const input = think(sim, rover, memory, clock);
+  sim.enemies = everyone;
+  // A warning is noticed or not once, when it starts.
+  if (sim.organ?.phase !== state.phase) {
+    state.phase = sim.organ?.phase;
+    if (state.phase === 'warning') state.missed = Math.random() < hands.miss;
+  }
+  if (dodge && !state.missed) dodgeHazard(sim, input, memory);
+  if (dodge && Math.random() > hands.miss) dodgeBoss(sim, input);
+
+  const drift = scale => (Math.random() - .5) * hands.wander * scale * Math.sqrt(step) * 6;
+  state.offYaw = (state.offYaw ?? 0) * (1 - 1.5 * step) + drift(1);
+  state.offPitch = (state.offPitch ?? 0) * (1 - 1.5 * step) + drift(.6);
+  const turn = wrap(player.yaw + state.offYaw - yaw), most = hands.turn * step;
+  if (Math.abs(turn) > .4 && !state.turning) { state.turning = true; state.wait = hands.react * (.7 + Math.random() * .6); }
+  if (Math.abs(turn) < .1) state.turning = false;
+  state.wait = Math.max(0, (state.wait ?? 0) - step);
+  const turned = state.wait > 0 ? 0 : Math.max(-most, Math.min(most, turn)), left = turn - turned;
+  // The feet still go where they were meant to, whichever way the suit faces.
+  if (input.moveX !== undefined) {
+    const { moveX, moveZ } = input, cos = Math.cos(left), sin = Math.sin(left);
+    input.moveX = moveX * cos - moveZ * sin;
+    input.moveZ = moveX * sin + moveZ * cos;
+  }
+  player.pitch = pitch + Math.max(-most, Math.min(most, player.pitch + state.offPitch - pitch));
+  player.yaw = yaw + turned;
+  if (Math.abs(left) > hands.window) input.fire = false;
+  return input;
+}
+
+// Picks one of the boosts on offer between waves (boosts.mjs), at random, a couple of seconds after they
+// appear. Returns the id it took, or null.
+export function pickBoost(sim, state, clock) {
+  if (!sim.boostOffer?.length) { state.offeredAt = null; return null; }
+  state.offeredAt ??= clock;
+  if (clock - state.offeredAt < 2) return null;
+  const id = sim.boostOffer[Math.floor(Math.random() * sim.boostOffer.length)];
+  return sim.takeBoost(id) ? id : null;
 }

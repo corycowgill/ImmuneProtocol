@@ -9,6 +9,7 @@
 //   __look.frame()                      render one finished frame and the HUD
 // Query: ?area=artery&scenario=boss|brain|nanobot|airway|gastric|hazard|none
 //   &quality=low|medium|high|ultra
+//   &boosts offer boosts at the mission's pauses (off otherwise, so the heart and the junction start at once).
 //   &fast   skip the loading screen's rehearsal (every pathogen, hazard, weapon and suit drawn once).
 //           The picture is the same; the first frame that shows something new compiles its shader then.
 import { World } from './world.mjs';
@@ -28,7 +29,7 @@ let resolveReady;
 const look = window.__look = { ready: new Promise(resolve => { resolveReady = resolve; }), errors: [] };
 addEventListener('error', event => look.errors.push(event.message));
 try {
-  const sim = new Simulation(area, { ai: { seed: 31 }, encounterSeed: 31 });
+  const sim = new Simulation(area, { ai: { seed: 31 }, encounterSeed: 31, boosts: query.has('boosts') });
   const world = new World($('world')); world.setQuality(query.get('quality') ?? 'high');
   if (query.has('fast')) {
     const { weaponModelsReady } = await import('./arsenal-models.mjs');

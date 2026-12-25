@@ -45,6 +45,13 @@ export const hudFeed = {
   hint: null,
   // Junction supply: what the next wave holds { name, plan }.
   forecast: null,
+  // The boosts on offer (boosts.mjs), one card for each of the page's three choice buttons, and how much
+  // of the time to choose is left (0 to 1): { cards: [{ detail, icon, color, special }], taken, left }.
+  boost: null,
+  // The specials this suit holds: [{ id, name, icon, color, rank, pulse }]; pulse fades from 1 to 0
+  // after one went off (boostPulses: when each last did).
+  boosts: [],
+  boostPulses: new Map(),
   suit: { value: 100, critical: false },
   // { label, count, size, hidden, state: ready | low | empty | reloading, message, reload }.
   ammo: { label: '', count: 0, size: 0, hidden: false, state: 'ready', message: '', reload: 0 },

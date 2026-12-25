@@ -1536,6 +1536,9 @@ for (const button of supplyButtons) {
 }
 
 function selectJunctionSupply(choice) {
+  // The same three buttons, keys and D-pad directions choose a boost while there are any on offer.
+  const { sim } = session, boost = sim.boostOffer?.[supplyButtons.findIndex(button => button.dataset.junctionSupply === choice)];
+  if (sim.boostOffer) return !!boost && (session.onlineRun ? coopClient.send({ type: 'boost', id: boost }) : sim.takeBoost(boost));
   return session.onlineRun ? coopClient.send({ type: 'supply', choice }) : session.sim.selectJunctionSupply(choice);
 }
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => byId(button.dataset.close).close()));

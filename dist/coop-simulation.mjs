@@ -4,6 +4,7 @@ import { restockThrowables, settleOnTerrain, snapshotThrowables, throwItems, use
 import { DIFFICULTIES } from './difficulty.mjs';
 import { groundHeight } from './terrain.mjs';
 import { companionOf, createDrone, snapshotDrone } from './companions.mjs';
+import { boostDash, freshBoosts, offerBoosts } from './boosts.mjs';
 import { COOP_MAX_PLAYERS, COOP_SUITS, DEFAULT_COOP_SUIT } from './coop-protocol.mjs';
 
 const normalizeSuit = suit => COOP_SUITS.includes(suit) ? suit : DEFAULT_COOP_SUIT;
@@ -50,6 +51,7 @@ class CoopSuit {
     this.spawn = spawn;
     this.repairAmount = repairAmount;
     this.baseMagazineSize = RULES.magazine;
+    Object.assign(this, freshBoosts());
     this.weaponLoadout = Object.freeze(normalizeWeaponLoadout({ ...weaponLoadout, slot: 'primary' }));
     this.configuredWeapon = weaponStats(this.weaponLoadout);
     this.player = { id, name, suit: normalizeSuit(suit), ammo: this.magazineSize, score: 0, kills: 0, linked: true };
@@ -168,6 +170,7 @@ export class CoopSimulation extends Simulation {
     this.players = this.suits.map(member => member.player);
     this.equipSuit(suit);
     restockThrowables(suit);
+    if (this.boostOpened != null) offerBoosts(this, suit);
     return [this.squadEvent({ type: 'suit', stage: 'joined', playerId: suit.player.id, name: suit.player.name })];
   }
 
@@ -176,6 +179,8 @@ export class CoopSimulation extends Simulation {
     this.createSquad(this.suits.map(({ player, weaponLoadout }) => ({
       id: player.id, name: player.name, suit: player.suit, weaponLoadout,
     })));
+    // Cards put out as the mission began went to the suits that were there before.
+    if (this.boostOpened != null) for (const suit of this.suits) offerBoosts(this, suit);
     // The squad is rebuilt after the shared state is restored; bring each suit back too.
     if (checkpoint) {
       this.restoreSuits(checkpoint.suits);
@@ -192,6 +197,12 @@ export class CoopSimulation extends Simulation {
     this.setWeaponLoadout({ ...normalizeWeaponLoadout(loadout), slot: suit.weaponLoadout.slot }, suit);
     if (this.phase === 'ready') suit.player.ammo = suit.magazineSize;
     return true;
+  }
+
+  // Each player chooses for their own suit only.
+  takeBoostFor(id, boost) {
+    const suit = this.suitsById.get(id);
+    return !!suit?.player.linked && this.takeBoost(boost, suit);
   }
 
   attackPlayer(id) {
@@ -307,6 +318,7 @@ export class CoopSimulation extends Simulation {
     this.carryTurret(!!input.carry, suit);
     useMelee(this, suit, input, dt);
     throwItems(this, suit, input, dt);
+    boostDash(this, suit);
     const repairing = this.updateRepair(dt, input.repair, suit);
     this.updateRifle(dt, input, repairing, suit);
     player.aiming = Boolean(input.aim && !repairing && !suit.reloading);
@@ -528,6 +540,7 @@ export class CoopSimulation extends Simulation {
       pings: this.pings.map(ping => ({ ...ping })),
       turretPlacement: player.downed ? null : this.turretPlacementFor(player, suit),
       turretCharges: suit.turretCharges, canRedeployTurret: false,
+      boosts: [...suit.boosts], boostOffer: suit.boostOffer && [...suit.boostOffer], boostTaken: suit.boostTaken, boostRemaining: this.boostRemaining,
       nodes,
       enemies: this.enemies.map(snapshotEnemy),
       projectiles: this.projectiles.map(({ owner, ...projectile }) => ({ ...projectile, ownerId: owner.id })),

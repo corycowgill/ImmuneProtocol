@@ -233,6 +233,23 @@ export class CanvasUiRenderer {
         // Bring the drone back: drone with a returning arrow.
         drone(); stroke('M18 21.5h-6a3.5 3.5 0 0 1 0-7h1M10.5 12.8l2.5 1.7-2 2.3');
         break;
+      // The boosts' own marks; the others are the suit's moves they go with.
+      case 'crit':
+        // A pathogen bursting from its middle.
+        stroke('M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M18.7 5.3l-2.8 2.8M8.1 15.9l-2.8 2.8');
+        c.beginPath(); c.arc(12, 12, 2.6, 0, Math.PI * 2); c.fill();
+        break;
+      case 'arc':
+        // A spark that jumps from one body to the next.
+        c.beginPath(); c.arc(4.6, 17.6, 2.6, 0, Math.PI * 2); c.stroke(); c.beginPath(); c.arc(19.4, 6.4, 2.6, 0, Math.PI * 2); c.stroke();
+        stroke('M7 15.4l4-6 2.4 5.2 3.8-5.8');
+        break;
+      case 'health':
+        fill('M9.2 4h5.6v5.2H20v5.6h-5.2V20H9.2v-5.2H4V9.2h5.2z', .35); stroke('M9.2 4h5.6v5.2H20v5.6h-5.2V20H9.2v-5.2H4V9.2h5.2z');
+        break;
+      case 'buff':
+        stroke('M5 12.5 12 6l7 6.5M5 19l7-6.5 7 6.5');
+        break;
       default:
         turretBody();
     }
@@ -431,6 +448,19 @@ export class CanvasUiRenderer {
         if (item.selected) this.icon('check', { x: r.x + 8, y: r.y + (r.h - 16) / 2, w: 16, h: 16 }, t.green);
         else if (item.key) this.label(keycap(item.key), { x: r.x + 6, y: r.y, w: 30, h: r.h }, 12, t.paper, 700, 'center');
         this.centred(upper(item.text), { x: r.x + 7 + lead, y: r.y + 3, w: r.w - 14 - lead, h: r.h - 6 }, item.size, item.selected ? t.green : t.paper, 700, lead ? 'left' : 'center', { tracking: .4, leading: 1.2 });
+        return;
+      }
+      if (item.variant === 'boost') {
+        // A boost on offer: its colour along the top, its key, its mark, its name and what it does.
+        this.box(r, item.selected ? '#26382df6' : active ? '#24363ef2' : '#131f27ee', item.selected || active ? t.green : '#ffffff2b', 3);
+        this.box({ x: r.x, y: r.y, w: r.w, h: 3 }, item.color, null, 0);
+        const { inset, mark, side } = item, y = r.y + (item.compact ? 7 : 11), name = upper(item.text), key = item.key ? 26 : 0;
+        const markAt = side ? { x: r.x + inset - 1, y: r.y + (r.h - 24) / 2 + 1, w: 24, h: 24 } : { x: r.x + inset, y: y + (item.top - mark) / 2, w: mark, h: mark };
+        if (item.selected) this.icon('check', markAt, t.green); else this.touchIcon(item.icon ?? 'buff', markAt, item.color);
+        const x = r.x + inset + (side || mark + 8);
+        this.label(name, { x, y, w: r.x + r.w - x - inset - (side ? 0 : key), h: item.top }, item.nameSize, item.selected ? t.green : t.paper, 800, 'left', { tracking: .3, raw: true });
+        if (key) this.label(keycap(item.key), { x: r.x + r.w - inset - 22, y: y - 2, w: 24, h: item.top + 4 }, 12, t.paper, 700, 'right');
+        this.text(item.detail, { x: side ? x : r.x + inset, y: y + item.top + (side ? 1 : item.compact ? 3 : 7), w: r.w - inset * 2 - side, h: r.h }, item.detailSize, '#c9d5d9', 500, 'left', item.rows, 1.32);
         return;
       }
       if (item.variant === 'menu') {
@@ -657,6 +687,14 @@ export class CanvasUiRenderer {
     if (kind === 'prompt') return this.prompt(item, r);
     if (kind === 'lanes') return this.lanes(item, r);
     if (kind === 'ability') return this.ability(item, r);
+    if (kind === 'boost') {
+      // A special the suit holds. It flares in its own colour when it goes off.
+      this.box(r, item.pulse > 0 ? item.color + Math.round(40 + 150 * item.pulse).toString(16).padStart(2, '0') : 'rgba(7,12,14,.7)', item.color + '70', 3);
+      const side = r.w * .68;
+      this.touchIcon(item.icon, { x: r.x + (r.w - side) / 2, y: r.y + (r.h - side) / 2, w: side, h: side }, item.pulse > .5 ? '#0c1416' : item.color);
+      if (item.rank > 1) this.text(String(item.rank), { x: r.x, y: r.y + r.h - 9, w: r.w - 2, h: 10 }, 9, '#f4fbf6', 800, 'right', 1, 1);
+      return;
+    }
     if (kind === 'radar') return this.radar(item, r);
     if (kind === 'rounds') {
       // One tick per round, spent rounds dim; large magazines fall back to a smooth bar.

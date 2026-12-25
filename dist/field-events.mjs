@@ -53,7 +53,7 @@ let observedStep = null;
 // Over in a moment: nothing to tell once that moment has passed. Every other event changes what the
 // player has to know (a wave, a boss, a suit, a gash, an objective) and is told however late it comes.
 const MOMENTARY = new Set(['shot', 'hit', 'kill', 'damage', 'enemyAttack', 'explosion', 'stun', 'throw', 'melee', 'dash', 'jump', 'land', 'mantle',
-  'slide', 'crouch', 'step', 'dodge', 'reload', 'swap', 'dry', 'repair', 'repairStart', 'repairStop', 'guard', 'grip', 'ping', 'surge', 'turret', 'drone']);
+  'slide', 'crouch', 'step', 'dodge', 'reload', 'swap', 'dry', 'repair', 'repairStart', 'repairStop', 'guard', 'grip', 'ping', 'surge', 'turret', 'drone', 'boost']);
 const lasting = event => event.type === 'kill' ? event.enemyType === 'colony' : !MOMENTARY.has(event.type) && event.stage !== 'ability';
 const SILENT = { play() {} };
 
@@ -104,8 +104,8 @@ function tell(events, audio) {
         }
         continue;
       }
-      if (event.type === 'kill' && Number.isFinite(event.x)) {
-        // A teammate's kill skips the confirmation tick but the pathogen still dies audibly.
+      if ((event.type === 'kill' || event.type === 'boost') && Number.isFinite(event.x)) {
+        // A teammate's kill skips the confirmation tick but the pathogen still dies audibly; their boosts sound from where they are.
         const { x, z, yaw } = session.sim.player;
         const dx = event.x - x, dz = event.z - z, distance = Math.hypot(dx, dz);
         audio.play({ ...event, teammate: true, distance, pan: (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / Math.max(1, distance) });
@@ -223,6 +223,8 @@ function tell(events, audio) {
         announce('ANTIBODY CACHE SECURED', collector && collector.id !== session.sim.player.id ? 'COLLECTED BY ' + (collector.name || 'TEAMMATE').toUpperCase() : 'SUIT PATCHED · MAGAZINE FULL · +1 GRENADE · +250', 2.2, 'good');
       }
     }
+    // A special the suit holds went off: its mark in the HUD lights up.
+    if (event.type === 'boost' && event.stage === 'trigger' && !teammate) hudFeed.boostPulses.set(event.id, session.sim.clock);
     // Only your own turret's and drone's orders are announced.
     if (event.type === 'turret' && !teammate) {
       if (event.stage === 'deployed') announce('AUTO-TURRET ONLINE', 'COVERING THIS POSITION', 1.8);
@@ -296,7 +298,8 @@ function tell(events, audio) {
         } else announce(session.sim.boss ? 'MEGA VIRUS' : pattern ? pattern.name.toUpperCase() : session.sim.organWave?.toUpperCase() ?? 'WAVE ' + pad(event.wave), detail);
       } else if (session.sim.settling) {
         announce('INLETS CLEAR', session.sim.gash ? 'SEAL THE GASH TO EXTRACT' : 'REPAIR TISSUE BEFORE EXTRACTION', 2.8, 'good');
-      } else if (event.wave < session.sim.waves && session.sim.gastric?.stage !== 'intake') {
+      // With boosts on offer the panel says enough, and has this place.
+      } else if (event.wave < session.sim.waves && session.sim.gastric?.stage !== 'intake' && !session.sim.boostOffer) {
         announce('WAVE CONTAINED', session.sim.junctionForecast ? 'CHOOSE SUPPORT FOR THE NEXT WAVE' : 'RELOAD AND REPAIR TISSUE', 3, 'good');
       }
     }

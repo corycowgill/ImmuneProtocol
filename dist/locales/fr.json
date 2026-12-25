@@ -165,7 +165,6 @@
   "Arenas": "Arènes",
   "Armored front blocks shots": "L’avant blindé bloque les tirs",
   "Armory": "Armurerie",
-  "Armory opens in": "Armurerie dans",
   "Armory sections": "Sections de l’armurerie",
   "Armory Weapons, parts, skins, decals and charms": "Armurerie Armes, pièces, skins, décalques et breloques",
   "Armour leads tissue attackers. Get an angle on the colony behind it.": "Les blindés mènent les attaquants du tissu. Trouve un angle sur la colonie derrière.",
@@ -1991,7 +1990,23 @@
   "throwing arm": "bras de lancer",
   "Tools": "Outils",
   "View models": "Voir les modèles",
-  "You can change it at any time in Settings or Operators.": "Tu peux la changer à tout moment dans Paramètres ou Opérateurs."
+  "You can change it at any time in Settings or Operators.": "Tu peux la changer à tout moment dans Paramètres ou Opérateurs.",
+  "Antibody arc": "Arc d’anticorps",
+  "Choose a boost": "Choisis un bonus",
+  "Complement cascade": "Cascade du complément",
+  "Critical kills burst and hurt what is near them.": "Les éliminations critiques éclatent et blessent ce qui est proche.",
+  "Cytokine pulse": "Pulsation de cytokines",
+  "Cytotoxic rounds": "Balles cytotoxiques",
+  "Dash through pathogens to burn them and throw them aside.": "Traverse les pathogènes d’une ruée pour les brûler et les écarter.",
+  "Each repair pulse strikes the pathogens nearest the tissue.": "Chaque impulsion de réparation frappe les pathogènes les plus proches du tissu.",
+  "Every third hit arcs on to the nearest pathogen.": "Un coup au but sur trois rebondit vers le pathogène le plus proche.",
+  "Kills at close range mend your suit.": "Les éliminations à courte portée réparent ta combinaison.",
+  "Lasts until the mission ends.": "Dure jusqu’à la fin de la mission.",
+  "Left": "Gauche",
+  "Lysozyme dash": "Ruée de lysozyme",
+  "Phagocyte": "Phagocyte",
+  "Reloading an empty magazine stuns everything around you.": "Recharger un chargeur vide paralyse tout ce qui t’entoure.",
+  "Right": "Droite"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} SUR 4 OUVERTES",
@@ -2176,6 +2191,7 @@
   "EXTRACT IN {0}s": "EXTRACTION DANS {0} S",
   "NEXT WAVE IN {0}s": "VAGUE SUIVANTE DANS {0} S",
   "OPENS IN {0}s": "OUVERTURE DANS {0} S",
-  "TEAL {0}": "CYAN {0}"
+  "TEAL {0}": "CYAN {0}",
+  "{0} · {1} of {2} unlocked": "{0} · {1} sur {2} débloqués"
  }
 }

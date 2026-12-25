@@ -165,7 +165,6 @@
   "Arenas": "战场",
   "Armored front blocks shots": "正面装甲可挡子弹",
   "Armory": "军械库",
-  "Armory opens in": "军械库开放倒计时",
   "Armory sections": "军械库分区",
   "Armory Weapons, parts, skins, decals and charms": "军械库 武器、配件、皮肤、贴花与挂饰",
   "Armour leads tissue attackers. Get an angle on the colony behind it.": "装甲单位率领组织攻击者。找好角度攻击其后的菌落。",
@@ -1991,7 +1990,23 @@
   "throwing arm": "投掷手臂",
   "Tools": "工具",
   "View models": "查看模型",
-  "You can change it at any time in Settings or Operators.": "你可以随时在“设置”或“干员”中更改。"
+  "You can change it at any time in Settings or Operators.": "你可以随时在“设置”或“干员”中更改。",
+  "Antibody arc": "抗体电弧",
+  "Choose a boost": "选择一项强化",
+  "Complement cascade": "补体级联",
+  "Critical kills burst and hurt what is near them.": "暴击击杀会爆裂并伤害附近的目标。",
+  "Cytokine pulse": "细胞因子脉冲",
+  "Cytotoxic rounds": "细胞毒性弹",
+  "Dash through pathogens to burn them and throw them aside.": "疾冲穿过病原体，将其灼伤并撞开。",
+  "Each repair pulse strikes the pathogens nearest the tissue.": "每次修复脉冲都会打击离组织最近的病原体。",
+  "Every third hit arcs on to the nearest pathogen.": "每第三次命中会跳向最近的病原体。",
+  "Kills at close range mend your suit.": "近距离击杀会修补战甲。",
+  "Lasts until the mission ends.": "持续到任务结束。",
+  "Left": "左",
+  "Lysozyme dash": "溶菌酶疾冲",
+  "Phagocyte": "吞噬细胞",
+  "Reloading an empty magazine stuns everything around you.": "空弹匣换弹会眩晕周围的一切。",
+  "Right": "右"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0}/4 已开启",
@@ -2176,6 +2191,7 @@
   "EXTRACT IN {0}s": "{0} 秒后撤离",
   "NEXT WAVE IN {0}s": "{0} 秒后下一波",
   "OPENS IN {0}s": "{0} 秒后开启",
-  "TEAL {0}": "青绿 {0}"
+  "TEAL {0}": "青绿 {0}",
+  "{0} · {1} of {2} unlocked": "{0} · 已解锁 {1}/{2}"
  }
 }

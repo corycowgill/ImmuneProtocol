@@ -368,10 +368,10 @@ export function dodges(sim, player, origin) {
   return true;
 }
 
-const pushable = enemy => !enemy.boss && !enemy.segmentOf && !enemy.nest && enemy.type !== 'colony';
+export const pushable = enemy => !enemy.boss && !enemy.segmentOf && !enemy.nest && enemy.type !== 'colony';
 
 // Knocks a pathogen out of whatever it was doing: off the tissue it held, out of a windup.
-function interrupt(sim, enemy, seconds) {
+export function interrupt(sim, enemy, seconds) {
   if (!pushable(enemy)) return;
   // A Grip Phage clinging to a suit is torn off it as well as anything latched onto tissue.
   const tearing = enemy.latched || enemy.attackingTissue || enemy.action === 'cling';
@@ -382,6 +382,13 @@ function interrupt(sim, enemy, seconds) {
   enemy.attackCooldown = Math.max(enemy.attackCooldown ?? 0, seconds);
   enemy.stunRemaining = Math.max(enemy.stunRemaining ?? 0, seconds * .5);
   return tearing;
+}
+
+// Throws a pathogen back along (x, z) over the next few tenths of a second (see knockBack), not at once.
+export function shove(enemy, x, z, metres) {
+  if (!pushable(enemy)) return;
+  enemy.knockVX = x * metres * KNOCK_DECAY;
+  enemy.knockVZ = z * metres * KNOCK_DECAY;
 }
 
 export function useMelee(sim, suit, input, dt) {
@@ -427,9 +434,7 @@ function landMelee(sim, suit) {
     if (pushable(enemy)) {
       const awayX = distance < 1e-3 ? forwardX : dx / distance;
       const awayZ = distance < 1e-3 ? forwardZ : dz / distance;
-      // Thrown back over the next few tenths of a second (see knockBack), not teleported.
-      enemy.knockVX = awayX * push * KNOCK_DECAY;
-      enemy.knockVZ = awayZ * push * KNOCK_DECAY;
+      shove(enemy, awayX, awayZ, push);
     }
     sim.hitEnemy(enemy, damage, false, point, 'melee', suit);
   }
