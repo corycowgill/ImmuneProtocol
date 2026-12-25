@@ -1102,7 +1102,7 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
       const reach = size * 2 + random() * 3;
       neuronParts.push(strand([[x + Math.cos(angle) * size * .3, size * .5, z + Math.sin(angle) * size * .3], [x + Math.cos(angle) * size * 1.1, .3, z + Math.sin(angle) * size * 1.1],
         [x + Math.cos(angle + .15) * reach, .05, z + Math.sin(angle + .15) * reach]],
-      { radius: t => size * (.2 * (1 - t) + .16 * Math.exp(-t * 7)) + .03, segments: 16, radial: 7, ends: [0, .2], tile: 0 }));
+      { radius: t => size * (.2 * (1 - t) + .16 * Math.exp(-t * 7)) + .03, segments: 16, radial: 12, ends: [0, .2], tile: 0 }));
     }
     somas.push(new THREE.Vector3(x, size * .9, z), top);
   }
