@@ -1694,7 +1694,7 @@ const focus = [];
 
 const MIST = {
   artery: { color: 0xa83a3a, opacity: .16 }, junction: { color: 0xa03a40, opacity: .16 }, heart: { color: 0xb04030, opacity: .14 },
-  lungs: { color: 0x8098d0, opacity: .07 }, stomach: { color: 0x8a8030, opacity: .07 }, intestines: { color: 0xffb08a, opacity: .14 },
+  lungs: { color: 0x8098d0, opacity: .07 }, stomach: { color: 0x8a8030, opacity: .07 }, intestines: { color: 0xb070b0, opacity: .05 },
   colon: { color: 0x9aa858, opacity: .2 }, lymph: { color: 0xb8c4ff, opacity: .18 }, ear: { color: 0x8ac8ff, opacity: .15 },
   brain: { color: 0x8a64e8, opacity: .16 },
 };

@@ -32,9 +32,10 @@ const PROFILES = {
   },
   intestines: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
-    seed: 15387, floor: 0xf2cfc4, wall: 0xf6989c, ceiling: 0xe98786,
-    background: 0x241119, fog: 0x4c3444, density: .034, back: 0xff9a8f, key: 0xffc391,
-    low: 0x783039, accent: 0xec9e8b, atmosphere: 0xf3ad9b, hazard: 0xffba79,
+    seed: 15387, floor: 0xffe0b4, wall: 0xa86c98, ceiling: 0x8c5a88,
+    background: 0x1a0c24, fog: 0x472256, density: .037, back: 0xffcca4, key: 0xb084f4,
+    low: 0x301234, accent: 0xffb48c, atmosphere: 0xf3ad9b, hazard: 0xffba79,
+    light: { sky: 0xd890c0, ambient: .6, backlight: 2.4, fill: .9, warm: 310, side: 140, anatomy: 0xffedf3 },
   },
   colon: {
     surfaces: ['biofilm', 'mucosa', 'mucosa'],
@@ -558,8 +559,8 @@ function makeIntestines(root, skin, lobe, random, glow) {
   tubes(root, folds, skin(0xf0b0a2));
   tubes(root, pillars, skin(0xd08078));
   // The villus forest itself lives in level-props.mjs.
-  centerGlow(root, glow, 4, 4, -34, 0xffa57f, 204, 28);
-  centerGlow(root, glow, -16, 3.3, -9, 0xfac095, 126, 23);
+  centerGlow(root, glow, 4, 4, -34, 0xffa078, 280, 28);
+  centerGlow(root, glow, -16, 3.3, -9, 0xffb890, 200, 23);
   return () => {};
 }
 
