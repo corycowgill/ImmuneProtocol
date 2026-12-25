@@ -14,6 +14,7 @@ import { bodyGlow, keepArmsLength } from './pathogen-views.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
 import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
 import { leavesCover } from './post-fx.mjs';
+import { setRawFlesh } from './wounds.mjs';
 
 const TAU = Math.PI * 2;
 const Y_AXIS = new THREE.Vector3(0, 1, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -168,6 +169,7 @@ export class DeathFX {
     this.restEuler = new THREE.Euler();
     // Wet tissue with veins and mottling, tinted per chunk; machine scrap wears it as grime.
     const flesh = fleshTextures();
+    setRawFlesh(flesh.map); // the same tissue shows inside a living body's wounds
     // Lumps, shards and rods: one draw per shape however many fly. `finish` is what each chunk
     // glows with, and whether it is metal.
     const lump = chunkMaterial(flesh);
