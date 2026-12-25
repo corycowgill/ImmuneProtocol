@@ -1135,7 +1135,8 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
     return { line, life: 0 };
   });
   const point = new THREE.Vector3();
-  return (dt, active) => {
+  let charge = .3;
+  return (dt, active, reduced) => {
     const rate = active ? 2.1 : 1;
     for (let i = 0; i < pulseCount; i++) {
       const pulse = pulses[i];
@@ -1157,7 +1158,8 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
       halo.setXY(i, 5 + flashes[i] * 5, .08 + flashes[i] * .5);
     }
     halo.needsUpdate = true;
-    fibreMaterial.emissiveIntensity = (active ? .7 : .3) + Math.sin(time.value * 7) * .04;
+    charge = reduced ? (active ? .7 : .3) : THREE.MathUtils.damp(charge, active ? .7 : .3, 2.5, dt);
+    fibreMaterial.emissiveIntensity = charge + Math.sin(time.value * 7) * .04;
     for (const arc of arcs) {
       arc.life -= dt;
       if (arc.life <= 0 && Math.random() < dt * (active ? 2.2 : .6)) {
@@ -1611,7 +1613,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
 
   if (area === 'brain') {
     const web = neuralWeb(root, glow, time, random, nodes, obstacles);
-    updates.push((dt, sim) => web(dt, sim?.organ?.phase === 'active' || sim?.boss?.state === 'exposed'));
+    updates.push((dt, sim, reduced) => web(dt, sim?.organ?.phase === 'active' || sim?.boss?.state === 'exposed', reduced));
   }
 
   if (area === 'lungs' || area === 'stomach' || area === 'ear') {
