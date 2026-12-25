@@ -444,8 +444,11 @@ export function thinUpClose(glow, near, far) {
   return glow;
 }
 
-// Many soft additive glows in one draw: camera-facing cards whose `halo` attribute is each one's
-// width in metres and its brightness.
+// Many soft additive glows in one draw: cards whose `halo` attribute is each one's width in metres
+// and its brightness. Each stands a little behind the body it surrounds and faces the camera's place,
+// whichever way the camera looks: or the trunk that rises from the body would lean through the card
+// and be cut in two, dark in front and lit behind. Right under a body, where it still would be, the
+// glow is gone.
 function haloBatch(map, places, colorOf) {
   const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1));
   geometry.instanceCount = places.length;
@@ -458,9 +461,11 @@ function haloBatch(map, places, colorOf) {
     uniforms: { map: { value: map } },
     vertexShader: `attribute vec3 at, tint; attribute vec2 halo; varying vec2 vUv; varying vec4 vTint;
       void main() {
-        vUv = uv; vTint = vec4(tint, halo.y);
         vec4 view = modelViewMatrix * vec4(at, 1.0);
-        view.xy += position.xy * halo.x;
+        float distant = length(view.xyz), away = 1. + 2.4 / distant;
+        vec3 to = view.xyz / distant, right = normalize(vec3(-to.z, 0., to.x));
+        vUv = uv; vTint = vec4(tint, halo.y * smoothstep(2.5, 5., distant));
+        view.xyz = view.xyz * away + (right * position.x + cross(right, to) * position.y) * halo.x * away;
         gl_Position = projectionMatrix * view;
       }`,
     fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
@@ -817,7 +822,7 @@ function placeOnRing(patrol, ring, angle, random) {
 
 // ---------------------------------------------------------------- small intestine
 
-function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
+function villusForest(root, time, random, nodes, obstacles, keepOff, { pathDistance }) {
   // Bent onto the coarser finger before it takes its place (ground-growth.mjs).
   const finger = (rows, radial) => turned(fingerGeometry(rows, radial), radial, rows);
   const whole = morphing([[finger(16, 14), 300], [finger(8, 7), 0]]);
@@ -863,7 +868,9 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
       const r = Math.sqrt(random()) * .98;
       x = Math.cos(angle) * FLOOR_X * r;
       z = Math.sin(angle) * FLOOR_Z * r;
-    } while (nodes.some(node => Math.hypot(node.x - x, node.z - z) < 4.2) || pathDistance(x, z) < 1.1);
+      // (Nor under a terrace or a ledge: it would grow up through the step.)
+    } while (nodes.some(node => Math.hypot(node.x - x, node.z - z) < 4.2) || pathDistance(x, z) < 1.1 ||
+      keepOff.some(([ox, oz, radius]) => Math.hypot(ox - x, oz - z) < radius + .2));
     const height = .35 + random() ** 2 * 1.2;
     const width = .16 + random() * .16;
     tempE.set((random() - .5) * .3, random() * TAU, (random() - .5) * .3);
@@ -1100,7 +1107,7 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
       const reach = size * 2 + random() * 3;
       neuronParts.push(strand([[x + Math.cos(angle) * size * .3, size * .5, z + Math.sin(angle) * size * .3], [x + Math.cos(angle) * size * 1.1, .3, z + Math.sin(angle) * size * 1.1],
         [x + Math.cos(angle + .15) * reach, .05, z + Math.sin(angle + .15) * reach]],
-      { radius: t => size * (.2 * (1 - t) + .16 * Math.exp(-t * 7)) + .03, segments: 16, radial: 7, ends: [0, .2], tile: 0 }));
+      { radius: t => size * (.2 * (1 - t) + .16 * Math.exp(-t * 7)) + .03, segments: 16, radial: 12, ends: [0, .2], tile: 0 }));
     }
     somas.push(new THREE.Vector3(x, size * .9, z), top);
   }
@@ -1637,7 +1644,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
   }
 
   if (area === 'intestines') {
-    const setGrass = villusForest(root, time, random, nodes, obstacles, floorLayout(area, { nodes, obstacles, keepOff }));
+    const setGrass = villusForest(root, time, random, nodes, obstacles, keepOff, floorLayout(area, { nodes, obstacles, keepOff }));
     const drift = nutrientDrift(root, glow, 500, random, 0xffe2a0);
     updates.push((dt, sim) => drift(dt, time.value, sim?.organ?.phase === 'active' ? 2 : 0));
     updates.quality = setGrass;

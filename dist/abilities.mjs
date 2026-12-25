@@ -17,7 +17,7 @@ export const ABILITIES = Object.freeze({
 
 import { releaseCling } from './grip-phage.mjs';
 import { STEP_HEIGHT, groundHeight } from './terrain.mjs';
-import { SUIT_HEAD, STANCE, solidGround, solidSpan, surfaceUnder } from './solids.mjs';
+import { SUIT_HEAD, STANCE, solidCeiling, solidGround, solidSpan, surfaceUnder } from './solids.mjs';
 
 // Mantling: a suit in the air that runs into a ledge grabs it and pulls itself up, if the top
 // is within this reach of its feet (about 2.4 m from the floor at the top of a jump). It takes
@@ -154,10 +154,12 @@ export function settleOnTerrain(sim, suit, fromX, fromZ, dt) {
   const state = abilityState(suit);
   state.eye ??= player.y;
   const pieces = sim.terrain ?? [];
-  const solids = sim.solids ?? [];
+  let solids = sim.solids ?? [];
   // The ground under the suit: raised terrain and the solids it stands on (not ones overhead).
   // The body (its full footprint) stops at a wall's surface; it stands on what is under its feet.
   const head = headHeight(state);
+  // One that was dragged or pushed into something sheer walks out of it, and isn't set on its far top.
+  if (solidGround(solids, fromX, fromZ, state.feet, STANCE, head) > Math.max(CLIMB_CEILING, state.feet)) solids = solids.filter(solid => !solid.sheer);
   // A sheer edge is met by the body's footprint, so it stops the suit at any frame rate.
   const ground = (x, z, feet = state.feet) => Math.max(terrainUnderFootprint(pieces, x, z, sim.clock ?? 0), solidGround(solids, x, z, feet, undefined, head));
   const footing = (x, z, feet = state.feet) => Math.max(groundHeight(pieces, x, z, sim.clock ?? 0), solidGround(solids, x, z, feet, STANCE, head));
@@ -189,9 +191,12 @@ export function settleOnTerrain(sim, suit, fromX, fromZ, dt) {
   const floor = footing(player.x, player.z);
   if (!state.airborne && !state.slide && player.health > 0) stride(sim, suit, state, Math.hypot(player.x - fromX, player.z - fromZ), floor, dt);
   if (state.airborne) {
-    // The exact fall over the step, so a jump clears the same ledge at any frame rate.
+    // The exact fall over the step, so a jump clears the same ledge at any frame rate. A jump under
+    // a vessel ends where the head meets it.
+    const highest = solidCeiling(solids, player.x, player.z, state.feet, undefined, head) - head - .01;
     state.feet += (state.vy - ABILITIES.jump.gravity * dt * .5) * dt;
     state.vy -= ABILITIES.jump.gravity * dt;
+    if (state.feet > highest) { state.feet = highest; state.vy = Math.min(0, state.vy); }
     if (state.feet <= floor && state.vy <= 0) {
       sim.events.push({ type: 'land', playerId: player.id, speed: -state.vy, x: player.x, y: state.eye + floor, z: player.z });
       state.feet = floor;

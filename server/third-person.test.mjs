@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { thirdPersonPose, THIRD_PERSON } from '../dist/third-person.mjs';
+import { cameraSolids, suitSolids } from '../dist/solids.mjs';
+import { arenaObstacles } from '../dist/simulation.mjs';
 import { defaultSettings, OPTIONS } from '../dist/game-settings.mjs';
 
 const suit = { x: 0, y: 1.7, z: 0, yaw: 0, pitch: 0 };
@@ -31,4 +33,18 @@ test('scenery behind the suit pulls the camera in front of it', () => {
 test('the camera never drops into the floor', () => {
   const pose = thirdPersonPose({ ...suit, pitch: .9 }, 0, [], () => 1.2);
   assert.ok(pose.y >= 1.2 + .35 - 1e-9);
+});
+
+test('with its back to a clot the suit is not hidden by the cells that stand out of it', () => {
+  const solids = suitSolids('artery', arenaObstacles('artery')), seen = cameraSolids(solids, 'artery');
+  assert.equal(cameraSolids(solids, 'artery'), seen, 'worked out once');
+  assert.ok(solids.every(solid => seen.includes(solid)), 'and what a suit is stopped by still stops the camera');
+  assert.equal(cameraSolids(solids, 'colon'), solids);
+  // At the foot of a clot, looking straight away from it, the camera comes in to the shoulder instead
+  // of standing behind the outer cells.
+  for (const { x, z, r } of solids.filter(solid => solid.kind === 'dome')) {
+    const back = { ...suit, x, z: z - r - .5 }, reach = scenery => thirdPersonPose(back, 0, scenery, () => 0).reach;
+    assert.ok(reach(seen) < 1, `it stands ${reach(seen).toFixed(2)} m off`);
+    assert.ok(reach(solids) > 2);
+  }
 });

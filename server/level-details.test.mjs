@@ -6,8 +6,10 @@ import { arenaObstacles, TISSUE_NODES } from '../dist/simulation.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 import { chunkInstances, cullDecor, LOD_BACK, LOD_BEND, TAPER } from '../dist/decor-chunks.mjs';
 import { presets } from '../dist/graphics-presets.mjs';
-import { floorHeight, wallMargin } from '../dist/arena-scene.mjs';
-import { colony, morphing, swell } from '../dist/ground-growth.mjs';
+import { baseFloorHeight, floorHeight, wallMargin } from '../dist/arena-scene.mjs';
+import { ROOTED_ORDER, colony, morphing, swell } from '../dist/ground-growth.mjs';
+import { createOrganEnvironment } from '../dist/organ-world.mjs';
+import { groundHeight, terrainFootprints, terrainFor } from '../dist/terrain.mjs';
 
 const nodesOf = area => TISSUE_NODES[area] ?? ORGAN_MISSIONS[area]?.nodes ?? [];
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
@@ -280,5 +282,50 @@ test('the hair-fine lines on the floor know how thick they are, so none is drawn
     assert.match(shader.vertexShader, /transformed \+= normal/);
     cullDecor(new THREE.PerspectiveCamera(74, 16 / 9, .05, 220), null, 720);
     assert.equal(shader.uniforms.pictureRows.value, 720);
+  }
+});
+
+test('no air sac stands in the mouth of a bronchus', () => {
+  const nodes = nodesOf('lungs'), obstacles = arenaObstacles('lungs');
+  const organ = createOrganEnvironment('lungs', { membraneMaps: () => ({}), floorHeight, glow: null, nodes });
+  const props = createLevelProps('lungs', { glow: null, floorHeight, nodes, obstacles });
+  organ.root.updateMatrixWorld(true);
+  const rings = [], matrix = new THREE.Matrix4();
+  organ.root.traverse(({ isMesh, isInstancedMesh, geometry, matrixWorld }) => {
+    // The eight rings of cartilage of each mouth, 9 round by 45 along.
+    if (!isMesh || isInstancedMesh || geometry.attributes.position.count !== 8 * 10 * 46) return;
+    const { position } = geometry.attributes;
+    for (let i = 0; i < position.count; i++) rings.push(new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(matrixWorld));
+  });
+  assert.equal(rings.length, 2 * 3680);
+  props.root.getObjectByName('alveoli').traverse(mesh => {
+    for (let i = 0; mesh.isInstancedMesh && i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      const at = new THREE.Vector3().setFromMatrixPosition(matrix), r = Math.hypot(...matrix.elements.slice(0, 3));
+      assert.ok(rings.every(point => point.y < 0 || point.distanceTo(at) > r), `a sac at ${at.toArray().map(value => value.toFixed(1))} cuts through a ring`);
+    }
+  });
+});
+
+test('what grows from the floor is drawn before everything else seen through, and never through raised ground', () => {
+  for (const area of ['artery', 'junction', 'intestines']) {
+    const raised = terrainFor(area).filter(piece => piece.kind !== 'mound');
+    const { root } = createLevelProps(area, { glow: null, floorHeight, nodes: nodesOf(area), obstacles: arenaObstacles(area), keepOff: terrainFootprints(terrainFor(area)) });
+    const matrix = new THREE.Matrix4(), box = new THREE.Box3();
+    let rooted = 0;
+    root.traverse(mesh => {
+      if (mesh.material?.userData.rooted) { rooted++; assert.equal(mesh.renderOrder, ROOTED_ORDER, mesh.name); }
+      else if (mesh.isMesh && mesh.material.transparent && mesh.renderOrder !== -1) assert.ok(mesh.renderOrder > ROOTED_ORDER, mesh.name);
+      if (!mesh.isInstancedMesh) return;
+      mesh.geometry.computeBoundingBox();
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix);
+        const [x, y, z] = matrix.elements.slice(12), up = groundHeight(raised, x, z);
+        if (up < .2 || y - baseFloorHeight(x, z) > up - .15) continue;
+        const over = box.copy(mesh.geometry.boundingBox).applyMatrix4(matrix).max.y - baseFloorHeight(x, z) - up;
+        assert.ok(over < .03, `${area}: ${mesh.name} comes ${over.toFixed(2)} m up through the ground at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+      }
+    });
+    assert.ok(rooted > 10, `${area}: ${rooted}`);
   }
 });

@@ -13,9 +13,9 @@ import * as THREE from './vendor/three.module.js';
 import { PICTURE_ROWS, TAPER, chunkInstances, chunkParts } from './decor-chunks.mjs';
 import { ARENA_GROWTH, beyondRim, grow } from './arena-scale.mjs';
 import { wallMargin } from './arena-scene.mjs';
-import { behindStands, roofScale } from './landmarks.mjs';
+import { BRONCHUS_MOUTHS, BRONCHUS_REACH, behindStands, roofScale, sweepClear } from './landmarks.mjs';
 import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
-import { ball, colony, crater, films, joined, morphing, papillae, rooted, spreadPlatelet, swell, turned, withRoot } from './ground-growth.mjs';
+import { ball, colony, crater, films, joined, morphing, papillae, rooted, ROOTED_ORDER, spreadPlatelet, swell, turned, withRoot } from './ground-growth.mjs';
 import { floorLayout } from './floor-layout.mjs';
 import { seeded, bioMaterial, tissueSheen, addSway, lumpySphere, redCellGeometry, mergeGeometries, tube, taperedTube, tectorialMembrane, SplineCurve } from './level-props.mjs';
 import { leavesCover } from './post-fx.mjs';
@@ -353,7 +353,7 @@ function lungs(root, random, place, time) {
   // Alveoli: grape bunches of air sacs climbing the walls.
   const sac = bioMaterial('leukocyte', [1, 1], { color: 0xffc2cc, roughness: .28, clearcoat: .95, clearcoatRoughness: .12, sheen: 1,
     sheenColor: 0xffeef2, emissive: 0x5a1a28, emissiveIntensity: .32 });
-  const sacs = [];
+  const bunches = [];
   for (let bunch = 0; bunch < 34; bunch++) {
     const [cx, cz] = place.rim(.96, 1.08);
     const count = 10 + Math.floor(random() * 10), grown = [];
@@ -373,9 +373,24 @@ function lungs(root, random, place, time) {
       grown.push({ x, y, z, ry: random() * TAU, sx: s, sy: s * (.9 + random() * .2), color: tint(random, 1, .22) });
     }
     // Against the wall, all of it past the edge of the floor a suit can reach.
-    const [bx, bz] = beyondRim(cx, cz, Math.max(...grown.map(({ x, z, sx }) => Math.hypot(x, z) + sx * 1.07)) + .4);
-    for (const one of grown) sacs.push({ ...one, x: bx + one.x, z: bz + one.z });
+    const wide = Math.max(...grown.map(({ x, z, sx }) => Math.hypot(x, z) + sx * 1.07));
+    bunches.push({ grown, wide, angle: Math.atan2(cz / FLOOR_Z, cx / FLOOR_X), at: beyondRim(cx, cz, wide + .4) });
   }
+  // Those that would stand in the mouth of a bronchus are moved along the wall to the nearest place
+  // that is free of it and of the other bunches.
+  const far = ([x, z], [ox, oz]) => Math.hypot(ox - x, oz - z);
+  const inMouth = (at, wide) => BRONCHUS_MOUTHS.some(mouth => far(at, mouth) < BRONCHUS_REACH + wide);
+  for (const bunch of bunches) {
+    if (!inMouth(bunch.at, bunch.wide)) continue;
+    for (let step = 1; step < 200; step++) {
+      const angle = bunch.angle + (step % 2 ? -1 : 1) * step * .01;
+      const at = beyondRim(Math.cos(angle) * FLOOR_X, Math.sin(angle) * FLOOR_Z, bunch.wide + .4);
+      if (inMouth(at, bunch.wide) || bunches.some(other => other !== bunch && far(at, other.at) < bunch.wide + other.wide)) continue;
+      bunch.at = at;
+      break;
+    }
+  }
+  const sacs = bunches.flatMap(({ grown, at: [bx, bz] }) => grown.map(one => ({ ...one, x: bx + one.x, z: bz + one.z })));
   instanced(root, [[lumpySphere(1, .07, 31), 90], [lumpySphere(.5, .07, 31), 40], [lumpySphere(0, .07, 31), 0]], sac, sacs, { name: 'alveoli', cell: 30 });
   // Cilia carpets: patches of fine brushes that beat in waves.
   const hair = rooted(new THREE.MeshPhysicalMaterial({ color: 0xf2c8cc, roughness: .42, clearcoat: .4 }), { own: .55, lift: 1.6, sway: .4, time });
@@ -440,21 +455,23 @@ function stomach(root, random, place, time) {
   const folds = [];
   for (let i = 0; i < 16; i++) {
     const start = random() * TAU, span = .35 + random() * .4, ring = 1 + random() * .06, height = random() * 5, thick = 1 + random() * .9;
-    // Just past the edge of the floor a suit can reach, and behind what stands there; each end runs
-    // on into the wall, however far off that is.
-    const at = (k, further) => {
-      const a = start + span * k / 10, y = height + Math.sin(k * 1.3 + i) * .8;
-      const [x, z] = behindStands(...beyondRim(Math.cos(a) * FLOOR_X * ring, Math.sin(a) * FLOOR_Z * ring, thick + .5 + further), y, thick);
-      return [x, y, z];
+    // Just past the edge of the floor a suit can reach, and behind what stands there.
+    const points = Array.from({ length: 21 }, (_, step) => {
+      const a = start + span * step / 20;
+      return [Math.cos(a) * FLOOR_X * ring, height + Math.sin(step * .65 + i) * .8, Math.sin(a) * FLOOR_Z * ring];
+    });
+    const swept = sweepClear(points, (x, y, z) => behindStands(...beyondRim(x, z, thick + .5), y, thick));
+    // Each end runs on into the wall, however far off that is.
+    const out = ([x, y, z], further) => {
+      const nx = x / FLOOR_X ** 2, nz = z / FLOOR_Z ** 2, length = Math.hypot(nx, nz);
+      return [x + nx / length * further, y, z + nz / length * further];
     };
-    const reach = [0, 10].map(k => {
+    const reach = [swept[0], swept[20]].map(end => {
       let further = 0;
-      while (further < 30 && wallMargin(...at(k, further)) * FLOOR_X > -thick - 1) further += .5;
+      while (further < 30 && wallMargin(...out(end, further)) * FLOOR_X > -thick - 1) further += .5;
       return further;
     });
-    const points = [];
-    for (let k = 0; k <= 10; k++) points.push(at(k, reach[k < 5 ? 0 : 1] * ([1, .42, .1][Math.min(k, 10 - k)] ?? 0)));
-    folds.push(tube(points, thick, 40, 9));
+    folds.push(tube(swept.map((point, step) => out(point, reach[step < 10 ? 0 : 1] * Math.max(0, 1 - Math.min(step, 20 - step) / 6) ** 2.2)), thick, 48, 10));
   }
   root.add(new THREE.Mesh(mergeGeometries(folds), bioMaterial('mucosa', [8, 1], { color: 0xd47a60, roughness: .3, clearcoat: .95 })));
   hangingStrands(root, random, 22, new THREE.MeshPhysicalMaterial(mucus), { drop: [4, 9] });
@@ -1346,6 +1363,7 @@ export function addLevelDetails(area, root, { time, nodes = [], obstacles = [], 
   const flavour = FLAVOUR[area]?.(group, random, place);
   const cover = groundCover(group, random, place, area);
   keepClear = () => true;
+  group.traverse(piece => { if (piece.material?.userData.rooted) piece.renderOrder = ROOTED_ORDER; });
   return (high, fraction = 1) => {
     if (typeof quality === 'function') quality(high);
     small(high, fraction);

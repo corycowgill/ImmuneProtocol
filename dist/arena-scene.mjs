@@ -5,7 +5,7 @@ import * as THREE from './vendor/three.module.js';
 import { JUNCTION_GASH_SITES, JUNCTION_INLETS, TISSUE_NODES } from './simulation.mjs';
 import { HEART_OBSTACLES, HEART_VALVES } from './heart-chamber.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
-import { ARTERY_VESSELS, ARTERY_VESSEL_SCALE, vesselRadius } from './artery-vessels.mjs';
+import { ARTERY_VESSELS, ARTERY_VESSEL_SCALE, JUNCTION_VEIN, vesselRadius } from './artery-vessels.mjs';
 import { membraneMaps } from './arena-textures.mjs';
 import { floorTerrainHeight, groundHeight, terrainFor } from './terrain.mjs';
 import { PLAQUE_TINTS } from './terrain-view.mjs';
@@ -493,8 +493,7 @@ function makeJunction(scene, skin, glow) {
     veins.push(
       // Each runs out of the floor, over the outside of the tunnel, and is lost in its lining or its
       // lip, in its neighbour or in the floor again: none of them has a cut end in sight.
-      tubeGeometry(points([[23.3, -1.4, 13], [23, 0, 11], [22, 4.3, 6], [20, 6.2, 1], [17, 6.9, -6],
-        [13.6, 6.5, -12], [12.5, 6.05, -16], [13.3, 5.55, -19.2], [14.9, 4.95, -21.4], [16.1, 4.2, -22.5]]), .75, .02, 40, 10),
+      tubeGeometry(JUNCTION_VEIN.points.map(([x, y, z]) => new THREE.Vector3(x * side, y, z)), JUNCTION_VEIN.radius, JUNCTION_VEIN.tip, 40, 10),
       tubeGeometry(points([[17.5, 6.6, -4.9], [15.5, 6.5, -7.6], [12.8, 6.1, -10.2],
         [10.1, 5.7, -13.4], [9.1, 5.2, -16.4], [9.47, 4.25, -18.42]]), .39, .3, 24, 8),
       tubeGeometry(points([[21.6, -1, -11.9], [21, 0, -12], [19.7, 2.1, -12.3], [18, 3.9, -13.5],

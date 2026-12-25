@@ -7,7 +7,7 @@ import { patchShell } from './ground-fx.mjs';
 import { SplineCurve, bioSurface, lumpySphere, mergeGeometries, quiltedBall, strand } from './level-props.mjs';
 import { glassy } from './landmarks.mjs';
 import { bioTexture } from './bio-textures.mjs';
-import { PYLORUS_Z, behindStands, standsOf } from './landmarks.mjs';
+import { BRONCHUS_MOUTHS, PYLORUS_Z, behindStands, standsOf, sweepClear } from './landmarks.mjs';
 import { terrainFor } from './terrain.mjs';
 
 const TAU = 2 * Math.PI;
@@ -205,7 +205,7 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
   for (const side of [-1, 1]) {
     // The mouth of a bronchus: it opens in the wall, square to it, and runs back through it.
     const airway = new THREE.Group();
-    const [mouthX, mouthZ] = outside(side * 15, -34.5, .6);
+    const [mouthX, mouthZ] = BRONCHUS_MOUTHS[side < 0 ? 0 : 1].map(value => value / WIDE);
     airway.position.set(mouthX, 1.1, mouthZ);
     airway.rotation.y = -Math.atan2(mouthX * RIM.z ** 2, -mouthZ * RIM.x ** 2);
     root.add(airway);
@@ -409,21 +409,22 @@ function makeStomach(root, skin, lobe, random, glow) {
     const from = 1.03 + (random() - .5) * .08, sweep = 1.97 + (random() - .5) * .08 - from;
     const thick = .72 + random() * .4, swell = random() * TAU;
     const points = [];
-    for (let sample = 0; sample <= 34; sample++) {
+    for (let sample = 0; sample <= 34; sample += .5) {
       const t = sample / 34, angle = Math.PI * (from + sweep * t);
       const falloff = 1 - y * .012;
       const ripple = 1 + Math.sin(sample * .44 + i * .52) * .055 + Math.sin(sample * .83 + roam) * .02;
       // The last eighth of each end runs out through the wall.
       const into = Math.max(0, 1 - Math.min(t, 1 - t) * 8) ** 1.3 * .32;
       const x = Math.cos(angle) * 33 * (ripple * falloff + into), z = Math.sin(angle) * 41 * (ripple * falloff + into);
-      const height = y + Math.cos(sample * .53 + i * .64) * .42 + Math.sin(sample * .29 + wander) * .38;
-      // The low ones keep off the floor a suit walks; the higher they are, the further they lean in.
-      const [clearX, clearZ] = outside(x, z, thick * 1.34), low = 1 - smoothstep(height - thick, 2.6, 6);
-      // They part round the pylorus, the vents and the crystals.
-      const [atX, atZ] = behindStands(lerp(x, clearX, low) * WIDE, lerp(z, clearZ, low) * WIDE, height * HIGH, thick * WIDE);
-      points.push([atX / WIDE, height, atZ / WIDE]);
+      points.push([x * WIDE, (y + Math.cos(sample * .53 + i * .64) * .42 + Math.sin(sample * .29 + wander) * .38) * HIGH, z * WIDE]);
     }
-    rugae.push(tube(points, t => thick * (1 + .2 * Math.sin(t * 31 + swell) + .14 * Math.sin(t * 53 + roam)), 74, 9, { ends: [1, 1] }));
+    const swept = sweepClear(points, (x, y, z) => {
+      // The low ones keep off the floor a suit walks; the higher they are, the further they lean in.
+      const [clearX, clearZ] = beyondRim(x, z, thick * 1.34 * WIDE + .5), low = 1 - smoothstep(y / HIGH - thick, 2.6, 6);
+      // They part round the pylorus, the vents and the crystals.
+      return behindStands(lerp(x, clearX, low), lerp(z, clearZ, low), y, thick * WIDE);
+    }).map(([x, y, z]) => [x / WIDE, y / HIGH, z / WIDE]);
+    rugae.push(tube(swept, t => thick * (1 + .2 * Math.sin(t * 31 + swell) + .14 * Math.sin(t * 53 + roam)), 96, 9, { ends: [1, 1] }));
   }
   tubes(root, rugae, skin(0xd08a70));
   // The pylorus, puckered shut: folds radiating from the tight ring at its middle, set in rolls of
@@ -675,7 +676,8 @@ function makeColon(root, skin, lobe, random, glow) {
   });
   pouches.frustumCulled = false;
   const { phages, colonies } = standsOf('colon');
-  const residue = instances(root, lobe, skin(0xa07c48, { roughness: .78, clearcoat: .2 }), 46, () => {
+  // (Some are 7 m long and met at arm's length: the finer lump.)
+  const residue = instances(root, lobe.large, skin(0xa07c48, { roughness: .78, clearcoat: .2 }), 46, () => {
     const angle = random() * TAU;
     const radial = .86 + random() * .1;
     const size = .5 + random() ** 2 * 2.2;
