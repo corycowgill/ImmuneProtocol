@@ -22,7 +22,7 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
   const frame = new THREE.MeshStandardMaterial({ color: 0x28353c, metalness: .57, roughness: .45 });
   const fabric = new THREE.MeshStandardMaterial({ color: 0x191f24, roughness: .88 });
   const signal = new THREE.MeshStandardMaterial({ color: 0x77daea, emissive: 0x34bfd9, emissiveIntensity: .82, roughness: .38 });
-  const shadow = new THREE.Mesh(shadowGrid(1, 6), new GroundShadowMaterial({ map: softMask, opacity: .7 }));
+  const shadow = new THREE.Mesh(shadowGrid(1, 6), new GroundShadowMaterial({ map: softMask, opacity: .9 }));
   shadow.rotation.x = -Math.PI / 2;
   root.add(shadow);
   shadow.visible = false;

@@ -192,7 +192,9 @@ export class World {
     backlight.position.set(-12, 10, -16);
     this.scene.add(backlight);
     const fill = new THREE.DirectionalLight(0xb3c9e3, .77);
-    fill.position.set(4, 4, 16);
+    // High enough that its cool sheen breaks up on the relief instead of lying on the wet floor
+    // like ice, as it does at a grazing angle.
+    fill.position.set(5, 9, 14);
     this.scene.add(fill);
     const warm = new THREE.PointLight(0xff8969, 72, 24, 2);
     warm.position.set(-9, 3.2, 9);
@@ -369,7 +371,7 @@ export class World {
     // Contact shadows under pathogens, laid over the uneven floor (ground-ring.mjs). Each view
     // clones the material and fades its copy with hover height.
     this.shadowGeometry = shadowGrid(2);
-    this.shadowMaterial = new GroundShadowMaterial({ map: contactShadowTexture(), opacity: .85 });
+    this.shadowMaterial = new GroundShadowMaterial({ map: contactShadowTexture(), opacity: .95 });
 
     this.particlePositions = new Float32Array(MAX_PARTICLES * 3);
     this.particleColors = new Float32Array(MAX_PARTICLES * 3);

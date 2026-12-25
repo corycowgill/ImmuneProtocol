@@ -98,7 +98,7 @@ function raisedGeometry(piece, pieces, area, baseFloor, floorTint) {
     const unrolled = new Float32Array(rings.length);
     const place = rings.map(([out, height, share, top]) => {
       const up = (height - from) / rise;
-      return [out + Math.min(.8, flare * root) * share + (top ? 0 : pleat * .16 * Math.min(1, rise) * Math.max(0, 1 - up) * Math.min(1, up * 4)), height];
+      return [out + Math.min(.8, flare * root) * share + (top ? 0 : pleat * .16 * Math.min(1, rise) * Math.max(0, 1 - up) * Math.max(0, Math.min(1, up * 4))), height];
     });
     for (let r = rings.length - 1; r >= 0; r--) {
       const [out, height] = place[r];
