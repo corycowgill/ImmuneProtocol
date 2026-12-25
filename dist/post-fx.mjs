@@ -85,7 +85,7 @@ export const LOOKS = Object.freeze({
   // Airy rose with cool breath in it: a pale floor under a warm lamp, and blue air in the depths.
   lungs: { ...BASE, exposure: 1.05, bloom: .55, saturation: .98, contrast: 1.55, tint: [1.02, .99, 1], lift: [0, 0, .002], gain: [.985, .97, .99], shade: [.35, .42, .9, .5], mist: [.22, .33, .5], mistDensity: .013, mistHeight: 1.7, mistReach: 36, lampHaze: .22, shadowTone: [0, .001, .003], highlightTone: [.02, .01, -.004] },
   // Bile: a golden floor under amber light, red walls, and olive dark behind them.
-  stomach: { ...BASE, exposure: 1.02, saturation: .98, contrast: 1.45, tint: [1, 1.02, .9], lift: [.001, .001, 0], gain: [.985, .985, .93], shade: [.45, .5, .1, .5], mist: [.3, .28, .08], mistDensity: .018, lampHaze: .25, shadowTone: [.0002, .0014, 0] },
+  stomach: { ...BASE, exposure: 1.02, saturation: .92, contrast: 1.45, tint: [1, 1.02, .9], lift: [.001, .001, 0], gain: [.985, .985, .93], shade: [.45, .5, .1, .5], mist: [.3, .28, .08], mistDensity: .018, lampHaze: .25, shadowTone: [.0002, .0014, 0] },
   // Coral in the light, plum between the villi.
   intestines: { ...BASE, exposure: 1.04, saturation: .9, contrast: 1.5, tint: [1, 1.03, 1], lift: [.001, .0005, .001], gain: [.985, .97, .98], shade: [.5, .15, .75, .5], mist: [.34, .16, .42], mistDensity: .015, lampHaze: .22, shadowTone: [0, .0008, .002] },
   // Copper ground, murky olive behind it, and mint lights.

@@ -25,10 +25,10 @@ const PROFILES = {
   },
   stomach: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
-    seed: 12579, floor: 0xe0e068, wall: 0xc87858, ceiling: 0xa85848,
-    background: 0x14150a, fog: 0x33360e, density: .031, back: 0xffc070, key: 0xb8d45c,
+    seed: 12579, floor: 0xe0e068, wall: 0xb87858, ceiling: 0x74583a,
+    background: 0x14150a, fog: 0x3a4012, density: .034, back: 0xffc070, key: 0xb8d45c,
     low: 0x2c2c0c, accent: 0xffc060, atmosphere: 0xdab77b, hazard: 0xd9e982,
-    light: { sky: 0xe8b868, ambient: .6, backlight: 2.4, fill: .7, warm: 320, side: 110, anatomy: 0xe7c4b3 },
+    light: { sky: 0xe8b868, ambient: .6, backlight: 2.4, fill: .7, warm: 320, side: 110, anatomy: 0xdacbb3 },
   },
   intestines: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
