@@ -4,7 +4,8 @@
 // crowd, a stun charge when a node is swarmed, and dragging the turret. Uses the player's own key
 // bindings, controller buttons or touch buttons. Off with Settings > Controls > Ability hints.
 import { session } from './session.mjs';
-import { byId, isTouch, setText } from './dom.mjs';
+import { isTouch } from './dom.mjs';
+import { hudFeed, keycap } from './hud-feed.mjs';
 import { actionKey, padActionKey } from './keybinds.mjs';
 import { readSetting, writeSetting } from './settings-store.mjs';
 import { STEP_HEIGHT, pieceHeight } from './terrain.mjs';
@@ -14,10 +15,6 @@ const SHOW_SECONDS = 5.5;
 const GAP_SECONDS = 9;
 const TOUCH = { dash: 'Dash', jump: 'Jump', melee: 'Bash', grenade: 'Grenade', stun: 'Stun', turret: 'Move' };
 
-const panel = byId('ability-hint');
-const title = byId('ability-hint-title');
-const detail = byId('ability-hint-detail');
-
 let seen = new Set();
 try { seen = new Set(JSON.parse(readSetting(KEY) ?? '[]')); } catch { /* Start fresh. */ }
 let showing = null;
@@ -26,9 +23,9 @@ let quiet = 0;
 let turretPlacedAt = null;
 
 function key(action) {
-  if (session.usingGamepad) return padActionKey(action);
+  if (session.usingGamepad) return keycap(padActionKey(action));
   if (isTouch) return action === 'turret' && session.sim?.drone ? 'Station' : TOUCH[action];
-  return actionKey(action);
+  return keycap(actionKey(action));
 }
 
 const HAZARD_TEXT = {
@@ -89,10 +86,8 @@ export function updateAbilityHints(dt) {
   const events = sim.events ?? [];
   for (const hint of HINTS) {
     if (seen.has(hint.id) || !hint.when(sim, player, events)) continue;
-    const [heading, body] = hint.text(sim);
-    setText(title, heading);
-    setText(detail, body);
-    panel.hidden = false;
+    const [title, detail] = hint.text(sim);
+    hudFeed.hint = { title, detail };
     showing = hint.id;
     remaining = SHOW_SECONDS;
     remember(hint.id);
@@ -101,7 +96,7 @@ export function updateAbilityHints(dt) {
 }
 
 function hide() {
-  panel.hidden = true;
+  hudFeed.hint = null;
   showing = null;
   quiet = GAP_SECONDS;
 }

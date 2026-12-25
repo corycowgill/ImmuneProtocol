@@ -43,8 +43,8 @@ import { briefingPlaying, playCampaignBriefing, playCampaignEnding, playCredits,
 import { byId, isTouch, reducedMotion, pad, clamp, setText } from './dom.mjs';
 import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, qualityKey, checkpointKey, unlockedKey, practiceLoadoutKey, weaponLoadoutKey, weaponModKey, weaponFinishKey, coopNameKey, megaVirusKey, musicVolumeKey, effectsVolumeKey, readSetting, writeSetting, profiles } from './settings-store.mjs';
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
-import { game, hitMarker, turretStatus, touchTurret, gashMarker, gashEdge, junctionSupply, supplyButtons, branches, nodeHitUntil, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawAttackers, drawBranches, drawCombatFeedback } from './hud.mjs';
-import { alertBox, announce, applyEvents } from './field-events.mjs';
+import { game, touchTurret, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
+import { announce, applyEvents, clearAnnouncement } from './field-events.mjs';
 import {
   canvas, clearControls, commands, controllerFrame, controls, input, keys, pauseDialog, releaseMouse, requestMouse,
   configureController, rumblePad, syncControllerAudioHint, touch, touchControls, companionReady,
@@ -134,8 +134,6 @@ const sensitivityControl = byId('look-sensitivity');
 const sensitivityValue = byId('look-sensitivity-value');
 const qualityControl = byId('graphics-quality');
 const campaignEquipped = byId('campaign-equipped');
-const branchReadout = byId('branch-readout');
-const valveReadout = byId('valve-readout');
 session.audio = new GameAudio();
 
 
@@ -784,14 +782,8 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     game.dataset.area = session.sim.area;
     canvas.setAttribute('aria-label', 'First-person view of ' + missionName(area));
     canvas.focus({ preventScroll: true });
-    branchReadout.hidden = !junction;
-    valveReadout.hidden = !heart;
-    gashMarker.hidden = gashEdge.hidden = true;
-    delete game.dataset.valve;
-    for (const branch of Object.values(branches)) branch.marker.hidden = true;
     lastFrame = 0;
     session.damageTimer = session.killTimer = 0;
-    session.damageFrom = null;
     resetHud();
     session.restoredNode = null;
     session.hitTimer = 0;
@@ -818,10 +810,7 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     else if (junction) announce('CAPILLARY JUNCTION', 'DEFEND BOTH INLETS', 2.8);
     else if (nextSim.organ) announce(missionName(area).toUpperCase(), ORGAN_MISSIONS[area].hazard.instruction.toUpperCase(), 2.4);
     else if (!session.sim.tutorial) announce('WAVE 01', (session.sim.nodes.length > 2 ? 'DEFEND ALL THREE' : 'DEFEND BOTH') + ' TISSUE NODES', 3.1);
-    else {
-      session.announcementTimer = 0;
-      alertBox.replaceChildren();
-    }
+    else clearAnnouncement();
     drawHud();
     await loadingScreen.finish();
     canvas.focus({ preventScroll: true });
@@ -1448,10 +1437,9 @@ function playFrame(now) {
     session.shieldedTimer = Math.max(0, session.shieldedTimer - dt);
     session.killTimer = Math.max(0, session.killTimer - dt);
     session.damageTimer = Math.max(0, session.damageTimer - dt);
-    if (session.damageFrom && (session.damageFrom.remaining -= dt) <= 0) session.damageFrom = null;
     if (session.announcementTimer > 0) {
       session.announcementTimer -= dt;
-      if (session.announcementTimer <= 0) alertBox.replaceChildren();
+      if (session.announcementTimer <= 0) clearAnnouncement();
     }
     if (dt > 0) {
       const phase = session.sim.phase;
@@ -1497,7 +1485,6 @@ function playFrame(now) {
     input.lookY = 0;
     drawHud();
     drawMarkers();
-    drawAttackers();
     drawBranches();
     drawCombatFeedback(aiming);
     perf.beforeUi();

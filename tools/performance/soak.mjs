@@ -14,7 +14,7 @@ import { applyDifficulty } from './difficulty.mjs';
 import { session } from './session.mjs';
 import { applyEvents } from './field-events.mjs';
 import { floorHeight } from './arena-scene.mjs';
-import { drawHud, drawMarkers, drawAttackers, drawBranches, drawCombatFeedback } from './hud.mjs';
+import { drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
 import { weaponModelsReady } from './arsenal-models.mjs';
 import { distance, dodgeBoss, dodgeHazard, setObstacles, think } from './__bot-policy.mjs';
 
@@ -109,7 +109,7 @@ try {
     if (!drawn) { times.view.push(view); if (view > 25) slow.push({ at: +sim.clock.toFixed(1), ms: +view.toFixed(0), enemies: sim.enemies.length, events: [...new Set(sim.events.map(event => event.type))].join() }); }
     if (hud) {
       t = performance.now();
-      try { applyEvents(); drawHud(); drawCombatFeedback(!!input.aim); drawMarkers(); drawAttackers(); drawBranches(); } catch (error) { problem('interface: ' + error.message, error.stack?.split('\n').slice(1, 4).join(' ')); }
+      try { applyEvents(); drawHud(); drawCombatFeedback(!!input.aim); drawMarkers(); drawBranches(); } catch (error) { problem('interface: ' + error.message, error.stack?.split('\n').slice(1, 4).join(' ')); }
       times.hud.push(performance.now() - t);
     }
     if (!mortal) { sim.player.health = Math.max(sim.player.health, 55); for (const node of sim.nodes) node.health = Math.max(node.health, 35); }

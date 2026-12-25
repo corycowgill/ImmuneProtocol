@@ -1,12 +1,14 @@
 import { uiFrame } from './ui-media.mjs';
 import { FIELD_UPGRADES } from './loadouts.mjs';
-import { translate } from './i18n.mjs';
 import { hudFeed } from './hud-feed.mjs';
+import { session } from './session.mjs';
 
 const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 const hash = text => { let n = 2166136261; for (const c of text) n = Math.imul(n ^ c.charCodeAt(0), 16777619); return (n >>> 0).toString(36); };
 const grid = (children, minColumn = 165, maxColumns = 4) => ({ kind: 'grid', children: children.filter(Boolean), minColumn, maxColumns });
 const heading = text => ({ kind: 'heading', text, size: 20 });
+
+const TOUCH_CONTROLS = ['swap', 'turret', 'reload', 'repair', 'jump', 'dash', 'melee', 'grenade', 'stun', 'crouch'];
 
 // Browser compatibility adapter for the existing game controllers. It translates
 // their semantic state/actions into plain UI models, never copies DOM layout or
@@ -352,55 +354,47 @@ export class BrowserUiBindings {
     return model;
   }
   combat(root) {
-    const t = id => this.value(id), visibleText = id => this.shown(this.get(id)) ? t(id) : '';
-    // A callout's title and detail as separate parts, so each translates on its own.
-    const partsText = id => {
-      const el = this.get(id);
-      if (!this.shown(el)) return '';
-      return [...el.childNodes].map(node => clean(node.textContent)).filter(Boolean).join(' · ');
-    };
-    const nodes = [...root.querySelectorAll('[data-tissue-node]')].filter(el => this.shown(el)).map(el => ({ name: this.text(el.querySelector('[data-node-name]')), value: Number(el.querySelector('[data-node-meter]').getAttribute('aria-valuenow')), danger: el.classList.contains('under-attack') || el.classList.contains('critical') }));
-    const markers = [...root.querySelectorAll('.objective-marker,.objective-edge,.attacker-marker,.inlet-marker')].filter(el => this.shown(el)).map(el => {
-      const edge = el.classList.contains('objective-edge'), quiet = el.classList.contains('quiet') || el.classList.contains('compact');
-      return { x: parseFloat(edge ? el.style.getPropertyValue('--objective-x') : el.style.left), y: parseFloat(edge ? el.style.getPropertyValue('--objective-y') : el.style.top), text: this.text(el).replace(/\s*·\s*$/, '').replace(/\s*·?\s*(\d+ m)/, '\n$1'), kind: el.dataset.kind, edge, quiet, angle: edge ? parseFloat(el.style.getPropertyValue('--objective-angle')) : null, attacker: el.classList.contains('attacker-marker'), color: getComputedStyle(el).color };
-    }).filter(m => Number.isFinite(m.x + m.y));
-    // A boss's weak points come as data (hud-feed.mjs), not page elements.
-    for (const target of hudFeed.bossTargets ?? []) {
-      markers.push({ x: target.x, y: target.y, text: translate(target.text), kind: 'weak-point', edge: false, quiet: false, angle: null, attacker: false, color: target.kind === 'brain' ? '#ff8ad8' : '#6fe8ff' });
-    }
+    const content = el => clean(el?.textContent), feed = hudFeed;
+    // Attack outlines on the floor (boss-telegraphs.mjs) are drawn as SVG paths over the page.
     const paths = [...root.querySelectorAll('svg[style*="position:fixed"] path')].filter(el => el.parentElement.style.display !== 'none').map(el => ({ path: el.getAttribute('d') || '', fill: el.getAttribute('fill') === 'none' ? '#0000' : el.getAttribute('fill'), color: el.getAttribute('stroke') }));
-    let special = null;
-    for (const [id, prefix] of [['boss-hud', 'boss'], ['airway-hud', 'airway'], ['gastric-hud', 'gastric']]) if (this.shown(this.get(id))) {
-      const panel = this.get(id);
-      special = { title: this.text(panel.querySelector('h2')), detail: [t(prefix + '-status'), visibleText(prefix + '-time'), ...[...panel.querySelectorAll('.airway-port,.gastric-valve')].map(e => this.text(e))].filter(Boolean).join(' · '), phase: t('boss-phase'), health: prefix === 'boss' ? Number(this.get('boss-health').getAttribute('aria-valuenow')) : null };
-    }
-    const actions = { mute: { ...this.control(root.querySelector('[data-mute]')), text: '', icon: root.querySelector('[data-mute]')?.getAttribute('aria-pressed') === 'true' ? 'muted' : 'volume', iconOnly: true }, pause: { ...this.control(this.get('pause')), icon: 'pause', iconOnly: true } };
-    for (const name of ['swap', 'turret', 'reload', 'repair', 'jump', 'dash', 'melee', 'grenade', 'stun', 'crouch']) {
-      const el = root.querySelector(`[data-touch="${name}"]`);
-      const control = this.control(el); if (control) actions[name] = { ...control, id: 'game:' + name, action: 'game:' + name, color: name === 'turret' ? el.dataset.state === 'jammed' ? '#ff977d' : '#b2e8ff' : undefined,
+    const mute = root.querySelector('[data-mute]'), muted = mute?.getAttribute('aria-pressed') === 'true';
+    // Read every frame, so only attributes and text content: nothing that needs the page laid out.
+    const control = el => {
+      if (!el || el.closest('[hidden]')) return null;
+      const id = this.id(el), label = el.getAttribute('aria-label') || content(el), pressed = el.getAttribute('aria-pressed');
+      return { kind: 'button', id, action: id, text: content(el), label, disabled: el.disabled, selected: pressed == null ? undefined : pressed === 'true' };
+    };
+    const actions = { mute: { ...control(mute), text: '', icon: muted ? 'muted' : 'volume', iconOnly: true }, pause: { ...control(this.get('pause')), text: '', icon: 'pause', iconOnly: true } };
+    const touch = !this.get('touch-controls').hidden;
+    if (touch) for (const name of TOUCH_CONTROLS) {
+      const el = root.querySelector(`[data-touch="${name}"]`), button = control(el);
+      if (button) actions[name] = { ...button, id: 'game:' + name, action: 'game:' + name, color: name === 'turret' ? el.dataset.state === 'jammed' ? '#ff977d' : '#b2e8ff' : undefined,
         // Touch buttons show a drawn icon; the word stays as the button's accessible name.
         touchIcon: name === 'turret' ? el.dataset.icon || 'turret' : name };
     }
-    return { id: 'game', type: 'combat', touch: !this.get('touch-controls').hidden, actions, hud: {
-      radar: hudFeed.radar,
-      grip: hudFeed.grip ? { text: translate('Grabbed') + ' · ' + translate('Bash it off'), key: hudFeed.grip.key } : null,
-      shielded: hudFeed.shielded ? { text: translate(hudFeed.shielded.text) } : null,
-      nodes, markers, paths, special, health: parseFloat(t('health-value')), ammo: visibleText('ammo-value'), reloadKey: hudFeed.reloadKey, weapon: t('equipment-label'), mode: t('wave-mode'), wave: t('wave-value'), threats: t('threats'), ammoState: t('reload-state'), reload: this.shown(this.get('reload-progress')) ? Number(this.get('reload-progress').value) : 0,
-      repair: this.shown(this.get('repair-meter')) ? Number(this.get('repair-meter').getAttribute('aria-valuenow')) : 0,
-      ally: visibleText('coop-match-status') || visibleText('coop-hud'), hazard: visibleText('organ-hazard') ? [t('organ-hazard-label'), visibleText('organ-hazard-time')].filter(Boolean).join(' · ') : '', notice: visibleText('encounter-card'), training: visibleText('training-hint') || visibleText('ability-hint'), alert: partsText('game-alert') || partsText('wave-outro'), surge: visibleText('junction-surge'), prompt: visibleText('action-prompt'), score: hudFeed.score?.text ?? t('scoreboard'),
-      magazine: { size: Number(this.get('ammo-value')?.dataset.size) || 0, count: Number(this.get('ammo-value')?.dataset.count) || 0, hidden: !!this.get('ammo-value')?.hidden },
-      weaponSlots: [...(this.get('weapon-strip')?.children ?? [])].map((item, i) => {
+    const coop = this.get('coop-hud'), supply = this.get('junction-supply'), strip = this.get('weapon-strip');
+    return { id: 'game', type: 'combat', touch, actions, hud: {
+      closing: root.classList.contains('outro'), still: feed.still, radar: feed.radar, score: feed.score, paths,
+      nodes: feed.nodes, markers: feed.markers, special: feed.special, dangers: feed.threats,
+      mode: feed.wave.mode, wave: feed.wave.value, threats: feed.wave.threats, notes: feed.wave.notes, lanes: feed.wave.lanes, fill: feed.wave.fill,
+      banner: feed.banner, outro: feed.outro, prompt: feed.prompt, training: feed.training, hint: feed.hint, forecast: feed.forecast, shielded: feed.shielded,
+      health: feed.suit.value, abilities: feed.abilities, call: feed.call, aiming: feed.aiming,
+      hit: feed.hit, damage: feed.flash, hits: feed.hitMarks,
+      weapon: feed.ammo.label, ammo: String(feed.ammo.count).padStart(2, '0'), ammoState: feed.ammo.message, reload: feed.ammo.reload, reloadKey: feed.reloadKey,
+      magazine: { count: feed.ammo.count, size: feed.ammo.size, hidden: feed.ammo.hidden },
+      grip: feed.grip && { text: ['Grabbed', 'Bash it off'].join(' · '), key: feed.grip.key },
+      ally: coop && !coop.hidden ? content(this.get('coop-match-status')) || content(this.get('coop-ally')) : '',
+      announcement: session.announcementTimer,
+      weaponSlots: [...(strip?.children ?? [])].map((item, i) => {
         const active = item.dataset.active === 'true';
-        return { key: hudFeed.swapOnly && active ? '✓' : hudFeed.weaponKeys[i], name: this.text(item.lastElementChild), active };
-      }).filter(slot => slot.name), turret: t('turret-status-value'), weaponStrip: t('weapon-strip'),
-      abilities: this.shown(this.get('ability-hud')) ? (({ grenades, stuns, dash, bash, keys }) => ({ grenades: +grenades, stuns: +stuns, dash: +dash, bash: +bash, keys: (keys ?? '').split('|') }))(this.get('ability-hud').dataset) : null,
-      supply: this.shown(this.get('junction-supply')) ? this.controls('[data-junction-supply]') : [], supplyNote: t('junction-supply-note'),
-      scope: this.get('scope-overlay')?.dataset.visible === 'true', hit: Number(this.get('hit-marker')?.style.opacity) > 0,
-      hitStrength: Number(this.get('hit-marker')?.style.opacity) || 0, crit: !!this.get('hit-marker')?.classList.contains('critical'), kill: Number(this.get('hit-marker')?.dataset.kill) || 0,
-      damageBearing: this.get('damage-flash')?.dataset.bearing ? Number(this.get('damage-flash').dataset.bearing) : null, damageStrength: Number(this.get('damage-flash')?.dataset.strength) || 0,
-      aiming: this.get('reticle')?.classList.contains('aim'),
-      spread: parseFloat(this.get('reticle')?.style.getPropertyValue('--offset')) || 8, damage: Number(this.get('damage-flash')?.style.opacity) || 0,
-      muted: root.querySelector('[data-mute]')?.getAttribute('aria-pressed') === 'true', locked: !!document.pointerLockElement,
+        return { key: feed.swapOnly && active ? '✓' : feed.weaponKeys[i], name: content(item.lastElementChild), active };
+      }).filter(slot => slot.name),
+      turret: content(this.get('turret-status-value')),
+      supply: supply && !supply.hidden ? [...supply.querySelectorAll('[data-junction-supply]')].map(el => ({ ...control(el), text: content(el.querySelector('span')), key: touch ? '' : content(el.querySelector('kbd')) })) : [],
+      supplyNote: content(this.get('junction-supply-note')),
+      scope: this.get('scope-overlay')?.dataset.visible === 'true',
+      spread: parseFloat(this.get('reticle')?.style.getPropertyValue('--offset')) || 8,
+      muted, locked: !!document.pointerLockElement,
     } };
   }
 }

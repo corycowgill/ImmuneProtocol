@@ -3,22 +3,23 @@
 // finishing training. The simulation only reports events; this decides what the player sees
 // and hears.
 import { session } from './session.mjs';
-import { byId, isTouch, pad } from './dom.mjs';
+import { isTouch, pad } from './dom.mjs';
 import { tutorialKey, writeSetting } from './settings-store.mjs';
-import { hitMarker, branches, nodeHitUntil } from './hud.mjs';
-import { padActionKey } from './keybinds.mjs';
+import { branches, nodeHitUntil } from './hud.mjs';
+import { hudFeed, keycap, noteHit } from './hud-feed.mjs';
+import { actionKey, padActionKey } from './keybinds.mjs';
 import { achievements } from './achievement-system.mjs';
 import { LEVEL_BOSSES } from './level-bosses.mjs';
 
-export const alertBox = byId('game-alert');
-
-export function announce(title, detail = '', duration = 2.45) {
-  const titleNode = document.createTextNode(title);
-  const subtitle = document.createElement('small');
-  subtitle.textContent = detail;
-  alertBox.replaceChildren(titleNode);
-  if (detail) alertBox.append(subtitle);
+// The centre announcement. `tone` sets its colour and weight: '' for news, 'good' for something won,
+// 'danger' for something that needs an answer now.
+export function announce(title, detail = '', duration = 2.45, tone = '') {
+  hudFeed.banner = { title, detail, tone, duration };
   session.announcementTimer = duration;
+}
+export function clearAnnouncement() {
+  hudFeed.banner = null;
+  session.announcementTimer = 0;
 }
 
 // The last step whose events reached the achievement tracker, so a step re-applied after a
@@ -66,13 +67,12 @@ export function applyEvents() {
     }
     if (event.type === 'outro') {
       // The countdown banner takes over the centre of the screen.
-      session.announcementTimer = 0;
-      alertBox.replaceChildren();
+      clearAnnouncement();
     }
     if (event.type === 'suit' && event.stage === 'revive') {
       const revived = session.sim.players?.find(player => player.id === event.targetId);
-      if (event.targetId === session.sim.player.id) announce('SUIT REVIVED', 'BACK IN THE FIGHT', 2.5);
-      else if (!teammate) announce('TEAMMATE REVIVED', (revived?.name || 'Teammate').toUpperCase() + ' IS BACK UP', 2.2);
+      if (event.targetId === session.sim.player.id) announce('SUIT REVIVED', 'BACK IN THE FIGHT', 2.5, 'good');
+      else if (!teammate) announce('TEAMMATE REVIVED', (revived?.name || 'Teammate').toUpperCase() + ' IS BACK UP', 2.2, 'good');
     }
     // A ping clicks for the whole squad; the marker itself is drawn from the snapshot (hud.mjs).
     if (event.type === 'ping') session.audio.play({ type: 'ping', own: !teammate });
@@ -83,22 +83,22 @@ export function applyEvents() {
       if (event.stage === 'joined') announce('TEAMMATE JOINED', name + ' DROPPED IN', 2.4);
       if (event.stage === 'help') {
         const distance = Math.round(Math.hypot(event.x - session.sim.player.x, event.z - session.sim.player.z));
-        announce(name + ' NEEDS A REVIVE', distance + ' M AWAY · CHECK YOUR TRACKER', 2.8);
+        announce(name + ' NEEDS A REVIVE', distance + ' M AWAY · CHECK YOUR TRACKER', 2.8, 'danger');
         session.audio.play({ type: 'outroTick' });
       }
       if (event.stage === 'left') announce('TEAMMATE LEFT', name + ' LEFT THE MATCH', 2.6);
     }
     if (event.type === 'suit' && !teammate) {
-      if (event.stage === 'down') announce('SUIT DOWN', 'A TEAMMATE CAN REVIVE YOU WITH THE SEALER', 3.2);
+      if (event.stage === 'down') announce('SUIT DOWN', 'A TEAMMATE CAN REVIVE YOU WITH THE SEALER', 3.2, 'danger');
       if (event.stage === 'help') announce('HELP CALLED', 'YOUR SQUAD CAN SEE YOU ON THEIR TRACKER', 2);
-      if (event.stage === 'respawn') announce('SUIT RESTORED', 'READY FOR THE NEXT WAVE', 2.5);
+      if (event.stage === 'respawn') announce('SUIT RESTORED', 'READY FOR THE NEXT WAVE', 2.5, 'good');
     }
     if (event.type === 'tutorial' && event.stage === 'complete') {
       session.trainingComplete = true;
       writeSetting(tutorialKey, true);
       const goal = session.sim.drone ? 'TO STATION YOUR MEDIC DRONE' : 'TO DEPLOY YOUR TURRET';
-      announce(session.sim.nodes.length > 2 ? 'DEFEND ALL THREE TISSUE NODES' : 'DEFEND BOTH TISSUE NODES', session.usingGamepad ? 'PRESS ' + padActionKey('turret').toUpperCase() + ' ' + goal
-        : isTouch ? (session.sim.drone ? 'TAP STATION TO HOLD YOUR DRONE' : 'TAP TURRET TO DEPLOY') : 'PRESS Q ' + goal, 3.8);
+      announce(session.sim.nodes.length > 2 ? 'DEFEND ALL THREE TISSUE NODES' : 'DEFEND BOTH TISSUE NODES', session.usingGamepad ? 'PRESS ' + keycap(padActionKey('turret').toUpperCase()) + ' ' + goal
+        : isTouch ? (session.sim.drone ? 'TAP STATION TO HOLD YOUR DRONE' : 'TAP TURRET TO DEPLOY') : 'PRESS ' + keycap(actionKey('turret').toUpperCase()) + ' ' + goal, 3.8);
       session.audio.play({ type: 'wave', stage: 'start' });
     }
     if (['branch', 'valve', 'enemyAttack', 'damage', 'hit', 'kill', 'turret', 'drone', 'organ', 'guard', 'boss', 'levelBoss', 'airway', 'gastric', 'explosion', 'stun', 'throw', 'melee', 'dash', 'jump', 'land', 'mantle', 'slide', 'crouch', 'dodge'].includes(event.type) && Number.isFinite(event.x)) {
@@ -111,40 +111,40 @@ export function applyEvents() {
     } else if (event.type !== 'mission' && event.type !== 'ping' && !event.echo) session.audio.play(event);
     if (event.type === 'boss') {
       if (event.stage === 'defeated') {
-        announce('MEGA VIRUS DOWN', 'CLEAR SURVIVING PATHOGENS', 2.5);
+        announce('MEGA VIRUS DOWN', 'CLEAR SURVIVING PATHOGENS', 2.5, 'good');
       }
     }
     if (event.type === 'airway') {
-      if (event.stage === 'start') announce('AIRWAY OBSTRUCTION', 'MOVE TO EACH BRONCHUS AND HOLD REPAIR', 3);
-      if (event.stage === 'opened') announce(event.name.toUpperCase() + ' OPEN', 'WATCH THE TISSUE INTEGRITY', 1.8);
-      if (event.stage === 'blocked') announce(event.name.toUpperCase() + ' BLOCKED', 'REOPEN IT TO RESTART THE BREATH', 2.6);
-      if (event.stage === 'hold') announce('BOTH BRONCHI OPEN', 'HOLD THROUGH ONE FULL BREATH', 2.8);
-      if (event.stage === 'secured') announce('AIRFLOW RESTORED', session.sim.enemies.length ? 'CLEAR SURVIVING PATHOGENS' : '', 2.4);
+      if (event.stage === 'start') announce('AIRWAY OBSTRUCTION', 'MOVE TO EACH BRONCHUS AND HOLD REPAIR', 3, 'danger');
+      if (event.stage === 'opened') announce(event.name.toUpperCase() + ' OPEN', 'WATCH THE TISSUE INTEGRITY', 1.8, 'good');
+      if (event.stage === 'blocked') announce(event.name.toUpperCase() + ' BLOCKED', 'REOPEN IT TO RESTART THE BREATH', 2.6, 'danger');
+      if (event.stage === 'hold') announce('BOTH BRONCHI OPEN', 'HOLD THROUGH ONE FULL BREATH', 2.8, 'good');
+      if (event.stage === 'secured') announce('AIRFLOW RESTORED', session.sim.enemies.length ? 'CLEAR SURVIVING PATHOGENS' : '', 2.4, 'good');
     }
     if (event.type === 'gastric') {
       if (event.stage === 'start') announce('CLOSE THE INTAKE', 'HOLD REPAIR AT THE WEST BANK', 2.8);
-      if (event.stage === 'intake-closed') announce('INTAKE CLOSED', 'ACID REROUTED · HEAD TO THE DRAIN', 2.7);
-      if (event.stage === 'draining') announce('DRAIN OPEN', 'WATCH THE LOWER PASSAGE', 2.5);
+      if (event.stage === 'intake-closed') announce('INTAKE CLOSED', 'ACID REROUTED · HEAD TO THE DRAIN', 2.7, 'good');
+      if (event.stage === 'draining') announce('DRAIN OPEN', 'WATCH THE LOWER PASSAGE', 2.5, 'good');
     }
     if (event.type === 'levelBoss') {
       // The finale's second act: the Mega Virus is down, and something worse is on its way.
       if (event.stage === 'incoming') {
         session.audio.play({ type: 'boss', stage: 'warning', x: event.x, z: event.z });
-        announce('WARNING · ' + event.name.toUpperCase() + ' INBOUND', 'THE BRAIN WAS ONLY ITS PROCESSOR', 3.6);
+        announce('WARNING · ' + event.name.toUpperCase() + ' INBOUND', 'THE BRAIN WAS ONLY ITS PROCESSOR', 3.6, 'danger');
       }
       // The Mega Nano Bot has its own sound set (audio.mjs NANOBOT_CUES); the generic boss cues stay out of its way.
       const ownSounds = event.boss === 'nanobot';
       if (event.stage === 'ability' && event.ability === 'shield-down') {
-        announce('SHIELD DOWN', 'SHOOT THE BRAIN IN THE DOME', 2.4);
+        announce('SHIELD DOWN', 'SHOOT THE BRAIN IN THE DOME', 2.4, 'good');
       }
-      if (event.stage === 'ability' && event.ability === 'emp') announce('EMP', 'TURRETS AND DRONES OFFLINE', 2);
+      if (event.stage === 'ability' && event.ability === 'emp') announce('EMP', 'TURRETS AND DRONES OFFLINE', 2, 'danger');
       if (event.stage === 'arrive') {
         if (!ownSounds) session.audio.play({ type: 'boss', stage: 'phase', x: event.x, z: event.z });
-        announce(event.name.toUpperCase(), event.hint, 4.2);
+        announce(event.name.toUpperCase(), event.hint, 4.2, 'danger');
       }
       if (event.stage === 'defeated') {
         if (!ownSounds) session.audio.play({ type: 'boss', stage: 'defeated', x: event.x, z: event.z });
-        announce(event.name.toUpperCase() + ' DOWN', session.sim.enemies.length ? 'CLEAR WHAT IS LEFT' : '+2,500 SCORE', 3);
+        announce(event.name.toUpperCase() + ' DOWN', session.sim.enemies.length ? 'CLEAR WHAT IS LEFT' : '+2,500 SCORE', 3, 'good');
       }
       if (!ownSounds && event.stage === 'ability' && ['charge', 'slam', 'pull', 'pulse-warning', 'burrow', 'volley'].includes(event.ability)) {
         session.audio.play({ type: 'boss', stage: 'warning', x: event.x, z: event.z });
@@ -159,16 +159,16 @@ export function applyEvents() {
     if (event.type === 'nest') {
       if (event.stage === 'spawn') {
         session.audio.play({ type: 'wave', stage: 'start' });
-        announce('BROOD NEST DETECTED', 'CROSS THE ARENA AND DESTROY IT BEFORE IT HATCHES MORE', 3.4);
+        announce('BROOD NEST DETECTED', 'CROSS THE ARENA AND DESTROY IT BEFORE IT HATCHES MORE', 3.4, 'danger');
       }
-      if (event.stage === 'destroyed') announce('BROOD NEST DESTROYED', '+600 SCORE', 2);
+      if (event.stage === 'destroyed') announce('BROOD NEST DESTROYED', '+600 SCORE', 2, 'good');
     }
     if (event.type === 'cache') {
       if (event.stage === 'spawn') announce('ANTIBODY CACHE INBOUND', 'REACH IT FOR SUIT REPAIR AND A FULL MAGAZINE', 3);
       if (event.stage === 'collect') {
         session.audio.play({ type: 'repair', complete: true });
         const collector = session.onlineRun ? session.sim.players?.find(player => player.id === event.playerId) : null;
-        announce('ANTIBODY CACHE SECURED', collector && collector.id !== session.sim.player.id ? 'COLLECTED BY ' + (collector.name || 'TEAMMATE').toUpperCase() : 'SUIT PATCHED · MAGAZINE FULL · +1 GRENADE · +250', 2.2);
+        announce('ANTIBODY CACHE SECURED', collector && collector.id !== session.sim.player.id ? 'COLLECTED BY ' + (collector.name || 'TEAMMATE').toUpperCase() : 'SUIT PATCHED · MAGAZINE FULL · +1 GRENADE · +250', 2.2, 'good');
       }
     }
     if (event.type === 'turret') {
@@ -182,7 +182,7 @@ export function applyEvents() {
       if (event.stage === 'following') announce('MEDIC DRONE RECALLED', 'FOLLOWING YOUR SUIT', 1.4);
     }
     if (event.type === 'surge' && event.stage === 'arrival') {
-      announce(event.threat.toUpperCase(), 'INBOUND TO ' + event.nodeName.toUpperCase(), 1.65);
+      announce(event.threat.toUpperCase(), 'INBOUND TO ' + event.nodeName.toUpperCase(), 1.65, 'danger');
     }
     if (event.type === 'guard' && event.stage === 'block' && event.source !== 'turret' && session.sim.clock >= session.guardHintUntil) {
       announce('FRONTAL SHELL', 'FLANK THE SHELLBACK TO HIT ITS EXPOSED TISSUE', 1.8);
@@ -190,14 +190,14 @@ export function applyEvents() {
     }
     if (event.type === 'gash') {
       const lane = branches[event.branch].name;
-      if (event.stage === 'open') announce(lane + ' GASH OPEN', 'SEAL IT TO STOP TISSUE LOSS', 2.5);
+      if (event.stage === 'open') announce(lane + ' GASH OPEN', 'SEAL IT TO STOP TISSUE LOSS', 2.5, 'danger');
       else if (event.stage === 'closed') {
-        announce(lane + ' GASH SEALED', session.sim.settling ? 'PREPARE FOR EXTRACTION' : 'TISSUE LOSS STOPPED', 2.2);
+        announce(lane + ' GASH SEALED', session.sim.settling ? 'PREPARE FOR EXTRACTION' : 'TISSUE LOSS STOPPED', 2.2, 'good');
         if (session.sim.nodes.some(node => node.id === event.nodeId && node.health < 100)) session.audio.play({ type: 'repair', complete: true });
       }
     }
     if (event.type === 'kill' && event.enemyType === 'colony' && session.sim.tissue < 100) {
-      announce('COLONY NEUTRALIZED', 'CLEAR THE FLANK AND RESTORE BOTH NODES', 3);
+      announce('COLONY NEUTRALIZED', 'CLEAR THE FLANK AND RESTORE BOTH NODES', 3, 'good');
     }
     // A shot that bounced off a shielded boss: the HUD says why it did nothing.
     if (event.type === 'hit' && event.blocked && ['player', 'melee'].includes(event.source) &&
@@ -207,15 +207,15 @@ export function applyEvents() {
     }
     if (event.type === 'shot' && event.hit) {
       session.hitTimer = 0.19;
-      hitMarker.classList.toggle('critical', Boolean(event.crit));
+      hudFeed.hit.crit = Boolean(event.crit);
     }
     if (event.type === 'kill' && event.source === 'player' && (event.playerId == null || event.playerId === session.sim.player.id)) {
       session.killTimer = 0.34;
     }
     if (event.type === 'damage' && event.target === 'player' && (event.playerId == null || event.playerId === session.sim.player.id)) {
       session.damageTimer = 0.46;
-      // Where the hit came from, for the directional indicator; it fades over a second.
-      if (Number.isFinite(event.x) && Number.isFinite(event.z)) session.damageFrom = { x: event.x, z: event.z, remaining: 1.1 };
+      // Where the hit came from, for the directional indicator.
+      if (Number.isFinite(event.x) && Number.isFinite(event.z)) noteHit(hudFeed.hits, event, session.sim.player, session.sim.clock);
     }
     if (event.type === 'damage' && event.target === 'tissue') {
       if (event.nodeId) nodeHitUntil.set(event.nodeId, session.sim.clock + .9);
@@ -223,10 +223,7 @@ export function applyEvents() {
     }
     if (event.type === 'repair' && event.complete && event.nodeId) {
       session.restoredNode = { id: event.nodeId, until: session.sim.clock + 2.4 };
-      if (session.sim.settling) {
-        session.announcementTimer = 0;
-        alertBox.replaceChildren();
-      }
+      if (session.sim.settling) clearAnnouncement();
     }
     if (event.type === 'wave') {
       if (event.stage === 'start') {
@@ -246,9 +243,9 @@ export function applyEvents() {
             : (mission?.species.length ?? 0) + ' PATHOGENS INBOUND');
         } else announce(session.sim.boss ? 'MEGA VIRUS' : pattern ? pattern.name.toUpperCase() : session.sim.organWave?.toUpperCase() ?? 'WAVE ' + pad(event.wave), detail);
       } else if (session.sim.settling) {
-        announce('INLETS CLEAR', session.sim.gash ? 'SEAL THE GASH TO EXTRACT' : 'REPAIR TISSUE BEFORE EXTRACTION', 2.8);
+        announce('INLETS CLEAR', session.sim.gash ? 'SEAL THE GASH TO EXTRACT' : 'REPAIR TISSUE BEFORE EXTRACTION', 2.8, 'good');
       } else if (event.wave < session.sim.waves && session.sim.gastric?.stage !== 'intake') {
-        announce('WAVE CONTAINED', session.sim.junctionForecast ? 'CHOOSE SUPPORT FOR THE NEXT WAVE' : 'RELOAD AND REPAIR TISSUE', 3);
+        announce('WAVE CONTAINED', session.sim.junctionForecast ? 'CHOOSE SUPPORT FOR THE NEXT WAVE' : 'RELOAD AND REPAIR TISSUE', 3, 'good');
       }
     }
   }

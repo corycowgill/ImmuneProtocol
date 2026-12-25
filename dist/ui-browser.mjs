@@ -59,12 +59,16 @@ export class GameUi {
     new MutationObserver(records => {
       if (records.some(r => !r.target.closest?.('#game-ui-access,#game-ui-editor,#game-ui,#game-ui-safe-area,#perf-overlay,#fps-counter'))) this.dirty = true;
     }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
-    document.fonts.ready.then(() => this.invalidate());
+    const fontsChanged = () => { this.renderer.forgetWidths(); this.invalidate(); };
+    document.fonts.ready.then(fontsChanged);
+    document.fonts.addEventListener?.('loadingdone', fontsChanged);
     // A new language changes every label and its layout.
     addEventListener(LANGUAGE_EVENT, () => this.invalidate());
-    for (const font of ['500 16px Inter', '600 16px Inter', '800 46px "Barlow Condensed"']) document.fonts.load(font).then(() => this.invalidate(), () => this.invalidate());
+    for (const font of ['500 16px Inter', '600 16px Inter', '800 46px "Barlow Condensed"']) document.fonts.load(font).then(fontsChanged, fontsChanged);
     const frame = now => {
-      if (!this.combatDriven || this.bindings.active()?.id !== 'game') this.present(now);
+      // In a fight the game draws the interface itself, after the world. Its closing shot does not.
+      const root = this.bindings.active();
+      if (!this.combatDriven || root?.id !== 'game' || root.classList.contains('outro')) this.present(now);
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -103,7 +107,9 @@ export class GameUi {
     this.safe = { top: parseFloat(style.paddingTop) || 0, right: parseFloat(style.paddingRight) || 0, bottom: parseFloat(style.paddingBottom) || 0, left: parseFloat(style.paddingLeft) || 0 };
     const key = `${w}:${h}:${devicePixelRatio}:${Object.values(this.safe)}`;
     if (key !== this.sizeKey) {
-      this.sizeKey = key; this.size = { w, h }; this.renderer.resize(w, h, this.mobile ? Math.min(2, devicePixelRatio) : devicePixelRatio);
+      this.sizeKey = key; this.size = { w, h };
+      // Past two canvas pixels per screen pixel the interface looks the same and costs far more to fill.
+      this.renderer.resize(w, h, Math.min(2, devicePixelRatio));
       Object.assign(this.canvas.style, { width: w + 'px', height: h + 'px', left: (view?.offsetLeft || 0) + 'px', top: (view?.offsetTop || 0) + 'px' });
       this.invalidate();
     }
@@ -144,6 +150,7 @@ export class GameUi {
     this.toastShown = !!toast;
     const live = combat || this.model.type === 'intro' || this.model.id === 'armory-dialog' || this.model.id === 'guide-dialog' || this.model.id === 'coop-dialog';
     if (!this.changed && (!live || now - this.lastPaint < (combat || this.model.type === 'intro' ? 16 : 32))) return;
+    this.state.now = now;
     this.scene = buildUiScreen(this.model, this.size, this.safe, this.state, this.renderer.measure);
     if (this.pendingReveal) {
       this.pendingReveal = false;
@@ -180,11 +187,13 @@ export class GameUi {
     this.canvas.dataset.overlay = this.state.popup?.id ?? '';
     if (now - (this.lastAccess ?? 0) > 200 || scope !== this.accessScope || this.accessPending) { this.syncAccess(); this.lastAccess = now; this.accessScope = scope; this.accessPending = false; }
   }
-  // Combat: under the wave/boss panel at the top, clear of the crosshair. Menus: low in the centre,
-  // where console achievements appear.
+  // Low in the centre, where console achievements appear. In combat the HUD's layout says where there
+  // is room between the crosshair, the prompt and the panels (ui-combat.mjs).
   toastPlace(combat) {
     const { w, h } = this.size, safe = this.safe, compact = w < 700 || h < 500;
-    const y = combat ? Math.max(safe.top + (compact ? (h > w ? 250 : 112) : 170), h * .2) : h - Math.max(16, safe.bottom) - (compact ? 64 : 78) - (compact ? 18 : 40);
+    const room = combat && this.scene.toast;
+    if (room) return { cx: room.x, y: room.y, w: room.w, compact };
+    const y = h - Math.max(16, safe.bottom) - (compact ? 64 : 78) - (compact ? 18 : 40);
     return { cx: w / 2, y, w: w - safe.left - safe.right, compact };
   }
   point(event) { const r = this.canvas.getBoundingClientRect(); return { x: event.clientX - r.left, y: event.clientY - r.top, pointerType: event.pointerType, button: event.button, buttons: event.buttons, time: event.timeStamp }; }
