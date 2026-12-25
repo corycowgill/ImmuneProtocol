@@ -282,7 +282,7 @@ export class CanvasUiRenderer {
       const scrim = c.createLinearGradient(0, 0, 0, this.h); scrim.addColorStop(0, '#080e13f0'); scrim.addColorStop(.3, '#080e13d8'); scrim.addColorStop(1, '#080e13b0');
       c.fillStyle = scrim; c.fillRect(0, 0, this.w, this.h);
     }
-    else if (scene.type === 'intro') { c.fillStyle = '#000'; c.fillRect(0, 0, this.w, this.h); }
+    else if (scene.type === 'intro' && !scene.film) { c.fillStyle = '#000'; c.fillRect(0, 0, this.w, this.h); }
     // A pane with more content below fades its last 24 px out, so text never stops mid-glyph.
     // Its items draw on a layer whose bottom edge is erased with a gradient, then composite.
     const fading = new Map((scene.panes ?? []).filter(p => p.max > 0 && p.offset < p.max - 1).map(p => [p.id, p]));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
-import { LOW_MEMORY, MAX_TEXTURE_SIZE, constrainedDevice, createAssetQueue, limitTextures, scheduleAsset, textureSize } from '../dist/asset-loading.mjs';
+import { LOW_MEMORY, MAX_TEXTURE_SIZE, constrainedDevice, createAssetQueue, download, limitTextures, onTransfer, scheduleAsset, textureSize, transferShare } from '../dist/asset-loading.mjs';
 
 test('mobile memory policy is selected before asset loading, including iPad desktop user agents', () => {
   assert.equal(constrainedDevice({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' }), true);
@@ -102,4 +102,58 @@ test('HTML images keep canvas orientation so WebGL can honor flipY on external t
     assert.equal(surface.width, 512); assert.equal(surface.height, 256);
     assert.deepEqual(draw, [image, 0, 0, 512, 256]);
   } finally { globalThis.document = originalDocument; globalThis.createImageBitmap = originalBitmap; }
+});
+
+// A server that sends each file in pieces and can fail first.
+function served(files) {
+  const asked = [], { fetch } = globalThis;
+  globalThis.fetch = async url => {
+    asked.push(url);
+    const file = files[url], answer = file.answers?.shift() ?? 'whole';
+    if (answer === 'refused') throw new TypeError('no connection');
+    if (typeof answer === 'number') return new Response('', { status: answer });
+    const pieces = answer === 'cut' ? file.pieces.slice(0, 1) : file.pieces;
+    return new Response(new ReadableStream({
+      async start(controller) {
+        for (const size of pieces) { await new Promise(resolve => setTimeout(resolve, 2)); controller.enqueue(new Uint8Array(size)); }
+        if (answer === 'cut') controller.error(new TypeError('connection lost')); else controller.close();
+      },
+    }), { headers: { 'content-length': String(file.pieces.reduce((a, b) => a + b, 0)) } });
+  };
+  return { asked, restore: () => { globalThis.fetch = fetch; } };
+}
+
+test('the loading bar\'s share moves with the bytes of a mission\'s files', async () => {
+  const urls = ['https://a.test/one.glb', 'https://a.test/two.glb'];
+  const server = served({ [urls[0]]: { pieces: [3000, 3000, 3000] }, [urls[1]]: { pieces: [500, 500] } });
+  const seen = [], stop = onTransfer(() => seen.push(transferShare(urls)));
+  try {
+    const [one, two] = await Promise.all(urls.map(url => download(url)));
+    assert.deepEqual([one.byteLength, two.byteLength], [9000, 1000]);
+  } finally { stop(); server.restore(); }
+  const inside = seen.filter(share => share > .05 && share < .98);
+  assert.ok(new Set(inside).size >= 3, 'it moves within a file, not only at its end: ' + seen.map(share => share.toFixed(2)));
+  assert.ok(seen.every(share => share >= 0 && share <= 1));
+  assert.equal(transferShare(urls), 1);
+  assert.equal(transferShare([]), 1, 'nothing to fetch is done');
+});
+
+test('a file is asked for again after a lost or cut connection, and reported missing only then', async () => {
+  const url = 'https://a.test/boss.glb', waits = [1, 1];
+  let server = served({ [url]: { pieces: [400, 400], answers: ['refused', 'cut'] } });
+  try {
+    assert.equal((await download(url, { waits })).byteLength, 800, 'no half file');
+    assert.equal(server.asked.length, 3);
+  } finally { server.restore(); }
+  server = served({ [url]: { pieces: [400], answers: ['refused', 'refused', 'refused'] } });
+  try {
+    await assert.rejects(download(url, { waits }), { name: 'MissingAsset', url });
+    assert.ok(transferShare([url]) < 1, 'and its share of the bar is taken back');
+    assert.equal((await download(url, { waits })).byteLength, 400, 'trying again later works');
+  } finally { server.restore(); }
+  server = served({ [url]: { pieces: [400], answers: [404] } });
+  try {
+    await assert.rejects(download(url, { waits }), { name: 'MissingAsset' });
+    assert.equal(server.asked.length, 1, 'a file that is not there is not asked for again');
+  } finally { server.restore(); }
 });

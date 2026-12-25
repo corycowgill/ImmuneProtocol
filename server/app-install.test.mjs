@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { filesToKeep } from '../dist/offline-copy.mjs';
 
 const dist = new URL('../dist/', import.meta.url);
 const read = path => readFile(new URL(path, dist));
@@ -69,4 +70,52 @@ test('the offline cache serves the game\'s code and assets, and leaves videos, r
   assert.equal(handles(base + 'assets/music/levels/lungs.mp3', { headers: { range: 'bytes=0-' } }), false, 'range requests pass through');
   assert.equal(handles('https://fonts.example/font.woff2'), false, 'other sites pass through');
   assert.equal(handles(base + 'game.mjs', { method: 'POST' }), false);
+});
+
+// sw.js again, with caches that remember and a network that only the browser's own cache answers.
+async function keeper({ stored = [], failing = [] } = {}) {
+  const listeners = {}, asked = [];
+  let open = 0, most = 0;
+  const kept = new Map(stored.map(url => [url, 'earlier']));
+  const cache = { match: async url => kept.get(url), put: async (url, response) => { kept.set(url, response); } };
+  const scope = {
+    location: new URL('https://example.test/ImmuneProtocol/sw.js'),
+    addEventListener: (type, listener) => { listeners[type] = listener; },
+    skipWaiting() {}, clients: { claim() {} },
+    fetch: async (url, options) => {
+      asked.push([url, options.cache]);
+      most = Math.max(most, ++open);
+      await new Promise(resolve => setTimeout(resolve, 1));
+      open--;
+      if (failing.includes(url)) throw new TypeError('offline');
+      return Object.defineProperty(new Response('file'), 'type', { value: 'basic' });
+    },
+  };
+  scope.self = scope;
+  Object.assign(scope, { URL, Headers, Response, Date, Promise, Array, String, Number, setTimeout, caches: { open: async () => cache } });
+  vm.runInNewContext((await read('sw.js')).toString(), scope);
+  return { kept, asked, most: () => most, keep: files => new Promise((resolve, reject) => {
+    listeners.message({ data: { keep: files }, waitUntil: work => { work.then(resolve, reject); } });
+  }) };
+}
+
+test('a first visit is copied into the offline cache from the browser\'s own, one file at a time', async () => {
+  const base = 'https://example.test/ImmuneProtocol/';
+  const worker = await keeper({ stored: [base + 'styles.css'] });
+  await worker.keep([base, base + 'game.mjs', base + 'styles.css', base + 'assets/enemies/virus.glb', base + 'assets/story/campaign-intro.mp4', 'https://other.test/a.mjs']);
+  assert.deepEqual([...worker.asked], [[base, 'force-cache'], [base + 'game.mjs', 'force-cache'], [base + 'assets/enemies/virus.glb', 'force-cache']],
+    'not what is there already, no film, nothing of another site, and never the server\'s newer version');
+  assert.equal(worker.most(), 1);
+  assert.equal(worker.kept.get(base + 'styles.css'), 'earlier');
+  assert.ok(worker.kept.get(base + 'assets/enemies/virus.glb').headers.get('x-immune-cached-at'), 'with its age, for the daily check');
+  const interrupted = await keeper({ failing: [base + 'b.mjs'] });
+  await interrupted.keep([base + 'a.mjs', base + 'b.mjs', base + 'c.mjs']);
+  assert.deepEqual([...interrupted.kept.keys()], [base + 'a.mjs'], 'a lost connection ends it quietly');
+});
+
+test('the page names its own files once, without films or addresses\' extras', () => {
+  const page = { base: 'https://example.test/ImmuneProtocol/', origin: 'https://example.test' }, named = new Set();
+  const files = filesToKeep([page.base + 'game.mjs', page.base + 'assets/a.webp?v=2', page.base + 'assets/story/x.mp4', 'https://other.test/a.mjs', 'blob:https://example.test/1', page.base + 'game.mjs'], page, named);
+  assert.deepEqual(files, [page.base, page.base + 'game.mjs', page.base + 'assets/a.webp?v=2']);
+  assert.deepEqual(filesToKeep([page.base + 'game.mjs', page.base + 'assets/b.webp'], page, named), [page.base + 'assets/b.webp']);
 });

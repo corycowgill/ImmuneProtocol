@@ -517,3 +517,14 @@ test('combat HUD reserves separate rows for reload, rounds and companion status'
   hud.magazine.hidden = true;
   assert.ok(!draw().some(item => item.kind === 'rounds' || item.text === '/ 30' || item.text === hud.ammo));
 });
+
+test('a briefing\'s film shows from underneath the canvas, which draws only its skip button', () => {
+  for (const size of sizes) {
+    const film = buildUiScreen({ id: 'campaign-briefing', type: 'intro', film: true, skip: 'briefing:skip', skipLabel: 'Skip briefing' }, size, safe, state(), measure);
+    assert.ok(film.film, 'so the renderer leaves the canvas clear');
+    assert.ok(!film.draw.some(item => item.kind === 'image'));
+    assert.deepEqual(film.hits.map(hit => hit.id), ['briefing:skip'], 'one control: a tap, Enter and the pad all reach it');
+    const studio = buildUiScreen({ id: 'studio-intro', type: 'intro', src: 'x' }, size, safe, state(), measure);
+    assert.ok(!studio.film && studio.draw.some(item => item.kind === 'image'));
+  }
+});

@@ -47,9 +47,10 @@ export function buildUiScreen(model, size, safe, state, measure) {
   const edge = w < 600 || h < 500 ? 16 : 40;
   const x = Math.max(edge, safe.left), right = Math.max(edge, safe.right), top = Math.max(h < 500 ? 8 : 20, safe.top), bottom = Math.max(12, safe.bottom);
   const area = { x, y: top, w: w - x - right, h: h - top - bottom }, full = { x: 0, y: 0, w, h };
-  const scene = { type: model.type, background: model.type === 'combat' || model.type === 'intro' || model.background === false ? null : model.background ?? 'assets/hero.webp', modal: model.type === 'dialog', draw: ui.draw, hits: ui.hits, panes: ui.panes, scope: model.id };
+  const scene = { type: model.type, film: !!model.film, background: model.type === 'combat' || model.type === 'intro' || model.background === false ? null : model.background ?? 'assets/hero.webp', modal: model.type === 'dialog', draw: ui.draw, hits: ui.hits, panes: ui.panes, scope: model.id };
   if (model.type === 'intro') {
-    ui.add({ kind: 'image', src: model.src }, full);
+    // A film shows through from underneath (ui.css); the studio's own intro is a canvas, drawn here.
+    if (!model.film) ui.add({ kind: 'image', src: model.src }, full);
     const skipWidth = model.skipLabel ? 172 : 144;
     // A dark pill keeps the prompt readable over bright video frames.
     ui.add({ kind: 'panel', color: '#05080acc', border: '#ffffff2e' }, { x: w - right - skipWidth - 4, y: h - bottom - 50, w: skipWidth + 8, h: 52 });

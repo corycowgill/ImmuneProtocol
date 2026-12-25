@@ -159,7 +159,7 @@ export class GameUi {
     const toast = this.toastSource?.(now) ?? null;
     if (toast || this.toastShown) this.changed = true;
     this.toastShown = !!toast;
-    const live = combat || this.model.type === 'intro' || this.model.id === 'armory-dialog' || this.model.id === 'guide-dialog' || this.model.id === 'coop-dialog';
+    const live = combat || (this.model.type === 'intro' && !this.model.film) || this.model.id === 'armory-dialog' || this.model.id === 'guide-dialog' || this.model.id === 'coop-dialog';
     if (!this.changed && (!live || now - this.lastPaint < (combat || this.model.type === 'intro' ? 16 : 32))) return;
     this.state.now = now;
     this.fit(); this.layout();

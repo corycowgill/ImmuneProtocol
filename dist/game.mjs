@@ -42,6 +42,7 @@ import { isDown } from './keybinds.mjs';
 import { createKeybindSettings } from './keybind-settings.mjs';
 import { clearAbilityHints, reloadAbilityHints, resetAbilityHints, updateAbilityHints } from './ability-hints.mjs';
 import { briefingPlaying, playCampaignBriefing, playCampaignEnding, playCredits, playMissionBriefing } from './campaign-briefing.mjs';
+import { keepForOffline } from './offline-copy.mjs';
 import { byId, isTouch, reducedMotion, pad, clamp, setText } from './dom.mjs';
 import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, qualityKey, checkpointKey, unlockedKey, practiceLoadoutKey, weaponLoadoutKey, weaponModKey, weaponFinishKey, coopNameKey, megaVirusKey, musicVolumeKey, effectsVolumeKey, readSetting, writeSetting, profiles } from './settings-store.mjs';
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
@@ -488,7 +489,7 @@ async function prepareGame() {
       async () => { await Promise.all([loadLab(), loadSuitModels()]); },
       () => loader.everySpecies(campaignAreas),
       async () => { for (const type of Object.keys(ENEMY_MODELS)) await picture(new URL('./assets/enemies/portraits/' + type + '.webp' + versionQuery(type), import.meta.url).href); },
-    ]);
+    ]).then(keepForOffline).catch(() => {});
   } catch (error) {
     console.error('Could not prepare Immune Protocol', error);
     loadingScreen.fail(LOW_MEMORY
@@ -1336,6 +1337,7 @@ function finish() {
   releaseMouse();
   session.audio.setActive(false);
   syncMusic();
+  keepForOffline().catch(() => {});
   const won = session.sim.phase === 'won';
   const junction = session.sim.area === 'junction';
   const heart = session.sim.area === 'heart';

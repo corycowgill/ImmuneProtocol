@@ -1,6 +1,8 @@
 import { loadingScreen, paintLoading } from './loading-screen.mjs';
 import { gameUi } from './ui-browser.mjs';
 
+// The offline copy is made from this list, and a mission's files are more than the usual 250.
+performance.setResourceTimingBufferSize?.(1500);
 // This small entry point paints before downloading/evaluating the game's module graph.
 loadingScreen.begin();
 registerOfflineCache();

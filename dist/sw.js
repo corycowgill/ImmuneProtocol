@@ -6,6 +6,8 @@
 //   Assets (models, textures, music, sounds, fonts): served from the cache at once, and checked
 //   with the server in the background at most once a day.
 //   Story videos are left to the browser: they stream in ranges and would fill the cache.
+//   What a first visit fetched before this worker took over is named by the page once it is idle
+//   (offline-copy.mjs) and copied out of the browser's cache.
 const CODE = 'immune-protocol-code-v1';
 const ASSETS = 'immune-protocol-assets-v1';
 const KEEP = [CODE, ASSETS];
@@ -37,6 +39,31 @@ self.addEventListener('fetch', event => {
   if (request.mode === 'navigate' || CODE_TYPES.test(url.pathname)) event.respondWith(networkFirst(request));
   else if (ASSET_TYPES.test(url.pathname)) event.respondWith(cacheFirst(request, event));
 });
+
+self.addEventListener('message', event => {
+  if (Array.isArray(event.data?.keep)) event.waitUntil(keep(event.data.keep));
+});
+
+// One at a time, and only what is missing: 'force-cache' takes the browser's copy, the very version
+// the page is running, without asking the server.
+async function keep(addresses) {
+  for (const address of addresses) {
+    const url = new URL(address, self.location);
+    if (url.origin !== self.location.origin) continue;
+    const page = url.pathname.endsWith('/'), asset = ASSET_TYPES.test(url.pathname);
+    if (!page && !asset && !CODE_TYPES.test(url.pathname)) continue;
+    try {
+      const cache = await caches.open(asset ? ASSETS : CODE);
+      if (await cache.match(url.href)) continue;
+      const response = await fetch(url.href, { cache: 'force-cache' });
+      if (!response.ok || response.type !== 'basic') continue;
+      await (asset ? store(cache, url.href, response) : cache.put(url.href, response));
+    } catch {
+      // Offline again, or no room left: the rest is tried on another visit.
+      return;
+    }
+  }
+}
 
 async function networkFirst(request) {
   const cache = await caches.open(CODE);
