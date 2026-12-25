@@ -47,6 +47,7 @@ import { ARENA_GROWTH } from './arena-scale.mjs';
 import { NEST } from './field-objectives.mjs';
 import { BOSS_FLOATS, LEVEL_BOSSES } from './level-bosses.mjs';
 import { chunkInstances, cullDecor, isDecorPatch } from './decor-chunks.mjs';
+import { drawnFloor, layGround } from './ground-sheet.mjs';
 import { updateShownMatrices } from './shown-matrices.mjs';
 import { ScreenMultisample } from './screen-multisample.mjs';
 import { randomSource, configureTile, glowTexture, contactShadowTexture, fallbackTissue, normalFromImage, replaceTexture, membraneMaps, reflectionTexture } from './arena-textures.mjs';
@@ -540,7 +541,7 @@ export class World {
     }
     if (!this.levelProps.has(this.area)) {
       const props = createLevelProps(this.area, {
-        glow: this.glow, floorHeight, nodes: TISSUE_NODES[this.area], obstacles: arenaObstacles(this.area),
+        glow: this.glow, floorHeight: drawnFloor(this.room.floor.geometry, floorHeight), nodes: TISSUE_NODES[this.area], obstacles: arenaObstacles(this.area),
         keepOff: terrainFootprints(terrainFor(this.area)),
       });
       props.setQuality(this.quality !== 'low', presets[this.quality]?.detail);
@@ -565,6 +566,8 @@ export class World {
       }
       [floor.material, wall.material, canopy.material] = this.causticFloors.get(this.area);
     }
+    // What grows on the floor, and the hazards that lie on it, read its shape and paint from here.
+    layGround(floor);
     // Shelves and ridges wear this arena's floor, so they are built once its material is chosen.
     this.terrainView?.removeFromParent();
     this.terrainView = this.terrainViews.get(this.area) ??

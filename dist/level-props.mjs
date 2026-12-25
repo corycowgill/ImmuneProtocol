@@ -179,10 +179,10 @@ export function fingerGeometry(rows = 20, radial = 20) {
 
 // The rivers carry hundreds of cells overhead and beyond the walls, each a few pixels wide, so
 // the biconcave disc keeps its silhouette with a coarse profile.
-export function redCellGeometry() {
+export function redCellGeometry(segments = 14) {
   const profile = [[0, -.085], [.4, -.125], [.74, -.215], [.97, -.11], [1, 0],
     [.97, .11], [.74, .215], [.4, .125], [0, .085]];
-  return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 14);
+  return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
 }
 
 // Joins parts into one indexed geometry, keeping every attribute any of them has (missing ones are
@@ -1522,7 +1522,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
   let quality = true;
   const shaftColor = SHAFT_COLORS[area] ?? 0xffffff;
   const shafts = lightShafts(root, shaftColor, area === 'brain' ? 4 : 7, random, roofScale(area));
-  const detailQuality = addLevelDetails(area, root, { random, time, nodes, obstacles, keepOff, floorHeight });
+  const detailQuality = addLevelDetails(area, root, { time, nodes, obstacles, keepOff, floorHeight });
   const heartbeat = () => {
     const phase = (time.value / 1.15) % 1;
     return phase < .38 ? Math.sin(phase / .38 * Math.PI) : 0;

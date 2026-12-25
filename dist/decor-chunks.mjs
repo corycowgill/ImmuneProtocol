@@ -8,7 +8,11 @@ const center = new THREE.Vector3();
 const patches = new Set();
 // Pixels across (radius in the drawing buffer) below which a patch takes its coarse mesh, and
 // above which it takes the full one back: the gap keeps a patch from flipping at the boundary.
-const LOD_COARSE_PX = 10, LOD_FULL_PX = 11;
+const LOD_COARSE_PX = 10, LOD_BACK = 1.1;
+// Pieces that taper away (level-details.mjs steadySpecular) shrink between these radii, in
+// pixels on a 1080-line screen: whole at `full`, gone at `gone`. A tapering patch is sorted by
+// size, so the pieces that are gone everywhere in it are simply not sent to the graphics card.
+export const TAPER = { full: 2.2, gone: .9 };
 
 // cullDecor decides a patch's visibility from its world matrix after the frame's matrix pass, so
 // that pass keeps patches current even while they are hidden (shown-matrices.mjs).
@@ -25,9 +29,13 @@ function watch(mesh, pad) {
 // size in the batch's own units and `pad` covers vertex-shader sway. The group stands in for the
 // batch: it keeps its transform and visibility, and setFraction(0..1) thins every patch evenly.
 // `lod` is an optional coarser version of the geometry (same attributes) for patches whose largest
-// piece is only a few pixels across. (Giving the largest pieces patches of their own coarsened a
-// few percent more but added a third more draw calls, so they share.)
-export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
+// piece is only a few pixels across, or a list of versions, the batch's own first, as
+// [geometry, radius in pixels it is used down to]. (Giving the largest pieces patches of their
+// own coarsened a few percent more but added a third more draw calls, so they share.)
+// `taper`: the pieces shrink away in the shader as they fall below a couple of pixels. They are
+// laid largest first, so a thinned patch keeps its larger pieces.
+// `far`: metres beyond which nothing in the batch can be seen (its shader has faded it out).
+export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null, taper = false, far = Infinity } = {}) {
   const matrices = mesh.instanceMatrix.array;
   const colors = mesh.instanceColor?.array;
   const buckets = new Map();
@@ -37,12 +45,16 @@ export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
   // Static details can use zero sway padding, but an offset coarse mesh can
   // still extend past the full mesh. Include that difference at patch scale.
   let extraRadius = 0;
-  if (lod) {
-    if (!lod.boundingSphere) lod.computeBoundingSphere();
-    const coarse = lod.boundingSphere;
-    extraRadius = Math.max(0, fullBounds.center.distanceTo(coarse.center) + coarse.radius - reach);
+  const levels = !lod ? null : (Array.isArray(lod) ? lod : [[mesh.geometry, LOD_COARSE_PX], [lod, 0]])
+    .map(([geometry, px]) => ({ geometry, px }));
+  for (const { geometry } of levels ?? []) {
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    const coarse = geometry.boundingSphere;
+    extraRadius = Math.max(extraRadius, fullBounds.center.distanceTo(coarse.center) + coarse.radius - reach);
   }
   const matrix = new THREE.Matrix4();
+  const sizes = taper ? new Float32Array(mesh.count) : null;
+  if (taper) for (let i = 0; i < mesh.count; i++) sizes[i] = matrix.fromArray(matrices, i * 16).getMaxScaleOnAxis();
   for (let i = 0; i < mesh.count; i++) {
     const key = Math.floor(matrices[i * 16 + 12] / cell) + ':' + Math.floor(matrices[i * 16 + 14] / cell);
     let bucket = buckets.get(key);
@@ -56,6 +68,7 @@ export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
   group.scale.copy(mesh.scale);
   group.visible = mesh.visible;
   for (const bucket of buckets.values()) {
+    if (taper) bucket.sort((a, b) => sizes[b] - sizes[a]);
     const patch = new THREE.InstancedMesh(mesh.geometry, mesh.material, bucket.length);
     let maxScale = 0;
     bucket.forEach((source, index) => {
@@ -68,18 +81,55 @@ export function chunkInstances(mesh, { cell = 28, pad = 1, lod = null } = {}) {
     }
     patch.castShadow = mesh.castShadow;
     patch.receiveShadow = mesh.receiveShadow;
-    patch.userData.instances = bucket.length;
+    patch.userData.instances = patch.userData.limit = bucket.length;
+    patch.userData.far = far;
     watch(patch, pad + maxScale * extraRadius);
-    if (lod) patch.userData.lod = { full: mesh.geometry, coarse: lod, radius: maxScale * reach };
+    if (levels) patch.userData.lod = { levels, level: 0, full: mesh.geometry, coarse: levels.at(-1).geometry, radius: maxScale * reach };
+    if (taper) {
+      patch.userData.sizes = Float32Array.from(bucket, source => sizes[source]);
+      // How far the patch's pieces spread from its middle, across and up: a tighter fit than the
+      // sphere, so the patch ahead of the suit is not taken for one at its feet.
+      const spread = new THREE.Vector3(), { center: middle } = patch.boundingSphere;
+      for (const source of bucket) {
+        spread.x = Math.max(spread.x, Math.abs(matrices[source * 16 + 12] - middle.x));
+        spread.y = Math.max(spread.y, Math.abs(matrices[source * 16 + 13] - middle.y));
+        spread.z = Math.max(spread.z, Math.abs(matrices[source * 16 + 14] - middle.z));
+      }
+      patch.userData.spread = spread;
+    }
     group.add(patch);
   }
   group.total = mesh.count;
   group.setFraction = fraction => {
-    for (const patch of group.children) patch.count = Math.ceil(patch.userData.instances * fraction);
+    for (const patch of group.children) patch.count = patch.userData.limit = Math.ceil(patch.userData.instances * fraction);
   };
   mesh.parent?.add(group);
   mesh.removeFromParent();
   mesh.dispose();
+  return group;
+}
+
+// One mesh per stretch of floor for pieces that are merged rather than instanced. `parts` are
+// { x, z, ... }, and build(parts) makes the geometry of those that fall in one cell.
+export function chunkParts(root, parts, build, material, { cell = 28, far = Infinity, name = '' } = {}) {
+  if (!parts.length) return null;
+  const buckets = new Map();
+  for (const part of parts) {
+    const key = Math.floor(part.x / cell) + ':' + Math.floor(part.z / cell);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(part);
+  }
+  const group = new THREE.Group();
+  group.name = name;
+  for (const bucket of buckets.values()) {
+    const patch = new THREE.Mesh(build(bucket), material);
+    patch.geometry.computeBoundingSphere();
+    patch.boundingSphere = patch.geometry.boundingSphere;
+    patch.userData.far = far;
+    patches.add(patch);
+    group.add(patch);
+  }
+  root.add(group);
   return group;
 }
 
@@ -121,9 +171,20 @@ export function flowPatches(parent, geometry, material, bounds, capacity) {
   };
 }
 
+// How many of a patch's sizes (largest first) are at least `least`.
+function atLeast(sizes, least) {
+  let low = 0, high = sizes.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sizes[middle] >= least) low = middle + 1; else high = middle;
+  }
+  return low;
+}
+
 // Hides patches that lie wholly beyond the distance at which exponential fog leaves less than
 // one percent of their colour. Patches in a hidden branch of the scene are simply not drawn.
-// Also gives each patch that has a coarse mesh the detail its nearest piece needs on screen.
+// Also gives each patch that has coarser meshes the detail its nearest piece needs on screen, and
+// leaves out the pieces of a tapering patch that have shrunk to nothing.
 // Patches of arenas that are not in any scene (every arena prepared but the current one) are
 // skipped: they cannot be drawn, and are culled afresh on the frame their arena returns, before
 // it is drawn.
@@ -131,6 +192,8 @@ export function cullDecor(camera, fog, height = 1080) {
   const reach = fog?.density > 0 ? Math.sqrt(-Math.log(.01)) / fog.density : Infinity;
   // Pixels per metre at one metre at the current render resolution.
   const focal = camera.projectionMatrix.elements[5] * height * .5;
+  // The smallest piece still drawn at one metre (the shader's rule: a 1080-line screen).
+  const smallest = TAPER.gone / (camera.projectionMatrix.elements[5] * 540);
   // A batch's patches sit together in the set under one parent, so its answer is reused.
   let parent = null, inScene = false;
   for (const patch of patches) {
@@ -145,11 +208,25 @@ export function cullDecor(camera, fog, height = 1080) {
     center.copy(patch.boundingSphere.center).applyMatrix4(patch.matrixWorld);
     const scale = patch.matrixWorld.getMaxScaleOnAxis();
     const near = center.distanceTo(camera.position) - patch.boundingSphere.radius * scale;
-    patch.visible = near < reach;
-    const lod = patch.userData.lod;
-    if (!lod || !patch.visible) continue;
-    const px = lod.radius * scale * focal / Math.max(near, .01);
-    if (px < LOD_COARSE_PX) patch.geometry = lod.coarse;
-    else if (px > LOD_FULL_PX) patch.geometry = lod.full;
+    const { lod, spread, sizes, limit, far = Infinity } = patch.userData;
+    patch.visible = near < reach && near < far;
+    if (!patch.visible) continue;
+    let nearest = near;
+    if (spread) {
+      // Distance to the box its pieces' centres fill.
+      const { x, y, z } = camera.position;
+      nearest = Math.hypot(Math.max(0, Math.abs(x - center.x) - spread.x * scale),
+        Math.max(0, Math.abs(y - center.y) - spread.y * scale), Math.max(0, Math.abs(z - center.z) - spread.z * scale));
+      patch.count = Math.min(limit, atLeast(sizes, smallest * nearest / scale));
+      patch.visible = patch.count > 0;
+    }
+    if (!lod) continue;
+    const px = lod.radius * scale * focal / Math.max(nearest, .01);
+    const { levels } = lod;
+    let level = lod.level;
+    while (level < levels.length - 1 && px < levels[level].px) level++;
+    while (level > 0 && px > levels[level - 1].px * LOD_BACK) level--;
+    lod.level = level;
+    patch.geometry = levels[level].geometry;
   }
 }
