@@ -251,7 +251,7 @@ dialog.pause-panel[open]{display:grid;grid-template-columns:minmax(0,1.25fr) min
 @media(max-width:820px){
   .menu-main{grid-template-columns:minmax(0,1fr)}
   .operator-card{grid-column:1}
-  .title-option .menu-option-label>span{display:none}
+  .title-option:not(.is-primary) .menu-option-label>span{display:none}
   #mission-intro{display:none}
   .deploy-header{padding:12px 16px}
   .deploy-body{display:flex;flex-direction:column;padding:12px 16px 18px}
