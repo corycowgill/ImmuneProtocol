@@ -540,17 +540,18 @@ function contraction(root, u, along) {
     float vessel = smoothstep(.05, .0, abs(vnoise(vec2(vRoll.y * .55, over * 3.2) + bundle.yz * .2) - .5)) * (1. - front * .6);
     flesh = mix(flesh, accent * vec3(1.1, .7, 1.4), vessel * .6);
     // Up close, the skin is a mosaic of domed glands with dark mouths.
-    vec3 gland = cells(vec2(vRoll.y, over * 4.5) * 2.4 + pore.yz * .08, 0.);
-    flesh *= mix(1., (.55 + .55 * smoothstep(.02, .2, gland.y)) * (.5 + .5 * smoothstep(.06, .2, gland.x)) * (.85 + .3 * gland.z), close);
+    vec3 gland = cells(vec2(vRoll.y, over * 4.5) * 5.5 + pore.yz * .12, 0.);
+    float skin = mix(1., (.62 + .48 * smoothstep(.0, .22, gland.y)) * (.6 + .4 * smoothstep(.06, .24, gland.x)) * (.85 + .3 * gland.z), smoothstep(16., 4., distance(cameraPosition, vWorld3)));
+    flesh *= skin;
     col = flesh * (key * .6 + fill * .22) * shade * (.7 + .5 * strand.x);
     // Light carried through the thin lip, and the glow of the squeeze in the grooves of its face.
-    col += tint * vec3(1.35, .5, .34) * lip * (.45 + .7 * strand.x) * (.8 + .2 * sin(time * 5. + vRoll.y * .6));
+    col += tint * vec3(1.35, .5, .34) * lip * skin * (.35 + .7 * strand.x) * (.8 + .2 * sin(time * 5. + vRoll.y * .6));
     col += tint * (1. - groove) * front * live * .3;
     // Slick with mucus: one broad sheen, sharp glints on the fibres, a pale film along the lip.
     float rim = pow(1. - max(0., dot(n, view)), 4.);
     vec3 mirror = reflect(-view, n);
     float glint = pow(max(0., dot(mirror, normalize(vec3(.32, 1., .24)))), 70.) + .35 * pow(max(0., dot(mirror, normalize(vec3(-.5, .62, -.42)))), 24.);
-    col += mix(tint, vec3(1., .88, .8), .45) * (glint * .85 + rim * .16) * shade;
+    col += mix(tint, vec3(1., .88, .8), .45) * (glint * .85 * (1. - .85 * front) + rim * .16) * shade;
     float film = smoothstep(.55, .8, pore.x * .4 + strand.x * .3 + bundle.x * .25 + lip * .12) * lip;
     col = mix(col, mix(tint, vec3(1., .85, .72), .4) * (.2 + .4 * key), film * .5);
     alpha = smoothstep(.015, .2, tall) * max(live, warn * .75);
