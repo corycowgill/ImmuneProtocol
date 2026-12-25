@@ -47,7 +47,7 @@ function syncHudLayout() {
   setData(game, 'hud', compact ? 'compact' : 'full');
 }
 // A phone shows the short form of a node's name in the player's language: "Arterial Core" is "Core",
-// "Núcleo arterial" is "arterial".
+// "Núcleo arterial" is "Arterial".
 const shortNames = new Map();
 function shortName(node, nodes) {
   const key = language() + session.sim.area + node.name;

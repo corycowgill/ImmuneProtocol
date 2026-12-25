@@ -4,11 +4,12 @@ export function compactHud(width, height, touch = false) {
 }
 
 export function shortNodeName(node, nodes) {
-  const words = name => name.trim().split(/\s+/);
+  // German joins the noun they share with a hyphen: Mitral-Wunde.
+  const words = name => name.trim().split(/[\s-]+/);
   const own = words(node.name);
   for (const index of [-1, 0]) {
     const candidate = own.at(index);
-    if (nodes.every(other => other === node || words(other.name).at(index)?.toLowerCase() !== candidate.toLowerCase())) return candidate;
+    if (nodes.every(other => other === node || words(other.name).at(index)?.toLowerCase() !== candidate.toLowerCase())) return candidate[0].toUpperCase() + candidate.slice(1);
   }
   return node.name;
 }

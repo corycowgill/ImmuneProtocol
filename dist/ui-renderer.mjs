@@ -1007,12 +1007,12 @@ export class CanvasUiRenderer {
     const bar = { x: r.x, y: r.y + (compact ? size * 1.3 + 3 : r.h - 8), w: r.w, h: compact ? 4 : 5 };
     if (item.stacked) {
       // Narrow cells: the name has the first line to itself and the health sits beside the bar.
-      this.label(item.text, line, size, ink, 600);
+      this.label(item.text, line, fitLine(item.text, line.w, this.measure, size, 600, 8), ink, 600);
       this.label(value, { x: r.x, y: bar.y - 4, w: r.w, h: bar.h + 8 }, size, color, 700, 'right');
       bar.w -= valueW;
     } else {
       this.label(value, line, valueSize, color, 700, 'right');
-      const used = this.label(item.text, { ...line, w: r.w - valueW }, size, ink, 600) ?? 0;
+      const used = this.label(item.text, { ...line, w: r.w - valueW }, fitLine(item.text, r.w - valueW, this.measure, size, 600, size - 2), ink, 600) ?? 0;
       const note = upper(item.note ?? ''), room = r.w - valueW - used - 14;
       if (note && room > 30) this.label(note, { ...line, x: r.x + used + 8, w: room }, fitLine(note, room, this.measure, 10, 700, 8, .4), danger ? '#ffb7a8' : color, 700, 'right', { tracking: .4 });
     }

@@ -14,6 +14,9 @@ test('short node labels distinguish branches with a common noun', () => {
   assert.deepEqual(nodes.map(n => shortNodeName(n, nodes)), ['Left', 'Right']);
   const artery = [{ name: 'Arterial Core' }, { name: 'Lateral Branch' }, { name: 'Venous Wall' }];
   assert.deepEqual(artery.map(n => shortNodeName(n, artery)), ['Core', 'Branch', 'Wall']);
+  const valve = [{ name: 'Mitral-Wunde' }, { name: 'Aorten-Wunde' }], french = [{ name: 'Cœur artériel' }, { name: 'Paroi veineuse' }];
+  assert.deepEqual(valve.map(n => shortNodeName(n, valve)), ['Mitral', 'Aorten']);
+  assert.deepEqual(french.map(n => shortNodeName(n, french)), ['Artériel', 'Veineuse']);
   const duplicates = [{ name: 'Upper Left Tissue' }, { name: 'Upper Right Tissue' }];
   assert.equal(shortNodeName(duplicates[0], duplicates), 'Upper Left Tissue');
 });
