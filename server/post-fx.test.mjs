@@ -209,18 +209,39 @@ test('see-through effects are marked in the scene, once, between the solid and t
   assert.equal(scene.children.length, 0);
 });
 
-// The finish pass's curve, as in the shader: contrast must never cut the shadows off at black.
-test('the contrast curve deepens shadows without crushing them and keeps middle grey', () => {
+// The finish pass's tone curve, as in the shader, for a grey of brightness `v` in the scene.
+function shown(look, v) {
+  const mat = (m, c) => m.map(row => row[0] * c[0] + row[1] * c[1] + row[2] * c[2]);
+  const peak = v * Math.max(...look.tint), over = Math.max(0, peak - .4), held = Math.min(peak, .4) + over / (1 + over / 2.2);
+  const burnt = .35 * THREE.MathUtils.smoothstep(held, 1.2, 2.6);
+  let c = look.tint.map(tint => THREE.MathUtils.lerp(v * tint * held / peak, held, burnt))
+    .map(x => .12 * Math.pow(x / .12, 1 + (look.contrast - 1) * (x < .12 ? 1 : .4)) * 1.14 * look.exposure / .6);
+  c = mat([[.59719, .35458, .04823], [.076, .90834, .01566], [.0284, .13383, .83777]], c)
+    .map(x => (x * (x + .0245786) - .000090537) / (x * (.983729 * x + .432951) + .238081));
+  c = mat([[1.60475, -.53108, -.07367], [-.10208, 1.10813, -.00605], [-.00327, -.07276, 1.07602]], c).map(x => Math.min(1, Math.max(0, x)));
+  c = c.map((x, i) => look.lift[i] + x * (look.gain[i] - look.lift[i]));
+  const luma = .2126 * c[0] + .7152 * c[1] + .0722 * c[2], dark = 1 - THREE.MathUtils.smoothstep(luma, 0, .45);
+  const light = luma + dark * (.2126 * look.shadowTone[0] + .7152 * look.shadowTone[1] + .0722 * look.shadowTone[2]);
+  return 255 * (light < .0031308 ? light * 12.92 : 1.055 * Math.pow(light, 1 / 2.4) - .055);
+}
+
+test('every arena keeps detail in its shadows and room in its highlights', () => {
   const fx = new PostFX(fakeRenderer());
-  assert.match(fx.finish.fragmentShader, /color = \.18 \* pow\(color \/ \.18, vec3\(contrast\)\);/);
+  assert.match(fx.finish.fragmentShader, /color = \.12 \* pow\(color \/ \.12, 1\. \+ \(contrast - 1\.\) \* mix\(vec3\(1\.\), vec3\(\.4\), step\(\.12, color\)\)\);\s*color = aces\(color\);/);
+  assert.match(fx.finish.fragmentShader, /over \/ \(1\. \+ over \/ 2\.2\)/);
   fx.dispose();
   for (const area of AREAS) {
-    const { contrast, lift, shadowTone } = LOOKS[area];
-    const curve = v => .18 * Math.pow(v / .18, contrast);
-    assert.ok(Math.abs(curve(.18) - .18) < 1e-9);
-    assert.ok(curve(.01) > .002, area + ' keeps detail in the dark');
-    assert.ok(contrast >= 1 && contrast < 1.5, area + ' contrast');
-    // The old values were tuned against the crush; at that size they turn every shadow navy.
-    assert.ok(Math.max(...lift) <= .008 && Math.max(...shadowTone) <= .008, area + ' shadows stay dark');
+    const look = LOOKS[area];
+    // Contrast once cut everything below .037 off at pure black: two thirds of some frames.
+    // (The darkest half percent of the arenas' own frames lies around .006 to .015.)
+    const dark = [.008, .016, .032, .064].map(v => shown(look, v));
+    assert.ok(dark[0] > 2 && dark[0] < 24, `${area}: the darkest tissue shows at ${dark[0].toFixed(1)}`);
+    for (let i = 1; i < dark.length; i++) assert.ok(dark[i] > dark[i - 1] + 2, area + ' tells dark from darker');
+    const grey = shown(look, .12);
+    assert.ok(grey > 75 && grey < 125, `${area}: middle grey shows at ${grey.toFixed(0)}`);
+    // Wet ground under a lamp (about 1), beside a blast (about 4) and a blast's core.
+    const lit = [1, 4, 20].map(v => shown(look, v));
+    assert.ok(lit[0] < 236 && lit[1] > lit[0] + 4 && lit[1] < 248 && lit[2] > lit[1], `${area}: light shows at ${lit.map(Math.round)}`);
+    assert.ok(Math.max(...look.lift, ...look.shadowTone) <= .008, area + ' shadows are not washed with colour');
   }
 });

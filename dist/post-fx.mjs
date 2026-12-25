@@ -10,12 +10,13 @@
 //                back up (13-tap down, tent up), so glows spread naturally around lit tissue,
 //                muzzle flashes and hazards;
 //   3. finish    edge antialiasing, lens blur, bloom, a gentle chromatic fringe toward the edges,
-//                highlights that burn out towards white, ACES tone mapping at the renderer's
-//                exposure, then a per-arena colour grade (tint, lift, gain, saturation, contrast),
-//                vignette and fine film grain, written in sRGB.
+//                the arena's tint, a shoulder that keeps the colour of highlights, the arena's
+//                contrast, ACES tone mapping at the renderer's exposure times the arena's, then the
+//                rest of its grade (lift, gain, saturation, split tone), vignette and fine film
+//                grain, written in sRGB.
 // Medium and above use it; Low draws straight to the screen as before.
 //
-// Reads per pixel are what this costs: about 27 on High (32 before occlusion, mist and bloom were
+// Reads per pixel are what this costs: about 25 on High (33 before occlusion, mist and bloom were
 // reworked), counting half-size passes as a quarter.
 //
 // Every texture read below names its mip level (textureLod, texelFetch). None of these targets has
@@ -62,24 +63,36 @@ const VERTEX = /* glsl */ `
   void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }
 `;
 
-// Each arena's look. Tint, lift and gain are linear multipliers; mist is in metres.
+// Each arena's look. Exposure, tint and gain are multipliers; mist is in metres. Exposure and
+// contrast (a power curve through middle grey, applied to the scene's light before the film curve)
+// set how deep the shadows sit; lift and the split tones only colour them, and need to stay tiny:
+// .003 is already a visible haze over the darkest tissue.
 const BASE = {
-  bloom: .7, threshold: .95, knee: .6, saturation: 1.08, contrast: 1.14, tint: [1, 1, 1], lift: [0, 0, 0], gain: [1, 1, 1],
+  exposure: 1, bloom: .7, threshold: .7, knee: .4, saturation: 1.08, contrast: 1.25, tint: [1, 1, 1], lift: [0, 0, 0], gain: [1, 1, 1],
   // Split toning: added to the shadows (cool) and highlights (warm) after tone mapping.
   shadowTone: [0, .0016, .0044], highlightTone: [.012, .006, -.008],
   ao: .65, dof: 7, focusFar: 30, lampHaze: .35, reflect: .7, reflectTint: [.9, .82, .82], vignette: .3, aberration: .00014, grain: .03, mist: [.55, .32, .3], mistDensity: 0.005, mistHeight: 1.1, mistReach: 45,
 };
 export const LOOKS = Object.freeze({
-  artery: { ...BASE, saturation: .93, contrast: 1.16, tint: [.99, .99, 1], lift: [.002, .002, .004], gain: [1.04, .98, .96], mist: [.55, .25, .25], mistDensity: 0.019, shadowTone: [0, .0016, .004] },
-  junction: { ...BASE, saturation: .93, contrast: 1.16, tint: [.98, .99, 1], lift: [.002, .0017, .004], mist: [.52, .24, .25], mistDensity: 0.016, shadowTone: [0, .0016, .004] },
-  heart: { ...BASE, bloom: .62, saturation: .95, tint: [1, .99, 1], lift: [.0053, .0007, .0013], gain: [1.04, .95, .94], mist: [.6, .18, .2], mistDensity: 0.019 },
-  lungs: { ...BASE, saturation: .98, contrast: 1.15, tint: [1, .99, 1.02], lift: [.0013, .001, .0027], gain: [1.03, 1.01, 1.03], mist: [.78, .6, .66], mistDensity: 0.012, mistHeight: 1.7, mistReach: 36 },
-  stomach: { ...BASE, saturation: .97, tint: [1.03, 1.01, .93], lift: [.0033, .0027, 0], gain: [1.04, 1.02, .92], mist: [.62, .5, .26], mistDensity: 0.019 },
-  intestines: { ...BASE, saturation: .92, tint: [.98, .99, 1.01], lift: [.004, .0013, .002], mist: [.72, .4, .38], mistDensity: 0.017 },
-  colon: { ...BASE, saturation: .97, tint: [1.02, 1, .92], lift: [.0027, .0027, 0], gain: [1.02, 1.02, .9], mist: [.5, .44, .26], mistDensity: 0.020, mistHeight: 1.1 },
-  lymph: { ...BASE, saturation: 1.04, tint: [.97, .99, 1.05], lift: [.0007, .002, .0047], gain: [.98, 1, 1.06], mist: [.5, .56, .7], mistDensity: 0.016, mistHeight: 1.6 },
-  ear: { ...BASE, tint: [.98, 1, 1.05], lift: [.0013, .0027, .0047], gain: [.98, 1.01, 1.05], mist: [.48, .56, .68], mistDensity: 0.016 },
-  brain: { ...BASE, bloom: .68, saturation: 1.1, tint: [1, .96, 1.06], lift: [.0033, .0007, .0067], gain: [1.02, .96, 1.06], mist: [.48, .34, .64], mistDensity: 0.017 },
+  // Crimson and burgundy, the deepest reds in the game.
+  artery: { ...BASE, saturation: 1, contrast: 1.25, tint: [.99, .99, 1], lift: [.002, .002, .004], gain: [1.04, .98, .96], mist: [.55, .25, .25], mistDensity: 0.019, shadowTone: [0, .0016, .004] },
+  // The darkest: maroon, so the stent's cyan and the nerves' orange carry the picture.
+  junction: { ...BASE, exposure: 1.12, saturation: 1.02, contrast: 1.22, tint: [.98, .99, 1], lift: [.002, .0017, .004], mist: [.52, .24, .25], mistDensity: 0.016, shadowTone: [0, .0016, .004] },
+  heart: { ...BASE, exposure: 1.05, bloom: .62, saturation: 1, contrast: 1.24, tint: [1, .99, 1], lift: [.005, .001, .001], gain: [1.04, .95, .94], mist: [.6, .18, .2], mistDensity: 0.019 },
+  // Airy rose with cool breath in it, the brightest and the least saturated of the reds.
+  lungs: { ...BASE, exposure: .85, bloom: .55, saturation: .9, contrast: 1.35, tint: [.97, .985, 1.05], lift: [.001, .001, .003], gain: [1.03, 1.01, 1.03], mist: [.78, .6, .66], mistDensity: 0.012, mistHeight: 1.7, mistReach: 36, shadowTone: [0, .002, .0055] },
+  // Bile: olive air and amber light over the red wall.
+  stomach: { ...BASE, exposure: .92, saturation: .88, contrast: 1.3, tint: [.97, 1.06, .86], lift: [.003, .003, 0], gain: [1.04, 1.02, .92], mist: [.62, .5, .26], mistDensity: 0.019, shadowTone: [.0004, .003, 0] },
+  // Peach and coral.
+  intestines: { ...BASE, exposure: .8, saturation: .8, contrast: 1.38, tint: [.98, 1.05, .95], lift: [.002, .001, .0015], mist: [.72, .4, .38], mistDensity: 0.017, shadowTone: [.0002, .0014, .003] },
+  // Murky olive and copper, with the mint caps for its lights.
+  colon: { ...BASE, saturation: .9, contrast: 1.28, tint: [1, 1.06, .87], lift: [.0025, .0027, 0], gain: [1, 1.02, .92], mist: [.5, .44, .26], mistDensity: 0.020, shadowTone: [.0004, .0022, .0008] },
+  // Clear cool blue around ivory, against brain's violet and ear's teal.
+  lymph: { ...BASE, exposure: .95, saturation: .96, contrast: 1.32, tint: [.92, 1, 1.1], lift: [.0005, .0017, .004], gain: [.98, 1, 1.06], mist: [.5, .56, .7], mistDensity: 0.016, mistHeight: 1.6, shadowTone: [0, .0022, .006] },
+  // Cold teal and slate.
+  ear: { ...BASE, exposure: .95, saturation: 1, contrast: 1.32, tint: [.89, 1.05, 1.01], lift: [.0005, .0022, .003], gain: [.98, 1.02, 1.01], mist: [.46, .58, .66], mistDensity: 0.016, shadowTone: [0, .0032, .004] },
+  // Violet, held back a little so the pathogens' own colours stand out from it.
+  brain: { ...BASE, bloom: .68, saturation: .96, tint: [1, .97, 1.07], lift: [.002, .0005, .004], gain: [1.02, .97, 1.05], mist: [.48, .34, .64], mistDensity: 0.017, shadowTone: [.0006, .0008, .005] },
 });
 
 // The reflection march: Ultra takes finer steps.
@@ -434,15 +447,19 @@ export class PostFX {
       }
     `, { tInput: { value: null }, texel: { value: new THREE.Vector2() }, radius: { value: 0 } });
     // What of a colour is bright enough to glow: all of it past the threshold, easing in over the
-    // knee. The first step down and the last step up see the half-size picture, and cut it.
+    // knee. Coloured light counts for more than white: glowing tissue, plasma and fire should
+    // bloom, the lamp's glare on a wet floor much less. Past a point more light does not glow more,
+    // or glare a hundred times brighter than a nerve would drown it.
+    // The first step down and the last step up see the half-size picture, and cut it.
     const GLOW = /* glsl */ `
       uniform bool cut; uniform float threshold, knee;
       vec3 glow(vec3 c) {
         if (!cut) return c;
-        float bright = max(c.r, max(c.g, c.b));
+        float peak = max(c.r, max(c.g, c.b)) + 1e-4;
+        float bright = peak * (1. - .6 * min(c.r, min(c.g, c.b)) / peak);
         float soft = clamp(bright - threshold + knee, 0., 2. * knee);
         soft = soft * soft / (4. * knee + 1e-4);
-        return min(c * max(soft, bright - threshold) / max(bright, 1e-4), vec3(12.));
+        return c * min(max(soft, bright - threshold) / bright, 3. / peak);
       }
     `;
     this.downsample = shader(/* glsl */ `
@@ -549,8 +566,8 @@ export class PostFX {
         if (smoothEdges && coc < 1.5) color = smoothEdge(color);
         if (coc > .25) color = mix(color, textureLod(tBlur, vUv, 0.).rgb, smoothstep(.25, 1.5, coc));
         // A faint lens fringe in the outer part of the frame. The middle, where it would be a
-        // fraction of a pixel, is left alone and costs nothing.
-        float fringe = max(0., edge - .1) * aberration * 50.;
+        // fraction of a pixel, and whatever is out of focus are left alone and cost nothing.
+        float fringe = coc < .5 ? max(0., edge - .1) * aberration * 50. : 0.;
         if (fringe > 0.) {
           color.r += textureLod(tInput, vUv - centered * fringe, 0.).r - centre.r;
           color.b += textureLod(tInput, vUv + centered * fringe, 0.).b - centre.b;
@@ -565,17 +582,19 @@ export class PostFX {
         }
         if (bloom != 0.) color += textureLod(tBloom, vUv, 0.).rgb * bloom;
         color *= tint;
-        // Film burns out to white: the hotter a light, the less of its colour is left in the core,
-        // while the glow around it keeps it.
-        float peak = max(color.r, max(color.g, color.b));
-        color = mix(color, vec3(peak), .45 * smoothstep(1.5, 14., peak));
+        // A film shoulder on the brightest channel, so hue survives: ground lit by a blast keeps its
+        // colour and ripples, and only the hottest cores burn out towards white.
+        float peak = max(color.r, max(color.g, color.b)), over = max(0., peak - .4);
+        float held = min(peak, .4) + over / (1. + over / 2.2);
+        color = mix(color * (held / max(peak, 1e-4)), vec3(held), .35 * smoothstep(1.2, 2.6, held));
+        // Contrast turns on middle grey along a power curve: shadows deepen towards black without
+        // ever being cut off at it. Above grey it is gentler, so wet, lamp-lit ground keeps its
+        // texture on the way to the film curve's shoulder.
+        color = .12 * pow(color / .12, 1. + (contrast - 1.) * mix(vec3(1.), vec3(.4), step(.12, color)));
         color = aces(color);
         color = lift + color * (gain - lift);
         float luma = dot(color, vec3(.2126, .7152, .0722));
         color = max(mix(vec3(luma), color, saturation), 0.);
-        // Contrast pivots on middle grey along a power curve, so shadows deepen towards black
-        // without ever being cut off at it.
-        color = .18 * pow(color / .18, vec3(contrast));
         // Cool shadows and warm highlights keep a one-hue arena from collapsing into a single tone.
         color += shadowTone * (1. - smoothstep(0., .45, luma)) + highlightTone * smoothstep(.55, 1., luma);
         // A dodged hit: the world drains toward cold steel for a moment, the centre stays sharp.
@@ -583,7 +602,8 @@ export class PostFX {
         color *= 1. - (vignette + focus * .35) * smoothstep(.12, .62, edge * 1.6);
         color = clamp(color, 0., 1.);
         vec3 display = toSRGB(color);
-        display += (hash(gl_FragCoord.xy + fract(time * 37.) * 311.) - .5) * grain;
+        // Grain sits in the mid-tones, as in film; in the dark just enough stays to hide banding.
+        display += (hash(gl_FragCoord.xy + fract(time * 37.) * 311.) - .5) * grain * (.4 + .6 * smoothstep(0., .2, luma));
         gl_FragColor = vec4(display, 1.);
       }
     `, {
@@ -699,7 +719,7 @@ export class PostFX {
     this.pass(this.combine, this.hdr);
 
     // With bloom switched off the finish pass adds none of it, so the chain is not run at all.
-    const bloom = options.bloom === false ? 0 : look.bloom / this.levels;
+    const bloom = options.bloom === false ? 0 : look.bloom * 2.8 / this.levels;
     if (bloom || dof) {
       this.halve.uniforms.tInput.value = this.hdr.texture;
       this.halve.uniforms.texel.value.set(1 / this.width, 1 / this.height);
@@ -722,7 +742,7 @@ export class PostFX {
     finish.tBlur.value = lensBlur ? this.blurTarget.texture : null;
     finish.resolution.value.set(this.width, this.height);
     finish.time.value = reduceMotion ? 0 : time;
-    finish.exposure.value = renderer.toneMappingExposure;
+    finish.exposure.value = renderer.toneMappingExposure * look.exposure;
     finish.bloom.value = bloom;
     finish.saturation.value = look.saturation;
     finish.contrast.value = look.contrast;

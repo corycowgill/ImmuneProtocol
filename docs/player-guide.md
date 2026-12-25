@@ -476,7 +476,7 @@ Settings is available from the main menu and pause screen. All settings are save
 | Audio | Master, music, effects and ambience volume, and mute all audio. |
 | Accessibility | Camera shake strength, damage flash strength, and reduce motion (match the system setting, or force it on or off). |
 
-With Dynamic resolution, the game renders at a lower resolution when the frame rate drops below about 55 FPS at a 60 FPS target, down to 60% per axis, and sharpens again once it has headroom. The target follows the frame limit, or 60 FPS at Display rate. Memory-constrained devices offer Low and High without desktop post-processing and default to Low. If a heavy scene still runs slowly, try Low graphics.
+With Dynamic resolution, the game renders at a lower resolution when the frame rate stays below about 58 FPS at a 60 FPS target, down to 60% per axis, and sharpens again once it has headroom. The target follows the frame limit, or 60 FPS at Display rate. Memory-constrained devices offer Low and High without desktop post-processing and default to Low. If a heavy scene still runs slowly, try Low graphics.
 
 ## Language
 
