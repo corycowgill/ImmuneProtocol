@@ -13,7 +13,7 @@ import * as THREE from './vendor/three.module.js';
 import { chunkInstances } from './decor-chunks.mjs';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
 import { roofScale } from './landmarks.mjs';
-import { seeded, bioMaterial, tissueSheen, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube, SplineCurve } from './level-props.mjs';
+import { seeded, bioMaterial, tissueSheen, addSway, lumpySphere, fingerGeometry, redCellGeometry, mergeGeometries, tube, taperedTube, tectorialMembrane, SplineCurve } from './level-props.mjs';
 
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
@@ -474,22 +474,7 @@ function ear(root, random, place, time) {
     }
   }
   instanced(root, prism, crystal, shards, { name: 'otoconia' });
-  // Tectorial membrane arches spanning the chamber.
-  const arches = [];
-  for (let i = 0; i < 9; i++) {
-    const a = random() * Math.PI, width = .7 + random() * .25, peak = 11 + random() * 6;
-    const points = [];
-    for (let k = 0; k <= 12; k++) {
-      const t = k / 12 * 2 - 1;
-      points.push([Math.cos(a) * FLOOR_X * width * t, peak * (1 - t * t) + 2, Math.sin(a) * FLOOR_Z * width * t]);
-    }
-    arches.push(taperedTube(points, .5 + random() * .4, .3, 48, 8));
-  }
-  const membrane = new THREE.MeshPhysicalMaterial({ color: 0xcfe6ff, roughness: .2, transparent: true, opacity: .42, depthWrite: false,
-    emissive: 0x2a5070, emissiveIntensity: .6, side: THREE.DoubleSide, clearcoat: 1 });
-  const archMesh = new THREE.Mesh(mergeGeometries(arches), membrane);
-  archMesh.renderOrder = 2;
-  root.add(archMesh);
+  tectorialMembrane(root, time, random);
   // Cochlear coils winding up the walls.
   const coils = [];
   for (let i = 0; i < 8; i++) {

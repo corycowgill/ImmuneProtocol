@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
-import { createLevelProps } from '../dist/level-props.mjs';
-import { roofHeight, roofScale } from '../dist/landmarks.mjs';
+import { createLevelProps, lumpySphere, mergeGeometries, strand } from '../dist/level-props.mjs';
+import { crystalShard, roofHeight, roofScale } from '../dist/landmarks.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
@@ -71,4 +71,104 @@ test('the bronchiole trees breathe in step with the exhale, and hold still for r
   const held = breath.value;
   for (let i = 0; i < 60; i++) props.update(sim, 0, 1 / 60, true);
   assert.equal(breath.value, held);
+});
+
+// How a solid is put together: how many edges have only one face, whether any face looks the other
+// way from its own normals, and its volume.
+function anatomyOf(geometry) {
+  const { position, normal } = geometry.attributes;
+  const index = geometry.index?.array ?? Uint32Array.from({ length: position.count }, (_, i) => i);
+  const spot = i => [position.getX(i), position.getY(i), position.getZ(i)].map(v => Math.round(v * 1e4)).join();
+  const edges = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  let inside = 0, volume = 0;
+  for (let i = 0; i < index.length; i += 3) {
+    const corners = [index[i], index[i + 1], index[i + 2]], spots = corners.map(spot);
+    if (new Set(spots).size < 3) continue;
+    for (let k = 0; k < 3; k++) {
+      const key = [spots[k], spots[(k + 1) % 3]].sort().join('|');
+      edges.set(key, (edges.get(key) ?? 0) + 1);
+    }
+    [a, b, c].forEach((v, k) => v.fromBufferAttribute(position, corners[k]));
+    volume += a.dot(n.copy(b).cross(c)) / 6;
+    const face = b.sub(a).cross(c.sub(a));
+    n.set(0, 0, 0);
+    for (const corner of corners) n.add(a.fromBufferAttribute(normal, corner));
+    if (face.dot(n) < 0) inside++;
+  }
+  return { open: [...edges.values()].filter(count => count === 1).length, inside, volume };
+}
+
+test('strands are closed at the ends, face outward and carry their texture by the metre', () => {
+  const path = [[0, 0, 0], [1, 3, 0], [0, 6, 2], [2, 9, 1]];
+  const closed = anatomyOf(strand(path, { radius: .4, ends: [.4, 1.5] }));
+  assert.equal(closed.open, 0, 'no hole at either end');
+  assert.equal(closed.inside, 0);
+  assert.ok(closed.volume > 3, `a solid (${closed.volume.toFixed(2)})`);
+  assert.ok(anatomyOf(strand(path, { radius: .4 })).open > 0, 'left open only when asked');
+
+  // Twice as long is twice the tiles; the pulses along it are given in metres too.
+  const tiles = metres => {
+    const geometry = strand([[0, 0, 0], [0, metres / 2, 0], [0, metres, 0]], { radius: .5, tile: 2, along: [5, 5 + metres] });
+    const { uv, along } = geometry.attributes, last = uv.count - 1;
+    assert.ok(Math.abs(along.getX(0) - 5) < 1e-4 && Math.abs(along.getX(last) - 5 - metres) < 1e-3);
+    assert.ok(Math.abs(along.getY(last) - .5) < 1e-4, 'and its thickness there');
+    return uv.getX(last);
+  };
+  assert.ok(Math.abs(tiles(10) - 5) < .01 && Math.abs(tiles(20) - 10) < .02);
+});
+
+test('lumpy bodies are closed and evenly faceted, with nothing pinched at a pole', () => {
+  for (const detail of [0, 1, 2, 3]) {
+    const geometry = lumpySphere(detail, .15, 7), body = anatomyOf(geometry);
+    assert.equal(body.open, 0);
+    assert.equal(body.inside, 0);
+    const { position } = geometry.attributes, areas = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let i = 0; i < geometry.index.count; i += 3) {
+      [a, b, c].forEach((v, k) => v.fromBufferAttribute(position, geometry.index.array[i + k]));
+      areas.push(b.sub(a).cross(c.sub(a)).length());
+    }
+    assert.ok(Math.min(...areas) > Math.max(...areas) * .12, `detail ${detail}: faces of a size`);
+  }
+});
+
+test('merged parts share vertices and keep every attribute', () => {
+  const ball = lumpySphere(0, .1, 1), limb = strand([[0, 0, 0], [0, 2, 0], [0, 4, 1]], { along: [1, 5] });
+  const vertices = ball.attributes.position.count + limb.attributes.position.count, corners = ball.index.count + limb.index.count;
+  const merged = mergeGeometries([ball, limb]);
+  assert.equal(merged.attributes.position.count, vertices);
+  assert.equal(merged.index.count, corners);
+  assert.equal(merged.attributes.along.count, vertices);
+  assert.equal(merged.attributes.along.getX(0), 0, 'zero where a part has none');
+  assert.ok(Math.max(...merged.index.array) === vertices - 1);
+});
+
+test('a crystal is a solid prism with a point, and knows how far each spot lies from an edge', () => {
+  let seed = 5;
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const { position, edge, grow } = crystalShard(random, 5, .6).attributes;
+  let top = -1;
+  for (let i = 0; i < position.count; i++) top = Math.max(top, position.getY(i));
+  assert.equal(top, 5);
+  for (let i = 0; i < edge.count; i++) {
+    const gaps = [edge.getX(i), edge.getY(i), edge.getZ(i)];
+    assert.ok(Math.min(...gaps) < 1e-4 || grow.getX(i) === 0, 'every corner is on an edge, but for the buried foot');
+  }
+});
+
+test('each arena dresses itself in few draws: its big props are batches, and none is left empty', () => {
+  // Meshes hung in an arena's dressing and landmarks (what the camera can see of them is drawn).
+  const most = { lungs: 380, ear: 390, brain: 360, lymph: 360 };
+  const obstacles = Array.from({ length: 8 }, (_, i) => [Math.cos(i) * 26, Math.sin(i) * 34, 3]);
+  for (const [area, limit] of Object.entries(most)) {
+    const { root } = createLevelProps(area, { glow: null, floorHeight: () => 0, obstacles, nodes: [] });
+    let meshes = 0;
+    root.traverse(object => {
+      if (!object.isMesh) return;
+      meshes++;
+      assert.ok(object.geometry.attributes.position.count > 0, `${area}: ${object.name || 'a mesh'} has a shape`);
+      const { array } = object.geometry.attributes.position;
+      assert.ok(array.every(Number.isFinite), `${area}: ${object.name || 'a mesh'} is made of numbers`);
+    });
+    assert.ok(meshes <= limit, `${area} hangs ${meshes} meshes`);
+  }
 });

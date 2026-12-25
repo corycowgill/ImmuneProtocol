@@ -21,7 +21,7 @@
 import * as THREE from './vendor/three.module.js';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
-import { bioMaterial, lumpySphere, taperedTube, seeded, SplineCurve } from './level-props.mjs';
+import { bioMaterial, lumpySphere, mergeGeometries, strand, seeded, SplineCurve } from './level-props.mjs';
 import { particles } from './level-details.mjs';
 
 const TAU = Math.PI * 2;
@@ -42,9 +42,9 @@ export function roofScale(area) {
 let squash = 1;
 
 // The underside of the arena roof (arena-scene.mjs), in the arena being built.
-export function roofHeight(x, z) {
+export function roofHeight(x, z, scale = squash) {
   const edge = Math.min(1, Math.hypot(x / ROOF_X, z / ROOF_Z));
-  return (18.5 + (1 - edge ** 2) * 6.5 + Math.cos(x * .41 + z * .25) * .9) * squash;
+  return (18.5 + (1 - edge ** 2) * 6.5 + Math.cos(x * .41 + z * .25) * .9) * scale;
 }
 
 // ------------------------------------------------------------------ shared pieces
@@ -109,10 +109,25 @@ function scatter(at, now) {
   return at;
 }
 
-// Emissive pulses running along a mesh's `along` attribute (metres from its root): bright heads
-// with fading tails, `spacing` metres apart, moving at `speed` m/s.
+// Pulses of light running along a mesh's `along` attribute (x: metres from its root, y: the
+// strand's radius there), `spacing` metres apart at `speed` m/s. Each has a soft front that builds
+// over about a metre, white-hot where it peaks, and a tail that sinks back through the pulse's own
+// colour over `tail` metres; the strand swells a little as it passes. The light is brightest down
+// the middle of a strand and falls off round its sides, so a lit limb still looks round.
 // With `sweep`, a wave also rolls across the world from sweep.origin every sweep.period seconds,
 // lighting whatever it passes (a neural storm).
+const PULSE_GLSL = /* glsl */ `
+uniform float pulseTime;
+uniform vec4 pulseShape;
+float pulseAt(float metre) {
+  float spacing = pulseShape.y;
+  // Metres behind the last front to pass here; just ahead of the next one it is nearly spacing.
+  float behind = fract((pulseTime * pulseShape.x - metre) / spacing) * spacing;
+  float rise = min(1.1, spacing * .18);
+  float body = mix(.16, 1.0, smoothstep(0.0, rise, behind)) * exp(-max(0.0, behind - rise) * 1.6 / pulseShape.z);
+  return max(body, .16 * exp((behind - spacing) * 2.2));
+}
+`;
 function pulsing(material, time, { color, speed = 6, spacing = 14, tail = 8, strength = 2.5, sweep = null }, key) {
   const uniforms = {
     pulseColor: { value: new THREE.Color(color) },
@@ -121,15 +136,20 @@ function pulsing(material, time, { color, speed = 6, spacing = 14, tail = 8, str
   material.onBeforeCompile = shader => {
     shader.uniforms.pulseTime = time;
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = 'attribute float along;\nvarying float vAlong;\nvarying vec3 vSweepWorld;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAlong = along;\n  vSweepWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.vertexShader = 'attribute vec2 along;\nvarying float vAlong;\nvarying vec3 vSweepWorld;\n' + PULSE_GLSL +
+      shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  vAlong = along.x;
+  transformed += objectNormal * along.y * .14 * pulseAt(along.x);
+  vSweepWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     shader.uniforms.impacts = IMPACTS;
-    shader.fragmentShader = 'uniform float pulseTime;\nuniform vec3 pulseColor;\nuniform vec4 pulseShape;\nvarying float vAlong;\nvarying vec3 vSweepWorld;\n' + IMPACT_GLSL +
+    shader.fragmentShader = 'uniform vec3 pulseColor;\nvarying float vAlong;\nvarying vec3 vSweepWorld;\n' + PULSE_GLSL + IMPACT_GLSL +
       shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  float pulseX = fract((pulseTime * pulseShape.x - vAlong) / pulseShape.y);
-  totalEmissiveRadiance += pulseColor * (exp(-pulseX * pulseShape.y / max(pulseShape.z, .01) * 4.0) * pulseShape.w);
+  float pulse = pulseAt(vAlong);
+  float pulseRound = .3 + .8 * pow(saturate(dot(normal, normalize(vViewPosition))), 1.5);
+  vec3 pulseHue = mix(pulseColor * pulseColor, mix(pulseColor, vec3(1.0), .35 * smoothstep(.7, 1.0, pulse)), smoothstep(.0, .6, pulse));
+  totalEmissiveRadiance += pulseHue * (pulse * pulseShape.w * pulseRound);
   totalEmissiveRadiance += pulseColor * impactFlare(vSweepWorld, pulseTime) * pulseShape.w * 1.2;
-  ${sweep ? `totalEmissiveRadiance += ${glslColor(sweep.color)} * ${waveGlsl(sweep, 'vSweepWorld.xz', 'pulseTime')} * ${sweep.strength.toFixed(2)};` : ''}`);
+  ${sweep ? `totalEmissiveRadiance += ${glslColor(sweep.color)} * ${waveGlsl(sweep, 'vSweepWorld.xz', 'pulseTime')} * ${sweep.strength.toFixed(2)} * pulseRound;` : ''}`);
   };
   material.customProgramCacheKey = () => 'landmark-pulse-' + key;
   material.userData.pulse = uniforms;
@@ -137,92 +157,92 @@ function pulsing(material, time, { color, speed = 6, spacing = 14, tail = 8, str
 }
 
 // Glowing glass: a soft core and a bright rim (a jelly, a bubble, a germinal centre). `film`
-// shifts the rim's hue round the rainbow like a soap film.
-function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0, additive = false, rimAlpha = 1 }) {
+// shifts the rim's hue round the rainbow like a soap film; `spot` adds the small sharp window of
+// light a wet bubble mirrors, in the direction the arena's back light comes from; `cells` fills the
+// inside with drifting cells (a texture of them, read at two depths beneath the surface, so they
+// slide past each other as the eye moves). Bubbles need only their front: `side`.
+const LIGHT_FROM = new THREE.Vector3(-12, 10, -16).normalize();
+export function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0, additive = false, rimAlpha = 1, side = THREE.DoubleSide, spot = 0, cells = null }) {
   return new THREE.ShaderMaterial({
-    uniforms: { time, core: { value: new THREE.Color(core) }, rim: { value: new THREE.Color(rim) }, opacity: { value: opacity } },
+    uniforms: { time, core: { value: new THREE.Color(core) }, rim: { value: new THREE.Color(rim) }, opacity: { value: opacity },
+      ...(cells ? { cellMap: { value: cells } } : {}) },
     vertexShader: /* glsl */ `
       varying vec3 vNormal; varying vec3 vView; varying vec3 vLocal;
+      ${cells ? 'varying vec2 vUv; varying vec3 vEye;' : ''}
       void main() {
         vLocal = position;
         #ifdef USE_INSTANCING
-          vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
-          vNormal = normalize(mat3(modelMatrix * instanceMatrix) * normal);
+          mat4 placed = modelMatrix * instanceMatrix;
         #else
-          vec4 world = modelMatrix * vec4(position, 1.0);
-          vNormal = normalize(mat3(modelMatrix) * normal);
+          mat4 placed = modelMatrix;
         #endif
+        vec4 world = placed * vec4(position, 1.0);
+        vNormal = normalize(mat3(placed) * normal);
         vView = normalize(cameraPosition - world.xyz);
+        ${cells ? 'vUv = uv + placed[3].xz * .37; vEye = transpose(mat3(placed)) * (cameraPosition - world.xyz);' : ''}
         gl_Position = projectionMatrix * viewMatrix * world;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float time, opacity; uniform vec3 core, rim;
       varying vec3 vNormal; varying vec3 vView; varying vec3 vLocal;
+      ${cells ? 'uniform sampler2D cellMap; varying vec2 vUv; varying vec3 vEye;' : ''}
       void main() {
-        float facing = abs(dot(normalize(vNormal), normalize(vView)));
+        vec3 normal = normalize(vNormal), view = normalize(vView);
+        float facing = abs(dot(normal, view));
         float edge = pow(1.0 - facing, ${rimPower.toFixed(2)});
         vec3 edgeColor = rim;
         ${film ? `edgeColor = mix(rim, .55 + .45 * cos(edge * 7.0 + time * .5 + vLocal.y * 2.0 + vec3(0., 2.1, 4.2)), ${film.toFixed(2)});` : ''}
         vec3 color = mix(core, edgeColor, edge);
-        gl_FragColor = vec4(color, opacity + edge * (${rimAlpha.toFixed(2)} - opacity));
+        float alpha = opacity + edge * (${rimAlpha.toFixed(2)} - opacity);
+        ${cells ? `
+        // Where the sight line passes two shells inside the ball, as shifts across its texture.
+        vec3 east = normalize(vec3(-vLocal.z, .0001, vLocal.x)), eye = normalize(vEye);
+        vec2 slant = vec2(dot(eye, east), dot(eye, cross(normalize(vLocal), east))) / (.35 + facing) * vec2(-.055, -.11);
+        float near = texture2D(cellMap, vUv * vec2(1.1, .55) + slant + time * vec2(.004, .002)).g;
+        float deep = texture2D(cellMap, vUv * vec2(1.7, .85) + slant * 2.6 - time * vec2(.003, .004) + .4).g;
+        float crowd = smoothstep(.10, .25, near) * .75 + smoothstep(.10, .25, deep) * .45;
+        color = mix(core * (.25 + 1.5 * crowd * crowd), edgeColor, edge);
+        // Deepest in the middle, where the line of sight crosses the most of it.
+        alpha = mix(alpha, 1.0, .5 * facing * facing);` : ''}
+        ${spot ? `
+        vec3 mirrored = reflect(-view, normal);
+        float toLight = dot(mirrored, vec3(${LIGHT_FROM.toArray().map(v => v.toFixed(4)).join(', ')}));
+        // The light itself, and its fainter image off the far wall of the bubble.
+        float glint = smoothstep(.965, .985, toLight) + .35 * smoothstep(.95, .99, -toLight);
+        color = mix(color, rim * ${spot.toFixed(2)}, min(1.0, glint)); alpha = max(alpha, min(1.0, glint));` : ''}
+        gl_FragColor = vec4(color, alpha);
       }
     `,
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    transparent: true, depthWrite: false, side,
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
   });
 }
 
-// Merges geometries (indexed), keeping every attribute any of them has (missing ones are zero).
-function merge(parts) {
-  const merged = new THREE.BufferGeometry();
-  const names = new Set(parts.flatMap(geometry => Object.keys(geometry.attributes)));
-  const vertices = parts.reduce((sum, geometry) => sum + geometry.attributes.position.count, 0);
-  for (const name of names) {
-    const size = parts.find(geometry => geometry.attributes[name]).attributes[name].itemSize;
-    const data = new Float32Array(vertices * size);
-    let offset = 0;
-    for (const geometry of parts) {
-      const attribute = geometry.attributes[name];
-      if (attribute) data.set(attribute.array, offset);
-      offset += geometry.attributes.position.count * size;
-    }
-    merged.setAttribute(name, new THREE.BufferAttribute(data, size));
-  }
-  const index = [];
-  let base = 0;
-  for (const geometry of parts) {
-    const count = geometry.attributes.position.count;
-    if (geometry.index) for (const value of geometry.index.array) index.push(value + base);
-    else for (let i = 0; i < count; i++) index.push(i + base);
-    base += count;
-    geometry.dispose();
-  }
-  merged.setIndex(vertices > 65535 ? new THREE.Uint32BufferAttribute(index, 1) : new THREE.Uint16BufferAttribute(index, 1));
-  return merged;
-}
-
-// Stamps a geometry with a constant `along` value (or a range from its local y).
-function stamp(geometry, along, alongPerY = 0) {
+// Stamps a geometry with a constant `along` value (or a range from its local y): metres along,
+// and how thick it is there for a passing pulse to swell.
+function stamp(geometry, along, alongPerY = 0, radius = 0) {
   const position = geometry.attributes.position;
-  const values = new Float32Array(position.count);
-  for (let i = 0; i < position.count; i++) values[i] = along + position.getY(i) * alongPerY;
-  geometry.setAttribute('along', new THREE.BufferAttribute(values, 1));
+  const values = new Float32Array(position.count * 2);
+  for (let i = 0; i < position.count; i++) {
+    values[i * 2] = along + position.getY(i) * alongPerY;
+    values[i * 2 + 1] = radius;
+  }
+  geometry.setAttribute('along', new THREE.BufferAttribute(values, 2));
   return geometry;
 }
 
-// A tapered limb whose `along` runs from a0 to a1 metres.
-function limb(points, r0, r1, a0, a1, segments, radial) {
-  const geometry = taperedTube(points, r0, r1, segments, radial);
-  const uv = geometry.attributes.uv;
-  const along = new Float32Array(uv.count);
-  for (let i = 0; i < uv.count; i++) {
-    along[i] = a0 + (a1 - a0) * uv.getX(i);
-    // Texture tiles every 2.5 m along the limb, however long it is.
-    uv.setX(i, along[i] / 2.5);
-  }
-  geometry.setAttribute('along', new THREE.BufferAttribute(along, 1));
-  return geometry;
+// A tapered limb whose `along` runs from a0 to a1 metres. Its end is rounded off just past its last
+// point, so a limb of the same thickness starting there, at any angle, joins it without a gap.
+// `flare` spreads its root by that much of its thickness where it grows out of a wall; `start` rounds
+// off the near end too, over that many metres.
+const beyond = new THREE.Vector3();
+function limb(points, r0, r1, a0, a1, segments, radial, { flare = 0, start = 0 } = {}) {
+  const path = points.map(p => Array.isArray(p) ? new THREE.Vector3(...p) : p.clone());
+  const last = path[path.length - 1];
+  last.add(beyond.subVectors(last, path[path.length - 2]).setLength(r1));
+  return strand(path, { radius: t => THREE.MathUtils.lerp(r0, r1, t ** .8) + r0 * flare * Math.exp(-t * 7),
+    segments, radial, ends: [start, r1], tile: 2.5, along: [a0, a1] });
 }
 
 // A branching tree of limbs (a dendrite, a bronchiole, a fibre network). `surface(point)` can pin
@@ -243,7 +263,8 @@ function branching(random, start, direction, options, parts, tips, depth = optio
     points.push(at.clone());
   }
   const end = Math.max(options.minRadius ?? .03, radius * options.taper);
-  parts.push(limb(points, radius, end, along, along + length, depth > 1 ? 10 : 6, depth > 2 ? 7 : 5));
+  parts.push(limb(points, radius, end, along, along + length, depth > 1 ? 7 : 4, depth > 2 ? 7 : 5,
+    { flare: depth === options.depth ? options.flare ?? 0 : 0 }));
   if (depth <= 0) {
     tips.push({ at: at.clone(), heading: heading.clone(), radius: end, along: along + length });
     return;
@@ -333,7 +354,7 @@ function antibodyGeometry() {
   const hinge = new THREE.SphereGeometry(.19, 10, 8);
   parts.push(hinge);
   for (const part of parts) part.deleteAttribute('uv');
-  return merge(parts);
+  return mergeGeometries(parts);
 }
 
 function antibodies(root, random, count, { color = 0xffd890, glow = 0xffb040, high = [3.5, 15], strength = .9, attract = null } = {}) {
@@ -350,37 +371,127 @@ function antibodies(root, random, count, { color = 0xffd890, glow = 0xffb040, hi
   return drifters(root, antibodyGeometry(), material, items, { bob: .8, roam: 2.4, tumble: .35, attract });
 }
 
-// Crystal clusters: hexagonal prisms with pointed tips, glowing from within.
-function crystals(root, random, spots, { color, glow, size = [2, 6], strength = .9, perCluster = [5, 9], opacity = .82 }) {
-  const crystalTime = sharedTime;
-  for (const spot of spots) contact(spot.x + spot.inward.x * 1.5, spot.z + spot.inward.z * 1.5, 4.2, .5);
+// One crystal growing up +y from the origin: a six-sided prism whose sides are not quite equal,
+// ending in a lopsided point. Per vertex: `edge` is how far it lies from the facet's own edges
+// (metres, so a fragment knows how near it is to one), `bevel` the way the rounded-off edge there
+// faces, and `grow` how far up the crystal it is (0 root, 1 tip) and a number of the crystal's own.
+export function crystalShard(random, height, width) {
+  const corners = [], shoulder = height - width * (1.4 + random() * 1.3), taper = .1 + random() * .16;
+  const apex = new THREE.Vector3((random() - .5) * width * .9, height, (random() - .5) * width * .9);
+  for (let i = 0; i < 6; i++) {
+    const angle = (i + (random() - .5) * .34) / 6 * TAU, reach = width * (.76 + random() * .34);
+    const top = shoulder + (random() - .5) * width * 1.3;
+    const at = y => new THREE.Vector3(Math.cos(angle) * reach * (1 - taper * y / height), y, Math.sin(angle) * reach * (1 - taper * y / height));
+    corners.push({ foot: at(0), top: at(top), out: new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)) });
+  }
+  const position = [], normal = [], edge = [], bevel = [], grow = [], own = random() * 40;
+  const ab = new THREE.Vector3(), ap = new THREE.Vector3(), facing = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const gap = (p, a, b) => ab.subVectors(b, a).normalize().cross(ap.subVectors(p, a)).length();
+  const facet = (points, edges, outs) => {
+    facing.subVectors(points[1], points[0]).cross(ap.subVectors(points[2], points[0])).normalize();
+    for (const i of points.length === 4 ? [0, 1, 2, 0, 2, 3] : [0, 1, 2]) {
+      const p = points[i];
+      position.push(p.x, p.y, p.z); normal.push(facing.x, facing.y, facing.z);
+      edge.push(...edges.map(([a, b]) => gap(p, points[a], points[b])));
+      bevel.push(outs[i].x, outs[i].y, outs[i].z); grow.push(Math.max(0, p.y / height), own);
+    }
+  };
+  for (let i = 0; i < 6; i++) {
+    const a = corners[i], b = corners[(i + 1) % 6];
+    const outs = [a, b].map(corner => corner.out.clone().addScaledVector(up, .55).normalize());
+    facet([a.foot, a.top, b.top, b.foot], [[0, 1], [2, 3], [1, 2]], [a.out, outs[0], outs[1], b.out]);
+    facet([a.top, apex, b.top], [[0, 1], [1, 2], [0, 2]], [outs[0], up, outs[1]]);
+  }
+  const geometry = new THREE.BufferGeometry();
+  for (const [name, data, size] of [['position', position, 3], ['normal', normal, 3], ['edge', edge, 3], ['bevel', bevel, 3], ['grow', grow, 2]]) {
+    geometry.setAttribute(name, new THREE.Float32BufferAttribute(data, size));
+  }
+  return geometry;
+}
+
+// Crystals burst from a common root: the tallest stand upright in the middle, the rest lean out
+// round them, shorter the further out, with a skirt of small ones breaking the line of the floor.
+export function crystalBurst(random, parts, { x, y = 0, z, spread, height, width, count }) {
+  for (let i = 0; i < count; i++) {
+    const out = i ? Math.min(1, (i + random()) / count * 1.15) : .12, angle = i * 2.39996 + random() * .7;
+    const tall = height * (1 - out * .72) * (.75 + random() * .4);
+    const shard = crystalShard(random, tall, width * (1 - out * .55) * (.7 + random() * .5));
+    const lean = out * (.35 + random() * .3);
+    matrix.makeRotationFromEuler(euler.set(Math.sin(angle) * lean, random() * TAU, -Math.cos(angle) * lean, 'XZY'));
+    euler.order = 'XYZ';
+    matrix.setPosition(x + Math.cos(angle) * out * spread, y - .35, z + Math.sin(angle) * out * spread);
+    shard.applyMatrix4(matrix);
+    shard.attributes.bevel.transformDirection(matrix);
+    parts.push(shard);
+  }
+}
+
+// Clear mineral, drawn solid: what is seen through it is the arena's own reflection capture, bent
+// the way the crystal bends it, behind clouds and fracture planes that lie inside the stone (they
+// are looked up a little way along the refracted sight line, so they shift as the eye moves).
+// Its edges are worn round and catch the light, and it glows at the root where it grows. Solid
+// crystals need no sorting and hide what is behind them, so a cluster costs one layer of pixels.
+const CRYSTAL_GLSL = /* glsl */ `
+varying vec3 vEdge; varying vec3 vBevel; varying vec2 vGrow; varying vec3 vStone;
+float stoneHash(vec3 p) { p = fract(p * .3183099 + .1) * 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float stoneNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(mix(stoneHash(i), stoneHash(i + vec3(1, 0, 0)), f.x), mix(stoneHash(i + vec3(0, 1, 0)), stoneHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(stoneHash(i + vec3(0, 0, 1)), stoneHash(i + vec3(1, 0, 1)), f.x), mix(stoneHash(i + vec3(0, 1, 1)), stoneHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+`;
+export function crystalStone(time, { color, glow, strength = 1, milk = .5 }) {
+  const stone = new THREE.MeshPhysicalMaterial({ color, emissive: glow, emissiveIntensity: strength, roughness: .09, metalness: 0, ior: 1.6 });
+  // Not tissue: no light scatters through it the way it does through flesh (tissue-light.mjs).
+  stone.userData.noScatter = true;
+  stone.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute vec3 edge, bevel; attribute vec2 grow;\nvarying vec3 vEdge; varying vec3 vBevel; varying vec2 vGrow; varying vec3 vStone;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  vEdge = edge; vBevel = normalMatrix * bevel; vGrow = grow; vStone = (modelMatrix * vec4(position, 1.0)).xyz;`);
+    shader.fragmentShader = CRYSTAL_GLSL + shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  float gap = min(vEdge.x, min(vEdge.y, vEdge.z)), gapStep = fwidth(gap) * 1.5;
+  // The worn edge: a few centimetres wide, never thinner than a pixel, fainter as that spreads it.
+  float worn = (1.0 - smoothstep(.01, .01 + max(.035, gapStep), gap)) * min(1.0, .045 / max(gapStep, .001));
+  vec3 sight = normalize(vStone - cameraPosition);
+  vec3 facetNormal = normalize(cross(dFdx(vStone), dFdy(vStone)));
+  facetNormal *= -sign(dot(facetNormal, sight));
+  vec3 bent = refract(sight, facetNormal, .625);
+  vec3 within = vStone + bent * .5 + vGrow.y;
+  float cloud = stoneNoise(within * vec3(1.1, .45, 1.1)) * .65 + stoneNoise(within * vec3(3.1, 1.3, 3.1)) * .35;
+  float fracture = (1.0 - smoothstep(.0, .11, abs(stoneNoise(within * vec3(.7, 1.1, .7) + 9.0) - .5))) * smoothstep(.45, .7, cloud);
+  // Chipped here and polished there, so no edge is one even line.
+  worn *= .35 + .9 * smoothstep(.3, .7, stoneNoise(vStone * 1.7 + vGrow.y));
+  // Milky at the root, clearing toward the tip.
+  float frost = clamp(${milk.toFixed(2)} * (smoothstep(.35, .75, cloud) * .8 + pow(1.0 - vGrow.x, 2.0) * .9) + fracture * .35 + worn * .3, .04, .92);
+  vec3 stoneTint = diffuse;
+  diffuseColor.rgb = mix(stoneTint * stoneTint, vec3(1.0), .3) * frost * .8;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  roughnessFactor = mix(roughnessFactor, .34, worn);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  normal = normalize(mix(normal, normalize(vBevel), worn * .75));`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  totalEmissiveRadiance *= .9 * pow(1.0 - vGrow.x, 3.0) * (.3 + 1.2 * cloud * cloud) + worn * .2 + fracture * .3 * cloud + .03;`)
+      .replace('#include <opaque_fragment>', `
+  #ifdef ENVMAP_TYPE_CUBE_UV
+    outgoingLight += textureCubeUV(envMap, envMapRotation * bent, .15).rgb * envMapIntensity * mix(stoneTint * stoneTint, stoneTint, cloud) * (1.0 - frost);
+  #endif
+  #include <opaque_fragment>`);
+  };
+  stone.customProgramCacheKey = () => 'crystal-stone-' + milk;
+  return reactive(stone, time, 'crystal');
+}
+
+// Crystal geodes at the walls, glowing from their roots.
+function crystals(root, random, spots, { color, glow, size = [2, 6], strength = .9 }) {
   const parts = [];
   for (const spot of spots) {
-    const count = perCluster[0] + Math.floor(random() * (perCluster[1] - perCluster[0]));
-    for (let i = 0; i < count; i++) {
-      const height = size[0] + random() * (size[1] - size[0]) * (i ? .7 : 1);
-      const width = height * (.12 + random() * .06);
-      const shaft = new THREE.CylinderGeometry(width, width * 1.1, height, 6, 1);
-      shaft.translate(0, height / 2, 0);
-      const tip = new THREE.ConeGeometry(width, width * 2.2, 6, 1);
-      tip.translate(0, height + width * 1.1, 0);
-      for (const geometry of [shaft, tip]) {
-        stamp(geometry, random() * 10, .4);
-        // Leaning out from the cluster's foot, fanned into the arena.
-        geometry.rotateZ((random() - .5) * 1.1);
-        geometry.rotateX((random() - .5) * 1.1);
-        geometry.rotateY(random() * TAU);
-        geometry.translate(spot.x + (random() - .5) * 2.4 + spot.inward.x * 1.5, (spot.y ?? 0) - .3, spot.z + (random() - .5) * 2.4 + spot.inward.z * 1.5);
-        parts.push(geometry);
-      }
-    }
+    const x = spot.x + spot.inward.x * 1.5, z = spot.z + spot.inward.z * 1.5;
+    contact(x, z, 4.2, .5);
+    crystalBurst(random, parts, { x, y: spot.y ?? 0, z, spread: 1.7, height: size[0] + (.6 + random() * .4) * (size[1] - size[0]), width: .62, count: 9 + Math.floor(random() * 5) });
   }
-  const material = new THREE.MeshPhysicalMaterial({
-    color, emissive: glow, emissiveIntensity: strength, roughness: .12, metalness: 0, clearcoat: 1, clearcoatRoughness: .05,
-    transparent: true, opacity, flatShading: true,
-  });
-  reactive(material, crystalTime, 'crystal');
-  const mesh = new THREE.Mesh(merge(parts), material);
+  const mesh = new THREE.Mesh(mergeGeometries(parts), crystalStone(sharedTime, { color, glow, strength }));
+  mesh.name = 'crystals';
   root.add(mesh);
   return mesh;
 }
@@ -543,12 +654,12 @@ function cholesterolPlaques(root, random, spots, time) {
       }
     }
   }
-  const plaque = new THREE.Mesh(merge(mounds), bioMaterial('leukocyte', [3, 2], {
+  const plaque = new THREE.Mesh(mergeGeometries(mounds), bioMaterial('leukocyte', [3, 2], {
     color: 0xf6dea2, roughness: .4, clearcoat: .9, clearcoatRoughness: .12, sheen: .4, sheenColor: 0xc8903e,
   }));
   plaque.material.normalScale.set(1.6, 1.6);
   plaque.name = 'cholesterol-plaques';
-  const crystalMesh = new THREE.Mesh(merge(plates), cholesterolGlass(time));
+  const crystalMesh = new THREE.Mesh(mergeGeometries(plates), cholesterolGlass(time));
   crystalMesh.name = 'cholesterol-crystals';
   crystalMesh.userData.cholesterol = true;
   root.add(plaque, crystalMesh);
@@ -589,13 +700,7 @@ function waveGlsl(wave, at, time) {
 
 // Rings of light rolling out across the whole floor (a sound wave, a heartbeat, a neural storm).
 function ripples(root, time, place, wave) {
-  const geometry = new THREE.PlaneGeometry(FLOOR_X * 2.1, FLOOR_Z * 2.1, 56, 76);
-  geometry.rotateX(-Math.PI / 2);
-  const position = geometry.attributes.position;
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), z = position.getZ(i);
-    position.setY(i, floorAt(place, x, z) + .09);
-  }
+  const geometry = floorPatch(place, 0, 0, FLOOR_X * 1.02, FLOOR_Z * 1.02, 2);
   const material = new THREE.ShaderMaterial({
     uniforms: { time },
     vertexShader: /* glsl */ `
@@ -618,7 +723,7 @@ function ripples(root, time, place, wave) {
       }
     `,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'floor-ripples';
@@ -629,7 +734,7 @@ function ripples(root, time, place, wave) {
 
 // Low mist: soft sheets drifting just over the floor, fading where they are seen edge-on or are
 // too close to the eye, so walking through them never shows a hard edge.
-function mist(root, random, time, place, { color, opacity = .18, count = 46, height = [.5, 2.6], size = [14, 26] }) {
+function mist(root, random, time, place, { color, opacity = .18, count = 24, height = [.5, 2.6], size = [14, 26] }) {
   const items = [];
   for (let i = 0; i < count; i++) {
     const angle = random() * TAU, r = Math.sqrt(random()) * .92;
@@ -688,18 +793,46 @@ function mist(root, random, time, place, { color, opacity = .18, count = 46, hei
 const shadows = [];
 function contact(x, z, radius, strength = .55) { shadows.push({ x, z, radius, strength }); }
 
+// A round piece of the arena floor to lay light or shade on, uv 0..1 across it. It is cut along the
+// floor mesh's own grid (arena-scene.mjs floorGeometry), so it lies in the floor and not over it:
+// a sheet hung even a few centimetres above would show as a pale band round the foot of everything
+// that stands in it. `step` takes every so many squares of that grid.
+const GRID_X = (2 * ROOF_X + 8) / 190, GRID_Z = (2 * ROOF_Z + 8) / 240;
+function floorPatch(place, x, z, radiusX, radiusZ = radiusX, step = 1) {
+  const dx = GRID_X * step, dz = GRID_Z * step, half = 95 / step, deep = 120 / step;
+  const position = [], uv = [], index = [], seen = new Map();
+  const vertex = (i, j) => {
+    const key = i * 4096 + j;
+    if (!seen.has(key)) {
+      const px = (i - half) * dx, pz = (j - deep) * dz;
+      seen.set(key, position.length / 3);
+      position.push(px, floorAt(place, px, pz) + .012, pz);
+      uv.push((px - x) / radiusX * .5 + .5, (pz - z) / radiusZ * .5 + .5);
+    }
+    return seen.get(key);
+  };
+  for (let i = Math.floor((x - radiusX) / dx + half); i * dx - half * dx < x + radiusX; i++) {
+    for (let j = Math.floor((z - radiusZ) / dz + deep); j * dz - deep * dz < z + radiusZ; j++) {
+      // Squares wholly outside the circle would only cost pixels.
+      const nearX = Math.max(0, Math.abs((i + .5 - half) * dx - x) - dx / 2) / radiusX, nearZ = Math.max(0, Math.abs((j + .5 - deep) * dz - z) - dz / 2) / radiusZ;
+      if (nearX * nearX + nearZ * nearZ > 1) continue;
+      const a = vertex(i, j), b = vertex(i, j + 1), c = vertex(i + 1, j + 1), d = vertex(i + 1, j);
+      index.push(a, b, d, b, c, d);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setIndex(index);
+  return geometry;
+}
+
 // Soft dark blobs laid over the floor, grounding what stands on it.
 function contactShadows(root, place, items) {
   if (!items.length) return null;
   const parts = items.map(item => {
-    const geometry = new THREE.PlaneGeometry(item.radius * 2, item.radius * 2, 8, 8);
-    geometry.rotateX(-Math.PI / 2);
-    const position = geometry.attributes.position;
-    const strength = new Float32Array(position.count).fill(item.strength);
-    for (let i = 0; i < position.count; i++) {
-      const x = position.getX(i) + item.x, z = position.getZ(i) + item.z;
-      position.setXYZ(i, x, floorAt(place, x, z) + .05, z);
-    }
+    const geometry = floorPatch(place, item.x, item.z, item.radius);
+    const strength = new Float32Array(geometry.attributes.position.count).fill(item.strength);
     geometry.setAttribute('shade', new THREE.BufferAttribute(strength, 1));
     return geometry;
   });
@@ -717,7 +850,7 @@ function contactShadows(root, place, items) {
     `,
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   });
-  const mesh = new THREE.Mesh(merge(parts), material);
+  const mesh = new THREE.Mesh(mergeGeometries(parts), material);
   mesh.name = 'contact-shadows';
   mesh.renderOrder = 1;
   root.add(mesh);
@@ -735,13 +868,9 @@ function glowPools(root, time, place, items) {
   if (!items.length) return null;
   const parts = [];
   items.forEach((item, index) => {
-    const geometry = new THREE.PlaneGeometry(item.radius * 2, item.radius * 2, 10, 10);
-    geometry.rotateX(-Math.PI / 2);
-    const position = geometry.attributes.position;
-    const tint = new Float32Array(position.count * 4);
-    for (let i = 0; i < position.count; i++) {
-      const x = position.getX(i) + item.x, z = position.getZ(i) + item.z;
-      position.setXYZ(i, x, floorAt(place, x, z) + .07, z);
+    const geometry = floorPatch(place, item.x, item.z, item.radius);
+    const tint = new Float32Array(geometry.attributes.position.count * 4);
+    for (let i = 0; i < tint.length / 4; i++) {
       tint.set([item.color.r, item.color.g, item.color.b, index * .618], i * 4);
     }
     geometry.setAttribute('poolTint', new THREE.BufferAttribute(tint, 4));
@@ -771,9 +900,9 @@ function glowPools(root, time, place, items) {
       }
     `,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
   });
-  const mesh = new THREE.Mesh(merge(parts), material);
+  const mesh = new THREE.Mesh(mergeGeometries(parts), material);
   mesh.name = 'glow-pools';
   mesh.renderOrder = 2;
   root.add(mesh);
@@ -802,7 +931,7 @@ function bacteriumGeometry(spiral = false) {
   }
   parts.push(new THREE.TubeGeometry(new SplineCurve(tail), 14, .018, 4));
   for (const part of parts) part.deleteAttribute('uv');
-  return merge(parts);
+  return mergeGeometries(parts);
 }
 
 // Schools of microbes swimming loops through the air, each fish-like member weaving in place.
@@ -879,9 +1008,9 @@ function stentArch(root, time, z, place) {
     lights.push(light);
   }
   const metal = new THREE.MeshStandardMaterial({ color: 0xc8d4dc, metalness: .55, roughness: .3, emissive: 0x2a5a6a, emissiveIntensity: .6 });
-  root.add(new THREE.Mesh(merge([...rails, ...struts].map(part => { part.deleteAttribute('uv'); return part; })), metal));
-  root.add(new THREE.Mesh(merge(lights), pulsing(new THREE.MeshStandardMaterial({ color: 0x1a3a44, emissive: 0x2ab8d8, emissiveIntensity: .8, roughness: .3, fog: false }),
-    time, { color: 0x9af4ff, speed: 22, spacing: 14, tail: 4, strength: 5 }, 'stent')));
+  root.add(new THREE.Mesh(mergeGeometries([...rails, ...struts].map(part => { part.deleteAttribute('uv'); return part; })), metal));
+  root.add(new THREE.Mesh(mergeGeometries(lights), pulsing(new THREE.MeshStandardMaterial({ color: 0x1a3a44, emissive: 0x2ab8d8, emissiveIntensity: .8, roughness: .3, fog: false }),
+    time, { color: 0x9af4ff, speed: 22, spacing: 14, tail: 5, strength: 3.6 }, 'stent')));
   // Its feet throw light on the floor.
   for (const side of [-1, 1]) { pool(side * half * .97, z, 5, 0x5ae0ff, .8); contact(side * half * .99, z, 3.2, .5); }
 }
@@ -908,11 +1037,11 @@ function bloodstream(root, random, time, place, area) {
       along: heart ? 0 : random() * 30,
     }, parts);
   }
-  const network = new THREE.Mesh(merge(parts), pulsing(bioMaterial('neural', [1, 1], {
+  const network = new THREE.Mesh(mergeGeometries(parts), pulsing(bioMaterial('neural', [1, 1], {
     color: heart ? 0xe8c8b8 : 0xd84048, emissive: heart ? 0x603018 : 0x701018, emissiveIntensity: 1, roughness: .38, clearcoat: .7,
   }), time, heart
-    ? { color: 0xfff0b0, speed: 26, spacing: 26 * 1.15, tail: 5, strength: 4.5 }
-    : { color: 0xff6a3a, speed: 11, spacing: 13.5, tail: 5, strength: 4 }, heart ? 'purkinje' : 'capillary'));
+    ? { color: 0xfff0b0, speed: 26, spacing: 26 * 1.15, tail: 6, strength: 3.2 }
+    : { color: 0xff6a3a, speed: 11, spacing: 13.5, tail: 6, strength: 3 }, heart ? 'purkinje' : 'capillary'));
   root.add(network);
   // Cholesterol crystals erupting from fatty plaques at the walls (the heart's walls hold its valves).
   if (!heart) {
@@ -991,21 +1120,6 @@ function breatheFrom(geometry, root, swell) {
   return geometry;
 }
 
-// Each vertex's distance from the centre of its ring: a tube's radius where it stands.
-function tubeRadii(geometry) {
-  const { tubularSegments: rings, radialSegments: around } = geometry.parameters;
-  const position = geometry.attributes.position, radii = new Float32Array(position.count);
-  const center = new THREE.Vector3(), at = new THREE.Vector3();
-  for (let ring = 0; ring <= rings; ring++) {
-    const first = ring * (around + 1);
-    center.set(0, 0, 0);
-    for (let k = 0; k < around; k++) center.add(at.fromBufferAttribute(position, first + k));
-    center.divideScalar(around);
-    for (let k = 0; k <= around; k++) radii[first + k] = at.fromBufferAttribute(position, first + k).distanceTo(center);
-  }
-  return radii;
-}
-
 function lungs(root, random, time) {
   const updates = [];
   // Bronchiole trees hanging from the roof, alveolar clusters at their tips, breathing.
@@ -1016,11 +1130,11 @@ function lungs(root, random, time) {
     const start = new THREE.Vector3(x, roofHeight(x, z) + .5, z);
     const firstPart = parts.length, firstTip = tips.length;
     branching(random, start, new THREE.Vector3(0, -1, 0), {
-      depth: 4, length: 3.6, radius: .75, taper: .66, shrink: .76, spread: .75, wander: .3, lift: .05, extra: .2, along: random() * 20,
+      depth: 4, length: 3.6, radius: .75, taper: .66, shrink: .76, spread: .75, wander: .3, lift: .05, extra: .2, along: random() * 20, flare: 1.6,
     }, parts, tips);
     for (const part of parts.slice(firstPart)) {
-      const radii = tubeRadii(part);
-      breatheFrom(part, start, index => radii[index] * .5);
+      const { along } = part.attributes;
+      breatheFrom(part, start, index => along.getY(index) * .5);
     }
     for (const tip of tips.slice(firstTip)) tip.root = start;
   }
@@ -1031,7 +1145,8 @@ function lungs(root, random, time) {
     const count = 2 + Math.floor(random() * 3);
     for (let i = 0; i < count; i++) {
       const radius = .38 + random() * .3;
-      const sac = new THREE.SphereGeometry(radius, 9, 7);
+      const sac = lumpySphere(-1 / 3, .14, sacs.length % 5);
+      sac.scale(radius, radius, radius);
       sac.translate(tip.at.x + (random() - .5) * .9, tip.at.y + (random() - .5) * .9, tip.at.z + (random() - .5) * .9);
       sacs.push(breatheFrom(sac, tip.root, () => radius));
     }
@@ -1044,7 +1159,7 @@ function lungs(root, random, time) {
   const material = reactive(breathing(bioMaterial('mucosa', [1, 1], {
     color: 0xf8c8d2, emissive: 0x4a1424, emissiveIntensity: 1, roughness: .32, clearcoat: .9, clearcoatRoughness: .15,
   }), inhale, 'bronchiole'), time, 'bronchiole');
-  root.add(new THREE.Mesh(merge([...parts, ...sacs]), material));
+  root.add(new THREE.Mesh(mergeGeometries([...parts, ...sacs]), material));
   let phase = 0;
   updates.push((t, high, sim, dt = 0) => {
     const organ = sim?.organ;
@@ -1105,9 +1220,9 @@ function stomach(root, random, time, place) {
     spot.top = [spot.x - Math.sin(lean) * height, y + height, spot.z];
     contact(spot.x, spot.z, base * 2.2, .6);
   }
-  root.add(new THREE.Mesh(merge(vents), bioMaterial('mucosa', [2, 3], { color: 0x9a6a48, roughness: .55, clearcoat: .5,
+  root.add(new THREE.Mesh(mergeGeometries(vents), bioMaterial('mucosa', [2, 3], { color: 0x9a6a48, roughness: .55, clearcoat: .5,
     emissive: 0x1a1404, emissiveIntensity: .4 })));
-  root.add(new THREE.Mesh(merge(mouths), new THREE.MeshBasicMaterial({ color: 0xd8ff6a })));
+  root.add(new THREE.Mesh(mergeGeometries(mouths), new THREE.MeshBasicMaterial({ color: 0xd8ff6a })));
   // Their plumes: glowing bubbles rising from each mouth.
   particles(root, time, 420, i => {
     const [x, y, z] = spots[i % spots.length].top;
@@ -1163,7 +1278,7 @@ function intestines(root, random, time) {
       }
       parts.push(limb(points, .07, .02, random() * 3, random() * 3 + length, 12, 4));
     }
-    group.add(new THREE.Mesh(merge(parts), tentacleMaterial));
+    group.add(new THREE.Mesh(mergeGeometries(parts), tentacleMaterial));
     const angle = random() * TAU, r = Math.sqrt(random()) * .78;
     const size = 1.3 + random() * 1.2;
     group.scale.setScalar(size);
@@ -1194,33 +1309,188 @@ function intestines(root, random, time) {
   return updates;
 }
 
+// A bacteriophage, 8 m tall before scaling. Per vertex `capsid` is where it lies on its facet of the
+// head (barycentric, zero off the head) and its height on it, and `along` (x) what it is: 1 the
+// head, 2 the knobs at the head's corners, 0 the rest.
 function phageGeometry(random) {
-  const parts = [];
-  // Head: an icosahedral capsid on a collar.
+  const parts = [], point3 = (r, angle, y) => new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r);
+  // The head: a stretched icosahedron, its facets flat and its corners capped with a knob.
   const head = new THREE.IcosahedronGeometry(1.5, 0);
-  head.scale(1, 1.25, 1);
-  head.translate(0, 6.9, 0);
-  parts.push(stamp(head, 1));
-  const collar = new THREE.CylinderGeometry(.5, .5, .35, 10);
-  collar.translate(0, 5.05, 0);
-  parts.push(stamp(collar, 0));
-  // Tail sheath, ringed.
-  const profile = [];
-  for (let i = 0; i <= 24; i++) profile.push(new THREE.Vector2(.36 + (i % 2 ? .07 : 0), 1.6 + i * .135));
-  parts.push(stamp(new THREE.LatheGeometry(profile, 10), 0));
-  // Baseplate and six bent legs.
-  const plate = new THREE.CylinderGeometry(.75, .75, .25, 6);
-  plate.translate(0, 1.5, 0);
-  parts.push(stamp(plate, 0));
-  for (let k = 0; k < 6; k++) {
-    const angle = k / 6 * TAU + .3;
-    const reach = 2.6 + random() * .4;
-    const points = [[Math.cos(angle) * .6, 1.5, Math.sin(angle) * .6], [Math.cos(angle) * reach * .7, 2.5, Math.sin(angle) * reach * .7],
-      [Math.cos(angle) * reach, .05, Math.sin(angle) * reach]];
-    parts.push(stamp(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)), false, 'catmullrom', .1), 10, .09, 5), 0));
+  head.scale(1, 1.3, 1);
+  head.computeVertexNormals();
+  const capsid = new Float32Array(60 * 4), knobs = new Map();
+  const at = head.attributes.position;
+  for (let i = 0; i < 60; i++) {
+    capsid[i * 4 + i % 3] = 1;
+    capsid[i * 4 + 3] = at.getY(i);
+    knobs.set([at.getX(i), at.getY(i), at.getZ(i)].map(v => v.toFixed(2)).join(), new THREE.Vector3().fromBufferAttribute(at, i));
   }
-  for (const part of parts) if (part.attributes.uv) part.deleteAttribute('uv');
-  return merge(parts);
+  head.setAttribute('capsid', new THREE.BufferAttribute(capsid, 4));
+  head.translate(0, 6.95, 0);
+  parts.push(stamp(head, 1));
+  for (const corner of knobs.values()) {
+    const knob = lumpySphere(-2 / 3, 0, 1);
+    knob.scale(.17, .17, .17);
+    knob.translate(corner.x * 1.01, corner.y * 1.01 + 6.95, corner.z * 1.01);
+    parts.push(stamp(knob, 2));
+  }
+  // The collar and its whiskers.
+  const collar = [[.3, 4.78], [.62, 4.84], [.66, 4.96], [.44, 5.02], [.5, 5.12], [.42, 5.3]];
+  parts.push(stamp(new THREE.LatheGeometry(collar.map(([r, y]) => new THREE.Vector2(r, y)), 12), 0));
+  for (let k = 0; k < 6; k++) {
+    const angle = k / 6 * TAU;
+    parts.push(stamp(strand([point3(.55, angle, 4.9), point3(1.05, angle + .1, 4.6), point3(1.3, angle + .25, 4.0)],
+      { radius: t => .045 - .03 * t, segments: 5, radial: 4, ends: [0, .1] }), 0));
+  }
+  // The contractile sheath: rings of six protein lobes, each turned a little on the last, so the
+  // lobes wind down it in six threads.
+  const rows = 23, around = 24, sheath = new THREE.CylinderGeometry(1, 1, 1, around, rows * 2, true);
+  const p = sheath.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const t = .5 - p.getY(i), angle = Math.atan2(p.getZ(i), p.getX(i)), ring = Math.round(t * rows * 2);
+    const r = .39 + (ring % 2 ? .065 * (.55 + .45 * Math.cos(6 * angle + ring * .28)) : -.02);
+    p.setXYZ(i, Math.cos(angle) * r, 4.82 - t * 3.2, Math.sin(angle) * r);
+  }
+  sheath.computeVertexNormals();
+  parts.push(stamp(sheath, 0));
+  // The baseplate, its short pins biting into the wall of the gut, and the long jointed legs.
+  const plate = [[.38, 1.78], [.7, 1.72], [.86, 1.55], [.82, 1.38], [.5, 1.3], [.16, 1.12], [0, .95]];
+  parts.push(stamp(new THREE.LatheGeometry(plate.map(([r, y]) => new THREE.Vector2(r, y)), 6), 0));
+  for (let k = 0; k < 6; k++) {
+    const angle = k / 6 * TAU + .3, reach = 2.7 + random() * .5, turn = (random() - .5) * .3;
+    parts.push(stamp(strand([point3(.66, angle + .5, 1.45), point3(.95, angle + .5, .9), point3(1.05, angle + .5, .1)],
+      { radius: t => .1 - .06 * t, segments: 3, radial: 5, ends: [0, .2] }), 0));
+    const hip = point3(.74, angle, 1.55), knee = point3(reach * .62, angle + turn, 3.1 + random() * .5), foot = point3(reach, angle + turn * .5, -.1);
+    // Thigh and shin, thick at the hip and drawn out to a claw, either side of a knuckle.
+    parts.push(stamp(strand([hip, hip.clone().lerp(knee, .5).add(point3(.06, angle, -.08)), knee], { radius: t => .15 - .05 * t + .06 * Math.exp(-t * 9), segments: 5, radial: 6 }), 0));
+    parts.push(stamp(strand([knee, knee.clone().lerp(foot, .5).add(point3(.1, angle, .06)), foot], { radius: t => .1 - .05 * t, segments: 6, radial: 6, ends: [0, .45] }), 0));
+    const knuckle = lumpySphere(-2 / 3, 0, 1);
+    knuckle.scale(.16, .16, .16);
+    knuckle.translate(knee.x, knee.y, knee.z);
+    parts.push(stamp(knuckle, 0));
+  }
+  for (const part of parts) part.deleteAttribute('uv');
+  return mergeGeometries(parts);
+}
+
+// The phages' shells. The head is dark glass over the coiled genome that glows inside it: a lattice
+// of capsomere bumps covers each facet, and the light escapes along the seams between facets and at
+// the corner knobs. Everything below the head is bare, dull metal.
+function phageShell(time) {
+  const material = new THREE.MeshStandardMaterial({ color: 0x8aa0a8, metalness: .75, roughness: .34, emissive: 0x000000 });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.pulseTime = time;
+    shader.vertexShader = 'attribute vec2 along; attribute vec4 capsid;\nvarying float vPart; varying vec4 vCapsid;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPart = along.x; vCapsid = capsid;');
+    shader.fragmentShader = 'uniform float pulseTime;\nvarying float vPart; varying vec4 vCapsid;\n' + shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  float onHead = step(.5, vPart) * step(vPart, 1.5), knob = step(1.5, vPart);
+  // The nearest capsomere of the facet's triangular lattice, eight to an edge.
+  vec3 lattice = vCapsid.xyz * 8.0, cellAt = floor(lattice + .5), off = abs(lattice - cellAt);
+  if (off.x > off.y && off.x > off.z) cellAt.x = 8.0 - cellAt.y - cellAt.z;
+  else if (off.y > off.z) cellAt.y = 8.0 - cellAt.x - cellAt.z;
+  else cellAt.z = 8.0 - cellAt.x - cellAt.y;
+  float capsomere = 1.0 - smoothstep(.22, .5, length(lattice - cellAt) * .7071);
+  float seam = min(vCapsid.x, min(vCapsid.y, vCapsid.z)), seamStep = fwidth(seam) * 1.5;
+  float seamLight = 1.0 - smoothstep(.006, .016 + max(.018, seamStep), seam);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.02, .07, .06) + .06 * capsomere, onHead);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .16 + .2 * capsomere, onHead);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor *= 1.0 - onHead * .85;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  {
+    // The bumps' slope across the screen, turned into a tilt of the normal; gone once they are finer than a few pixels.
+    vec3 across = dFdx(-vViewPosition), down = dFdy(-vViewPosition);
+    vec2 slope = vec2(dFdx(capsomere), dFdy(capsomere)) * .055 * onHead * (1.0 - smoothstep(.15, .5, fwidth(lattice.x) + fwidth(lattice.y)));
+    vec3 r1 = cross(down, normal), r2 = cross(normal, across);
+    float area = dot(across, r1);
+    normal = normalize(abs(area) * normal - sign(area) * (slope.x * r1 + slope.y * r2));
+  }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  float phageBeat = .75 + .25 * sin(pulseTime * 2.2 + vViewPosition.x * .3);
+  float phageFacing = saturate(dot(normal, normalize(vViewPosition)));
+  // The packed genome, turn upon turn behind the glass, seen best looking straight in.
+  float coil = smoothstep(-.2, 1.0, sin(vCapsid.w * 17.0 - pulseTime * .6)) * phageFacing * phageFacing;
+  totalEmissiveRadiance += vec3(.12, 1.0, .42) * onHead * phageBeat * (seamLight * 1.35 + coil * .6 * (1.0 - .75 * capsomere) + .03);
+  totalEmissiveRadiance += vec3(.3, 1.0, .55) * knob * phageBeat * 1.6;`);
+  };
+  material.customProgramCacheKey = () => 'landmark-phage';
+  return reactive(material, time, 'phage', 0x6aff9a);
+}
+
+// A toadstool of the gut's fungal flora, grown from (x, y, z). Per vertex `fungus` is how much it
+// glows, the angle round the cap, and how much of the gills shows there.
+const CAP_PROFILE = [[0, .5, 0], [.24, .485, 0], [.48, .42, 0], [.7, .31, 0], [.86, .17, .02], [.96, .04, .12], [1, -.05, .6],
+  [.975, -.115, 1], [.92, -.12, .95], [.84, -.06, .85], [.62, .06, .8], [.38, .11, .7], [.17, .08, .4]];
+function toadstool(random, parts, x, y, z, height, width) {
+  const lean = random() * TAU, drift = height * (.08 + random() * .16);
+  const top = new THREE.Vector3(x + Math.cos(lean) * drift, y + height, z + Math.sin(lean) * drift);
+  const stalk = strand([[x, y - .25, z], [x - Math.cos(lean) * drift * .25, y + height * .35, z - Math.sin(lean) * drift * .25],
+    [x + Math.cos(lean) * drift * .45, y + height * .75, z + Math.sin(lean) * drift * .45], top],
+  { radius: t => width * (.62 + .1 * Math.sin(t * 7 + lean) + .75 * Math.exp(-t * 9) + .25 * t ** 6), segments: 9, radial: 10, tile: .9, along: [0, 1] });
+  const { along } = stalk.attributes;
+  const fungus = new Float32Array(along.count * 3), color = new Float32Array(along.count * 3);
+  for (let i = 0; i < along.count; i++) {
+    const t = along.getX(i);
+    fungus[i * 3] = .3 * t ** 3;
+    color.set([.5 + .3 * t, .47 + .38 * t, .3 + .22 * t], i * 3);
+  }
+  stalk.deleteAttribute('along');
+  stalk.setAttribute('fungus', new THREE.BufferAttribute(fungus, 3));
+  stalk.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  parts.push(stalk);
+  const radius = width * 2.6 + random() * .4, around = radius > 1.1 ? 26 : 18, phase = random() * TAU;
+  const cap = new THREE.LatheGeometry(CAP_PROFILE.map(([r, h]) => new THREE.Vector2(r, h)), around);
+  const position = cap.attributes.position, uv = cap.attributes.uv, rings = CAP_PROFILE.length;
+  const capFungus = new Float32Array(position.count * 3), capColor = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i++) {
+    const [r, h, glow] = CAP_PROFILE[i % rings], angle = Math.floor(i / rings) / around * TAU;
+    const wave = r * r * (.05 * Math.sin(angle * 5 + phase) + .035 * Math.sin(angle * 8 - phase * 2));
+    position.setXYZ(i, position.getX(i) * (1 + wave), h * 1.05 + wave * .9 * Math.sin(angle * 2 + phase), position.getZ(i) * (1 + wave));
+    // Laid flat over the cap, so the skin does not pinch at its middle.
+    uv.setXY(i, position.getX(i) * radius * .55 + phase, position.getZ(i) * radius * .55);
+    capFungus.set([glow, angle, i % rings > 7 ? 1 : 0], i * 3);
+    const under = i % rings > 6 ? 1 : 0, pale = r ** 3;
+    capColor.set(under ? [.5, .85, .68] : [.035 + .1 * pale, .15 + .3 * pale, .15 + .2 * pale], i * 3);
+  }
+  cap.setAttribute('fungus', new THREE.BufferAttribute(capFungus, 3));
+  cap.setAttribute('color', new THREE.BufferAttribute(capColor, 3));
+  cap.scale(radius, radius, radius);
+  cap.rotateZ(-Math.cos(lean) * .22 + (random() - .5) * .16);
+  cap.rotateX(Math.sin(lean) * .22 + (random() - .5) * .16);
+  cap.translate(top.x, top.y - .1 * radius, top.z);
+  parts.push(cap);
+}
+
+// The toadstools' skin: dark, wet and freckled on top, lit from beneath by gills that glow.
+function toadstoolSkin(time) {
+  const material = bioMaterial('biofilm', [1, 1], { color: 0xffffff, vertexColors: true, roughness: .34, clearcoat: .7, clearcoatRoughness: .18, side: THREE.DoubleSide,
+    emissive: 0x30ffb0, emissiveIntensity: 1.35 });
+  material.normalScale.set(.6, .6);
+  // One pass is enough: the caps are closed but for the hole their stalks fill.
+  material.forceSinglePass = true;
+  material.onBeforeCompile = shader => {
+    shader.uniforms.fungusTime = time;
+    shader.vertexShader = 'attribute vec3 fungus;\nvarying vec3 vFungus; varying vec3 vFungusAt;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFungus = fungus; vFungusAt = position;');
+    shader.fragmentShader = 'uniform float fungusTime;\nvarying vec3 vFungus; varying vec3 vFungusAt;\n' + shader.fragmentShader
+      // The skin's own green would swamp the colours painted on: keep its light and dark.
+      .replace('#include <map_fragment>', `float freckle = texture2D(map, vMapUv).g;
+  diffuseColor.rgb *= .45 + 1.6 * freckle;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  // Pale freckles on the crown of the cap.
+  float crown = (1.0 - vFungus.z) * (1.0 - smoothstep(.0, .3, vFungus.x));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.55, .95, .72), smoothstep(.36, .5, freckle) * .55 * crown * step(vColor.r, .3));`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  float gillPhase = vFungus.y * 44.0;
+  // Blades of light, melting into an even glow where they get finer than the screen can draw.
+  float gills = mix(.55, .25 + .75 * pow(.5 + .5 * cos(gillPhase), 1.6), vFungus.z * (1.0 - smoothstep(.8, 2.4, fwidth(gillPhase))));
+  float skinFacing = saturate(dot(normal, normalize(vViewPosition)));
+  float breath = .82 + .18 * sin(fungusTime * .9 + vFungusAt.x * .35 + vFungusAt.z * .21);
+  // Light from the gills soaks through the thin edge of the cap.
+  totalEmissiveRadiance *= breath * (vFungus.x * mix(1.0, gills, vFungus.z) + .1 * pow(1.0 - skinFacing, 2.0) * step(vFungus.x, .5));`);
+  };
+  material.customProgramCacheKey = () => 'landmark-toadstool';
+  return reactive(material, time, 'caps');
 }
 
 function colon(root, random, time, place) {
@@ -1239,40 +1509,32 @@ function colon(root, random, time, place) {
     parts.push(geometry);
     contact(spot.x, spot.z, 4.6 * size, .55);
   }
-  // along is 1 on the heads: they glow, the rest stays dark metal.
-  const material = new THREE.MeshStandardMaterial({ color: 0x8aa0a8, metalness: .75, roughness: .28, emissive: 0x000000, flatShading: true });
-  material.onBeforeCompile = shader => {
-    shader.uniforms.pulseTime = time;
-    shader.vertexShader = 'attribute float along;\nvarying float vAlong;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAlong = along;');
-    shader.fragmentShader = 'uniform float pulseTime;\nvarying float vAlong;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  totalEmissiveRadiance += vec3(.35, 1.0, .55) * vAlong * (.55 + .35 * sin(pulseTime * 2.2 + vViewPosition.x * .3));`);
-  };
-  material.customProgramCacheKey = () => 'landmark-phage';
-  reactive(material, time, 'phage', 0x6aff9a);
-  root.add(new THREE.Mesh(merge(parts), material));
-  // Glowing fungal colonies: stalks with caps whose undersides glow.
-  const colonies = wallSpots(random, 'colon', 9, { min: .96, max: 1.02, avoid: spots.map(spot => [spot.x, spot.z, 9]) });
-  const stalks = [], caps = [];
+  const phages = new THREE.Mesh(mergeGeometries(parts), phageShell(time));
+  phages.name = 'phages';
+  root.add(phages);
+  // Colonies of glowing toadstools.
+  const colonies = wallSpots(random, 'colon', 9, { min: 1, max: 1.05, avoid: spots.map(spot => [spot.x, spot.z, 9]) });
+  const fungi = [];
   for (const spot of colonies) {
     contact(spot.x + spot.inward.x, spot.z + spot.inward.z, 3.4, .45);
-    const count = 4 + Math.floor(random() * 5);
+    // The tallest grows in the middle; the rest crowd round it, each lower than the last, so the
+    // caps shelve over one another without passing through their neighbours' stalks.
+    const count = 5 + Math.floor(random() * 4), grown = [];
     for (let i = 0; i < count; i++) {
-      const height = 1 + random() * 3.2, width = .25 + height * .08;
-      const x = spot.x + (random() - .5) * 3 + spot.inward.x, z = spot.z + (random() - .5) * 3 + spot.inward.z;
-      const y = floorAt(place, x, z);
-      const stalk = new THREE.CylinderGeometry(width * .7, width, height, 7);
-      stalk.translate(x, y + height / 2, z);
-      stalks.push(stalk);
-      const cap = new THREE.SphereGeometry(width * 2.6 + random() * .4, 14, 6, 0, TAU, 0, Math.PI * .5);
-      cap.scale(1, .55, 1);
-      cap.translate(x, y + height - .05, z);
-      caps.push(cap);
+      const height = i ? 3.6 * (1 - i / count) * (.75 + random() * .3) + .7 : 3.6 + random() * .8, width = .16 + height * .062;
+      for (let tries = 0; tries < 12; tries++) {
+        const angle = random() * TAU, reach = i ? .9 + random() * 2.1 : 0;
+        const x = spot.x - spot.inward.x * .4 + Math.cos(angle) * reach, z = spot.z - spot.inward.z * .4 + Math.sin(angle) * reach;
+        if (grown.some(other => Math.hypot(x - other.x, z - other.z) < other.width * 1.4 + width * 2.8)) continue;
+        grown.push({ x, z, width });
+        toadstool(random, fungi, x, floorAt(place, x, z), z, height, width);
+        break;
+      }
     }
   }
-  root.add(new THREE.Mesh(merge(stalks), new THREE.MeshStandardMaterial({ color: 0xc8d8a0, emissive: 0x2a4a10, emissiveIntensity: .7, roughness: .6 })));
-  root.add(new THREE.Mesh(merge(caps), reactive(new THREE.MeshStandardMaterial({
-    color: 0x4ab89a, emissive: 0x30ffb0, emissiveIntensity: .9, roughness: .4, side: THREE.DoubleSide,
-  }), time, 'caps')));
+  const flora = new THREE.Mesh(mergeGeometries(fungi), toadstoolSkin(time));
+  flora.name = 'toadstools';
+  root.add(flora);
   // Spores rising from them.
   particles(root, time, 220, i => {
     const spot = colonies[i % colonies.length];
@@ -1334,10 +1596,10 @@ function ear(root, random, time, place) {
     points.push(new THREE.Vector3(x, Math.min(roofHeight(x, z) - 2.2, 16 + t * 6), z));
   }
   const spiralLength = new SplineCurve(points).getLength();
-  const coil = limb(points, 1.25, .4, 0, spiralLength, 260, 12);
+  const coil = limb(points, 1.25, .4, 0, spiralLength, 230, 12, { start: 2 });
   const material = pulsing(bioMaterial('leukocyte', [1, 1], {
     color: 0x6a8ab8, emissive: 0x0a1a30, emissiveIntensity: 1, roughness: .45, clearcoat: .6, clearcoatRoughness: .35,
-  }), time, { color: 0x8ad8ff, speed: 16, spacing: 11, tail: 3.5, strength: 3.5 }, 'cochlea');
+  }), time, { color: 0x8ad8ff, speed: 16, spacing: 11, tail: 4.5, strength: 1.9 }, 'cochlea');
   root.add(new THREE.Mesh(coil, material));
   ripples(root, time, place, { origin: [cx, cz], period: 2.4, speed: 11, width: 1, reach: 40, echo: .35, color: 0x7ad8ff, strength: .32 });
   // Resonance strings at the walls: taut glowing fibres from floor to roof, waves running up them.
@@ -1353,7 +1615,7 @@ function ear(root, random, time, place) {
       strings.push(string);
     }
   }
-  root.add(new THREE.Mesh(merge(strings), pulsing(new THREE.MeshStandardMaterial({
+  root.add(new THREE.Mesh(mergeGeometries(strings), pulsing(new THREE.MeshStandardMaterial({
     color: 0xd8f0ff, emissive: 0x3a7aaa, emissiveIntensity: 1, roughness: .3,
   }), time, { color: 0xc8f0ff, speed: 7, spacing: 5, tail: 1.6, strength: 2.8 }, 'resonance')));
   return updates;
@@ -1403,8 +1665,8 @@ function brain(root, random, time, place) {
   }
   const material = pulsing(bioMaterial('neural', [1, 1], {
     color: 0xb08ae0, emissive: 0x2a1052, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
-  }), time, { color: 0x7ad0ff, speed: 10, spacing: 18, tail: 2.5, strength: 3, sweep: STORM }, 'neuron');
-  root.add(new THREE.Mesh(merge([...parts, ...somas]), material));
+  }), time, { color: 0x7ad0ff, speed: 10, spacing: 18, tail: 4, strength: 2.4, sweep: STORM }, 'neuron');
+  root.add(new THREE.Mesh(mergeGeometries([...parts, ...somas]), material));
   // Nuclei glowing inside the somas.
   const nuclei = [];
   for (const soma of somas) {
@@ -1414,7 +1676,7 @@ function brain(root, random, time, place) {
     nuclei.push(sphere);
   }
   const glowCore = glassy(time, { core: 0x3a80d0, rim: 0x9ad8ff, opacity: .18, rimPower: 1.6, additive: true });
-  const cores = new THREE.Mesh(merge(nuclei), glowCore);
+  const cores = new THREE.Mesh(mergeGeometries(nuclei), glowCore);
   cores.renderOrder = 4;
   root.add(cores);
   // The storm's wave across the floor, ahead of it lighting the neurons.
@@ -1437,7 +1699,7 @@ const AREAS = { artery: bloodstream, junction: bloodstream, heart: bloodstream, 
 // Adds an arena's landmarks to `root`. Returns { update(time, sim, dt), setQuality(high) }.
 let sharedTime = { value: 0 };
 
-export function addLandmarks(area, root, { random, time, place }) {
+export function addLandmarks(area, root, { random, time, place, light = null }) {
   sharedTime = time;
   const group = new THREE.Group();
   group.name = 'landmarks-' + area;
@@ -1448,6 +1710,10 @@ export function addLandmarks(area, root, { random, time, place }) {
   squash = roofScale(area);
   const updates = AREAS[area]?.(group, random, time, place, area) ?? [];
   group.userData.focus = focus.splice(0);
+  // Where the light from the roof comes down, in arenas that have pools of light to add it to.
+  for (const { x, z, radius, strength } of pools.length && light ? light.landings : []) {
+    if (Math.hypot(x / FLOOR_X, z / FLOOR_Z) < .97) pool(x, z, radius, light.color, strength * .22);
+  }
   contactShadows(group, place, shadows.splice(0));
   glowPools(group, time, place, pools.splice(0));
   if (MIST[area]) mist(group, seeded(1234), time, place, MIST[area]);

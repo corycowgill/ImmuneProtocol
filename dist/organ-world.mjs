@@ -4,7 +4,9 @@ import { ARENA_GROWTH } from './arena-scale.mjs';
 import { GASTRIC_PASSAGE, GASTRIC_VALVES } from './gastric.mjs';
 import { createHazardFX } from './hazard-fx.mjs';
 import { patchShell } from './ground-fx.mjs';
-import { SplineCurve } from './level-props.mjs';
+import { SplineCurve, bioSurface, lumpySphere, mergeGeometries, quiltedBall, strand } from './level-props.mjs';
+import { glassy } from './landmarks.mjs';
+import { bioTexture } from './bio-textures.mjs';
 
 const TAU = 2 * Math.PI;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -12,43 +14,43 @@ const UP = new THREE.Vector3(0, 1, 0);
 const PROFILES = {
   lungs: {
     surfaces: ['leukocyte', 'mucosa', 'mucosa'],
-    seed: 78121, tissue: [213, 167, 165], floor: 0xd9a1a3, wall: 0xf6bdc3, ceiling: 0xfbc9c6,
+    seed: 78121, floor: 0xd9a1a3, wall: 0xf6bdc3, ceiling: 0xfbc9c6,
     background: 0x251f2a, fog: 0x5e4650, density: .027, back: 0xffbfc7, key: 0xadc6ee,
     low: 0x864155, accent: 0xf6b8bf, atmosphere: 0xfad8e3, hazard: 0xbeeafa,
   },
   stomach: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
-    seed: 12579, tissue: [182, 140, 102], floor: 0xd9a173, wall: 0xe49a71, ceiling: 0xd97760,
+    seed: 12579, floor: 0xd9a173, wall: 0xe49a71, ceiling: 0xd97760,
     background: 0x282119, fog: 0x584329, density: .029, back: 0xffb36e, key: 0xc4ed91,
     low: 0x6a2728, accent: 0xc1755b, atmosphere: 0xdab77b, hazard: 0xd9e982,
   },
   intestines: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
-    seed: 15387, tissue: [209, 158, 142], floor: 0xf2cfc4, wall: 0xf6989c, ceiling: 0xe98786,
+    seed: 15387, floor: 0xf2cfc4, wall: 0xf6989c, ceiling: 0xe98786,
     background: 0x241119, fog: 0x573136, density: .034, back: 0xff9a8f, key: 0xffc391,
     low: 0x783039, accent: 0xec9e8b, atmosphere: 0xf3ad9b, hazard: 0xffba79,
   },
   colon: {
     surfaces: ['biofilm', 'mucosa', 'mucosa'],
-    seed: 33719, tissue: [196, 150, 118], floor: 0xc99472, wall: 0xd99a86, ceiling: 0xc98074,
+    seed: 33719, floor: 0xc99472, wall: 0xd99a86, ceiling: 0xc98074,
     background: 0x1f1810, fog: 0x4b3a22, density: .031, back: 0xffc58a, key: 0xb9e08b,
     low: 0x5a3324, accent: 0xd8a06a, atmosphere: 0xd9c78f, hazard: 0xffa45c,
   },
   lymph: {
     surfaces: ['leukocyte', 'leukocyte', 'neural'],
-    seed: 64151, tissue: [214, 196, 200], floor: 0xc7a7b0, wall: 0xd8bcc6, ceiling: 0xc6a8ba,
+    seed: 64151, floor: 0xc7a7b0, wall: 0xd8bcc6, ceiling: 0xc6a8ba,
     background: 0x16192a, fog: 0x3a4058, density: .026, back: 0xd6e4ff, key: 0x9fe4d2,
     low: 0x4a3b5c, accent: 0xf0d6e0, atmosphere: 0xcfe6ff, hazard: 0xbff7e2,
   },
   ear: {
     surfaces: ['leukocyte', 'leukocyte', 'leukocyte'],
-    seed: 57839, tissue: [187, 182, 185], floor: 0x9e8797, wall: 0xb5a7ba, ceiling: 0xc9b2c0,
+    seed: 57839, floor: 0x9e8797, wall: 0xb5a7ba, ceiling: 0xc9b2c0,
     background: 0x221e2a, fog: 0x3f4255, density: .026, back: 0xded2ec, key: 0x87c7de,
     low: 0x4e435d, accent: 0xe5c6be, atmosphere: 0xadcce5, hazard: 0x8fe9ea,
   },
   brain: {
     surfaces: ['neural', 'neural', 'neural'],
-    seed: 90119, tissue: [180, 155, 178], floor: 0xb99bab, wall: 0xbaa2bd, ceiling: 0xa287b8,
+    seed: 90119, floor: 0xb99bab, wall: 0xbaa2bd, ceiling: 0xa287b8,
     background: 0x1e142c, fog: 0x47354d, density: .025, back: 0xc7a5fa, key: 0x8ac5ef,
     low: 0x5d3c73, accent: 0xd3b2d1, atmosphere: 0xb69fef, hazard: 0xdcadff,
   },
@@ -89,40 +91,37 @@ function shapeCurve(coords) {
   return new SplineCurve(coords.map(point => new THREE.Vector3(...point)));
 }
 
-function tube(shape, radius, segments, radial = 9) {
-  return new THREE.TubeGeometry(Array.isArray(shape) ? shapeCurve(shape) : shape, segments, radius, radial, false);
+// A strand (level-props.mjs) in the anatomy's own units, which are stretched to the arena when it
+// is placed: closed at both ends unless told otherwise, its texture laid at one density everywhere.
+function tube(shape, radius, segments, radial = 9, options = {}) {
+  const r = typeof radius === 'function' ? radius(.5) : radius;
+  return strand(Array.isArray(shape) ? shapeCurve(shape) : shape, { radius, segments, radial, ends: [r, r], tile: 1.9, ...options });
 }
 
 function tubes(group, parts, material) {
-  const merged = new THREE.BufferGeometry();
-  const arrays = parts.map(geometry => geometry.index ? geometry.toNonIndexed() : geometry);
-  for (const name of ['position', 'normal', 'uv']) {
-    const size = arrays[0].attributes[name].itemSize;
-    const length = arrays.reduce((sum, geometry) => sum + geometry.attributes[name].array.length, 0);
-    const attribute = new Float32Array(length);
-    let offset = 0;
-    for (const geometry of arrays) {
-      const input = geometry.attributes[name].array;
-      attribute.set(input, offset);
-      offset += input.length;
-    }
-    merged.setAttribute(name, new THREE.BufferAttribute(attribute, size));
-  }
-  for (const geometry of [...new Set([...parts, ...arrays])]) geometry.dispose();
-  return place(group, merged, material, 0, 0, 0);
+  return place(group, mergeGeometries(parts), material, 0, 0, 0);
 }
 
-function tissueLobe(width = 18, height = 12) {
-  const geometry = new THREE.SphereGeometry(1, width, height);
-  const p = geometry.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const factor = 1 + .065 * Math.sin(10 * x + 4 * y) * Math.cos(8 * z - 5 * y)
-      + .028 * Math.cos(13 * y + 5 * z);
-    p.setXYZ(i, x * factor, y * factor, z * factor);
-  }
-  geometry.computeVertexNormals();
-  return geometry;
+// Puts a copy of a geometry in place, for merging with others that never move.
+const posed = new THREE.Object3D();
+function at(geometry, [x, y, z], [sx, sy, sz] = [1, 1, 1], [rx, ry, rz] = [0, 0, 0]) {
+  posed.position.set(x, y, z);
+  posed.scale.set(sx, sy, sz);
+  posed.rotation.set(rx, ry, rz);
+  posed.updateMatrix();
+  return geometry.clone().applyMatrix4(posed.matrix);
+}
+
+// A ball of living tissue, a little lumpy. `n` squares along each of its six patches.
+function tissueLobe(n) {
+  return quiltedBall(n, (x, y, z, gradient) => {
+    const a = 10 * x + 4 * y, b = 8 * z - 5 * y, c = 13 * y + 5 * z;
+    const sa = .065 * Math.sin(a), ca = .065 * Math.cos(a), sb = Math.sin(b), cb = Math.cos(b), sc = .028 * Math.sin(c);
+    gradient[0] = 10 * ca * cb;
+    gradient[1] = 4 * ca * cb + 5 * sa * sb - 13 * sc;
+    gradient[2] = -8 * sa * sb - 5 * sc;
+    return 1 + sa * cb + .028 * Math.cos(c);
+  });
 }
 
 function instances(group, geometry, material, count, layout) {
@@ -142,19 +141,35 @@ function instances(group, geometry, material, count, layout) {
   return batch;
 }
 
-function makeLungs(root, skin, lobe, random, glow) {
+// A ring of cartilage, its texture laid at the strands' density.
+function ringGeometry(radius, thickness, around, along) {
+  const ring = new THREE.TorusGeometry(radius, thickness, around, along);
+  const { uv } = ring.attributes, repeats = Math.round(TAU * radius / 1.9);
+  for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * repeats);
+  return ring;
+}
+
+function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
   const branches = [];
   const capillaries = [];
   const lungs = [];
+  const ringSkin = skin(0xd6a0a2);
+  // Alveoli: taut, thin-walled sacs, each wrapped in its net of capillaries (four tiles of the net
+  // round the waist, so every patch of the ball holds whole ones).
+  const net = membraneMaps(78121, [255, 214, 208]);
+  for (const map of Object.values(net)) if (map?.isTexture) map.repeat.set(4, 2);
+  const sacSkins = [0xf6b0b2, 0xf0bcbc].map(color => skin(color, { ...net, roughness: .3, clearcoat: .8,
+    emissive: 0x5a0c18, emissiveIntensity: .3 }));
+  const sac = lumpySphere(4 / 3, .1, 5);
   for (const side of [-1, 1]) {
     const airway = new THREE.Group();
     airway.position.set(side * 15, 1.1, -29);
     root.add(airway);
-    const ringSkin = skin(0xd6a0a2, { side: THREE.DoubleSide });
+    const rings = [];
     for (let i = 0; i < 8; i++) {
-      const ring = place(airway, new THREE.TorusGeometry(4.6 - i * .24, .31, 9, 45), ringSkin, 0, .8 + i * .10, -i * 1.15);
-      ring.scale.set(1 + i * .045, .68 + i * .025, 1);
+      rings.push(at(ringGeometry(4.6 - i * .24, .31, 9, 45), [0, .8 + i * .10, -i * 1.15], [1 + i * .045, .68 + i * .025, 1]));
     }
+    tubes(airway, rings, ringSkin);
     const throat = place(airway, new THREE.CylinderGeometry(3.6, 4.65, 11, 40, 4, true), skin(0x71545a, { side: THREE.DoubleSide, roughness: .58 }), 0, .95, -5.6);
     throat.rotation.x = -Math.PI / 2;
     throat.scale.z = .70;
@@ -166,7 +181,7 @@ function makeLungs(root, skin, lobe, random, glow) {
       const bunch = new THREE.Group();
       bunch.position.set(x, y, z);
       root.add(bunch);
-      instances(bunch, lobe, skin(cluster % 2 === 0 ? 0xf6a7ac : 0xf0b7b9), 18, index => {
+      instances(bunch, sac, sacSkins[cluster % 2], 18, index => {
         const phi = index * 2.39996;
         const height = (index / 17 - .5) * 2;
         const radius = Math.sqrt(1 - height ** 2);
@@ -176,14 +191,15 @@ function makeLungs(root, skin, lobe, random, glow) {
       });
       lungs.push({ bunch, phase: cluster * .53 + side * .6 });
       branches.push(tube([[x, y, z], [x + side * 1.7, y + 2, z - 1], [side * 20, 10 + cluster * .33, z - 4],
-        [side * 15, 13, z - 7], [side * 8, 14, z - 10]], .29 + cluster * .039, 18));
+        [side * 15, 13, z - 7], [side * 8, 14, z - 10]], .29 + cluster * .039, 18, 9, { ends: [0, 2.4] }));
       for (let limb = 0; limb < 4; limb++) {
         capillaries.push(tube([[x, y + 1, z], [x + (limb - 1.5) * 1.25, y + 2, z + 1.8],
-          [x + (limb - 1.5) * 1.7, y + .24, z + (limb % 2 ? 3 : -1.2)]], .055 + random() * .044, 10, 6));
+          [x + (limb - 1.5) * 1.7, y + .24, z + (limb % 2 ? 3 : -1.2)]], .055 + random() * .044, 10, 6, { ends: [0, .8] }));
       }
     }
-    branches.push(tube([[side * 16, 9, -32], [side * 11, 11.5, -25], [side * 5, 10.5, -12], [0, 10.9, 1],
-      [side * 3, 12.4, 13]], 1.05, 38, 14));
+    // The main bronchi meet at the middle of the chamber and go on up through the roof as one.
+    branches.push(tube([[side * 16, 9, -32], [side * 11, 11.5, -25], [side * 5, 10.5, -12], [side * .8, 11.2, 1],
+      [side * .5, 14, 9], [side * .3, 19, 13]], t => 1.05 + .35 * t, 40, 14, { ends: [1.2, 0] }));
   }
   tubes(root, branches, skin(0xbf8490));
   tubes(root, capillaries, skin(0xa15e72));
@@ -323,34 +339,39 @@ function makeBronchialPorts(root, skin, lobe, glow, floorHeight, nodes) {
 }
 
 function makeStomach(root, skin, lobe, random, glow) {
+  // Rugae: the lining gathered into thick folds that wander along the wall, swell and pinch, close
+  // up against their neighbours and part again. Each sinks into the wall at both ends, no two at
+  // the same place.
   const rugae = [];
-  const creases = [];
-  for (let i = 0; i < 13; i++) {
-    const y = .5 + i * 1.07;
+  for (let i = 0; i < 15; i++) {
+    const y = -.1 + i * .93, wander = random() * TAU, roam = random() * TAU;
+    const from = 1.03 + (random() - .5) * .08, sweep = 1.97 + (random() - .5) * .08 - from;
     const points = [];
-    for (let sample = 0; sample <= 29; sample++) {
-      const angle = Math.PI * (1.01 + .98 * sample / 29);
+    for (let sample = 0; sample <= 34; sample++) {
+      const t = sample / 34, angle = Math.PI * (from + sweep * t);
       const falloff = 1 - y * .012;
-      const ripple = 1 + Math.sin(sample * .44 + i * .52) * .07;
-      points.push([Math.cos(angle) * 33 * ripple * falloff, y + Math.cos(sample * .53 + i * .64) * .56,
-        Math.sin(angle) * 41 * ripple * falloff]);
+      const ripple = 1 + Math.sin(sample * .44 + i * .52) * .055 + Math.sin(sample * .83 + roam) * .02;
+      // The last eighth of each end runs out through the wall.
+      const into = Math.max(0, 1 - Math.min(t, 1 - t) * 8) ** 1.3 * .32;
+      points.push([Math.cos(angle) * 33 * (ripple * falloff + into), y + Math.cos(sample * .53 + i * .64) * .42 + Math.sin(sample * .29 + wander) * .38,
+        Math.sin(angle) * 41 * (ripple * falloff + into)]);
     }
-    rugae.push(tube(points, .51 + random() * .55, 62, 11));
-    creases.push(tube(points.map(([x, h, z]) => [x * .988, h - .5, z * .988]), .10 + random() * .07, 51, 6));
+    const thick = .72 + random() * .4, swell = random() * TAU;
+    rugae.push(tube(points, t => thick * (1 + .2 * Math.sin(t * 31 + swell) + .14 * Math.sin(t * 53 + roam)), 74, 9, { ends: [1, 1] }));
   }
-  tubes(root, rugae, skin(0xc17b62));
-  tubes(root, creases, skin(0x682930, { roughness: .64 }));
-  const throat = new THREE.Group();
-  throat.position.set(0, 2.8, -35);
-  root.add(throat);
-  for (let i = 0; i < 6; i++) {
-    const ring = place(throat, new THREE.TorusGeometry(5.3 - i * .51, .87 - i * .09, 11, 45), skin(i % 2 ? 0xa15341 : 0xcb7f5e),
-      0, i * .11, -i * .72);
-    ring.scale.y = .68;
-  }
+  tubes(root, rugae, skin(0xd08a70));
+  // The pylorus, puckered shut: folds radiating from the tight ring at its middle, set in rolls of
+  // muscle that tighten one behind another.
+  const throat = airwaySurface(34, 84, (t, angle) => {
+    const pucker = Math.cos(angle * 11 + Math.sin(t * 6) * .8) * .5 + Math.cos(angle * 23 - t * 5) * .2;
+    const roll = Math.sin(t * Math.PI * 4.5 - .6);
+    const radius = THREE.MathUtils.lerp(6.4, .3, t ** .85) * (1 + .1 * pucker * t);
+    return [Math.cos(angle) * radius, Math.sin(angle) * radius * .7, roll * .5 * (1 - t * .55) + pucker * .3 * t - t * t * 4.2 - Math.max(0, .12 - t) * 14];
+  });
+  place(root, throat, skin(0xc06a52, { side: THREE.DoubleSide, roughness: .4, clearcoat: .8 }), 0, 2.8, -34.4);
   centerGlow(root, glow, -9, 3.5, -25, 0xfbb467, 190, 37);
   centerGlow(root, glow, 9, 2.9, -25, 0xc0d681, 158, 31);
-  const droplets = instances(root, lobe, new THREE.MeshPhysicalMaterial({
+  const droplets = instances(root, lobe.small, new THREE.MeshPhysicalMaterial({
     color: 0x89834d, roughness: .21, clearcoat: .95, transparent: true, opacity: .63,
   }), 87, index => {
     const angle = index * 2.39996;
@@ -509,14 +530,19 @@ function makeIntestines(root, skin, lobe, random, glow) {
       points.push([Math.cos(theta) * 25 + bend, 2.8 + 9.7 * Math.sin(theta) ** .66,
         z + Math.cos(theta * 2 + i * .45) * 3.4]);
     }
-    folds.push(tube(points, .81 + random() * .61, 43, 11));
+    // Each fold springs from the floor at both walls.
+    points.unshift([points[0][0] + 1.4, -1.6, points[0][2] + .8]);
+    points.push([points[15][0] - 1.4, -1.6, points[15][2] - .8]);
+    const thick = .81 + random() * .61, swell = random() * TAU;
+    folds.push(tube(points, t => thick * (1 + .16 * Math.sin(t * 26 + swell) + .5 * Math.exp(-Math.min(t, 1 - t) * 16)), 50, 11, { ends: [0, 0] }));
     for (const side of [-1, 1]) {
-      pillars.push(tube([[side * 30, -.4, z + 6], [side * 24, 2.1, z + 4], [side * 23.8, 4.6, z - 2],
-        [side * 27, 7.7, z - 6]], .68, 21));
+      // Loops of gut that rise from the floor and pass out through the wall.
+      pillars.push(tube([[side * 31.5, -2, z + 7.4], [side * 24, 2.1, z + 4], [side * 23.8, 4.6, z - 2],
+        [side * 27, 7.7, z - 6], [side * 35, 10.4, z - 8.5]], t => .68 * (1 + .12 * Math.sin(t * 40)), 27, 10, { ends: [0, 0] }));
     }
   }
-  tubes(root, folds, skin(0xde887d));
-  tubes(root, pillars, skin(0xae5359));
+  tubes(root, folds, skin(0xf0b0a2));
+  tubes(root, pillars, skin(0xd08078));
   // The villus forest itself lives in level-props.mjs.
   centerGlow(root, glow, 4, 4, -34, 0xffa57f, 204, 28);
   centerGlow(root, glow, -16, 3.3, -9, 0xfac095, 126, 23);
@@ -524,8 +550,11 @@ function makeIntestines(root, skin, lobe, random, glow) {
 }
 
 function makeColon(root, skin, lobe, random, glow) {
+  // Semilunar folds arch over the gut from floor to floor, drawn in tight where the three bands of
+  // muscle that run its length cross them.
   const haustra = [];
   const bands = [];
+  const BANDS = [.55, Math.PI / 2, Math.PI - .55];
   for (let i = 0; i < 9; i++) {
     const z = -41 + i * 9.6;
     const points = [];
@@ -533,27 +562,35 @@ function makeColon(root, skin, lobe, random, glow) {
       const theta = segment / 16 * Math.PI;
       points.push([Math.cos(theta) * 28, 1.5 + 11.5 * Math.sin(theta) ** .7, z + Math.sin(theta * 3 + i) * 1.4]);
     }
-    haustra.push(tube(points, 1.25 + random() * .5, 48, 12));
+    points.unshift([29, -2.4, points[0][2]]);
+    points.push([-29, -2.4, points[17][2]]);
+    const thick = 1.25 + random() * .5;
+    haustra.push(tube(points, t => {
+      const theta = (t - .055) / .89 * Math.PI;
+      return thick * (1.06 + .1 * Math.sin(t * 40 + i)) * (1 - .4 * BANDS.reduce((most, band) => Math.max(most, Math.exp(-(((theta - band) / .13) ** 2))), 0));
+    }, 60, 12, { ends: [0, 0] }));
   }
-  for (const angle of [.55, Math.PI / 2, Math.PI - .55]) {
+  for (const angle of BANDS) {
     const points = [];
     for (let step = 0; step <= 12; step++) {
       const z = -46 + step * 7.8;
       points.push([Math.cos(angle) * 27, 1.5 + Math.sin(angle) * 11.5 + Math.sin(step * .9) * .4, z]);
     }
-    bands.push(tube(points, .9, 60, 10));
+    // Flat ribbons, lying against the folds they gather.
+    bands.push(tube(points, t => 1.25 + .2 * Math.sin(t * 38), 60, 10, { ends: [0, 0], flat: [new THREE.Vector3(-Math.sin(angle), Math.cos(angle), 0), .42] }));
   }
-  tubes(root, haustra, skin(0xc98b72, { clearcoat: .74, roughness: .38 }));
-  tubes(root, bands, skin(0xa86656, { roughness: .5 }));
-  const pouches = instances(root, lobe, skin(0xd49c84, { clearcoat: .7 }), 34, index => {
+  tubes(root, haustra, skin(0xe0a48e, { clearcoat: .74, roughness: .38 }));
+  tubes(root, bands, skin(0xc8806e, { roughness: .5 }));
+  // The pouches the wall bulges into between the folds, sunk well into it.
+  const pouches = instances(root, lobe.large, skin(0xe0a890, { clearcoat: .7 }), 34, index => {
     const side = index % 2 ? -1 : 1;
     const z = -42 + Math.floor(index / 2) * 5.2;
     const size = 2.6 + random() * 1.8;
-    return { position: [side * (27 + random() * 2), 3 + random() * 5, z], scale: [size * .6, size, size * .9],
+    return { position: [side * (30.5 + random() * 2), 2.5 + random() * 5, z], scale: [size * .6, size, size * .9],
       angles: [0, side * .3, side * .2], brightness: .7 + random() * .3 };
   });
   pouches.frustumCulled = false;
-  const residue = instances(root, lobe, skin(0x6e5330, { roughness: .78, clearcoat: .2 }), 46, () => {
+  const residue = instances(root, lobe, skin(0xa07c48, { roughness: .78, clearcoat: .2 }), 46, () => {
     const angle = random() * TAU;
     const radial = .86 + random() * .1;
     const size = .5 + random() ** 2 * 2.2;
@@ -570,28 +607,51 @@ function makeColon(root, skin, lobe, random, glow) {
 }
 
 function makeLymph(root, skin, lobe, random, glow) {
+  // Trabeculae: beams of the capsule that root in the floor at the walls and meet at the crown.
   const trabeculae = [];
-  const reticulum = [];
+  const joints = [];
   for (let i = 0; i < 14; i++) {
     const angle = i / 14 * TAU + random() * .2;
     const x = Math.cos(angle) * 28;
     const z = Math.sin(angle) * 39;
-    trabeculae.push(tube([[x, 0, z], [x * .9, 6, z * .9], [x * .62, 11.5, z * .62], [x * .3, 13.5, z * .3],
-      [0, 14.2, 0]], .55 + random() * .3, 30, 9));
+    const beam = shapeCurve([[x * 1.02, -1.4, z * 1.02], [x * .9, 6, z * .9], [x * .62, 11.5, z * .62], [x * .3, 13.5, z * .3], [0, 14.2, 0]]);
+    const thick = .55 + random() * .3;
+    trabeculae.push(tube(beam, t => thick * (1 - .35 * t + 1.3 * Math.exp(-t * 11)), 30, 10, { ends: [0, 0] }));
+    joints.push(beam.getPointAt(.34 + random() * .2), beam.getPointAt(.62 + random() * .2));
   }
-  for (let i = 0; i < 90; i++) {
-    const a = [(random() - .5) * 52, 7 + random() * 7, (random() - .5) * 74];
-    const b = [a[0] + (random() - .5) * 12, a[1] + (random() - .5) * 4, a[2] + (random() - .5) * 12];
-    const mid = [(a[0] + b[0]) / 2, Math.max(a[1], b[1]) + .8, (a[2] + b[2]) / 2];
-    reticulum.push(tube([a, mid, b], .05 + random() * .06, 10, 5));
+  // The reticulum: a real net. Free knots hang between the beams, and every knot is tied to the
+  // few nearest it, with a swelling at each end where the fibres run together.
+  const beams = joints.length;
+  for (let tries = 0; joints.length < beams + 30 && tries < 400; tries++) {
+    const angle = random() * TAU, r = Math.sqrt(random());
+    const knot = new THREE.Vector3(Math.cos(angle) * 24 * r, 7.6 + random() * 4.6, Math.sin(angle) * 34 * r);
+    if (joints.every(joint => joint.distanceToSquared(knot) > 20)) joints.push(knot);
   }
-  tubes(root, trabeculae, skin(0xc9a6b2, { clearcoat: .7 }));
+  const reticulum = [];
+  const tied = new Set();
+  for (let a = beams; a < joints.length; a++) {
+    const nearest = joints.map((joint, b) => [joint.distanceTo(joints[a]), b]).filter(([, b]) => b !== a).sort((p, q) => p[0] - q[0]).slice(0, 4);
+    for (const [distance, b] of nearest) {
+      const key = Math.min(a, b) + ':' + Math.max(a, b);
+      if (tied.has(key)) continue;
+      tied.add(key);
+      const mid = joints[a].clone().lerp(joints[b], .5);
+      mid.y -= distance * (.04 + random() * .08);
+      const thick = .045 + random() * .04;
+      reticulum.push(tube([joints[a], mid, joints[b]].map(point => point.toArray()), t => thick * (1 + 2.2 * Math.exp(-Math.min(t, 1 - t) * distance * 1.4)), 10, 5,
+        { ends: [thick, thick] }));
+    }
+  }
+  const knots = joints.slice(beams);
+  for (const knot of knots) reticulum.push(at(lobe.small, knot.toArray(), [.2, .24, .2]));
+  tubes(root, trabeculae, skin(0xe0c0ca, { clearcoat: .7 }));
   tubes(root, reticulum, skin(0xe6d4dc, { roughness: .35, emissive: 0x6a7fa8, emissiveIntensity: .12 }));
   // Follicles: dense spheres of resting lymphocytes packed against the capsule.
   const follicles = [];
   for (let i = 0; i < 8; i++) {
     const angle = i / 8 * TAU + .3;
-    follicles.push([Math.cos(angle) * 26, 2 + random() * 4, Math.sin(angle) * 36, 3.4 + random() * 1.6]);
+    const radius = 3.4 + random() * 1.6;
+    follicles.push([Math.cos(angle) * 26, radius * .85 + .3 + random() * 2.2, Math.sin(angle) * 36, radius]);
   }
   const lymphocytes = chunkInstances(instances(root, lobe.small, skin(0xf4eef4, { roughness: .4, clearcoat: .8, sheen: .8, sheenColor: 0xe0ecff,
     emissive: 0x4a5878, emissiveIntensity: .35 }),
@@ -604,35 +664,38 @@ function makeLymph(root, skin, lobe, random, glow) {
       return { position: [x + Math.cos(phi) * r, y + h * radius * .8, z + Math.sin(phi) * r],
         scale: [size, size, size], angles: [random(), random(), random()], brightness: .78 + random() * .22 };
     }), { cell: 20 });
-  const germinal = new THREE.MeshPhysicalMaterial({ color: 0x9fd7ff, emissive: 0x5fa8ff, emissiveIntensity: .45,
-    roughness: .3, transparent: true, opacity: .4, depthWrite: false });
-  for (const [x, y, z, radius] of follicles) {
-    const core = place(root, lobe, germinal, x, y, z);
-    core.scale.setScalar(radius * .55);
-  }
-  // Dendritic cells drift overhead with long antigen-presenting processes.
+  // The germinal centre at the heart of each: a deep blue glass ball crowded with dividing cells.
+  const GERMINAL = new THREE.Color(.05, .19, .62);
+  const time = { value: 0 };
+  const germinal = glassy(time, { core: 0xffffff, rim: 0xb8dcff, opacity: .5, rimPower: 2.4, rimAlpha: .9, side: THREE.FrontSide, cells: bioTexture('biofilm') });
+  const cores = instances(root, quiltedBall(9, (x, y, z, gradient) => { gradient.fill(0); return 1; }), germinal, follicles.length, index => {
+    const [x, y, z, radius] = follicles[index];
+    // The anatomy is stretched more across than up; the balls stay round.
+    return { position: [x, y, z], scale: [radius * .55, radius * .72, radius * .55], angles: [0, index * 1.7, 0], brightness: 1 };
+  });
+  cores.renderOrder = 4;
+  // Dendritic cells sit at knots of the net, reaching out over it with long tapering arms.
   const dendrites = [];
-  const dendriticBodies = [];
   for (let i = 0; i < 7; i++) {
-    const center = [(random() - .5) * 40, 8 + random() * 4, (random() - .5) * 60];
-    dendriticBodies.push(center);
+    const center = knots[i * 4 % knots.length].toArray();
+    dendrites.push(at(lobe, center, [.9, .7, .9], [0, random() * TAU, 0]));
     for (let arm = 0; arm < 9; arm++) {
       const theta = arm * 2.39996 + random();
       const lift = (random() - .5) * 1.6;
       const reach = 3 + random() * 3.5;
-      dendrites.push(tube([center, [center[0] + Math.cos(theta) * reach * .45, center[1] + lift * .5, center[2] + Math.sin(theta) * reach * .45],
-        [center[0] + Math.cos(theta + .3) * reach, center[1] + lift, center[2] + Math.sin(theta + .3) * reach]], .09 + random() * .05, 14, 6));
+      const thick = .15 + random() * .06;
+      dendrites.push(tube([center, [center[0] + Math.cos(theta) * reach * .45, center[1] + lift * .5 + .3, center[2] + Math.sin(theta) * reach * .45],
+        [center[0] + Math.cos(theta + .3) * reach, center[1] + lift - .5, center[2] + Math.sin(theta + .3) * reach]], t => thick * (1 - .72 * t) + .12 * Math.exp(-t * 12), 11, 6, { ends: [0, reach * .3] }));
     }
   }
-  const dendriticSkin = skin(0xe7cbbf, { clearcoat: .8, emissive: 0x7a4d9c, emissiveIntensity: .12 });
-  tubes(root, dendrites, dendriticSkin);
-  for (const [x, y, z] of dendriticBodies) place(root, lobe, dendriticSkin, x, y, z).scale.set(.9, .7, .9);
+  tubes(root, dendrites, skin(0xe7cbbf, { clearcoat: .8, emissive: 0x7a4d9c, emissiveIntensity: .12 }));
   centerGlow(root, glow, 0, 6, -24, 0xbcd8ff, 210, 36);
   centerGlow(root, glow, -14, 4, 14, 0xa6f0d6, 140, 30);
   centerGlow(root, glow, 16, 4, 14, 0xd6c8ff, 140, 30);
-  return (time, active) => {
-    lymphocytes.position.y = Math.sin(time * .9) * .05;
-    germinal.emissiveIntensity = .4 + Math.sin(time * 2.1) * .12 + (active ? .25 : 0);
+  return (clock, active) => {
+    time.value = clock;
+    lymphocytes.position.y = Math.sin(clock * .9) * .05;
+    germinal.uniforms.core.value.copy(GERMINAL).multiplyScalar(1 + Math.sin(clock * 2.1) * .14 + (active ? .6 : 0));
   };
 }
 
@@ -651,25 +714,33 @@ function makeEar(root, skin, lobe, random, glow) {
     coil.push(point);
     cartilage.push([point[0] * .98, point[1] * .98, point[2] + .62]);
   }
-  place(cochlea, tube(coil, 1.15, 115, 13), skin(0xd4b8b8, { clearcoat: .88, roughness: .30 }), 0, 0, 0);
-  place(cochlea, tube(cartilage, .25, 110, 8), skin(0xb97577), 0, 0, 0);
+  // Its mouth comes up out of the floor.
+  coil.unshift([coil[0][0] - 3.4, coil[0][1] - 3.6, -.6]);
+  place(cochlea, tube(coil, t => 1.3 - .55 * t, 115, 13, { ends: [0, .8] }), skin(0xd4b8b8, { clearcoat: .88, roughness: .30 }), 0, 0, 0);
+  place(cochlea, tube(cartilage, .25, 104, 7), skin(0xb97577), 0, 0, 0);
   const canalArches = [];
   for (const side of [-1, 1]) {
     for (let i = 0; i < 3; i++) {
       const z = -15 - i * 6;
-      canalArches.push(tube([[side * 26, -.5, z + 9], [side * 28, 4, z + 5],
-        [side * 24, 8, z - 3], [side * 18, 10.8, z - 7], [side * 10, 11.8, z - 7.8],
-        [side * 7, 7.5, z - 9]], .68 + i * .11, 36, 11));
+      // The semicircular canals: up out of the floor by the wall, over, and home to the vestibule
+      // behind the cochlea, each swelling into its ampulla just before it joins.
+      const thick = .68 + i * .11;
+      canalArches.push(tube([[side * 23.2, -2.6, z + 10.4], [side * 25, 4, z + 5],
+        [side * 22.4, 8, z - 3], [side * 18, 10.8, z - 7], [side * 10, 11.8, z - 7.8],
+        [side * 6, 8.2, -27.5 - i], [side * 1.4, 5.6 - i * .5, -28.6]], t => thick * (1 + .95 * Math.exp(-(((t - .85) / .05) ** 2))), 44, 11, { ends: [0, 0] }));
     }
   }
   tubes(root, canalArches, skin(0xae93ad));
-  const cilia = chunkInstances(instances(root, lobe.small, skin(0xd2b4ae), 420, index => {
+  tubes(root, [at(lobe, [0, 5, -28.8], [2.6, 2.5, 2])], skin(0xb79db4));
+  // Cilia: fine hairs in rows along the walls, all combed the same way.
+  const cilium = strand([[0, 0, 0], [.1, .5, .04], [.5, 1, .2]], { radius: t => .5 - .36 * t, segments: 4, radial: 5, ends: [0, .2], tile: 1 });
+  const cilia = chunkInstances(instances(root, cilium, skin(0xd2b4ae), 420, index => {
     const side = index % 2 ? -1 : 1;
     const lane = Math.floor(index / 56);
     const z = -34 + random() * 51;
     const y = .19 + random() ** 2 * .89;
     const x = side * (18.6 + lane * 1.38 + Math.sin(z * .22) * .76);
-    return { position: [x, y * .75, z], scale: [.07 + random() * .13, y, .11 + random() * .10],
+    return { position: [x, -.06, z], scale: [.07 + random() * .09, y * 1.5, .09 + random() * .08],
       angles: [.35, 0, side * .49], brightness: .67 + random() * .43 };
   }), { cell: 14 });
   centerGlow(root, glow, .2, 5.8, -21, 0xd0c3e4, 169, 34);
@@ -682,44 +753,57 @@ function makeBrain(root, skin, lobe, random, glow) {
   const dendrites = [];
   const gyri = [];
   const pathways = [];
-  const terminals = [];
+  const bodies = [];
   const axonMaterial = skin(0x9974a8, { emissive: 0x604382, emissiveIntensity: .22 });
-  for (let i = 0; i < 11; i++) {
-    const side = i % 2 ? -1 : 1;
-    const z = -37 + i * 5.4;
-    const y = 5.9 + random() * 4;
-    const x = side * (19 + random() * 7);
-    const soma = place(root, lobe, skin(0xd3a9c9, { sheen: .34, sheenColor: 0xe4c2e8 }), x, y, z);
-    soma.scale.set(1.52 + random() * 1.7, 1.14 + random() * 1.1, 1.6 + random());
+  const somas = Array.from({ length: 11 }, (_, i) => new THREE.Vector3((i % 2 ? -1 : 1) * (19 + random() * 7), 5.9 + random() * 4, -37 + i * 5.4));
+  for (const [i, { x, y, z }] of somas.entries()) {
+    const side = Math.sign(x);
+    bodies.push(at(lobe.large, [x, y, z], [1.52 + random() * 1.7, 1.14 + random() * 1.1, 1.6 + random()], [0, random() * TAU, 0]));
+    // Its axon crosses the chamber to a neuron on the far wall and closes on it in a synaptic bulb.
+    const other = somas[i + 3 < somas.length ? i + 3 : i - 3];
     const path = shapeCurve([[x, y, z], [x * .88, y + 2.1, z + 2.5], [x * .66, y + 2.8, z + 4.3],
-      [x * .35, y + 4.2, z + 5.6], [x * -.11, 12.8, z + 2], [x * -.74, 11.2, z + 7]]);
+      [x * .35, y + 4.2, z + 5.6], [x * -.11, 12.8, (z + other.z) / 2 + 2], [other.x * .7, 11.6, other.z + 1.5], [other.x, other.y + 1.1, other.z]]);
     pathways.push(path);
-    axons.push(tube(path, .155 + random() * .10, 37, 8));
+    const thick = .155 + random() * .10;
+    axons.push(tube(path, t => thick * (1 + 1.6 * Math.exp(-(((t - .955) / .012) ** 2)) + 1.2 * Math.exp(-t * 30)), 46, 8, { ends: [0, .5] }));
+    // Its dendrites reach down and root in the cortex below, thinning all the way.
     for (let j = 0; j < 5; j++) {
       const span = j - 2;
       const limbX = x + span * 1.7;
       const limbZ = z + Math.sin(j * 2.35) * 5;
-      dendrites.push(tube([[x, y, z], [limbX, y - 2.8 + Math.abs(span), limbZ * .92 + z * .08],
-        [limbX + span * 1.3, .7 + random() * 3, limbZ + Math.sin(j * 2.35) * 3]], .07 + random() * .10, 18, 7));
+      const root = .12 + random() * .08, wave = random() * TAU, stray = .5 + random() * .5;
+      const top = [x, y, z], out = [limbX, y - 2.8 + Math.abs(span), limbZ * .92 + z * .08];
+      const foot = [limbX + span * 1.7 - side * .6, -.3, limbZ + Math.sin(j * 2.35) * 3.4];
+      // They wander on the way down, more the lower they get.
+      const points = [top, out];
+      for (let k = 1; k <= 4; k++) {
+        const t = k / 5, sway = stray * t * 1.6;
+        points.push([THREE.MathUtils.lerp(out[0], foot[0], t ** .8) + Math.sin(wave + k * 1.9) * sway, THREE.MathUtils.lerp(out[1], foot[1], t),
+          THREE.MathUtils.lerp(out[2], foot[2], t ** .8) + Math.cos(wave * 1.7 + k * 2.3) * sway]);
+      }
+      points.push(foot);
+      dendrites.push(tube(points, t => root * (1 - t) ** 1.2 + .022 + .2 * Math.exp(-t * 14), 24, 7, { ends: [0, 0] }));
     }
-    const point = path.getPointAt(.92);
-    const signal = place(root, lobe, new THREE.MeshBasicMaterial({
-      color: i % 2 ? 0xecc1fa : 0x9ad7fb, transparent: true, opacity: .67,
-    }), point.x, point.y, point.z);
-    signal.scale.setScalar(.12);
-    terminals.push({ signal, path, offset: random() });
   }
+  // Spikes of charge running the length of each axon.
+  const signals = new THREE.InstancedMesh(lobe.small, new THREE.MeshBasicMaterial({ transparent: true, opacity: .67 }), pathways.length);
+  signals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  signals.frustumCulled = false;
+  const offsets = pathways.map((_, i) => (signals.setColorAt(i, new THREE.Color(i % 2 ? 0xecc1fa : 0x9ad7fb)), random()));
+  root.add(signals);
+  // Gyri: folds of cortex climbing the far wall and on up through the roof.
   for (const side of [-1, 1]) {
     for (let i = 0; i < 6; i++) {
-      const x = side * (6.6 + i * 4.0);
-      gyri.push(tube([[x * .8, 3.6, -37], [x, 7, -35], [x + side * 1.3, 10.5, -29], [x * .95, 12.2, -24],
-        [x - side * 1.9, 12.8, -19], [x + side * 1.4, 13.6, -14], [x * 1.05, 15.1, -8]], .76, 30, 12));
+      const x = side * (6.6 + i * 4.0), swell = random() * TAU;
+      gyri.push(tube([[x * .78, -1.5, -39], [x * .8, 3.6, -37], [x, 7, -35], [x + side * 1.3, 10.5, -29], [x * .95, 12.2, -24],
+        [x - side * 1.9, 12.8, -19], [x + side * 1.4, 13.8, -14], [x * 1.05, 16.2, -8], [x * 1.05, 18.5, -5]], t => .84 * (1 + .16 * Math.sin(t * 34 + swell)), 38, 11, { ends: [0, 0] }));
     }
   }
+  tubes(root, bodies, skin(0xd3a9c9, { sheen: .34, sheenColor: 0xe4c2e8 }));
   tubes(root, gyri, skin(0x977a97, { clearcoat: .57 }));
   tubes(root, axons, axonMaterial);
   tubes(root, dendrites, skin(0x9a648a));
-  const sheaths = instances(root, lobe, skin(0xd3b6bf, { roughness: .29, clearcoat: .89 }), pathways.length * 10, index => {
+  const sheaths = instances(root, lobe.small, skin(0xd3b6bf, { roughness: .29, clearcoat: .89 }), pathways.length * 10, index => {
     const path = pathways[Math.floor(index / 10)];
     const at = .14 + index % 10 * .075;
     const position = path.getPointAt(at), tangent = path.getTangentAt(at).normalize();
@@ -730,10 +814,13 @@ function makeBrain(root, skin, lobe, random, glow) {
   sheaths.frustumCulled = false;
   centerGlow(root, glow, 5, 5, -27, 0xb28cfa, 188, 36);
   centerGlow(root, glow, -12, 4, -15, 0x92bde9, 108, 30);
+  const spot = new THREE.Vector3(), spike = new THREE.Matrix4().makeScale(.12, .16, .12);
   return (time, active) => {
-    for (const { signal, path, offset } of terminals) {
-      signal.position.copy(path.getPointAt((offset + time * (active ? .38 : .19)) % 1));
-    }
+    pathways.forEach((path, i) => {
+      path.getPointAt((offsets[i] + time * (active ? .38 : .19)) % 1, spot);
+      signals.setMatrixAt(i, spike.setPosition(spot));
+    });
+    signals.instanceMatrix.needsUpdate = true;
     axonMaterial.emissiveIntensity = active ? .62 : .24;
   };
 }
@@ -748,18 +835,20 @@ const ANATOMY_SCALE = [1.45 * ARENA_GROWTH, 1.22 * (1 + (ARENA_GROWTH - 1) / 2),
 export function createOrganEnvironment(area, { membraneMaps, floorHeight, glow, nodes, detail = { value: 1 } }) {
   const profile = PROFILES[area];
   const root = new THREE.Group();
-  const maps = membraneMaps(profile.seed, profile.tissue);
+  // The anatomy is made of what the walls are made of, so it wears their tissue.
+  const maps = bioSurface(profile.surfaces[1]);
   const skin = (color, overrides = {}) => new THREE.MeshPhysicalMaterial({
-    ...maps, color, roughness: .44, clearcoat: .62, clearcoatRoughness: .25,
+    ...maps, color, roughness: .4, clearcoat: .5, clearcoatRoughness: .25,
     normalScale: new THREE.Vector2(.9, .9), ...overrides,
   });
-  const lobe = tissueLobe();
-  // Hundreds of fist-sized cells and hair-thin cilia use a coarser copy of the same lump.
-  lobe.small = tissueLobe(12, 8);
+  const lobe = tissueLobe(6);
+  // Hundreds of fist-sized cells use a coarser copy of the same lump, sacs several metres wide a finer one.
+  lobe.small = tissueLobe(4);
+  lobe.large = lumpySphere(4 / 3, .14, 11);
   const anatomy = new THREE.Group();
   anatomy.scale.set(...ANATOMY_SCALE);
   root.add(anatomy);
-  const updateAnatomy = BUILDERS[area](anatomy, skin, lobe, seedRandom(profile.seed), glow);
+  const updateAnatomy = BUILDERS[area](anatomy, skin, lobe, seedRandom(profile.seed), glow, membraneMaps);
   const updateHazard = createHazardFX(area, root, floorHeight);
   const updateAirways = area === 'lungs' ? makeBronchialPorts(root, skin, lobe, glow, floorHeight, nodes) : null;
   const updateGastric = area === 'stomach' ? makeGastricValves(root, skin, lobe, glow, floorHeight) : null;
