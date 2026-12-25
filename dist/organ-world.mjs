@@ -42,7 +42,7 @@ const PROFILES = {
     seed: 33719, floor: 0xe0b088, wall: 0xa09058, ceiling: 0x707048,
     background: 0x10180c, fog: 0x2a3c1c, density: .032, back: 0xf0d0a8, key: 0x60e8a8,
     low: 0x24341a, accent: 0xffa870, atmosphere: 0xd9c78f, hazard: 0xffa45c,
-    light: { sky: 0xa8c890, ambient: .65, backlight: 3, fill: 1.8, warm: 320, side: 260, anatomy: 0xcee7bc },
+    light: { sky: 0xa8c890, ambient: .5, backlight: 3, fill: 1.5, warm: 320, side: 260, anatomy: 0xc0dcae },
   },
   lymph: {
     surfaces: ['leukocyte', 'leukocyte', 'neural'],
