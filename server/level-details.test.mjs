@@ -210,3 +210,17 @@ test('no form within reach changes its mesh without being bent onto it first', (
   assert.deepEqual([...new Set(still)], []);
   assert.ok(LOD_BEND > LOD_BACK);
 });
+
+test('the hair-fine lines on the floor know how thick they are, so none is drawn thinner than a pixel', () => {
+  const { root } = createLevelProps('artery', { glow: null, floorHeight: () => 0, obstacles: [], nodes: [] });
+  const patches = root.getObjectByName('filaments').children;
+  assert.ok(patches.length);
+  for (const { geometry, material } of patches) {
+    assert.ok(geometry.attributes.hair.array.every(radius => radius >= .003 && radius < .009));
+    const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>' };
+    material.onBeforeCompile(shader);
+    assert.match(shader.vertexShader, /transformed \+= normal/);
+    cullDecor(new THREE.PerspectiveCamera(74, 16 / 9, .05, 220), null, 720);
+    assert.equal(shader.uniforms.pictureRows.value, 720);
+  }
+});

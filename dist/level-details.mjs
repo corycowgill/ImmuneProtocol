@@ -10,7 +10,7 @@
 // obstacles, and tall pieces stand at the walls or hang overhead. Floor scatter is instanced and
 // split into cullable patches (decor-chunks.mjs), and each preset selects a density.
 import * as THREE from './vendor/three.module.js';
-import { TAPER, chunkInstances, chunkParts } from './decor-chunks.mjs';
+import { PICTURE_ROWS, TAPER, chunkInstances, chunkParts } from './decor-chunks.mjs';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
 import { roofScale } from './landmarks.mjs';
 import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
@@ -981,13 +981,27 @@ function minutiae(root, random, place, area, time) {
       z += Math.sin(heading) * length / steps;
     }
     if (!points.every(([px, , pz]) => keepClear(px, pz))) continue;
-    parts.push({ x: points[0][0], z: points[0][2], geometry: tube(points, .003 + random() * .005, 24, 3) });
+    const radius = .003 + random() * .005, geometry = tube(points, radius, 24, 3);
+    geometry.setAttribute('hair', new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(radius), 1));
+    parts.push({ x: points[0][0], z: points[0][2], geometry });
   }
-  // Hair-fine, so only the stretches within a few strides are drawn.
-  const strands = chunkParts(root, parts, near => mergeGeometries(near.map(part => part.geometry)), new THREE.MeshPhysicalMaterial({
+  const hair = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(look.strand).lerp(new THREE.Color(look.fluid), .35), roughness: .35, clearcoat: .9, clearcoatRoughness: .15,
     transparent: true, opacity: .4, depthWrite: false,
-  }), { cell: 36, far: 24, name: 'filaments' });
+  });
+  // A line thinner than a pixel is drawn as a row of dashes that crawl as one walks. From a few
+  // metres on these are drawn a pixel wide instead, and that much fainter.
+  hair.onBeforeCompile = shader => {
+    shader.uniforms.pictureRows = PICTURE_ROWS;
+    shader.vertexShader = 'attribute float hair;\nuniform float pictureRows;\nvarying float vHair;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float hairLeast = 1.5 * distance((modelMatrix * vec4(position, 1.)).xyz, cameraPosition) / (projectionMatrix[1][1] * pictureRows);
+      vHair = min(1., hair / hairLeast);
+      transformed += normal * max(0., hairLeast - hair);`);
+    shader.fragmentShader = 'varying float vHair;\n' + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vHair;');
+  };
+  hair.customProgramCacheKey = () => 'floor-hair';
+  // Hair-fine, so only the stretches within a few strides are drawn.
+  const strands = chunkParts(root, parts, near => mergeGeometries(near.map(part => part.geometry)), hair, { cell: 36, far: 24, name: 'filaments' });
   // Tiny bubbles clinging in the fluid along the foot of the walls and around obstacles.
   const bubbles = [];
   const bubbleAt = (x, z) => {

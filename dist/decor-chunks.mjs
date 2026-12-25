@@ -13,6 +13,8 @@ export const LOD_COARSE_PX = 10, LOD_BACK = 1.1;
 // this many times the size of the switch down to LOD_BACK times it, so the switch does not show.
 // Each level's size must be at least this many times the next one's, or a bend would start late.
 export const LOD_BEND = 2.2;
+// Rows of the picture being drawn, for a shader that must know how wide a pixel is.
+export const PICTURE_ROWS = { value: 1080 };
 // Pieces that taper away (level-details.mjs steadySpecular) shrink between these radii, in
 // pixels on a 1080-line screen: whole at `full`, gone at `gone`. A tapering patch is sorted by
 // size, so the pieces that are gone everywhere in it are simply not sent to the graphics card.
@@ -194,6 +196,7 @@ function atLeast(sizes, least) {
 // skipped: they cannot be drawn, and are culled afresh on the frame their arena returns, before
 // it is drawn.
 export function cullDecor(camera, fog, height = 1080) {
+  PICTURE_ROWS.value = height;
   const reach = fog?.density > 0 ? Math.sqrt(-Math.log(.01)) / fog.density : Infinity;
   // Pixels per metre at one metre at the current render resolution.
   const focal = camera.projectionMatrix.elements[5] * height * .5;
