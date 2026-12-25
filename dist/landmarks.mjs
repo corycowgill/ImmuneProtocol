@@ -1668,12 +1668,12 @@ function brain(root, random, time, place) {
     }
     parts.push(limb(points, .32, .32, 0, 90, 60, 7));
   }
-  const nerve = (color, emissive, pulse) => pulsing(bioMaterial('neural', [1, 1], {
+  const nerve = (color, emissive, pulse, strength) => pulsing(bioMaterial('neural', [1, 1], {
     color, emissive, emissiveIntensity: 1, roughness: .35, clearcoat: .7, clearcoatRoughness: .2,
-  }), time, { color: pulse, speed: 10, spacing: 18, tail: 4, strength: 2.4, sweep: STORM }, 'neuron');
-  root.add(new THREE.Mesh(mergeGeometries(parts), nerve(0xb08ae0, 0x2a1052, 0x7ad0ff)));
+  }), time, { color: pulse, speed: 10, spacing: 18, tail: 4, strength, sweep: STORM }, 'neuron');
+  root.add(new THREE.Mesh(mergeGeometries(parts), nerve(0xb08ae0, 0x2a1052, 0x7ad0ff, 2.4)));
   // The cell bodies glow amber and flare as they fire: the warm lights of a violet and blue chamber.
-  root.add(new THREE.Mesh(mergeGeometries(somas), nerve(0xffb48a, 0xa83c0c, 0xff9a48)));
+  root.add(new THREE.Mesh(mergeGeometries(somas), nerve(0xffb48a, 0x90340c, 0xff9a48, 1.3)));
   // The storm's wave across the floor, ahead of it lighting the neurons.
   ripples(root, time, place, { ...STORM, strength: .5 });
   return updates;
