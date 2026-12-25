@@ -250,8 +250,10 @@ export function fromWeapon(world, part, point) {
 
 // Throws the spent case out of the action to the suit's right, up and a little ahead, where it is
 // seen. Asked for when the case leaves, which with a pump or bolt is some time after the shot.
-function throwCase(world, position, velocity) {
-  const across = .5 + Math.random() * .5, up = 1.9 + Math.random() * .8, ahead = .5 + Math.random() * .8;
+// A worked pump or bolt flicks it higher, clear of the bigger gun.
+function throwCase(world, weapon, position, velocity) {
+  const worked = weapon === 'shotgun' || weapon === 'sniper';
+  const across = .5 + Math.random() * .5, up = (worked ? 2.7 : 1.9) + Math.random() * .8, ahead = .5 + Math.random() * .8;
   if (world.thirdPerson) {
     position.copy(world.selfMuzzle).addScaledVector(velocity.set(0, 0, 1).applyQuaternion(world.camera.quaternion), .45);
   } else {
@@ -288,7 +290,7 @@ export function addShot(world, event, flashStrength, reduceMotion) {
         const aim = world.thirdPerson ? 0 : world.weaponPose.aim;
         world.muzzleHeat.shot(world.explosions, event.weapon, start, world.tempPosition.subVectors(end, start).normalize(), aim, world.spark);
       }
-      world.casings.eject(event.weapon, (position, velocity) => throwCase(world, position, velocity));
+      world.casings.eject(event.weapon, (position, velocity) => throwCase(world, event.weapon, position, velocity));
     }
   }
   if (event.hit) world.burst(end.x, end.y, end.z, event.crit ? 0xffc875 : 0xff765a, event.crit ? 18 : 9, 3);

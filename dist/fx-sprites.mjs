@@ -115,8 +115,8 @@ const FRAGMENT = /* glsl */ `
   varying float vDepth;
   // White-hot to dying ember, in the effect's own colour (orange fire, jade plasma).
   vec3 burn(float heat) {
-    return vEmber * vEmber * .5 * smoothstep(.0, .25, heat) + vEmber * 1.5 * smoothstep(.12, .55, heat)
-      + mix(vEmber, vec3(1.), .22) * 1.5 * smoothstep(.5, .95, heat) + mix(vEmber, vec3(1.), .7) * 4. * smoothstep(1., 1.4, heat);
+    return vEmber * vEmber * .5 * smoothstep(.0, .25, heat) + vEmber * 1.2 * smoothstep(.12, .55, heat)
+      + mix(vEmber, vec3(1.), .15) * 1.1 * smoothstep(.55, 1., heat) + mix(vEmber, vec3(1.), .7) * 4. * smoothstep(1., 1.4, heat);
   }
   void main() {
     // Read outside any branch: how much noise one pixel spans, for the mip level named below.
