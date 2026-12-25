@@ -17,7 +17,7 @@ import { applyDifficulty } from './difficulty.mjs';
 import { session } from './session.mjs';
 import { applyEvents } from './field-events.mjs';
 import { floorHeight } from './arena-scene.mjs';
-import { drawHud, drawMarkers, drawAttackers, drawBranches, drawCombatFeedback } from './hud.mjs';
+import { drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
 import { weaponModelsReady } from './arsenal-models.mjs';
 import { distance, dodgeBoss, dodgeHazard, setObstacles, think } from './__bot-policy.mjs';
 
@@ -124,7 +124,7 @@ try {
     if (!drawn) times.view.push(took.view); else took.view = 0;
     if (hud) {
       t = performance.now();
-      try { applyEvents(); drawHud(); drawCombatFeedback(!!input.aim); drawMarkers(); drawAttackers(); drawBranches(); } catch (error) { problem('interface: ' + error.message, error.stack?.split('\n').slice(1, 4).join(' ')); }
+      try { applyEvents(); drawHud(); drawCombatFeedback(!!input.aim); drawMarkers(); drawBranches(); } catch (error) { problem('interface: ' + error.message, error.stack?.split('\n').slice(1, 4).join(' ')); }
       times.hud.push(took.hud = performance.now() - t);
     }
     const ms = took.sim + took.view + (took.hud ?? 0);

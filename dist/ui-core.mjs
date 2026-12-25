@@ -54,6 +54,12 @@ export function fitSize(text, width, measure, size = 24, weight = 800, min = 15)
   return fitted;
 }
 
+// The largest size from `size` down to `min` at which the whole text fits `width` on one line.
+export function fitLine(text, width, measure, size, weight = 600, min = 9, tracking = 0) {
+  const wide = measure(text, size, weight) + Math.max(0, String(text ?? '').length - 1) * tracking;
+  return wide <= width ? size : Math.max(min, Math.floor(size * width / wide * 2) / 2);
+}
+
 export function rangeValue(item, x) {
   const min = Number(item.min ?? 0), max = Number(item.max ?? 100), step = Number(item.step) || 1;
   const ratio = clamp((x - item.rect.x - 14) / Math.max(1, item.rect.w - 28), 0, 1);

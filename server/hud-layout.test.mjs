@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compactHud, shortNodeName, importantNode, fieldTargets, EncounterNotice } from '../dist/hud-layout.mjs';
+import { compactHud, shortNodeName, importantNode, fieldTargets, edgePoint, placeLabels, EncounterNotice } from '../dist/hud-layout.mjs';
 
 test('phones use the compact HUD in both orientations; desktop remains full size', () => {
   for (const [w, h] of [[393, 852], [852, 393], [844, 390], [667, 375], [1180, 500]]) assert.equal(compactHud(w, h), true);
@@ -75,4 +75,55 @@ test('a decoy rush announces the real breach even after its arrival notice faded
   assert.equal(view.update(e, 4), false);
   assert.equal(view.update({ ...e, spawned: 3 }, 5), true);
   assert.equal(view.update({ ...e, spawned: 4 }, 8), false);
+});
+
+const crosses = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const view = { x: 0, y: 0, w: 1280, h: 720 };
+
+test('labels on the same target stack beside it instead of printing over each other', () => {
+  const labels = ['boss', 'node', 'gash', 'cache'].map((id, i) => ({ id, x: 640 + i * 4, y: 300, w: 120, h: 30, danger: true }));
+  placeLabels(labels, { bounds: view });
+  const shown = labels.filter(label => label.rect);
+  assert.ok(shown.length >= 3);
+  for (const a of shown) for (const b of shown) if (a !== b) assert.equal(crosses(a.rect, b.rect), false, a.id + ' covers ' + b.id);
+  for (const { rect } of shown) for (const { x, y } of labels) assert.equal(crosses(rect, { x: x - 1, y: y - 1, w: 2, h: 2 }), false, 'a label covers a pin');
+});
+
+test('the most important label takes the spot over its target; a name with no room leaves its pin alone', () => {
+  const wall = [{ x: 0, y: 0, w: 1280, h: 260 }, { x: 0, y: 330, w: 1280, h: 390 }];
+  const first = { id: 'a', x: 640, y: 316, w: 120, h: 30 }, second = { id: 'b', x: 660, y: 316, w: 120, h: 30 };
+  placeLabels([first, second], { keepOut: wall, bounds: view });
+  assert.ok(first.rect);
+  assert.equal(second.rect, null);
+});
+
+test('labels stay out of panels and inside the screen, and an edge tag keeps its room for the arrow', () => {
+  const radar = { x: 1130, y: 10, w: 140, h: 150 };
+  const edge = { id: 'e', ...edgePoint({ x: 0, y: 0, forward: -1, side: 1 }, { x: 60, y: 60, w: 1160, h: 200 }), w: 110, h: 34, edge: true };
+  const near = { id: 'n', x: 1200, y: 90, w: 110, h: 30 };
+  placeLabels([edge, near], { keepOut: [radar], bounds: view });
+  assert.equal(crosses(edge.rect, radar), false);
+  if (near.rect) assert.equal(crosses(near.rect, radar), false);
+  assert.ok(edge.rect.x >= 0 && edge.rect.x + edge.rect.w + 10 <= 1280);
+});
+
+test('a label holds its place while its neighbour moves a little', () => {
+  const memory = new Map(), at = x => {
+    const labels = [{ id: 'node', x: 640, y: 300, w: 120, h: 30 }, { id: 'nest', x, y: 300, w: 120, h: 30 }];
+    placeLabels(labels, { bounds: view, memory });
+    return labels[1].rect.y;
+  };
+  const start = at(690);
+  for (const x of [689, 691, 688, 692, 690]) assert.equal(at(x), start);
+});
+
+test('edge tags point the way to turn, also for a target behind the suit', () => {
+  const band = { x: 100, y: 100, w: 800, h: 400 };
+  const right = edgePoint({ x: 2000, y: 300, forward: 5, side: 9 }, band);
+  assert.deepEqual([right.x, right.y], [900, 300]);
+  assert.ok(Math.abs(right.angle - Math.PI / 2) < 1e-9);
+  // Behind and to the left, although its projected point lands on the right.
+  const behind = edgePoint({ x: 800, y: 300, forward: -5, side: -2 }, band);
+  assert.equal(behind.x, 100);
+  assert.ok(Math.abs(behind.angle + Math.PI / 2) < 1e-9);
 });

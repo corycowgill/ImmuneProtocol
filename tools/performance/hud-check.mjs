@@ -4,7 +4,7 @@ import { World } from './world.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { Simulation } from './simulation.mjs';
 import { session } from './session.mjs';
-import { drawHud, drawMarkers, drawAttackers, drawBranches } from './hud.mjs';
+import { drawHud, drawMarkers, drawBranches } from './hud.mjs';
 import { spawnLevelBoss } from './level-bosses.mjs';
 import { createBrainBoss } from './brain-boss.mjs';
 import { startGastric } from './gastric.mjs';
@@ -56,7 +56,7 @@ try {
   let previous = performance.now();
   function frame(now) {
     const dt = Math.min(.05, (now - previous) / 1000); previous = now; sim.clock += dt;
-    try { world.render(sim, 0, {}, true); drawHud(); drawMarkers(); drawAttackers(); drawBranches(); }
+    try { world.render(sim, 0, {}, true); drawHud(); drawMarkers(); drawBranches(); }
     catch (error) { $('hud-check-status').textContent = 'FAIL: ' + error.message; panel.open = true; console.error(error); return; }
     requestAnimationFrame(frame);
   }

@@ -1,7 +1,13 @@
-import { isNonLatin, translate, upper, verbatim } from './i18n.mjs';
-import { fitSize, lines, intersect, clamp } from './ui-core.mjs';
-import { UI_THEME, uiFace, uiLineHeight } from './ui-theme.mjs';
+import { CJK, isNonLatin, translate, upper, verbatim } from './i18n.mjs';
+import { fitLine, fitSize, lines, intersect, clamp } from './ui-core.mjs';
+import { DANGER, UI_THEME, nodeColor, uiFace, uiLineHeight } from './ui-theme.mjs';
 import { TIERS } from './achievements.mjs';
+import { KEYCAP, keycap } from './hud-feed.mjs';
+
+// A keycap inside a line of text is this much wider than its letters on each side.
+const CAP_PAD = 6;
+const grown = (r, x, y) => ({ x: r.x - x, y: r.y - y, w: r.w + x * 2, h: r.h + y * 2 });
+const uncapped = text => text.includes(KEYCAP) ? text.split(KEYCAP).join('') : text;
 
 export { UI_THEME } from './ui-theme.mjs';
 // The renderer consumes only draw commands and a resource resolver. It does not
@@ -10,9 +16,23 @@ export class CanvasUiRenderer {
   constructor(canvas, resource) {
     this.canvas = canvas; this.c = canvas.getContext('2d', { alpha: true });
     if (!this.c) throw new Error('The game UI needs a 2D canvas context.');
-    this.resource = resource;
-    this.measure = (text, size = 14, weight = 500, face) => { this.font(size, weight, face); return this.c.measureText(String(translate(text))).width; };
+    this.resource = resource; this.widths = new Map(); this.middles = new Map(); this.spacing = 'letterSpacing' in this.c;
+    // The HUD measures the same few dozen words every frame, so widths are kept.
+    this.measure = (text, size = 14, weight = 500, face) => {
+      const value = String(translate(text)), key = size + '|' + weight + '|' + (face ?? '') + '|' + value;
+      let width = this.widths.get(key);
+      if (width === undefined) {
+        this.font(size, weight, face);
+        const plain = uncapped(value);
+        width = this.c.measureText(plain).width + (value.length - plain.length) * CAP_PAD;
+        if (this.widths.size > 5000) this.widths.clear();
+        this.widths.set(key, width);
+      }
+      return width;
+    };
   }
+  // The bundled fonts have loaded: widths measured with a stand-in no longer hold.
+  forgetWidths() { this.widths.clear(); this.middles.clear(); }
   resize(w, h, ratio) {
     ratio = Math.max(1, ratio || 1);
     const width = Math.max(1, Math.round(w * ratio)), height = Math.max(1, Math.round(h * ratio));
@@ -25,25 +45,84 @@ export class CanvasUiRenderer {
     if (fill) { c.fillStyle = fill; c.fill(); }
     if (stroke) { c.strokeStyle = stroke; c.lineWidth = 1; c.stroke(); }
   }
-  text(text, r, size = 14, color = UI_THEME.paper, weight = 500, align = 'left', maxLines = Infinity, lineHeight = 1.4, face, tracking = 0) {
+  text(text, r, size = 14, color = UI_THEME.paper, weight = 500, align = 'left', maxLines = Infinity, lineHeight = 1.4, face, tracking = 0, outline = false) {
     if (!text) return;
     // Letter spacing would pull Devanagari's joined letters apart and gap Chinese characters.
     if (tracking && isNonLatin(translate(text))) tracking = 0;
-    const c = this.c; this.font(size, weight, face); c.fillStyle = color; c.textBaseline = 'top'; c.textAlign = align;
     const metric = value => this.measure(value, size, weight, face) + Math.max(0, value.length - 1) * tracking;
-    const list = lines(text, Math.max(8, r.w), metric, size, weight, face);
-    this.font(size, weight, face);
+    const room = Math.max(8, r.w), list = lines(text, room, metric, size, weight, face);
     const count = Math.min(list.length, maxLines, r.h > 0 ? Math.max(1, Math.floor(r.h / (size * lineHeight) + .08)) : Infinity);
-    list.slice(0, count).forEach((line, index) => {
-      const y = r.y + index * size * lineHeight;
-      if (!tracking) c.fillText(line, align === 'center' ? r.x + r.w / 2 : align === 'right' ? r.x + r.w : r.x, y);
-      else {
-        let x = align === 'center' ? r.x + (r.w - metric(line)) / 2 : align === 'right' ? r.x + r.w - metric(line) : r.x;
-        c.textAlign = 'left'; for (const char of line) { c.fillText(char, x, y); x += c.measureText(char).width + tracking; } c.textAlign = align;
-      }
-    });
+    // Text cut short by its line limit says so.
+    if (list.length > count && count === maxLines) list[count - 1] = this.shorten(list[count - 1] + ' ' + list[count], room, metric);
+    this.font(size, weight, face); this.c.textBaseline = 'top'; this.c.textAlign = 'left';
+    for (let index = 0; index < count; index++) {
+      const line = list[index], x = align === 'left' ? r.x : align === 'center' ? r.x + (r.w - metric(line)) / 2 : r.x + r.w - metric(line);
+      this.line(line, x, r.y + index * size * lineHeight, size, color, tracking, outline);
+    }
     return count * size * lineHeight;
   }
+  shorten(line, width, metric) {
+    while (line.length > 1 && metric(line + '…') > width) line = line.slice(0, -1);
+    return line.trimEnd() + '…';
+  }
+  // One finished line from its left edge, in the font already set. Key names in it become keycaps.
+  line(line, x, y, size, color, tracking = 0, outline = false) {
+    const c = this.c;
+    c.fillStyle = color;
+    if (outline) { c.strokeStyle = 'rgba(4,8,10,.72)'; c.lineWidth = Math.max(2.4, size * .085); c.lineJoin = 'round'; }
+    const put = part => {
+      if (!tracking || this.spacing) {
+        if (this.spacing) c.letterSpacing = tracking + 'px';
+        if (outline) c.strokeText(part, x, y);
+        c.fillText(part, x, y); x += c.measureText(part).width;
+        if (tracking) c.letterSpacing = '0px';
+      } else for (const char of part) { if (outline) c.strokeText(char, x, y); c.fillText(char, x, y); x += c.measureText(char).width + tracking; }
+    };
+    if (!line.includes(KEYCAP)) return put(line);
+    line.split(KEYCAP).forEach((part, index) => {
+      if (index % 2 === 0) { if (part) put(part); return; }
+      const width = c.measureText(part).width + CAP_PAD * 2, high = size * 1.42, top = y + size * .5 - high / 2;
+      this.box({ x: x + 1, y: top + 2, w: width - 2, h: high }, '#00000080', null, 3);
+      this.box({ x: x + 1, y: top, w: width - 2, h: high }, '#e9f1ec', null, 3);
+      this.box({ x: x + 1, y: top + high - 2.5, w: width - 2, h: 2.5 }, '#9fb0a8', null, 1.5);
+      c.fillStyle = '#10181a'; c.fillText(part, x + CAP_PAD, y - .5); c.fillStyle = color;
+      x += width;
+    });
+  }
+  // A single line centred on the box's height by its capitals, shortened when it does not fit.
+  label(text, r, size = 14, color = UI_THEME.paper, weight = 600, align = 'left', { face, tracking = 0, outline = false, raw = false } = {}) {
+    if (!text) return;
+    let line = String(raw ? text : translate(text));
+    if (tracking && isNonLatin(line)) tracking = 0;
+    const metric = value => this.measure(value, size, weight, face) + Math.max(0, value.length - 1) * tracking;
+    if (metric(line) > r.w + .5) line = this.shorten(line, r.w, metric);
+    const width = metric(line), key = weight + '|' + (face ?? '');
+    this.font(size, weight, face); this.c.textBaseline = 'top'; this.c.textAlign = 'left';
+    let middle = this.middles.get(key);
+    if (middle === undefined) {
+      const box = this.c.measureText('H'); middle = (box.actualBoundingBoxDescent - box.actualBoundingBoxAscent) / 2 / size;
+      this.middles.set(key, middle = Number.isFinite(middle) ? middle : .5);
+    }
+    this.line(line, align === 'left' ? r.x : align === 'center' ? r.x + (r.w - width) / 2 : r.x + r.w - width, r.y + r.h / 2 - middle * size, size, color, tracking, outline);
+    return width;
+  }
+  // Wrapped text centred in its box, top to bottom.
+  centred(text, r, size, color, weight = 600, align = 'left', { tracking = 0, leading = 1.32, face } = {}) {
+    text = translate(text);
+    if (tracking && isNonLatin(text)) tracking = 0;
+    const metric = value => this.measure(value, size, weight, face) + Math.max(0, value.length - 1) * tracking;
+    // A word wider than the button makes the label a little smaller instead of breaking in two.
+    if (!CJK.test(text)) for (const word of String(text).split(' ')) {
+      const wide = metric(word);
+      if (wide > r.w) size = Math.max(size * .75, size * r.w / wide - .1);
+    }
+    const list = lines(text, r.w, metric, size, weight, face), step = size * leading;
+    const count = Math.min(list.length, Math.max(1, Math.floor(r.h / step + .12))), top = r.y + (r.h - count * step) / 2;
+    if (list.length > count) list[count - 1] = this.shorten(list[count - 1] + ' ' + list[count], r.w, metric);
+    for (let i = 0; i < count; i++) this.label(list[i], { x: r.x, y: top + i * step, w: r.w, h: step }, size, color, weight, align, { tracking, face, raw: true });
+  }
+  // A beat from 0 to 1, `rate` times a second; steady at 1 with Settings > Reduce motion.
+  beat(rate) { return this.still ? 1 : .5 + .5 * Math.sin(performance.now() / 1000 * Math.PI * 2 * rate); }
   icon(name, r, color = UI_THEME.paper) {
     const c = this.c; c.save(); c.translate(r.x, r.y); c.scale(r.w / 24, r.h / 24); c.lineWidth = 1.5; c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = color; c.fillStyle = color;
     const paths = {
@@ -160,9 +239,10 @@ export class CanvasUiRenderer {
     if (!image || !(image.videoWidth ?? image.naturalWidth ?? image.width) || image.complete === false) return;
     const iw = image.videoWidth || image.naturalWidth || image.width, ih = image.videoHeight || image.naturalHeight || image.height;
     if (!iw || !ih) return;
-    const scale = cover ? Math.max(r.w / iw, r.h / ih) : Math.min(r.w / iw, r.h / ih);
+    // A picture photographed for another shape than its canvas (the Armory's weapon) says which.
+    const shape = image.viewAspect ?? iw / ih, w = (cover ? r.w / r.h > shape : r.w / r.h < shape) ? r.w : r.h * shape, h = w / shape;
     const c = this.c; c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.globalAlpha *= alpha;
-    try { c.drawImage(image, r.x + (r.w - iw * scale) / 2, r.y + (r.h - ih * scale) / 2, iw * scale, ih * scale); } catch { /* A still-loading/failed optional portrait gets the themed placeholder. */ }
+    try { c.drawImage(image, r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h); } catch { /* A still-loading/failed optional portrait gets the themed placeholder. */ }
     c.restore();
   }
   // Right-aligned text whose digits all take the width of a zero (tabular figures), in the body
@@ -177,6 +257,7 @@ export class CanvasUiRenderer {
     c.textAlign = 'left';
   }
   render(scene, state) {
+    this.still = !!state.still && scene.type === 'combat';
     const c = this.c; c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0); c.clearRect(0, 0, this.w, this.h);
     if (scene.background) {
       c.fillStyle = UI_THEME.base; c.fillRect(0, 0, this.w, this.h);
@@ -220,6 +301,8 @@ export class CanvasUiRenderer {
       d.save();
       if (item.clip) { d.beginPath(); d.rect(item.clip.x, item.clip.y, item.clip.w, item.clip.h); d.clip(); }
       d.globalAlpha = item.disabled ? .4 : item.alpha ?? 1;
+      // Part of a HUD laid out in its own, larger pixels (ui-combat.mjs).
+      if (item.scale) d.scale(item.scale, item.scale);
       this.item(item, state);
       d.restore();
     }
@@ -232,7 +315,7 @@ export class CanvasUiRenderer {
     }
   }
   item(item, state) {
-    const { rect: r, kind } = item, c = this.c, t = UI_THEME;
+    const { kind } = item, r = item.local ?? item.rect, c = this.c, t = UI_THEME;
     const focused = state.focus === item.id && state.showFocus, hot = state.hover === item.id;
     const active = item.selected || focused || hot;
     const inset = (p = 12) => ({ x: r.x + p, y: r.y + p, w: r.w - p * 2, h: r.h - p * 2 });
@@ -298,18 +381,43 @@ export class CanvasUiRenderer {
       }
       if (item.round) {
         const size = item.size ?? 10, ink = item.color ?? (item.primary ? '#efffd8' : t.paper);
-        if (item.alarm) {
-          const pulse = Math.abs(Math.sin(performance.now() / 180));
-          c.save(); c.shadowColor = item.color; c.shadowBlur = 8 + pulse * 14;
-          this.box(r, `rgba(120,24,16,${(.45 + .35 * pulse).toFixed(3)})`, item.color, Math.min(r.w, r.h) / 2);
-          c.restore();
-        } else this.box(r, item.primary ? '#c8f79485' : active ? '#293127c0' : '#171b165c', item.color ?? (focused ? t.green : '#e9f3cc85'), Math.min(r.w, r.h) / 2);
+        const side = Math.min(r.w, r.h), cx = r.x + r.w / 2, cy = r.y + r.h / 2, ringed = item.charge != null && item.charge < 1;
+        // A button that calls for a tap: held by a Grip Phage, an empty magazine, a node to repair.
+        const call = item.alarm ? item.color : item.call, beat = call ? this.beat(item.alarm ? 2.6 : 1.3) : 0;
+        if (call) {
+          c.globalAlpha *= .3 + .5 * beat; c.strokeStyle = call; c.lineWidth = 3;
+          c.beginPath(); c.arc(cx, cy, side / 2 + 2.5, 0, Math.PI * 2); c.stroke();
+          c.globalAlpha = 1;
+        }
+        this.box(r, item.alarm ? `rgba(120,24,16,${(.45 + .35 * beat).toFixed(3)})` : item.primary ? '#c8f79485' : active ? '#293127c0' : '#12171070', call ?? item.color ?? (focused ? t.green : ringed ? '#e9f3cc30' : '#e9f3cc85'), side / 2);
+        if (ringed) {
+          c.strokeStyle = item.tint; c.lineWidth = 2.4;
+          c.beginPath(); c.arc(cx, cy, side / 2 - .5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, item.charge)); c.stroke();
+        }
+        if (item.max) {
+          // Throws left, as dots along the button's lower edge.
+          for (let i = 0; i < item.max; i++) {
+            const a = Math.PI / 2 - (i - (item.max - 1) / 2) * .36;
+            c.fillStyle = '#05090bd9'; c.beginPath(); c.arc(cx + Math.cos(a) * side / 2, cy + Math.sin(a) * side / 2, 4.4, 0, Math.PI * 2); c.fill();
+            c.fillStyle = i < item.count ? item.tint : '#ffffff4d'; c.beginPath(); c.arc(cx + Math.cos(a) * side / 2, cy + Math.sin(a) * side / 2, i < item.count ? 2.9 : 1.6, 0, Math.PI * 2); c.fill();
+          }
+        }
+        if (ringed || (item.max && !item.count)) c.globalAlpha = .45;
         if (item.touchIcon) {
-          const side = Math.round(Math.min(r.w, r.h) * (item.primary ? .5 : .6));
-          this.touchIcon(item.touchIcon, { x: r.x + (r.w - side) / 2, y: r.y + (r.h - side) / 2, w: side, h: side }, ink);
+          const size = Math.round(side * (item.primary ? .5 : .6));
+          this.touchIcon(item.touchIcon, { x: r.x + (r.w - size) / 2, y: r.y + (r.h - size) / 2, w: size, h: size }, ink);
           return;
         }
-        this.text(item.text, { x: r.x + 4, y: r.y + (r.h - size * 1.3) / 2, w: r.w - 8, h: r.h - 8 }, size, ink, 500, 'center'); return;
+        this.label(item.text, { x: r.x + 4, y: r.y, w: r.w - 8, h: r.h }, size, ink, 500, 'center'); return;
+      }
+      if (item.variant === 'supply') {
+        // A support option at the junction: its key as a keycap, then what it does.
+        this.box(r, item.selected ? '#26382df0' : active ? '#24363ee8' : '#16252de0', item.selected || active ? t.green : '#ffffff2b', 3);
+        const lead = item.key ? 34 : item.selected ? 26 : 0;
+        if (item.selected) this.icon('check', { x: r.x + 8, y: r.y + (r.h - 16) / 2, w: 16, h: 16 }, t.green);
+        else if (item.key) this.label(keycap(item.key), { x: r.x + 6, y: r.y, w: 30, h: r.h }, 12, t.paper, 700, 'center');
+        this.centred(upper(item.text), { x: r.x + 7 + lead, y: r.y + 3, w: r.w - 14 - lead, h: r.h - 6 }, item.size, item.selected ? t.green : t.paper, 700, lead ? 'left' : 'center', { tracking: .4, leading: 1.2 });
+        return;
       }
       if (item.variant === 'menu') {
         // A title-menu row: borderless condensed caps over a hairline; hover or focus slides in a
@@ -370,10 +478,9 @@ export class CanvasUiRenderer {
       } else if (item.src) { const tw = item.thumbnail ?? 64; this.image(item.src, { x: r.x + 6, y: r.y + 6, w: tw, h: r.h - 12 }); textRect.x += tw + 12; textRect.w -= tw + 12; }
       if (item.swatch) { this.box({ x: r.x + r.w - 34, y: r.y + 10, w: 24, h: 24 }, item.swatch, '#ffffff60'); textRect.w -= 32; }
       if (item.selected != null && !tab) textRect.w -= 20;
-      const size = item.size ?? 16, titleHeight = lines(item.text, textRect.w, this.measure, size, 600).length * size * 1.4;
-      if (!item.detail) { textRect.y = r.y + Math.max(8, (r.h - titleHeight) / 2); textRect.h = r.h - (textRect.y - r.y); }
-      const caps = !item.detail && !item.src && !item.swatch && String(item.text ?? '').length <= 26;
-      const th = this.text(caps ? upper(item.text) : item.text, textRect, caps ? size - 1 : size, ink, caps ? 700 : 600, 'left', Infinity, 1.4, undefined, caps ? .5 : 0);
+      const size = item.size ?? 16, caps = !item.detail && !item.src && !item.swatch && String(item.text ?? '').length <= 26;
+      if (!item.detail) this.centred(caps ? upper(item.text) : item.text, { ...textRect, y: r.y + 4, h: r.h - 8 }, caps ? size - 1 : size, ink, caps ? 700 : 600, item.icon ? 'left' : item.align ?? 'left', { tracking: caps ? .5 : 0 });
+      const th = item.detail ? this.text(item.text, textRect, size, ink, 600) : 0;
       if (item.detail) this.text(item.detail, { ...textRect, y: textRect.y + th + 5, h: r.h - padding * 2 - th - 5 }, 13, item.primary ? '#324631' : t.muted);
       if (item.selected && !tab) this.icon('check', { x: r.x + r.w - (item.swatch ? 58 : 27), y: r.y + (r.h - 15) / 2, w: 15, h: 15 }, t.green);
       else if (item.expanded != null) this.icon('down', { x: r.x + r.w - 28, y: r.y + (r.h - 18) / 2, w: 18, h: 18 }, t.muted);
@@ -453,15 +560,8 @@ export class CanvasUiRenderer {
         }
         return;
       }
-      // A HUD gauge: segmented cells, the filled ones lit with a soft glow, the tip cell partly filled.
-      const n = item.segments, gap = 2, cell = (r.w - gap * (n - 1)) / n;
-      c.save();
-      for (let i = 0; i < n; i++) {
-        const fill = clamp(fraction * n - i, 0, 1), cx = r.x + i * (cell + gap);
-        this.box({ x: cx, y: track.y, w: cell, h: bar }, '#ffffff1c', null, 1);
-        if (fill > 0) { c.shadowColor = item.color ?? t.green; c.shadowBlur = 6; this.box({ x: cx, y: track.y, w: cell * fill, h: bar }, item.color ?? t.green, null, 1); c.shadowBlur = 0; }
-      }
-      c.restore();
+      // A HUD gauge: segmented cells, the last one partly filled, with what was just lost behind it.
+      this.gauge(track, fraction, clamp((item.trail ?? 0) / Number(item.max ?? 100), 0, 1), item.segments, item.color ?? t.green);
       return;
     }
     if (kind === 'stat') {
@@ -522,6 +622,12 @@ export class CanvasUiRenderer {
     if (kind === 'reticle') return this.reticle(item, r);
     if (kind === 'vitals') return this.vitals(item);
     if (kind === 'marker') return this.marker(item, r);
+    if (kind === 'node') return this.nodeRow(item, r);
+    if (kind === 'threat') return this.threat(item, r);
+    if (kind === 'banner') return this.banner(item, r);
+    if (kind === 'hint') return this.hint(item, r);
+    if (kind === 'prompt') return this.prompt(item, r);
+    if (kind === 'lanes') return this.lanes(item, r);
     if (kind === 'ability') return this.ability(item, r);
     if (kind === 'radar') return this.radar(item, r);
     if (kind === 'rounds') {
@@ -551,29 +657,16 @@ export class CanvasUiRenderer {
       const path = new Path2D(item.path); c.fillStyle = item.fill; c.strokeStyle = item.color ?? '#ffbf69'; c.lineWidth = 2; c.setLineDash([9, 5]); c.fill(path); c.stroke(path); return;
     }
     if (kind === 'scope') return this.scope(r);
-    if (kind === 'label' && item.hazard) {
-      // A timed organ hazard: an amber warning strip with a hazard glyph, pulsing as it nears.
-      const pulse = .75 + .25 * Math.sin(performance.now() / 160);
-      const g = c.createLinearGradient(r.x, 0, r.x + r.w, 0); g.addColorStop(0, `rgba(120,64,10,${.75 * pulse})`); g.addColorStop(1, 'rgba(30,18,8,.55)');
-      this.box(r, g, '#ffca9655', 2);
-      this.box({ x: r.x, y: r.y, w: 3, h: r.h }, item.color, null, 0);
-      const tx = r.x + 16, ty = r.y + r.h / 2;
-      c.strokeStyle = item.color; c.lineWidth = 1.6; c.lineJoin = 'round'; c.beginPath(); c.moveTo(tx, ty - 7); c.lineTo(tx + 8, ty + 6); c.lineTo(tx - 8, ty + 6); c.closePath(); c.stroke();
-      c.fillStyle = item.color; c.fillRect(tx - .8, ty - 3, 1.6, 5); c.fillRect(tx - .8, ty + 3.4, 1.6, 1.6);
-      return this.text(upper(item.text), { x: r.x + 32, y: r.y + (r.h - (item.size ?? 11) * 1.3) / 2, w: r.w - 38, h: r.h - 4 }, item.size ?? 11, item.color, 700, 'left', 1, 1.3, undefined, .6);
-    }
-    if (kind === 'label' && item.alarm) {
-      // An urgent call to act (held by a Grip Phage): a red strip that throbs.
-      const pulse = .6 + .4 * Math.abs(Math.sin(performance.now() / 180));
-      this.box(r, `rgba(96,14,10,${(.78 * pulse).toFixed(3)})`, item.color, 3);
-      return this.text(item.text, { x: r.x + 6, y: r.y + (r.h - (item.size ?? 12) * 1.3) / 2, w: r.w - 12, h: r.h - 4 }, item.size ?? 12, item.color, 800, 'center', 1, 1.3, undefined, .8);
-    }
     if (kind === 'label') {
-      if (item.box) this.box(r, '#151515c9', item.color ?? '#d4c9aa55', 2);
-      return this.text(item.text, { x: r.x + 4, y: r.y + 4, w: r.w - 8, h: r.h - 8 }, item.size ?? 10, item.color ?? t.green, 500, item.align ?? 'center');
+      // An urgent call to act (held by a Grip Phage) is a red strip that throbs.
+      const size = item.size ?? 10;
+      if (item.alarm) this.box(r, `rgba(96,14,10,${(.55 + .35 * this.beat(2.6)).toFixed(3)})`, item.color, 3);
+      else if (item.box) this.box(r, '#0a0f12d1', (item.color ?? '#d4c9aa') + '66', 3);
+      return this.label(item.text, { x: r.x + 6, y: r.y, w: r.w - 12, h: r.h }, size, item.color ?? t.green, 800, item.align ?? 'center', { face: 'body', tracking: .6 });
     }
     if (kind === 'look' || kind === 'scroll' || kind === 'spacer') return;
-    this.text(item.text, r, item.size ?? (kind === 'heading' ? 24 : 15), item.color ?? t.paper, kind === 'heading' ? 800 : item.weight ?? 500, item.align ?? 'left', item.maxLines, uiLineHeight(item), item.face, item.tracking ?? 0);
+    if (item.pulse) c.globalAlpha *= .8 + .2 * this.beat(1.4);
+    this.text(item.text, r, item.size ?? (kind === 'heading' ? 24 : 15), item.color ?? t.paper, kind === 'heading' ? 800 : item.weight ?? 500, item.align ?? 'left', item.maxLines, uiLineHeight(item), item.face, item.tracking ?? 0, item.outline);
   }
 
   // Strokes a path twice: a soft dark outline so it reads on bright tissue, then the colour.
@@ -604,28 +697,27 @@ export class CanvasUiRenderer {
     if (kill) { c.strokeStyle = `rgba(255,84,66,${.55 * kill})`; c.lineWidth = 1.4; c.beginPath(); c.arc(x, y, outer + 5 - kill * 4, 0, Math.PI * 2); c.stroke(); }
     c.restore();
   }
-  // Screen-edge feedback: a red vignette on each hit, a wedge pointing at where the hit came from,
-  // and a slow pulse of dark red at the edges while suit integrity is critical.
+  // Screen-edge feedback. The tissue is already red, so it darkens as well as tints: a vignette on
+  // each hit and, while the suit is failing, edges that stay closed in; and for each recent hit an
+  // arc round the crosshair on the side it came from, thicker for a heavier hit.
   vitals(item) {
     const c = this.c, w = this.w, h = this.h, cx = w / 2, cy = h / 2, diag = Math.hypot(w, h) / 2;
-    const now = performance.now() / 1000;
-    const low = Number.isFinite(item.health) && item.health <= 30 ? (1 - Math.max(0, item.health) / 30) : 0;
-    const pulse = low ? low * (.55 + .45 * Math.sin(now * (3 + low * 3))) : 0;
-    const edge = Math.min(.62, (item.damage || 0) * 1.1 + pulse * .5);
+    const low = item.low * (.8 + .2 * this.beat(.55 + item.low * .5)), edge = Math.min(1, (item.damage || 0) * 1.5 + low);
     if (edge > .01) {
-      const g = c.createRadialGradient(cx, cy, diag * .42, cx, cy, diag * 1.02);
-      g.addColorStop(0, 'rgba(120,0,0,0)'); g.addColorStop(.55, `rgba(150,8,4,${edge * .45})`); g.addColorStop(1, `rgba(90,0,0,${edge})`);
+      const reach = .62 - .2 * edge, g = c.createRadialGradient(cx, cy, diag * reach, cx, cy, diag * 1.02);
+      g.addColorStop(0, 'rgba(110,0,4,0)'); g.addColorStop(.4, `rgba(104,0,4,${(edge * .34).toFixed(3)})`); g.addColorStop(1, `rgba(20,0,2,${(edge * .9).toFixed(3)})`);
       c.fillStyle = g; c.fillRect(0, 0, w, h);
     }
-    if (item.bearing != null && item.strength > 0) {
-      const radius = Math.min(w, h) * .3, a = item.bearing - Math.PI / 2, span = .34;
-      const g = c.createRadialGradient(cx, cy, radius - 18, cx, cy, radius + 22);
-      g.addColorStop(0, 'rgba(255,60,40,0)'); g.addColorStop(.45, `rgba(255,70,48,${.85 * item.strength})`); g.addColorStop(1, 'rgba(255,60,40,0)');
-      c.fillStyle = g; c.beginPath(); c.arc(cx, cy, radius + 22, a - span, a + span); c.arc(cx, cy, radius - 18, a + span * .7, a - span * .7, true); c.closePath(); c.fill();
-      // A sharp chevron at the wedge's centre names the direction.
-      const px = cx + Math.cos(a) * (radius + 10), py = cy + Math.sin(a) * (radius + 10);
-      c.save(); c.translate(px, py); c.rotate(a);
-      c.fillStyle = `rgba(255,214,200,${.9 * item.strength})`; c.beginPath(); c.moveTo(9, 0); c.lineTo(-4, -8); c.lineTo(-1, 0); c.lineTo(-4, 8); c.closePath(); c.fill();
+    const radius = Math.min(w, h) * (h > w ? .22 : .27);
+    for (const hit of item.hits) {
+      const a = hit.bearing - Math.PI / 2, thick = 4 + 6 * hit.weight, span = .2 + .16 * hit.weight, ink = Math.min(1, hit.strength * 1.6);
+      const arc = (color, width, half) => { c.strokeStyle = color; c.lineWidth = width; c.beginPath(); c.arc(cx, cy, radius, a - half, a + half); c.stroke(); };
+      c.save(); c.globalAlpha *= ink; c.lineCap = 'round';
+      arc('rgba(5,6,8,.62)', thick + 6, span); arc('#ff7a3d', thick, span); arc('#fff0dc', thick * .42, span * .72);
+      // An arrowhead on the outside names the direction.
+      c.translate(cx + Math.cos(a) * (radius + thick / 2 + 6), cy + Math.sin(a) * (radius + thick / 2 + 6)); c.rotate(a);
+      c.beginPath(); c.moveTo(11, 0); c.lineTo(-1, -9); c.lineTo(-1, 9); c.closePath();
+      c.strokeStyle = 'rgba(5,6,8,.62)'; c.lineWidth = 5; c.lineJoin = 'round'; c.stroke(); c.fillStyle = '#ffd9b8'; c.fill();
       c.restore();
     }
   }
@@ -848,7 +940,21 @@ export class CanvasUiRenderer {
     this.box(chip, state[2], state[1] + '66', 2);
     this.text(state[0], { ...chip, y: chip.y + 4 }, 10, state[1], 700, 'center', 1, 1.2, 'mono', 1.4);
   }
+  // Smoked glass behind a combat readout: darkest at the screen edge it hangs from, clearing toward
+  // the view, with one accent rule. `alert` washes it red while the suit is failing.
+  fadePanel(r, item) {
+    const c = this.c, accent = item.accent ?? '#c8f794', centre = item.fade === 'centre';
+    const from = item.fade === 'right' ? r.x + r.w : r.x, to = item.fade === 'right' ? r.x : r.x + r.w;
+    const g = c.createLinearGradient(from, 0, to, 0), ink = item.alert ? '26,5,6' : '7,12,14';
+    if (centre) { g.addColorStop(0, `rgba(${ink},.3)`); g.addColorStop(.2, `rgba(${ink},.74)`); g.addColorStop(.8, `rgba(${ink},.74)`); g.addColorStop(1, `rgba(${ink},.3)`); }
+    else { g.addColorStop(0, `rgba(${ink},.82)`); g.addColorStop(.6, `rgba(${ink},.66)`); g.addColorStop(1, `rgba(${ink},.4)`); }
+    this.box(r, g, null, 3);
+    if (item.alert) this.box(r, `rgba(255,70,50,${(.06 + .14 * this.beat(1.4)).toFixed(3)})`, null, 3);
+    if (centre) this.box({ x: r.x + r.w * .3, y: r.y, w: r.w * .4, h: 2 }, accent, null, 1);
+    else this.box({ x: item.fade === 'right' ? r.x + r.w - 3 : r.x, y: r.y, w: 3, h: r.h }, accent, null, 1.5);
+  }
   hudPanel(r, item) {
+    if (item.fade) return this.fadePanel(r, item);
     const c = this.c, cut = Math.min(10, r.h / 4), accent = item.accent ?? '#c8f794';
     const shape = () => { c.beginPath(); c.moveTo(r.x + cut, r.y); c.lineTo(r.x + r.w, r.y); c.lineTo(r.x + r.w, r.y + r.h); c.lineTo(r.x, r.y + r.h); c.lineTo(r.x, r.y + cut); c.closePath(); };
     const g = c.createLinearGradient(0, r.y, 0, r.y + r.h);
@@ -862,31 +968,150 @@ export class CanvasUiRenderer {
     c.stroke();
   }
 
-  // A world marker. In view: a diamond pin under its name and range. At the screen edge: a tag
-  // with an arrow on the side facing the target.
-  marker(item, r) {
-    const c = this.c, color = item.color || UI_THEME.green, size = item.size ?? 11;
-    const diamond = (x, y, s, fill) => { c.beginPath(); c.moveTo(x, y - s); c.lineTo(x + s, y); c.lineTo(x, y + s); c.lineTo(x - s, y); c.closePath(); if (fill) { c.fillStyle = fill; c.fill(); } c.stroke(); };
-    c.save();
-    c.shadowColor = 'rgba(0,0,0,.75)'; c.shadowBlur = 4;
-    if (item.edge) {
-      this.box(r, 'rgba(6,10,12,.72)', null, 2);
-      c.shadowBlur = 0;
-      this.box({ x: r.x, y: r.y, w: 2, h: r.h }, color, null, 0);
-      this.text(item.text, { x: r.x + 8, y: r.y + 4, w: r.w - 12, h: r.h - 6 }, size, color, 600, 'left', 2, 1.3);
-      if (Number.isFinite(item.angle)) {
-        // The arrow sits outside the tag on the side the target lies.
-        const ax = r.x + r.w / 2 + Math.sin(item.angle) * (r.w / 2 + 9), ay = r.y + r.h / 2 - Math.cos(item.angle) * (r.h / 2 + 9);
-        c.translate(ax, ay); c.rotate(item.angle);
-        c.fillStyle = color; c.beginPath(); c.moveTo(0, -7); c.lineTo(6, 3); c.lineTo(0, 0); c.lineTo(-6, 3); c.closePath(); c.fill();
+  // A segmented bar in two or three fills, whatever its length: what is left, what was just lost,
+  // and the empty track.
+  gauge(r, fraction, trail, segments, color) {
+    const c = this.c, gap = segments > 1 ? 2 : 0, cell = (r.w - gap * (segments - 1)) / segments;
+    const fill = (from, to, style) => {
+      if (to <= from) return;
+      c.fillStyle = style; c.beginPath();
+      for (let i = Math.max(0, Math.floor(from * segments)); i < segments && i < to * segments; i++) {
+        const a = clamp(from * segments - i, 0, 1), b = clamp(to * segments - i, 0, 1);
+        c.rect(r.x + i * (cell + gap) + cell * a, r.y, cell * (b - a), r.h);
       }
-      c.restore(); return;
+      c.fill();
+    };
+    fill(Math.max(fraction, trail), 1, '#ffffff26'); fill(fraction, trail, '#fff1d8'); fill(0, fraction, color);
+  }
+  // One tissue node, or one part of an objective: its name, what is happening to it, its health and
+  // a bar that shows what it just lost. A node in danger gets a red backing that beats.
+  nodeRow(item, r) {
+    const { size, color, compact } = item, danger = item.tone === 'danger', beat = item.pulse ? this.beat(1.4) : 0;
+    const value = item.detail, valueSize = size + (compact ? 0 : 2), valueW = value ? this.measure(value, valueSize, 700) + 6 : 0;
+    if (danger) this.box(grown(r, compact ? 3 : 5, 2), `rgba(255,72,48,${(.13 + .15 * beat).toFixed(3)})`, null, 2);
+    const ink = danger ? '#ffe3dc' : UI_THEME.paper, line = { x: r.x, y: r.y, w: r.w, h: size * 1.3 };
+    const bar = { x: r.x, y: r.y + (compact ? size * 1.3 + 3 : r.h - 8), w: r.w, h: compact ? 4 : 5 };
+    if (item.stacked) {
+      // Narrow cells: the name has the first line to itself and the health sits beside the bar.
+      this.label(item.text, line, size, ink, 600);
+      this.label(value, { x: r.x, y: bar.y - 4, w: r.w, h: bar.h + 8 }, size, color, 700, 'right');
+      bar.w -= valueW;
+    } else {
+      this.label(value, line, valueSize, color, 700, 'right');
+      const used = this.label(item.text, { ...line, w: r.w - valueW }, size, ink, 600) ?? 0;
+      const note = upper(item.note ?? ''), room = r.w - valueW - used - 14;
+      if (note && room > 30) this.label(note, { ...line, x: r.x + used + 8, w: room }, fitLine(note, room, this.measure, 10, 700, 8, .4), danger ? '#ffb7a8' : color, 700, 'right', { tracking: .4 });
     }
-    const x = r.x + r.w / 2, base = r.y + r.h;
-    c.strokeStyle = color; c.lineWidth = 1.5;
-    diamond(x, base - 4, item.quiet ? 3 : 5, 'rgba(6,10,12,.55)');
-    c.fillStyle = color; c.beginPath(); c.arc(x, base - 4, 1.4, 0, Math.PI * 2); c.fill();
-    if (item.text) this.text(upper(item.text), { x: r.x - 10, y: r.y - 6, w: r.w + 20, h: r.h }, size - 1, color, 700, 'center', 2, 1.25, undefined, .6);
+    this.gauge(bar, clamp(item.value / 100, 0, 1), clamp((item.trail ?? 0) / 100, 0, 1), compact ? 10 : 20, color);
+    if (item.second) this.label(item.second, { x: r.x, y: bar.y + 7, w: r.w, h: 14 }, 11, color, 600);
+  }
+  // A timed danger: what is coming, what to do, and the seconds left over a draining bar.
+  threat(item, r) {
+    const c = this.c, { color, compact } = item, beat = item.urgent ? this.beat(2) : 0;
+    const g = c.createLinearGradient(r.x, 0, r.x + r.w, 0); g.addColorStop(0, item.urgent ? `rgba(94,30,12,${(.72 + .2 * beat).toFixed(3)})` : 'rgba(24,17,12,.8)'); g.addColorStop(1, 'rgba(12,10,10,.6)');
+    this.box(r, g, null, 3);
+    this.box({ x: r.x, y: r.y, w: 3, h: r.h }, color, null, 1.5);
+    const cx = r.x + 17, cy = r.y + (r.h - 3) / 2, k = compact ? .8 : 1;
+    c.strokeStyle = color; c.fillStyle = color; c.lineWidth = 1.7; c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(cx, cy - 8 * k); c.lineTo(cx + 9 * k, cy + 7 * k); c.lineTo(cx - 9 * k, cy + 7 * k); c.closePath(); c.stroke();
+    c.fillRect(cx - .9, cy - 3 * k, 1.8, 5.4 * k); c.fillRect(cx - .9, cy + 3.7 * k, 1.8, 1.8);
+    const time = item.seconds != null ? item.seconds + 's' : '', timeSize = compact ? 17 : 25, timeW = time ? this.measure(time, timeSize, 800) + 10 : 0;
+    const x = r.x + 34, w = r.w - 44 - timeW, both = item.detail && !compact;
+    if (time) this.label(time, { x: r.x + r.w - 10 - timeW, y: r.y, w: timeW, h: r.h - 3 }, timeSize, item.urgent ? '#ffd9c4' : color, 800, 'right');
+    const title = upper(item.text), size = fitLine(title, w, this.measure, compact ? 11 : 12.5, 700, 8.5, .5);
+    const used = this.label(title, { x, y: r.y + (both ? 5 : 0), w, h: both ? 17 : r.h - 3 }, size, '#fff3e2', 700, 'left', { tracking: .5 }) ?? 0;
+    if (both) this.label(item.detail, { x, y: r.y + r.h - 21, w, h: 15 }, fitLine(item.detail, w, this.measure, 11.5, 600, 9), color, 600);
+    // On one line the detail shows only whole.
+    else if (item.detail && this.measure(item.detail, 11, 600) <= w - used - 8) this.label(item.detail, { x: x + used + 8, y: r.y, w: w - used - 8, h: r.h - 3 }, 11, color, 600);
+    if (item.fraction != null) { this.box({ x: r.x + 3, y: r.y + r.h - 2, w: r.w - 3, h: 2 }, '#ffffff1f', null, 0); this.box({ x: r.x + 3, y: r.y + r.h - 2, w: (r.w - 3) * item.fraction, h: 2 }, color, null, 0); }
+  }
+  // The centre announcement: display type over a dark band that fades out at both ends, and a rule
+  // that drains with the time it has left.
+  banner(item, r) {
+    const c = this.c, cx = r.x + r.w / 2, y = r.y - (item.lift || 0), title = upper(item.text);
+    const g = c.createLinearGradient(r.x, 0, r.x + r.w, 0), ink = item.danger ? '34,6,5' : '6,11,13';
+    g.addColorStop(0, `rgba(${ink},0)`); g.addColorStop(.22, `rgba(${ink},.72)`); g.addColorStop(.78, `rgba(${ink},.72)`); g.addColorStop(1, `rgba(${ink},0)`);
+    c.fillStyle = g; c.fillRect(r.x, y, r.w, r.h);
+    this.label(title, { x: r.x + 10, y: y + 6, w: r.w - 20, h: item.size * 1.12 }, item.size, item.color, 800, 'center', { tracking: 1, outline: true });
+    let line = y + 8 + item.size * 1.12;
+    if (item.detail) {
+      const words = upper(item.detail) + (item.seconds != null ? '  ' + item.seconds : '');
+      this.text(words, { x: r.x + 10, y: line, w: r.w - 20, h: item.rows * item.detailSize * 1.4 + 2 }, item.detailSize, '#e8efe9', 600, 'center', item.rows, 1.4, undefined, .5, true);
+      line += item.rows * item.detailSize * 1.4;
+    }
+    const half = Math.min(70, r.w * .22) * item.fraction;
+    this.box({ x: cx - half, y: y + r.h - 5, w: half * 2, h: 2 }, item.color, null, 1);
+  }
+  // A step of the training or a first-time tip: a title and one line on what to do.
+  hint(item, r) {
+    this.fadePanel(r, { fade: 'left', accent: item.color });
+    const inner = { x: r.x + 14, w: r.w - 24 };
+    const used = this.text(item.text, { ...inner, y: r.y + 7, h: 0 }, item.size, item.color, 700, 'left', Infinity, 1.3);
+    this.text(item.detail, { ...inner, y: r.y + 7 + used, h: 0 }, item.detailSize, UI_THEME.paper, 500, 'left', Infinity, 1.4);
+  }
+  // What to do right now, with its key as a keycap, and how far along it is.
+  prompt(item, r) {
+    this.box(r, 'rgba(6,11,13,.78)', null, 4);
+    this.box({ x: r.x, y: r.y, w: 3, h: r.h }, item.color, null, 1.5);
+    const busy = item.value != null;
+    this.label(item.text, { x: r.x + 8, y: r.y, w: r.w - 12, h: r.h - (busy ? 5 : 0) }, item.size, item.color, 700, 'center');
+    if (busy) this.gauge({ x: r.x + 12, y: r.y + r.h - 8, w: r.w - 22, h: 4 }, clamp(item.value / 100, 0, 1), 0, 1, UI_THEME.green);
+  }
+  // The junction's two inlets: how many pathogens came through each. One already at the tissue
+  // lights up; one with a held reinforcement is underlined.
+  lanes(item, r) {
+    const size = item.compact ? 10 : 12, sizes = item.lanes.map(lane => this.measure(lane.text, size, 700) + String(lane.text).length * .5);
+    const spare = (r.w - sizes.reduce((sum, w) => sum + w, 0)) / sizes.length;
+    let x = r.x;
+    item.lanes.forEach((lane, i) => {
+      const w = sizes[i] + spare, chip = { x: x + 2, y: r.y, w: w - 4, h: r.h };
+      if (lane.hot) this.box(chip, lane.color, null, 3);
+      this.label(lane.text, chip, size, lane.hot ? '#160f08' : lane.count ? lane.color : '#a5b0ab', 700, 'center', { tracking: .5 });
+      if (lane.held) this.box({ x: x + w / 2 - 14, y: r.y + r.h, w: 28, h: 2 }, UI_THEME.green, null, 1);
+      x += w;
+    });
+  }
+
+  // A world marker. In view: a pin on the target, with its name and range beside it and a leader
+  // line when the label had to step away. At the screen edge: a tag with an arrow on the side facing
+  // the target. Something in danger is a dark plate with a filled pin, never red text on red tissue.
+  marker(item, r) {
+    const c = this.c, color = item.color || UI_THEME.green, { size, lineSize, danger, pin } = item;
+    const beat = item.pulse ? this.beat(2) : 1, text = !!item.name && !item.quiet && r.w > 13;
+    if (pin) {
+      c.save(); c.globalAlpha *= pin.ink;
+      const s = danger ? 6.5 : item.quiet ? 3.2 : 5;
+      if (text) {
+        // The leader runs from the pin to the nearest side of the label.
+        const below = r.y > pin.y, y = below ? r.y : r.y + r.h, gap = Math.abs(y - pin.y) - s;
+        if (gap > 7) { c.globalAlpha *= item.ink; this.outlined(() => { c.moveTo(pin.x, pin.y + (below ? s : -s)); c.lineTo(clamp(pin.x, r.x + 4, r.x + r.w - 4), y); }, color, 1.1, .4); c.globalAlpha = pin.ink; }
+      }
+      const diamond = size => { c.beginPath(); c.moveTo(pin.x, pin.y - size); c.lineTo(pin.x + size, pin.y); c.lineTo(pin.x, pin.y + size); c.lineTo(pin.x - size, pin.y); c.closePath(); };
+      diamond(s); c.lineJoin = 'round';
+      c.strokeStyle = 'rgba(4,8,10,.65)'; c.lineWidth = 4; c.stroke();
+      c.fillStyle = danger ? color : 'rgba(6,10,12,.55)'; c.fill();
+      c.strokeStyle = danger ? '#ffe9e2' : color; c.lineWidth = 1.5; c.stroke();
+      if (!danger) { c.fillStyle = color; c.beginPath(); c.arc(pin.x, pin.y, 1.4, 0, Math.PI * 2); c.fill(); }
+      if (item.pulse && !this.still) { c.globalAlpha *= 1 - beat; diamond(s + 3 + 6 * beat); c.strokeStyle = color; c.lineWidth = 1.6; c.stroke(); }
+      c.restore();
+    }
+    if (!text) return;
+    c.save(); c.globalAlpha *= item.ink;
+    const name = upper(item.name), plate = item.edge || danger, rows = item.note ? 2 : 1, x = plate ? r.x + 10 : r.x, w = plate ? r.w - 14 : r.w;
+    if (plate) {
+      this.box(r, danger ? 'rgba(20,6,6,.8)' : 'rgba(6,10,12,.76)', null, 2);
+      if (danger && item.pulse) this.box(r, `rgba(255,72,48,${(.2 * beat).toFixed(3)})`, null, 2);
+      this.box({ x: r.x, y: r.y, w: 3, h: r.h }, color, null, 1);
+    }
+    const align = plate ? 'left' : 'center', lead = rows === 2 ? 4 : 0;
+    this.label(name, { x, y: r.y + lead, w, h: rows === 2 ? size * 1.25 : r.h }, size, danger ? '#fff1ec' : color, 700, align, { tracking: .3, outline: !plate });
+    if (rows === 2) this.label(item.note, { x, y: r.y + lead + size * 1.25, w, h: lineSize * 1.3 }, lineSize, danger ? '#ffc3b5' : '#e3ece6', 600, align, { outline: !plate });
+    if (item.edge && Number.isFinite(item.angle)) {
+      // The arrow sits outside the tag on the side the target lies.
+      c.translate(r.x + r.w / 2 + Math.sin(item.angle) * (r.w / 2 + 10), r.y + r.h / 2 - Math.cos(item.angle) * (r.h / 2 + 10)); c.rotate(item.angle);
+      c.beginPath(); c.moveTo(0, -8); c.lineTo(7, 4); c.lineTo(0, .5); c.lineTo(-7, 4); c.closePath();
+      c.strokeStyle = 'rgba(4,8,10,.7)'; c.lineWidth = 3.5; c.lineJoin = 'round'; c.stroke(); c.fillStyle = color; c.fill();
+    }
     c.restore();
   }
 
@@ -894,7 +1119,6 @@ export class CanvasUiRenderer {
   // sweeps out from the suit, and a mark for everything around it. Forward is up.
   radar(item, r) {
     const c = this.c, cx = r.x + r.w / 2, cy = r.y + r.h / 2, R = Math.min(r.w, r.h) / 2 - 1;
-    const NODE = ['#c8f794', '#8fe4dd', '#dbafef', '#ffd58a'];
     c.save();
     const disc = new Path2D(); disc.arc(cx, cy, R, 0, Math.PI * 2);
     const glass = c.createRadialGradient(cx, cy, 0, cx, cy, R);
@@ -926,14 +1150,15 @@ export class CanvasUiRenderer {
     const scale = R - 3, dot = item.compact ? 2.4 : 3;
     // Background marks first (objectives and friends), then threats on top.
     const order = { node: 0, cache: 1, turret: 1, drone: 1, ally: 2, nest: 3, enemy: 4, boss: 5 };
-    const contacts = [...(item.contacts ?? [])].sort((a, b) => (order[a.kind] ?? 0) - (order[b.kind] ?? 0));
+    // Within a kind the nearest is drawn last, so it is never under the others.
+    const contacts = [...(item.contacts ?? [])].sort((a, b) => (order[a.kind] ?? 0) - (order[b.kind] ?? 0) || Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y));
     // A contact brightens as the ping passes over it, as on a motion tracker.
     const pinged = p => item.time == null ? 1 : .72 + .28 * Math.max(0, 1 - Math.abs(Math.hypot(p.x, p.y) - (item.time % 1.6) / 1.6) * 6);
     for (const p of contacts) {
       const x = cx + p.x * scale, y = cy - p.y * scale;
       c.globalAlpha = pinged(p);
       if (p.kind === 'node') {
-        const color = p.health <= 32 ? '#ff6f5a' : NODE[p.index] ?? NODE[0], s = p.rim ? 3.2 : 4.2;
+        const color = p.attacked || p.health <= 32 ? DANGER : nodeColor(item.area, p.index), s = p.rim ? 3.2 : 4.2;
         c.fillStyle = color; c.strokeStyle = '#061014'; c.lineWidth = 1;
         c.beginPath(); c.moveTo(x, y - s); c.lineTo(x + s, y); c.lineTo(x, y + s); c.lineTo(x - s, y); c.closePath(); c.fill(); c.stroke();
         if (p.attacked) { c.strokeStyle = color; c.globalAlpha *= .7; c.beginPath(); c.arc(x, y, s + 3, 0, Math.PI * 2); c.stroke(); }
@@ -958,10 +1183,18 @@ export class CanvasUiRenderer {
         c.strokeStyle = '#ffa25a'; c.lineWidth = 1.6; c.beginPath(); c.arc(x, y, 3.6, 0, Math.PI * 2); c.stroke();
       } else {
         // Pathogens: red, sized by body, with a chevron when well above or below the suit.
-        const size = (p.kind === 'boss' ? dot * 1.6 : dot) * (p.size ?? 1);
-        c.shadowColor = '#ff3b2f'; c.shadowBlur = 6; c.fillStyle = p.kind === 'boss' ? '#ff5f7e' : '#ff4a3a';
-        c.beginPath(); c.arc(x, y, size, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
-        if (p.kind === 'boss') { c.strokeStyle = '#ff5f7e'; c.lineWidth = 1.2; c.beginPath(); c.arc(x, y, size + 3, 0, Math.PI * 2); c.stroke(); }
+        const size = p.kind === 'boss' ? 6 : dot * (p.size ?? 1);
+        if (p.kind === 'boss') {
+          // A ringed diamond of one size whatever the body, held inside the rim.
+          const reach = Math.hypot(x - cx, y - cy), k = Math.min(1, (R - size - 4) / Math.max(1, reach)), bx = cx + (x - cx) * k, by = cy + (y - cy) * k;
+          c.fillStyle = '#ff5f7e'; c.strokeStyle = '#061014'; c.lineWidth = 1.4;
+          c.beginPath(); c.moveTo(bx, by - size); c.lineTo(bx + size, by); c.lineTo(bx, by + size); c.lineTo(bx - size, by); c.closePath(); c.fill(); c.stroke();
+          c.strokeStyle = '#ff9db2'; c.lineWidth = 1.2; c.beginPath(); c.arc(bx, by, size + 2.6, 0, Math.PI * 2); c.stroke();
+          c.globalAlpha = 1;
+          continue;
+        }
+        c.fillStyle = '#ff4a3a'; c.strokeStyle = '#1c0503'; c.lineWidth = 1.2;
+        c.beginPath(); c.arc(x, y, size, 0, Math.PI * 2); c.fill(); c.stroke();
         // An elite wears a ring in its mutation's colour (elites.mjs).
         if (p.elite) { c.strokeStyle = { armoured: '#ffc24a', swift: '#5ff2ff', splitting: '#ff5ce1' }[p.elite] ?? '#fff'; c.lineWidth = 1.4; c.beginPath(); c.arc(x, y, size + 2.4, 0, Math.PI * 2); c.stroke(); }
         if (p.level) {
@@ -983,29 +1216,26 @@ export class CanvasUiRenderer {
   ability(item, r) {
     const c = this.c, ready = item.charge != null ? item.charge >= 1 : item.count > 0;
     const color = ready ? item.color : '#6f7d76';
-    this.hudPanel(r, { accent: ready ? item.color : '#ffffff30', top: 'rgba(22,32,36,.7)', bottom: 'rgba(6,10,12,.82)' });
-    const cx = r.x + r.w / 2, cy = r.y + 21, s = 9;
+    this.box(r, 'rgba(7,12,14,.7)', null, 3);
+    this.box({ x: r.x, y: r.y + r.h - 2, w: r.w, h: 2 }, ready ? item.color : '#ffffff30', null, 1);
+    const cx = r.x + r.w / 2, cy = r.y + 22, s = 9;
     if (item.charge != null && item.charge < 1) {
       // The unfilled part of the recharge darkens clockwise from the top.
       c.strokeStyle = '#ffffff1f'; c.lineWidth = 3; c.beginPath(); c.arc(cx, cy, 13, 0, Math.PI * 2); c.stroke();
       c.strokeStyle = item.color; c.beginPath(); c.arc(cx, cy, 13, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, item.charge)); c.stroke();
-    } else if (ready) { c.shadowColor = item.color; c.shadowBlur = 10; }
+    }
     c.strokeStyle = color; c.fillStyle = color; c.lineWidth = 1.7; c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath();
     if (item.icon === 'grenade') { c.arc(cx, cy + 2, s * .72, 0, Math.PI * 2); c.moveTo(cx - 3, cy - 6); c.lineTo(cx + 3, cy - 6); c.moveTo(cx + 3, cy - 6); c.lineTo(cx + 7, cy - 9); }
     else if (item.icon === 'stun') { c.moveTo(cx + 2, cy - s); c.lineTo(cx - 4, cy + 1); c.lineTo(cx + 1, cy + 1); c.lineTo(cx - 2, cy + s); c.lineTo(cx + 5, cy - 2); c.lineTo(cx, cy - 2); c.closePath(); }
     else if (item.icon === 'dash') { for (const dx of [-6, 0, 6]) { c.moveTo(cx + dx - 3, cy - 6); c.lineTo(cx + dx + 3, cy); c.lineTo(cx + dx - 3, cy + 6); } }
     else { c.moveTo(cx - 7, cy + 5); c.lineTo(cx - 7, cy - 2); c.lineTo(cx - 3, cy - 6); c.lineTo(cx + 6, cy - 6); c.lineTo(cx + 7, cy + 5); c.closePath(); c.moveTo(cx - 3, cy - 1); c.lineTo(cx + 4, cy - 1); }
     c.stroke();
-    c.shadowBlur = 0;
-    if (item.key) {
-      this.box({ x: r.x + 3, y: r.y + 3, w: 13, h: 12 }, '#0a0f12cc', '#ffffff40', 2);
-      this.text(item.key, { x: r.x + 3, y: r.y + 4, w: 13, h: 11 }, 8, '#d7e6e1', 700, 'center', 1, 1.2, 'mono');
-    }
+    if (item.key) this.label(item.key, { x: r.x + 4, y: r.y + 3, w: r.w - 8, h: 11 }, 9, ready ? '#e4efe9' : '#93a19b', 700);
     if (item.max) {
       const n = item.max, pip = 6, total = n * pip + (n - 1) * 3;
       for (let i = 0; i < n; i++) {
         const px = cx - total / 2 + i * (pip + 3);
-        this.box({ x: px, y: r.y + r.h - 9, w: pip, h: 4 }, i < item.count ? item.color : '#ffffff22', null, 1);
+        this.box({ x: px, y: r.y + r.h - 10, w: pip, h: 4 }, i < item.count ? item.color : '#ffffff22', null, 1);
       }
     }
   }

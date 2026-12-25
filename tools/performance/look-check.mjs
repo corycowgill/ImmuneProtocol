@@ -15,7 +15,7 @@ import { World } from './world.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { Simulation } from './simulation.mjs';
 import { session } from './session.mjs';
-import { drawHud, drawMarkers, drawAttackers, drawBranches, drawCombatFeedback } from './hud.mjs';
+import { drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
 import { spawnLevelBoss } from './level-bosses.mjs';
 import { NANOBOT } from './nanobot-boss.mjs';
 import { createBrainBoss } from './brain-boss.mjs';
@@ -78,7 +78,7 @@ try {
     },
     frame(dt = 1 / 60) {
       const aiming = world.render(sim, dt, last, false);
-      drawHud(); drawCombatFeedback(aiming); drawMarkers(); drawAttackers(); drawBranches();
+      drawHud(); drawCombatFeedback(aiming); drawMarkers(); drawBranches();
     },
   });
   resolveReady(true);

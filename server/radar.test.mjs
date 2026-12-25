@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { radarSnapshot, RADAR_RANGE } from '../dist/radar.mjs';
+import { LANE_COLORS, nodeColor } from '../dist/ui-theme.mjs';
 
 // A suit at the origin; yaw 0 faces -z (the game's forward), and its right is +x.
 const suit = (yaw = 0) => ({ id: 'me', x: 0, y: 1.7, z: 0, yaw, health: 100 });
@@ -53,4 +54,12 @@ test('the tracker shows threats in range, keeps objectives and squadmates on the
   // Hidden nodes stay off it: the airway objective, and all but the first during training.
   assert.equal(radarSnapshot({ ...sim, airway: {} }).contacts.filter(c => c.kind === 'node').length, 0);
   assert.equal(radarSnapshot({ ...sim, tutorial: 'observe' }).contacts.filter(c => c.kind === 'node').length, 1);
+});
+
+test('a node keeps one colour in its row, its label and on the tracker', () => {
+  assert.notEqual(nodeColor('artery', 0), nodeColor('artery', 1));
+  assert.equal(nodeColor('junction', 0), LANE_COLORS.left, 'the amber node is amber');
+  assert.equal(nodeColor('junction', 1), LANE_COLORS.right);
+  const { contacts } = radarSnapshot({ player: suit(), area: 'junction', nodes: [{ x: 0, z: -9, health: 100 }, { x: 5, z: -9, health: 100 }] });
+  assert.deepEqual(contacts.map(c => c.index), [0, 1]);
 });

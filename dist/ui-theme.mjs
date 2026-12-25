@@ -4,6 +4,12 @@ export const UI_THEME = Object.freeze({
   hot: '#ff957e', teal: '#8fe4dd', panel: '#111a20f2', line: '#a4c1cc28',
   base: '#080e13', raised: '#1a272f', selected: '#26382d',
 });
+// One colour per tissue node everywhere it is drawn (panel, tracker, markers, edge tags): the colours
+// of the rings on the floor (world.mjs NODE_RING). At the junction a node takes its inlet's colour.
+const NODE_COLORS = ['#c8f794', '#8fe4dd', '#e7b4ff', '#ffd58a'];
+export const LANE_COLORS = Object.freeze({ left: '#ffbd7e', right: '#8fe4dd' });
+export const DANGER = '#ff6f5a';
+export const nodeColor = (area, index) => area === 'junction' && index === 0 ? LANE_COLORS.left : NODE_COLORS[index] ?? NODE_COLORS[0];
 // The bundled faces cover Latin script. Chinese and Hindi fall through to the system's own fonts
 // for those scripts, listed after them (each glyph uses the first font that has it).
 const SCRIPTS = '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Source Han Sans SC", ' +

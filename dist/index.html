@@ -225,184 +225,28 @@
 
     <section id="game" class="game" aria-label="Game" hidden>
       <canvas id="world" tabindex="-1" aria-label="First-person view inside the host"></canvas>
-      <div class="game-vignette" aria-hidden="true"></div>
-      <div id="damage-flash" class="damage-flash" aria-hidden="true"></div>
-
+      <!-- The combat HUD is drawn on the interface canvas from plain data (hud-feed.mjs). What stays here
+           is what a menu, a key binding or the co-op session acts on or writes to. -->
       <div class="hud">
         <div id="coop-hud" class="coop-hud" hidden>
           <strong id="coop-ally"></strong>
           <span id="coop-match-status"></span>
         </div>
-        <ol id="scoreboard" class="scoreboard" aria-label="Score by player"></ol>
-        <div class="host-panel">
-          <div class="hud-label"><svg aria-hidden="true"><use href="#pulse"></use></svg> TISSUE NODES</div>
-          <div id="node-status" class="node-status" role="group" aria-label="Tissue node integrity">
-            <div class="node-row" data-tissue-node="0" data-branch="left">
-              <div class="node-readout"><span id="primary-node-name" data-node-name>Primary</span><strong data-node-value>100%</strong></div>
-              <div class="meter" role="meter" data-node-meter aria-labelledby="primary-node-name" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div></div></div>
-              <span class="node-state" data-node-state hidden></span>
-            </div>
-            <div class="node-row" data-tissue-node="1">
-              <div class="node-readout"><span id="secondary-node-name" data-node-name>Secondary</span><strong data-node-value>100%</strong></div>
-              <div class="meter" role="meter" data-node-meter aria-labelledby="secondary-node-name" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div></div></div>
-              <span class="node-state" data-node-state hidden></span>
-            </div>
-          </div>
-          <div id="gash-status" class="gash-status" role="status" hidden></div>
-        </div>
-        <div class="wave-panel">
-          <section id="boss-hud" class="boss-hud" aria-labelledby="boss-name" data-state="sealed" hidden>
-            <div class="boss-heading">
-              <h2 id="boss-name">Mega Virus</h2>
-              <span id="boss-phase" class="boss-phase"></span>
-            </div>
-            <div id="boss-health" class="meter boss-health" role="meter" aria-label="Mega Virus health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
-              <div id="boss-health-fill"></div>
-            </div>
-            <div class="boss-readout">
-              <span id="boss-status" class="boss-status" role="status"></span>
-              <span id="boss-status-detail" class="boss-status-detail"></span>
-              <span id="boss-time" class="boss-time" role="timer"></span>
-            </div>
-          </section>
-          <section id="airway-hud" class="airway-hud" aria-labelledby="airway-title" data-state="reopen" hidden>
-            <h2 id="airway-title">Airway recovery</h2>
-            <div class="airway-ports">
-              <div id="airway-left-status" class="airway-port" data-state="blocked">
-                <span>Left bronchus</span>
-                <span id="airway-left-label" class="airway-port-state">Blocked</span>
-              </div>
-              <div id="airway-right-status" class="airway-port" data-state="blocked">
-                <span>Right bronchus</span>
-                <span id="airway-right-label" class="airway-port-state">Blocked</span>
-              </div>
-            </div>
-            <div class="airway-readout">
-              <span id="airway-status" class="airway-status" role="status">Reopen both bronchi</span>
-              <span id="airway-detail" class="airway-detail"></span>
-              <span id="airway-time" class="airway-time" role="timer"></span>
-            </div>
-            <progress id="airway-hold" class="airway-hold" max="100" value="0" aria-label="Breath cycle complete" hidden></progress>
-          </section>
-          <section id="gastric-hud" class="gastric-hud" aria-labelledby="gastric-title" data-state="intake" hidden>
-            <div class="gastric-heading">
-              <h2 id="gastric-title">Basin drainage</h2>
-              <span id="gastric-flow" class="gastric-flow">Acid cycling</span>
-            </div>
-            <div class="gastric-valves" role="group" aria-label="Drainage valves">
-              <div id="gastric-intake" class="gastric-valve" data-state="ready">
-                <span>Intake valve</span>
-                <span id="gastric-intake-state" class="gastric-valve-state">Open</span>
-                <progress id="gastric-intake-progress" max="100" value="0" aria-label="Intake valve closure"></progress>
-              </div>
-              <div id="gastric-drain" class="gastric-valve" data-state="locked">
-                <span>Drain valve</span>
-                <span id="gastric-drain-state" class="gastric-valve-state">Locked</span>
-                <progress id="gastric-drain-progress" max="100" value="0" aria-label="Drain valve opening"></progress>
-              </div>
-            </div>
-            <div class="gastric-readout">
-              <span id="gastric-status" class="gastric-status" role="status">Close the intake</span>
-              <span id="gastric-detail" class="gastric-detail">Hold Repair at the intake valve</span>
-              <span id="gastric-time" class="gastric-time" role="timer"></span>
-            </div>
-          </section>
-          <span class="hud-label" id="wave-mode">INFECTION WAVE</span>
-          <strong id="wave-value">01 <span>/ 05</span></strong>
-          <small id="threats">THREATS INBOUND</small>
-          <div id="branch-readout" class="branch-readout" role="group" aria-label="Inlet threats" hidden>
-            <span id="branch-left" data-branch="left">AMBER 0</span>
-            <span id="branch-right" data-branch="right">TEAL 0</span>
-          </div>
-          <div id="junction-wave-name" class="junction-wave-name" hidden></div>
-          <div id="junction-forecast" class="junction-forecast" role="status" hidden></div>
-          <div id="junction-surge" class="junction-surge" role="group" aria-label="Upcoming attack" hidden>
-            <span id="junction-surge-target" class="junction-surge-target"></span>
-            <span id="junction-surge-time" class="junction-surge-time" role="timer"></span>
-            <span id="junction-surge-threat" class="junction-surge-threat"></span>
-          </div>
-          <div id="valve-readout" class="valve-readout" hidden>
-            <div class="meter" aria-hidden="true"><div id="valve-fill"></div></div>
-            <span id="colony-status">COLONY INTACT</span>
-            <span id="flank-status" class="flank-status" hidden></span>
-          </div>
-          <div id="organ-hazard" class="organ-hazard" role="group" aria-label="Organ conditions" hidden>
-            <span id="organ-hazard-label" class="organ-hazard-label" role="status"></span>
-            <span id="organ-hazard-detail" class="organ-hazard-detail"></span>
-            <span id="organ-hazard-time" class="organ-hazard-time" role="timer"></span>
-          </div>
-        </div>
         <div class="game-actions">
           <button class="icon-button audio-button" type="button" data-mute aria-pressed="false" aria-label="Mute audio" title="Mute audio"><svg aria-hidden="true"><use href="#sound"></use></svg></button>
           <button id="pause" class="icon-button" type="button" aria-label="Pause game" aria-keyshortcuts="Escape P" title="Pause game"><svg aria-hidden="true"><use href="#pause-icon"></use></svg></button>
         </div>
-        <div id="objective-marker" class="objective-marker" data-branch="left" aria-hidden="true" hidden><span></span><strong id="marker-label">TISSUE NODE</strong><small id="marker-distance"></small></div>
-        <div id="objective-edge" class="objective-edge" data-branch="left" aria-hidden="true" hidden>
-          <svg id="objective-edge-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9l5-5 5 5M8 4v9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <strong id="objective-edge-label">TISSUE</strong>
-        </div>
-        <div id="secondary-marker" class="objective-marker" aria-hidden="true" hidden><span></span><strong id="secondary-marker-label">TISSUE NODE</strong><small id="secondary-marker-distance"></small></div>
-        <div id="secondary-edge" class="objective-edge" aria-hidden="true" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9l5-5 5 5M8 4v9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <strong id="secondary-edge-label">TISSUE</strong>
-        </div>
-        <div id="turret-marker" class="objective-marker turret-marker" aria-hidden="true" hidden><span></span><strong>AUTO TURRET</strong><small id="turret-marker-distance"></small></div>
-        <div id="field-markers" aria-hidden="true"></div>
-        <div id="boss-marker" class="boss-marker" aria-hidden="true" hidden><strong id="boss-marker-label">CORE EXPOSED</strong></div>
-        <div id="gash-marker" class="objective-marker gash-marker" aria-hidden="true" hidden><span></span><strong id="gash-label">OPEN GASH</strong><small id="gash-distance"></small></div>
-        <div id="gash-edge" class="objective-edge gash-edge" aria-hidden="true" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9l5-5 5 5M8 4v9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <strong id="gash-edge-label">OPEN GASH</strong>
-        </div>
-        <div id="gastric-marker" class="objective-marker gastric-marker" aria-hidden="true" hidden><span></span><strong id="gastric-marker-label">INTAKE VALVE</strong><small id="gastric-marker-distance"></small></div>
-        <div id="gastric-edge" class="objective-edge gastric-edge" aria-hidden="true" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9l5-5 5 5M8 4v9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <strong id="gastric-edge-label">INTAKE VALVE</strong>
-        </div>
-        <div id="inlet-left" class="inlet-marker" data-branch="left" aria-hidden="true" hidden>AMBER INLET</div>
-        <div id="inlet-right" class="inlet-marker" data-branch="right" aria-hidden="true" hidden>TEAL INLET</div>
-        <div id="tissue-attackers" aria-hidden="true"></div>
-        <div id="reticle" class="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
-        <div id="hit-marker" class="hit-marker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-        <div class="mission-guidance">
-          <div id="ability-hint" class="training-hint" role="status" aria-atomic="true" hidden>
-            <strong id="ability-hint-title"></strong>
-            <p id="ability-hint-detail"></p>
-          </div>
-          <div id="training-hint" class="training-hint" role="status" aria-atomic="true" hidden>
-            <strong id="training-title"></strong>
-            <p id="training-detail"></p>
-          </div>
-          <div id="game-alert" class="game-alert" aria-live="polite"></div>
-        </div>
-        <section id="junction-supply" class="junction-supply" aria-labelledby="junction-supply-title" hidden>
-          <h2 id="junction-supply-title">Prepare for the next wave</h2>
-          <p id="junction-supply-plan" class="junction-supply-plan" hidden></p>
+        <div id="reticle" class="reticle" aria-hidden="true"></div>
+        <section id="junction-supply" class="junction-supply" aria-label="Regroup / field support" hidden>
           <div class="junction-supply-options">
             <button type="button" data-junction-supply="left" data-branch="left" aria-keyshortcuts="1" aria-pressed="false"><kbd aria-hidden="true">1</kbd><span>Reinforce Amber</span></button>
             <button type="button" data-junction-supply="right" data-branch="right" aria-keyshortcuts="2" aria-pressed="false"><kbd aria-hidden="true">2</kbd><span>Reinforce Teal</span></button>
             <button type="button" data-junction-supply="ammo" aria-keyshortcuts="3" aria-pressed="false"><kbd aria-hidden="true">3</kbd><span>Load magazines</span></button>
-                      </div>
+          </div>
           <p id="junction-supply-note" role="status">Choose one support option.</p>
         </section>
-        <div id="action-prompt" class="action-prompt" hidden>
-          <span id="prompt-text"></span>
-          <div id="repair-meter" class="meter" role="progressbar" aria-label="Tissue repair pulse" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><div id="repair-fill"></div></div>
-        </div>
-        <div id="player-panel" class="player-panel">
-          <div class="hud-label"><svg aria-hidden="true"><use href="#shield"></use></svg><span id="suit-status" role="status">SUIT INTEGRITY</span></div>
-          <strong id="health-value">100%</strong>
-          <div class="meter" id="health-meter" role="meter" aria-label="Suit integrity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div id="health-fill"></div></div>
-        </div>
         <div id="ammo-panel" class="ammo-panel">
-          <div class="hud-label" id="equipment-label">NEEDLE CARBINE</div>
-          <strong id="ammo-value">30</strong><span id="reserve-value" title="Unlimited reserve ammunition"> / ∞</span>
-          <div class="reload-feedback">
-            <div id="reload-state" role="status"></div>
-            <progress id="reload-progress" max="100" value="0" aria-label="Reload progress" hidden></progress>
-          </div>
           <div id="campaign-equipped" class="campaign-equipped" hidden></div>
-          <div id="ability-hud" class="ability-hud" data-grenades="2" data-stuns="1" data-dash="1" data-bash="1" hidden><span id="ability-grenades">Grenade ×2</span> <span id="ability-stuns">Stun ×1</span></div>
           <div id="turret-status" class="turret-status" hidden><kbd aria-hidden="true" data-bind="turret">Q</kbd><span id="turret-status-value">TURRET READY</span></div>
         </div>
         <div id="field-hint" class="field-hint">WASD MOVE <span></span> R RELOAD <span></span> E REPAIR</div>

@@ -4,6 +4,7 @@ import { UiLayout, UiPointers, lines, inside, intersect, hitTest, nextFocus, ran
 import { buildUiScreen } from '../dist/ui-screens.mjs';
 import { GameUi } from '../dist/ui-browser.mjs';
 import { CanvasUiRenderer } from '../dist/ui-renderer.mjs';
+import { keycap } from '../dist/hud-feed.mjs';
 
 const measure = (s, size = 14) => String(s).length * size * .56;
 const btn = (id, extra = {}) => ({ kind: 'button', id, action: id, text: 'Control ' + id, ...extra });
@@ -173,44 +174,91 @@ test('long portrait screen titles reserve space before the content pane', () => 
   assert.ok(scene.panes[0].rect.y >= label.rect.y + label.rect.h);
 });
 
-test('combat panels and touch targets stay separate at phone and desktop aspect ratios', () => {
-  for (const size of [...sizes, { w: 568, h: 320 }]) for (const special of [null, { title: 'Mega Virus', detail: 'Shell sealed', phase: 'Phase 1 / 3', health: 100 }]) {
-    const model = { id: 'game', type: 'combat', touch: size.w < 900, actions: Object.fromEntries(['mute', 'pause', 'swap', 'turret', 'reload', 'repair'].map(id => [id, btn('game:' + id)])), hud: { nodes: ['Core', 'Branch', 'Wall'].map(name => ({ name, value: 100 })), paths: [], markers: [], special, health: 100, ammo: '30', weapon: 'Needle Carbine', wave: '01 / 05', threats: '18 threats left', hazard: 'Hazard in 4s', ally: 'Teammate: 100%', notice: 'Incoming breach' } };
-    const scene = buildUiScreen(model, size, safe, state(), measure);
-    const panels = scene.draw.filter(d => d.kind === 'panel');
-    const overlap = intersect(panels[0].rect, panels[1].rect);
-    assert.equal(overlap.w * overlap.h, 0, JSON.stringify({ size, special }));
-    assert.ok(scene.hits.filter(h => h.kind !== 'look').every(h => h.rect.w >= 44 && h.rect.h >= 44));
-    assert.ok(scene.hits.every(h => h.rect.x >= 0 && h.rect.x + h.rect.w <= size.w));
+// What the game writes for a busy fight (hud-feed.mjs, through ui-bindings.mjs).
+const TOUCH = ['swap', 'turret', 'reload', 'repair', 'jump', 'dash', 'melee', 'grenade', 'stun', 'crouch'];
+const node = (name, value = 100, more) => ({ name, value, state: '', tone: '', critical: false, color: '#c8f794', ...more });
+const combat = (size, touch, hud = {}) => ({ id: 'game', type: 'combat', touch,
+  actions: Object.fromEntries(['mute', 'pause', ...(touch ? TOUCH : [])].map(id => [id, btn('game:' + id)])),
+  hud: { still: true, radar: { contacts: [] }, nodes: ['Core', 'Branch', 'Wall'].map(name => node(name)), markers: [], paths: [], special: null, dangers: [], hits: [],
+    mode: 'INFECTION WAVE', wave: '01 / 05', threats: '18 THREATS LEFT', notes: [], lanes: [], health: 100,
+    weapon: 'NEEDLE CARBINE', ammo: '30', ammoState: '', magazine: { count: 30, size: 30 }, turret: 'TURRET READY',
+    abilities: { grenades: 2, stuns: 1, dash: 1, bash: 1, keys: [] }, ...hud } });
+const screens = [[sizes[1], true], [sizes[0], true], [{ w: 667, h: 375 }, true], [{ w: 568, h: 320 }, true], [{ w: 1280, h: 720 }, false], [{ w: 1920, h: 1080 }, false]];
+// Everything on screen that takes room of its own. The supply panel holds its own buttons.
+const parts = scene => [...scene.draw.filter(item => ['panel', 'threat', 'banner', 'hint', 'prompt', 'label', 'radar', 'slots'].includes(item.kind) || (item.kind === 'marker' && item.name && !item.quiet)),
+  ...scene.hits.filter(hit => hit.kind !== 'look' && hit.variant !== 'supply')];
+const touching = scene => {
+  const found = [], list = parts(scene);
+  for (const [i, a] of list.entries()) for (const b of list.slice(0, i)) {
+    const o = intersect(a.rect, b.rect);
+    // Two scrims may share a pixel at their seam.
+    if (o.w > 1 && o.h > 1) found.push([a, b].map(part => part.id ?? part.text ?? part.kind).join(' x '));
+  }
+  return found;
+};
+
+test('nothing in the combat HUD covers anything else, on a phone or a monitor', () => {
+  const danger = [{ id: 'hazard', label: 'Acid flood incoming', detail: 'Get onto an island', seconds: 3, fraction: .4, color: '#ffca96', urgent: true },
+    { id: 'surge', label: 'Amber Node', detail: 'Virus rush', seconds: 6, fraction: .5, color: '#ffbd7e' }];
+  const say = { title: 'Brood nest detected', detail: 'Cross the arena and destroy it before it hatches more', duration: 4, tone: '' };
+  const busy = {
+    fight: { dangers: danger, banner: say, announcement: 2, prompt: { text: 'HOLD REPAIR TO REPAIR ARTERIAL CORE', progress: null, tone: '' }, grip: { text: 'Grabbed · Bash it off', key: 'V' }, health: 20, ammoState: 'EMPTY' },
+    boss: { special: { kind: 'boss', title: 'Mega Nano Bot', health: 62, phase: 2, phases: 3, state: 'exposed', status: 'Core exposed', detail: 'Shoot the brain', seconds: 5 }, dangers: danger.slice(0, 1), banner: say, announcement: 2 },
+    airway: { special: { kind: 'airway', title: 'Airway recovery', status: 'Reopen both bronchi', detail: 'Repair each blocked bronchus', seconds: 12, hold: 40, rows: [{ name: 'Left bronchus', value: 40, state: 'Blocked', tone: 'danger' }, { name: 'Right bronchus', value: 100, state: 'Open', tone: 'good' }] }, dangers: danger.slice(0, 1) },
+    training: { training: { title: 'Shoot the attached pathogen', detail: 'Drag to aim and hold Fire.' } },
+    squad: { ally: 'Teammate: 100% · 2 operators connected', hint: { title: 'Dash', detail: 'Tap Dash to get clear of a swarm.' }, dangers: danger.slice(0, 1), banner: say, announcement: 2 },
+    supply: { lanes: [{ text: 'AMBER 0', count: 0 }, { text: 'TEAL 0', count: 0 }], dangers: danger.slice(1), banner: say, announcement: 2, forecast: { name: 'NEXT WAVE · Spore Crossfire', plan: 'Amber spore volley → Teal spore volley' }, supplyNote: 'Choose one support option.',
+      supply: ['REINFORCE AMBER', 'REINFORCE TEAL', 'LOAD MAGAZINES'].map(text => btn('supply:' + text, { text, key: '1' })) },
+    heart: { nodes: [node('Mitral', 87), node('Tricuspid', 87), node('Aortic', 87), node('Pulmonary', 30, { state: 'UNDER ATTACK', tone: 'danger', critical: true })], mode: 'MITRAL VALVE', wave: 'CLOSED', threats: 'OPENS IN 8s', fill: .4, notes: ['4 / 12 COLONIES · 3 BEHIND THIS VALVE'] },
+  };
+  for (const [size, touch] of screens) for (const [name, hud] of Object.entries(busy)) {
+    // The smallest phone cannot hold a warning, an announcement and a call to act at once.
+    if (size.h < 340 && ['fight', 'squad', 'boss'].includes(name)) continue;
+    const scene = buildUiScreen(combat(size, touch, hud), size, safe, state(), measure), where = name + ' ' + JSON.stringify(size);
+    assert.deepEqual(touching(scene), [], where);
+    assert.ok(scene.hits.filter(h => h.kind !== 'look').every(h => h.rect.w >= 44 && h.rect.h >= 44), where);
+    for (const item of parts(scene)) assert.ok(item.rect.x >= 0 && item.rect.y >= 0 && item.rect.x + item.rect.w <= size.w && item.rect.y + item.rect.h <= size.h, where + ' ' + (item.text ?? item.kind));
   }
 });
 
-test('screen-edge tags on a phone stay whole and clear of the tracker, the touch buttons and each other', () => {
+test('the supply choice replaces the announcement and leaves the crosshair clear', () => {
+  const supply = ['REINFORCE AMBER', 'REINFORCE TEAL', 'LOAD MAGAZINES'].map(text => btn('supply:' + text, { text }));
+  for (const [size, touch] of screens.slice(0, 2).concat(screens.slice(4))) {
+    const scene = buildUiScreen(combat(size, touch, { supply, forecast: { name: 'NEXT WAVE · Virus Rush', plan: 'Amber virus rush' }, supplyNote: 'Choose one support option.', banner: { title: 'Wave contained', duration: 4 }, announcement: 2 }), size, safe, state(), measure);
+    assert.ok(!scene.draw.some(item => item.kind === 'banner'));
+    const options = scene.hits.filter(hit => hit.variant === 'supply');
+    assert.equal(options.length, 3);
+    assert.ok(options.every(hit => hit.rect.y + hit.rect.h < size.h / 2 + 20), JSON.stringify(size));
+  }
+});
+
+test('labels of nodes under attack stay whole and clear of the tracker, the controls and each other', () => {
   // Bold text measures wider, as in the browser.
   const weighted = (s, size = 14, weight = 500) => String(s).length * size * (weight >= 600 ? .62 : .56);
-  const names = ['swap', 'turret', 'reload', 'repair', 'jump', 'dash', 'melee', 'grenade', 'stun', 'crouch'];
-  const edge = (text, x, y) => ({ x, y, text, edge: true, quiet: false, angle: Math.PI / 2, attacker: false, color: '#ff977d' });
-  // Three nodes under attack off the right of the screen, as an iPhone 15 Pro showed them.
-  for (const size of [{ w: 852, h: 393 }, { w: 667, h: 375 }, { w: 568, h: 320 }]) {
-    const markers = [edge('Core · 98%', size.w - 100, 153), edge('Branch · 97%', size.w - 100, 156), edge('Wall · 99%', size.w - 100, 181)];
-    // The smallest phone has room for one row of tags between the panels and the controls.
-    if (size.w > 600) markers.push(edge('Gash · 12 m', 100, 170));
-    const model = { id: 'game', type: 'combat', touch: true, actions: Object.fromEntries(['mute', 'pause', ...names].map(id => [id, btn('game:' + id)])),
-      hud: { radar: { contacts: [] }, nodes: ['Core', 'Branch', 'Wall'].map(name => ({ name, value: 98, danger: true })), paths: [], markers, special: null, health: 100, ammo: '30', weapon: 'Needle Carbine', wave: '01 / 05', threats: '45 threats left' } };
-    const scene = buildUiScreen(model, size, safe, state(), weighted);
+  const mark = (id, name, note, x, y, side, more) => ({ id, name, note, x, y, side, forward: 5, visible: x > 0 && x < 1e4 && side === 0, danger: true, color: '#ff6f5a', ...more });
+  for (const [size, touch] of screens) {
+    // Three nodes under attack off the right of the screen, as an iPhone 15 Pro showed them, one off
+    // the left, and two in view almost on top of each other.
+    const markers = [mark('a', 'Core', '98% · 30 m', size.w + 300, size.h * .4, 9), mark('b', 'Branch', '97% · 31 m', size.w + 320, size.h * .41, 9),
+      mark('c', 'Gash', '12 m', -400, size.h * .45, -9), mark('d', 'Wall', '40% · 20 m', size.w * .4, size.h * .4, 0), mark('e', 'Lining', '41% · 22 m', size.w * .4 + 8, size.h * .4 + 6, 0)];
+    // The smallest phone has room for fewer.
+    if (size.h < 340) markers.splice(3);
+    const scene = buildUiScreen(combat(size, touch, { markers }), size, safe, state(), weighted), where = JSON.stringify(size);
     const tags = scene.draw.filter(item => item.kind === 'marker');
-    const radar = scene.draw.find(item => item.kind === 'radar');
-    const buttons = scene.hits.filter(hit => names.includes(hit.id?.replace('game:', '')) || hit.id === 'game:fire');
     assert.equal(tags.length, markers.length);
-    for (const [i, tag] of tags.entries()) {
-      const where = tag.text + ' ' + JSON.stringify(size);
-      // Painted semi-bold with 12 px of padding (ui-renderer marker()): every line is drawn.
-      assert.equal(lines(tag.text, tag.rect.w - 12, weighted, tag.size, 600).length, tag.text.split('\n').length, where);
-      assert.ok(tag.rect.x >= 0 && tag.rect.x + tag.rect.w <= size.w, where);
-      const touching = [radar, ...buttons, ...tags.slice(0, i)].filter(other => { const o = intersect(tag.rect, other.rect); return o.w * o.h > 0; });
-      assert.deepEqual(touching.map(other => other.id ?? other.text ?? other.kind), [], where);
-    }
+    assert.equal(tags.filter(tag => tag.edge).length, 3, where);
+    assert.ok(tags.every(tag => tag.text && tag.edge !== !!tag.pin), where);
+    assert.deepEqual(touching(scene).filter(pair => markers.some(marker => pair.includes(marker.name))), [], where);
+    // Painted bold with 14 px of plate around it (ui-renderer.mjs marker): every line fits.
+    for (const tag of tags) for (const [i, line] of tag.text.split('\n').entries()) assert.ok(weighted(line, i ? tag.lineSize : tag.size, 700) <= (tag.local ?? tag.rect).w - 14, where + tag.text);
   }
+});
+
+test('the HUD keeps the same share of the view on a larger monitor', () => {
+  const at = size => buildUiScreen(combat(size, false), size, safe, state(), measure).draw.find(item => item.kind === 'heading' && item.text === '100%');
+  const small = at({ w: 1280, h: 720 }), large = at({ w: 1920, h: 1080 });
+  assert.equal(large.scale, 1.5);
+  assert.ok(Math.abs(large.rect.h / 1080 - small.rect.h / 720) < .001);
 });
 
 test('short landscape settings keep the first options visible and every option reachable', () => {
@@ -375,7 +423,8 @@ test('combat HUD reserves separate rows for reload, rounds and companion status'
   const draw = () => buildUiScreen({ id: 'game', type: 'combat', actions: {}, hud }, { w: 1280, h: 720 }, safe, state(), measure).draw;
   const scene = draw();
   const rounds = scene.find(item => item.kind === 'rounds').rect;
-  const warning = scene.find(item => item.text?.includes?.('[X] Reload')).rect;
+  // The key is marked as a keycap inside the line, not written in brackets.
+  const warning = scene.find(item => item.text?.includes?.(keycap('X') + ' Reload')).rect;
   const companion = scene.find(item => item.text === hud.turret).rect;
   assert.ok(rounds.y + rounds.h <= warning.y && warning.y + warning.h <= companion.y);
   assert.ok(scene.some(item => item.text === '/ 30'));
