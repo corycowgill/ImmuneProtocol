@@ -83,7 +83,17 @@ class Kit:
         self.root['node'] = node
         self.count = 0
 
-    def _object(self, bm, mat, bevel, segments, angle, cuts, smooth):
+    @staticmethod
+    def _bevel(obj, name, width, segments, angle):
+        mod = obj.modifiers.new(name, 'BEVEL')
+        mod.width = width
+        mod.segments = segments
+        mod.limit_method = 'ANGLE'
+        mod.angle_limit = math.radians(angle)
+        mod.use_clamp_overlap = True
+        mod.miter_outer = 'MITER_ARC'
+
+    def _object(self, bm, mat, bevel, segments, angle, cuts, smooth, chamfer=.0005):
         self.count += 1
         mesh = bpy.data.meshes.new('%s_%d' % (self.root.name, self.count))
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -93,6 +103,11 @@ class Kit:
         bpy.context.scene.collection.objects.link(obj)
         obj.parent = self.root
         obj.data.materials.append(material(mat))
+        # The part's own edges are rounded before anything is cut into it: a bevel applied after the
+        # cuts is clamped everywhere to the narrowest one, and a hairline seam would leave the whole
+        # part razor-edged. The cuts get a fine single chamfer of their own.
+        if bevel:
+            self._bevel(obj, 'bevel', bevel, segments, angle)
         cutters = [c for c in cuts if c is not None]
         if cutters:
             if len(cutters) > 1:
@@ -107,18 +122,12 @@ class Kit:
             mod.use_hole_tolerant = True
             mod.object = joined
             obj['cutter'] = joined.name
-        if bevel:
-            mod = obj.modifiers.new('bevel', 'BEVEL')
-            mod.width = bevel
-            mod.segments = segments
-            mod.limit_method = 'ANGLE'
-            mod.angle_limit = math.radians(angle)
-            mod.use_clamp_overlap = True
-            mod.miter_outer = 'MITER_ARC'
+            if chamfer:
+                self._bevel(obj, 'chamfer', chamfer, 1, 60)
         obj['smooth'] = smooth
         return obj
 
-    def profile(self, points, width, mat, x=0, radius=.004, bevel=.0018, segments=3, cuts=(), steps=6, angle=40):
+    def profile(self, points, width, mat, x=0, radius=.004, bevel=.0018, segments=3, cuts=(), steps=6, angle=40, chamfer=.0005):
         """A side silhouette, (z, y) points with optional per-corner radius, extruded across x."""
         bm = bmesh.new()
         pts = rounded(points, radius, steps)
@@ -126,9 +135,9 @@ class Kit:
         face = bm.faces.new(front)
         geom = bmesh.ops.extrude_face_region(bm, geom=[face])['geom']
         bmesh.ops.translate(bm, vec=Vector((width, 0, 0)), verts=[g for g in geom if isinstance(g, bmesh.types.BMVert)])
-        return self._object(bm, mat, bevel, segments, angle, cuts, False)
+        return self._object(bm, mat, bevel, segments, angle, cuts, False, chamfer)
 
-    def section(self, points, z0, z1, mat, radius=.003, bevel=.0015, segments=3, cuts=(), steps=5, angle=40):
+    def section(self, points, z0, z1, mat, radius=.003, bevel=.0015, segments=3, cuts=(), steps=5, angle=40, chamfer=.0005):
         """A cross-section, (x, y) points, extruded along the gun from z0 to z1."""
         bm = bmesh.new()
         pts = rounded(points, radius, steps)
@@ -136,7 +145,7 @@ class Kit:
         face = bm.faces.new(front)
         geom = bmesh.ops.extrude_face_region(bm, geom=[face])['geom']
         bmesh.ops.translate(bm, vec=to_b(0, 0, z1 - z0), verts=[g for g in geom if isinstance(g, bmesh.types.BMVert)])
-        return self._object(bm, mat, bevel, segments, angle, cuts, False)
+        return self._object(bm, mat, bevel, segments, angle, cuts, False, chamfer)
 
     def box(self, center, size, mat, bevel=.0015, segments=3, cuts=(), rotate=None):
         bm = bmesh.new()
@@ -292,7 +301,7 @@ def cutter_text(text, position, size, side=-1, depth=.0012, bold=False):
     curve.align_y = 'CENTER'
     curve.space_character = 1.08
     if bold:
-        curve.offset = size * .03
+        curve.offset = size * .035
     obj = bpy.data.objects.new('text', curve)
     bpy.context.scene.collection.objects.link(obj)
     # Text +X runs toward the stock, +Y up, and its face points out of the side.
@@ -307,7 +316,20 @@ def cutter_text(text, position, size, side=-1, depth=.0012, bold=False):
     return obj
 
 
-def cutter_line(p0, p1, x, width=.0011, depth=.003):
+def cutter_top_text(text, position, size, depth=.0012):
+    """Letters engraved in a top face, read by the shooter looking down the gun."""
+    obj = cutter_text(text, position, size, depth=depth, bold=True)
+    obj.matrix_world = Matrix.Translation(to_b(*position))
+    # cutter_text leaves its letters standing on a side face; lay them flat, tops toward the muzzle.
+    return obj
+
+
+def groove(x, y, z, size, rotate=None):
+    """A cut in a top face: size is (across, down, along)."""
+    return cutter_box((x, y, z), size, rotate=rotate)
+
+
+def cutter_line(p0, p1, x, width=.0017, depth=.003):
     """A panel seam: a thin groove from p0 to p1 ((z, y) points) on the face at x."""
     (z0, y0), (z1, y1) = p0, p1
     length = math.hypot(z1 - z0, y1 - y0)
@@ -414,18 +436,46 @@ def screw(k, x, y, z, radius=.0055, mat='edge'):
     return head
 
 
+def top_screw(k, x, y, z, radius=.0052, mat='edge', turn=.5):
+    """A slotted screw head let into a top face."""
+    return k.lathe([(0, y - .002), (radius * .9, y - .002), (radius, y), (radius, y + .0012), (radius * .75, y + .002), (0, y + .002)],
+                   mat, center=(x, z), axis='y', segments=18,
+                   cuts=[cutter_box((x, y + .002, z), (radius * 1.7, .0026, .0013), rotate=('y', turn))])
+
+
 def sign(v):
     return -1 if v < 0 else 1
 
 
 def build_carbine():
     body = Kit('carbine', 'body')
-    # Upper receiver: machined, with a forward taper, recessed side pockets and roll marks.
+    # Upper receiver: machined, its shoulders cut back in a broad chamfer so that aimed over it the
+    # shooter sees a narrow deck and not a slab. Recessed side pockets, a slot the charging handle
+    # rides in, roll marks, and a deck with seams, relief channels and slotted screws.
+    deck = .078
     cuts = [cutter_box((side * .0775, .022, z), (.006, .03, .05)) for side in (-1, 1) for z in (-.14, -.08)]
-    cuts += [cutter_text('NC-7  NEEDLE CARBINE', (-.077, .054, -.045), .0062),
-             cutter_line((-.19, .04), (.1, .04), -.077), cutter_line((-.19, .04), (.1, .04), .077)]
-    body.profile([(-.19, .068, .006), (-.17, .076, .004), (.1, .076, .006), (.11, .05, .01), (.1, -.03, .004),
-                  (-.19, -.03, .004)], .154, 'steel', radius=.004, bevel=.0022, cuts=cuts)
+    cuts += [cutter_text('NC-7  NEEDLE CARBINE', (-.077, .054, .052), .0062),
+             cutter_line((-.19, .04), (.1, .04), -.077), cutter_line((-.19, .04), (.1, .04), .077),
+             cutter_slot((-.077, .058, -.058), .092, .0095, .012),
+             cutter_top_text('IMMUNE ARMS', (0, deck, .034), .0098), cutter_top_text('NC-7', (0, deck, .050), .0086),
+             groove(0, deck, .012, (.2, .0036, .0021)), groove(0, deck, .070, (.2, .0036, .0021)),
+             groove(0, deck, -.176, (.2, .0036, .0021))]
+    cuts += [groove(side * .047, deck, .041, (.0036, .004, .042)) for side in (-1, 1)]
+    cuts += [groove(side * .0665, .0705, -.150 + i * .011, (.024, .005, .0045), rotate=('z', side * -.67))
+             for side in (-1, 1) for i in range(5)]
+    body.section([(-.077, -.03, .002), (.077, -.03, .002), (.077, .065, .003), (.059, deck, .003), (-.059, deck, .003),
+                  (-.077, .065, .003)], -.19, .104, 'steel', radius=.003, bevel=.0014, segments=2, cuts=cuts)
+    for side in (-1, 1):
+        for z in (.0, .083):
+            top_screw(body, side * .047, deck, z, turn=.6 * side + z * 9)
+    # The rail's low spine runs on to the back of the deck, with a peep notch at its end.
+    body.section([(-.017, deck - .002), (.017, deck - .002), (.0135, deck + .0055, .001), (-.0135, deck + .0055, .001)],
+                 -.012, .010, 'dark', radius=.001, bevel=.001, cuts=[groove(0, deck + .006, -.001 + i * .006, (.05, .004, .0024)) for i in range(2)])
+    # Takedown pins, and a sling loop at the front of the lower.
+    for z in (-.292, .024):
+        for side in (-1, 1):
+            body.lathe([(0, side * .0685), (.0062, side * .0685), (.0062, side * .0712), (.005, side * .0722), (.0026, side * .0722),
+                        (.0022, side * .0712), (0, side * .0712)], 'edge', center=(-.042, z), axis='x', segments=20)
     # Lower receiver and magazine well, flared around the magazine, with maker and serial marks.
     cuts = [cutter_text('IMMUNE ARMS - BIO 5.7', (-.07, -.056, -.235), .0052),
             cutter_text('SN 0721-19', (-.07, -.046, -.03), .0042),
@@ -466,7 +516,7 @@ def build_carbine():
     # Stock: sculpted polymer shell with panel seams over a dark core, cheek riser and a ribbed butt pad.
     seams = [cutter_line((z, .07), (z, -.02), side * .08) for side in (-1, 1) for z in (.075, .205)]
     body.profile([(-.03, .055, .01), (.18, .058, .02), (.27, .045, .02), (.3, .01, .01), (.285, -.012, .01),
-                  (.02, -.012, .01)], .16, 'shell', radius=.008, bevel=.0035, segments=4, cuts=seams)
+                  (.02, -.012, .01)], .16, 'shell', radius=.008, bevel=.0075, segments=4, cuts=seams)
     body.profile([(.04, -.012, .01), (.31, -.012, .008), (.322, -.074, .006), (.09, -.074, .02), (.06, -.06, .01)],
                  .138, 'dark', radius=.008, bevel=.003,
                  cuts=[cutter_slot((-.07, -.043, .2), .07, .014, .02), cutter_slot((.07, -.043, .2), .07, .014, .02),
@@ -476,7 +526,11 @@ def build_carbine():
     body.profile([(.07, .055), (.25, .055), (.255, .07, .006), (.08, .072, .006)], .11, 'dark', radius=.005,
                  bevel=.002)
     body.profile([(.09, .07), (.24, .07), (.24, .078, .004), (.09, .078, .004)], .092, 'rubber', radius=.003,
-                 bevel=.0015)
+                 bevel=.0025, cuts=[groove(side * .024, .0785, .104 + i * .0125, (.050, .0032, .0036), rotate=('y', side * .42))
+                                    for side in (-1, 1) for i in range(11)])
+    for side in (-1, 1):
+        for z in (.079, .246):
+            top_screw(body, side * .042, .0715, z, radius=.0042, turn=z * 11)
     pad = [cutter_box((0, -.104 + i * .018, .352), (.2, .004, .02)) for i in range(6)]
     body.profile([(.31, .06, .01), (.346, .055, .01), (.352, -.07, .006), (.338, -.078, .006), (.322, -.072, .006)],
                  .148, 'rubber', radius=.006, bevel=.003, cuts=pad)
@@ -487,8 +541,8 @@ def build_carbine():
     bolt.profile([(-.11, .072), (.008, .072), (.008, .052, .004), (-.11, .052, .004)], .1, 'dark', x=.02,
                  radius=.004, bevel=.0016,
                  cuts=[cutter_box((.02, .072, -.05 + i * .02), (.11, .004, .006)) for i in range(4)])
-    bolt.profile([(-.09, .066), (-.048, .066), (-.048, .05, .004), (-.09, .05, .004)], .02, 'edge', x=-.067,
-                 radius=.004, bevel=.0012)
+    bolt.profile([(-.104, .066), (-.034, .066), (-.034, .05, .004), (-.104, .05, .004)], .02, 'edge', x=-.0645,
+                 radius=.004, bevel=.0012, cuts=[cutter_box((-.0745, .058, -.05 + i * .005), (.003, .02, .0022)) for i in range(3)])
     bolt.lathe([(0, -.077), (.009, -.077), (.011, -.083), (.011, -.093), (.008, -.096), (0, -.096)], 'dark',
                center=(.058, -.069), axis='x', segments=20)
 
@@ -505,12 +559,21 @@ def build_sniper():
     # Round steel action on a chassis that flares into the magazine well; roll marks on the chassis.
     body.tube(.032, -.29, .062, 'steel', center=(0, .014),
               cuts=[cutter_box((.03, .03, -.02), (.03, .03, .07))])
-    cuts = [cutter_text('LANCET  .338 BIO-MAG', (-.05, -.022, -.235), .0058),
-            cutter_text('IMMUNE ARMS', (-.05, -.036, -.07), .0048),
+    cuts = [cutter_text('IMMUNE ARMS', (-.05, -.036, -.07), .0060, bold=True),
             cutter_slot((-.05, .0, -.06), .05, .012, .006), cutter_slot((.05, .0, -.06), .05, .012, .006)]
     body.profile([(-.3, .012), (.075, .012), (.09, -.025, .01), (.06, -.052, .008), (-.122, -.052, .006),
                   (-.128, -.068, .004), (-.218, -.068, .004), (-.224, -.05, .006), (-.3, -.044, .006)],
                  .1, 'dark', radius=.005, bevel=.002, cuts=cuts)
+    # Pale side plates over the front of the chassis, the calibre cut into the near one.
+    for side in (-1, 1):
+        marks = [cutter_text('LANCET .338', (-.0545, -.013, -.222), .0132, bold=True),
+                 cutter_line((-.284, -.0285), (-.150, -.0285), -.0545)] if side < 0 else []
+        body.profile([(-.290, .005, .003), (-.152, .005, .003), (-.134, -.014, .003), (-.150, -.039, .003), (-.290, -.036, .003)],
+                     .006, 'shell', x=side * .0515, radius=.003, bevel=.0014, cuts=marks)
+        for z in (-.281, -.147):
+            body.lathe([(0, side * .054), (.0042, side * .054), (.0042, side * .0556), (.0032, side * .0564), (0, side * .0564)],
+                       'edge', center=(-.031 if z < -.2 else -.013, z), axis='x', segments=16,
+                       cuts=[cutter_box((side * .0565, -.031 if z < -.2 else -.013, z), (.0024, .0072, .0012), rotate=('x', .7))])
     # Bolt shroud and cocking piece behind the action, and a magazine release paddle.
     body.lathe([(0, .06), (.03, .06), (.028, .075), (.022, .1), (.016, .104), (0, .104)], 'steel', center=(0, .014))
     body.tube(.008, .1, .118, 'dark', center=(0, .014))
@@ -552,11 +615,19 @@ def build_shotgun():
             cutter_text('BURST SCATTERGUN  12 GA', (-.06, -.022, -.115), .0062),
             cutter_line((-.25, .005), (.05, .005), -.06)]
     body.profile([(-.255, .036), (-.2, .036), (.04, .036), (.06, .02, .01), (.06, -.036, .01), (.045, -.058, .006),
-                  (-.255, -.058, .004)], .12, 'dark', radius=.005, bevel=.002, cuts=cuts)
-    # Polymer top cover with a sight channel.
-    body.profile([(-.21, .034), (.05, .034), (.056, .046, .008), (.035, .062, .008), (-.19, .062, .008)], .127,
-                 'shell', radius=.006, bevel=.0024,
-                 cuts=[cutter_box((0, .064, -.08), (.016, .01, .24))])
+                  (-.255, -.058, .004)], .12, 'dark', radius=.005, bevel=.0036, cuts=cuts)
+    # Polymer top cover, its shoulders cut back so it frames the aim instead of filling it, with a
+    # sight channel, a grip-textured front, a panel seam, roll marks and four screws.
+    ridge = .063
+    cuts = [groove(0, ridge, -.055, (.015, .008, .3)), groove(0, .062, -.030, (.2, .032, .0021)), groove(0, .062, -.166, (.2, .032, .0021))]
+    cuts += [groove(side * .0255, ridge, -.186 + i * .0052, (.024, .0030, .0022)) for side in (-1, 1) for i in range(4)]
+    cuts += [cutter_top_text('12 GA', (.0235, ridge, -.004), .0078), cutter_top_text('BURST', (-.0235, ridge, -.004), .0078)]
+    cuts += [cutter_slot((side * .0635, .0385, z), .034, .0042, .010) for side in (-1, 1) for z in (-.130, -.085)]
+    body.section([(-.0635, .033, .001), (.0635, .033, .001), (.0635, .044, .003), (.037, ridge, .004), (-.037, ridge, .004),
+                  (-.0635, .044, .003)], -.206, .054, 'shell', radius=.003, bevel=.0018, segments=2, cuts=cuts)
+    for side in (-1, 1):
+        for z in (-.152, .034):
+            top_screw(body, side * .025, ridge, z, radius=.0046, turn=side * .8 + z * 7)
     # Side saddle with five spare shells.
     body.profile([(-.185, .024), (-.045, .024), (-.045, -.034, .004), (-.185, -.034, .004)], .006, 'dark',
                  x=-.0635, radius=.004, bevel=.0012)
@@ -576,8 +647,12 @@ def build_shotgun():
                  bevel=.002)
     # Stock: polymer with a raised comb, sling swivel, spacer and a ribbed recoil pad.
     body.profile([(.055, .03, .01), (.16, .036, .02), (.35, .032, .01), (.35, -.112, .008), (.24, -.1, .02),
-                  (.12, -.064, .02), (.06, -.046, .01)], .08, 'shell', radius=.01, bevel=.003, segments=4,
+                  (.12, -.064, .02), (.06, -.046, .01)], .08, 'shell', radius=.01, bevel=.0105, segments=4,
                  cuts=[cutter_line((.12, .036), (.2, -.09), side * .04) for side in (-1, 1)])
+    # A soft cheek pad let into the comb.
+    body.profile([(.125, .030), (.318, .030), (.318, .0365, .003), (.125, .040, .003)], .046, 'rubber', radius=.002, bevel=.002,
+                 cuts=[groove(side * .011, .0395 - i * .0003, .140 + i * .0145, (.026, .0036, .0034), rotate=('y', side * .42))
+                       for side in (-1, 1) for i in range(12)])
     body.lathe([(0, -.115), (.004, -.115), (.004, -.102), (0, -.102)], 'steel', center=(0, .3), axis='y',
                segments=12)
     body.lathe([(.006, -.006), (.0095, -.006), (.0095, .006), (.006, .006)], 'steel', center=(-.124, .3),
@@ -605,8 +680,9 @@ def build_launcher():
     body = Kit('launcher', 'body')
     y = .045
     # Launch tube with a subtly swelled midsection, bolted bands and a flared venturi.
-    body.lathe([(.064, -.59), (.066, -.585), (.066, -.1), (.0672, -.05), (.0672, .1), (.066, .15), (.066, .23),
-                (.064, .232)], 'shell', center=(0, y), segments=56)
+    ring = lambda z, r=.066: [(r, z - .0019), (r - .0015, z - .0011), (r - .0015, z + .0011), (r, z + .0019)]
+    body.lathe([(.064, -.59), (.066, -.585), *ring(-.47), *ring(-.415), *ring(-.075), (.0672, -.05), *ring(.05, .0672), (.0672, .1),
+                (.066, .15), *ring(.185), (.066, .23), (.064, .232)], 'shell', center=(0, y), segments=56)
     for z in (-.5, -.02, .12):
         body.lathe([(.066, z - .011), (.0705, z - .009), (.0715, z - .006), (.0715, z + .006), (.0705, z + .009),
                     (.066, z + .011)], 'dark', center=(0, y), segments=56)
@@ -623,11 +699,19 @@ def build_launcher():
     for i in range(5):
         body.box((0, y + .067, -.32 + i * .03), (.04, .004, .02), 'rubber' if i % 2 else 'shellCasing',
                  bevel=.0008, rotate=('y', .5))
-    # Carry handle, grips and the firing-control housing.
-    body.profile([(-.03, y + .066), (.09, y + .066), (.09, y + .076, .008), (.07, y + .106, .012),
-                  (-.01, y + .106, .012), (-.03, y + .076, .008)], .016, 'dark', radius=.006, bevel=.002,
-                 cuts=[cutter_profile([(-.012, y + .076), (.072, y + .076), (.062, y + .094), (0, y + .094)], .05,
-                                      radius=.008)])
+    # Carry handle, grips and the firing-control housing. The handle lies over to the right, clear of
+    # the sight line of the sights on top and of the launcher's own sight on the left.
+    handle = body.profile([(-.03, .066), (.09, .066), (.09, .076, .008), (.07, .106, .012),
+                           (-.01, .106, .012), (-.03, .076, .008)], .016, 'dark', radius=.006, bevel=.003,
+                          cuts=[cutter_profile([(-.012, .076), (.072, .076), (.062, .094), (0, .094)], .05, radius=.008)])
+    handle.rotation_mode = 'XYZ'
+    handle.rotation_euler[1] = .82
+    handle.location = to_b(0, y, 0)
+    # A data plate and a pressure valve on the side the shooter sees.
+    body.box((-.0605, y + .036, .045), (.0022, .026, .062), 'steel', bevel=.0007, rotate=('z', -.52),
+             cuts=[cutter_box((-.0620, y + .0365 + i * .0066, .045), (.0035, .0019, .046 - .014 * (i % 2)), rotate=('z', -.52)) for i in (-1, 0, 1)])
+    body.lathe([(0, y + .058), (.0085, y + .058), (.0095, y + .066), (.0095, y + .0715), (.0075, y + .0735), (.0035, y + .0735),
+                (.0035, y + .0715), (0, y + .0715)], 'brass', center=(0, -.045), axis='y', segments=20)
     grip = body.profile([(-.022, .055), (.022, .055), (.026, -.04, .008), (.018, -.055, .008), (-.018, -.055, .008),
                          (-.024, -.035, .008), (-.02, -.02, .006), (-.026, -.005, .006), (-.02, .01, .006),
                          (-.026, .025, .006)], .04, 'dark', radius=.006, bevel=.004, segments=4)
@@ -675,9 +759,13 @@ def build_pistol():
                    for side in (-1, 1) for i in range(5)]
     cuts = serrations + [cutter_box((.006, .058, -.026), (.032, .016, .042)),
                          cutter_cylinder((0, .028, -.195), .0095, .03, axis='z'),
-                         cutter_text('STING  9x19 BIO', (-.025, .038, -.14), .0052)]
-    bolt.profile([(-.195, .012), (.055, .012), (.055, .052, .004), (.05, .058, .004), (-.17, .058, .006),
-                  (-.195, .046, .008)], .05, 'shell', radius=.004, bevel=.0018, cuts=cuts)
+                         cutter_text('STING 9', (-.025, .033, -.112), .0098, bold=True),
+                         cutter_line((-.150, .0195), (.004, .0195), -.025), cutter_line((-.150, .0195), (.004, .0195), .025),
+                         groove(0, .058, -.148, (.012, .0022, .062))]
+    # The slide's shoulders are cut back to a narrow top flat, and its nose drops away.
+    cuts.append(cutter_box((0, .0655, -.199), (.08, .02, .03), rotate=('x', .62)))
+    bolt.section([(-.025, .012, .002), (.025, .012, .002), (.025, .0455, .002), (.0155, .058, .002), (-.0155, .058, .002), (-.025, .0455, .002)],
+                 -.195, .055, 'shell', radius=.002, bevel=.0014, cuts=cuts)
     bolt.box((.004, .051, -.026), (.024, .012, .038), 'steel', bevel=.0012)
     bolt.profile([(-.188, .058), (-.18, .058), (-.181, .066, .002), (-.187, .066, .002)], .005, 'dark',
                  radius=.0015, bevel=.0006)
@@ -835,8 +923,15 @@ def bake(weapon, parts):
     scene.world.color = (1, 1, 1)
     # A short occlusion reach puts contact shadow into grooves, seams and lettering.
     scene.world.light_settings.distance = .015
+    # Baked from one joined copy: Cycles rebuilds its scene for every object it bakes, so forty parts
+    # took forty times as long for the same picture.
+    select(parts)
+    bpy.ops.object.duplicate()
+    copy = join(list(bpy.context.selected_objects))
     for part in parts:
-        part.data.uv_layers.active = part.data.uv_layers['Weathering']
+        part.hide_render = True
+    originals, parts = parts, [copy]
+    copy.data.uv_layers.active = copy.data.uv_layers['Weathering']
     ao = bpy.data.images.new('ao', ATLAS, ATLAS, alpha=False)
     ao.colorspace_settings.name = 'Non-Color'
     bake_into(parts, ao, kind='AO', samples=128)
@@ -874,7 +969,9 @@ def bake(weapon, parts):
     atlas.file_format = 'WEBP'
     scene.render.image_settings.quality = 90
     atlas.save()
-    for part in parts:
+    bpy.data.objects.remove(copy)
+    for part in originals:
+        part.hide_render = False
         part.data.uv_layers.active = part.data.uv_layers['UVMap']
 
 

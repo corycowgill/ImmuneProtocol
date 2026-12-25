@@ -612,7 +612,7 @@ export class GameAudio {
         if (!event.teammate) this.playSample('suit/dodge', .7, { bus: this.master });
         break;
       case 'melee':
-        this.playSample('suit/bash-swing', event.teammate ? .25 : .5, { pan: event.teammate ? this.spatialPan(event) : 0, rate: .95 + Math.random() * .12 });
+        if (event.stage === 'swing') this.playSample('suit/bash-swing', event.teammate ? .25 : .5, { pan: event.teammate ? this.spatialPan(event) : 0, rate: .95 + Math.random() * .12 });
         if (event.hits) this.playSample('suit/bash-hit', event.teammate ? .4 : .85, { pan: event.teammate ? this.spatialPan(event) : 0, rate: .9 + Math.random() * .15 });
         break;
       case 'throw':

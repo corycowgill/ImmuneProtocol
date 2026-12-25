@@ -60,7 +60,7 @@ import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
 import { TracerPool } from './shot-fx.mjs';
 import { spectatePose } from './spectate.mjs';
 import { createThrowArm } from './throw-arm.mjs';
-import { SWAP_AT } from './weapon-view.mjs';
+import { BASH_TIME, SWAP_AT, bashPose } from './weapon-view.mjs';
 import { VisorGoo, VisorCracks, createVisorOverlay } from './visor-fx.mjs';
 import { updateWeapon as updateWeaponOf, updateRepairTool as updateRepairToolOf, addShot as addShotOf, addTracer as addTracerOf, addTeammateShot as addTeammateShotOf, addTurretShot as addTurretShotOf } from './weapon-view.mjs';
 
@@ -241,7 +241,7 @@ export class World {
         part.receiveShadow = true;
       }
     });
-    this.weaponAmbient = new THREE.HemisphereLight(0xf9ded4, 0x66313b, 1.16);
+    this.weaponAmbient = new THREE.HemisphereLight(0xf9ded4, 0x66313b, 1.55);
     this.weaponScene.add(this.weaponAmbient);
     this.weaponKey = new THREE.DirectionalLight(0xffcfb4, 1.72);
     this.weaponKey.castShadow = true;
@@ -250,14 +250,14 @@ export class World {
     this.weaponKey.shadow.camera = new THREE.OrthographicCamera(-.87, .87, .87, -.87, .05, 5);
     this.weaponKey.shadow.bias = -.00025;
     this.weaponKey.shadow.normalBias = .003;
-    this.weaponRim = new THREE.DirectionalLight(0xaed5db, 1.04);
+    this.weaponRim = new THREE.DirectionalLight(0xaed5db, 2.4);
     this.weaponRim.position.set(.7, .8, -.6);
     const weaponBounce = this.weaponBounce = new THREE.DirectionalLight(0xffd8c7, 1.24);
     weaponBounce.position.set(-.95, .28, .8);
     this.weaponFlash = new THREE.PointLight(0xffc776, 0, 2.3, 2);
     // A soft fill from the eye, so faces turned toward the camera (the back of the receiver in
     // aim-down-sights) read as gunmetal instead of black.
-    const weaponFill = new THREE.DirectionalLight(0xdfe6ea, .9);
+    const weaponFill = new THREE.DirectionalLight(0xdfe6ea, 1.4);
     weaponFill.position.set(.1, .25, 1);
     this.weaponScene.add(this.weaponKey, this.weaponKey.target, this.weaponRim, weaponBounce, weaponFill, this.weaponFlash);
     this.weaponPose = {
@@ -858,16 +858,13 @@ export class World {
   // drops into a slide, sinks on a landing, twists into a rifle-butt bash and dips for a throw.
   leanSelf(dt, reduceMotion) {
     const root = this.selfView.root, feel = this.feel;
-    const { smoothstep } = THREE.MathUtils;
     if (reduceMotion) {
       root.rotation.x = root.rotation.z = 0;
       if (this.selfTwist && this.selfView.upper) { this.selfView.upper.rotation.x -= this.selfTwist.x; this.selfView.upper.rotation.y -= this.selfTwist.y; this.selfTwist = null; }
       return;
     }
     const rush = Math.sin(Math.min(1, feel.rush) * Math.PI * .5);
-    const t = 1 - feel.bash;
-    const wind = feel.bash > 0 ? smoothstep(t, 0, .16) * (1 - smoothstep(t, .16, .3)) : 0;
-    const strike = feel.bash > 0 ? smoothstep(t, .14, .3) * (1 - smoothstep(t, .42, 1)) : 0;
+    const { wind, strike } = bashPose(feel.bash, this.selfBash ??= {});
     const toss = feel.throw > 0 ? Math.sin((1 - feel.throw) * Math.PI) : 0;
     // Pitch: forward into a dash, a bash and a throw; back into a slide. Roll: into a side dash.
     root.rotation.x = -(rush * Math.max(0, feel.forward) * .22 + strike * .18 + toss * .12) + feel.slide * .12;
@@ -934,8 +931,13 @@ export class World {
         // A slide: a rush of speed and a lean into it.
         if (event.type === 'slide') Object.assign(feel, { slide: 1, rush: Math.max(feel.rush, .7), side: 0, forward: 1 });
         if (event.type === 'melee') {
-          feel.bash = 1;
-          if (event.hits && !reduceMotion) this.explosions.shake = Math.min(1, this.explosions.shake + .2);
+          if (event.stage === 'swing') feel.bash = 1;
+          // The butt lands (a tenth of a second after the press): the view jolts down and over with it.
+          if (event.hits && !reduceMotion) {
+            this.explosions.shake = Math.min(1, this.explosions.shake + .2);
+            feel.kickPV -= .8;
+            feel.kickRV += .7;
+          }
         }
         if (event.type === 'throw' && event.stage === 'windup') { feel.throw = 1; feel.throwKind = event.kind; }
         // Camera recoil: each of the player's own shots kicks the view up (and a little to a
@@ -963,7 +965,7 @@ export class World {
     }
     feel.rush = Math.max(0, feel.rush - dt * 4.2);
     feel.focus = Math.max(0, feel.focus - dt * 1.5);
-    feel.bash = Math.max(0, feel.bash - dt / .42);
+    feel.bash = Math.max(0, feel.bash - dt / BASH_TIME);
     feel.throw = Math.max(0, feel.throw - dt / .5);
     feel.climb = Math.max(0, feel.climb - dt / feel.climbTime);
     feel.slide = sim.player.sliding ? Math.min(1, feel.slide + dt * 8) : Math.max(0, feel.slide - dt * 4);
@@ -1313,7 +1315,7 @@ export class World {
           if (event.ability === 'engulf') this.visor.engulf(new THREE.Color(0xe8dcf0), new THREE.Color(BOSS_GORE.macrophage));
         }
         // A suit's moves play on its body: the player's own (third person) or a teammate's.
-        const move = event.type === 'melee' ? 'bash' : event.type === 'throw' && event.stage === 'windup' ? 'throw' : event.type === 'dash' ? 'dash' : null;
+        const move = event.type === 'melee' && event.stage === 'swing' ? 'bash' : event.type === 'throw' && event.stage === 'windup' ? 'throw' : event.type === 'dash' ? 'dash' : null;
         // A hit on a suit rocks its body away from where it came from (third person and teammates).
         if (event.type === 'damage' && event.target === 'player' && event.x != null) {
           const hit = { x: event.x, z: event.z, heavy: (event.amount ?? 0) >= 15 };

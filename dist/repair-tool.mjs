@@ -1,9 +1,9 @@
 import * as THREE from './vendor/three.module.js';
 import { normalizeSealerBuild } from './weapon-mods.mjs';
-import { accentPalette, finishPalette } from './carbine.mjs';
+import { GRIP_REST, SUPPORT_REST, accentPalette, finishPalette } from './carbine.mjs';
 import { decalTexture, dressShell, makeSkinnable } from './weapon-skins.mjs';
 import { createCharms, stickerTexture } from './arsenal-models.mjs';
-import { createSuitArm } from './first-person-arms.mjs';
+import { createSuitArm, registerSuitHands } from './first-person-arms.mjs';
 
 function bevelledBlock(width, height, length, bevel) {
   const halfWidth = width * .5 - bevel;
@@ -117,6 +117,20 @@ export function createRepairTool(supportGlove, { hands = true } = {}) {
     }
   }
 
+  // The operator's own hands (first-person-arms.mjs): one round the pistol grip, one cupped under the
+  // front housing. The gloves and sleeves below stand in until the suit is loaded.
+  const gloves = new THREE.Group();
+  model.add(gloves);
+  if (hands) {
+    const gripHand = new THREE.Group(), supportHand = new THREE.Group();
+    gripHand.position.copy(GRIP_REST).add(new THREE.Vector3(.008, .004, .030));
+    supportHand.position.copy(SUPPORT_REST).add(new THREE.Vector3(-.020, -.016, .180));
+    supportHand.rotation.set(0, .35, -.35);
+    model.add(gripHand, supportHand);
+    registerSuitHands({ model, gripHand, supportHand, gripRest: GRIP_REST, supportRest: SUPPORT_REST,
+      useModelHands: on => { gloves.visible = !on; } });
+  }
+
   const cloth = hands ? supportGlove.children[0].material : null;
   const up = new THREE.Vector3(0, 1, 0);
   function hold(x, y, z, mirrored, shoulder) {
@@ -127,18 +141,18 @@ export function createRepairTool(supportGlove, { hands = true } = {}) {
     hand.traverse(mesh => {
       if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true;
     });
-    model.add(hand);
+    gloves.add(hand);
     const wrist = new THREE.Vector3(x + (mirrored ? .034 : -.026), y - .039, z + .088);
     const arm = wrist.clone().sub(shoulder);
     const center = shoulder.clone().lerp(wrist, .5);
     const sleeve = part(new THREE.CylinderGeometry(.046, .073, arm.length(), 18),
-      cloth, center.x, center.y, center.z);
+      cloth, center.x, center.y, center.z, gloves);
     sleeve.quaternion.setFromUnitVectors(up, arm.normalize());
     const cuff = part(new THREE.CylinderGeometry(.049, .053, .052, 18),
-      grip, wrist.x, wrist.y, wrist.z);
+      grip, wrist.x, wrist.y, wrist.z, gloves);
     cuff.quaternion.copy(sleeve.quaternion);
     // The operator's suit arm takes the sleeve's place once its model is in.
-    const suitArm = createSuitArm(model, mirrored ? 'R' : 'L', {
+    const suitArm = createSuitArm(gloves, mirrored ? 'R' : 'L', {
       onChange: suited => { sleeve.visible = !suited; },
     });
     suitArm.place(shoulder, wrist);

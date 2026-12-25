@@ -3,7 +3,7 @@ import test from 'node:test';
 import { Simulation, SPECIES, speciesHabitats } from '../dist/simulation.mjs';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { GRIP_SPEC, grippedBy, releaseCling } from '../dist/grip-phage.mjs';
-import { useMelee } from '../dist/abilities.mjs';
+import { ABILITIES, useMelee } from '../dist/abilities.mjs';
 import { AI_PROFILES, SPECIES_AI } from '../dist/ai-profiles.mjs';
 import { AIWorld } from '../dist/tactical-ai.mjs';
 
@@ -68,10 +68,12 @@ test('a bash tears it off, a kill or a stun frees the suit, and it lets go by it
   const sim = field();
   let phage = pounce(sim);
   sim.events = [];
+  // The bash lands a moment after the press, when the swing does.
   useMelee(sim, sim, { melee: true }, DT);
+  for (let t = 0; t < ABILITIES.melee.strike - DT * .5; t += DT) useMelee(sim, sim, {}, DT);
   assert.equal(grippedBy(sim, sim.player), null, 'the bash tore it off');
   assert.ok(sim.events.some(event => event.type === 'grip' && event.stage === 'end' && event.reason === 'torn'));
-  assert.equal(sim.events.find(event => event.type === 'melee').freed, 1);
+  assert.equal(sim.events.find(event => event.type === 'melee' && event.stage !== 'swing').freed, 1);
   assert.ok(phage.stunRemaining > 0 && phage.attackCooldown >= GRIP_SPEC.grip.rest);
 
   const shot = field();

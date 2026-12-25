@@ -641,8 +641,8 @@ export function extendShader(material, key, patch) {
 // panel reads as one uniform sheen.
 const WEAR = {
   shell: { color: 0xc9c4b8, amount: .45, rough: .62, metal: .05, occlusion: .9, edge: .3, grime: .7, breakup: .45 },
-  dark: { color: 0x9a9c9c, amount: .75, rough: .32, metal: .9, occlusion: .95, edge: .6, grime: .65, breakup: .6 },
-  steel: { color: 0xd4d7d8, amount: .55, rough: .18, metal: 1, occlusion: .9, edge: .45, grime: .6, breakup: .7 },
+  dark: { color: 0x9a9c9c, amount: .75, rough: .32, metal: .9, occlusion: .95, edge: .6, grime: .5, breakup: .6 },
+  steel: { color: 0xd4d7d8, amount: .55, rough: .18, metal: 1, occlusion: .9, edge: .45, grime: .42, breakup: .7 },
   edge: { color: 0xe3e5e5, amount: .35, rough: .16, metal: 1, occlusion: .75, edge: .3, grime: .4, breakup: .5 },
   rubber: { color: 0x2a2b2d, amount: .25, rough: .9, metal: 0, occlusion: .95, edge: .1, grime: .5, breakup: .3 },
 };
@@ -761,7 +761,7 @@ export function makeWeathered(material, role) {
         'diffuseColor.rgb = mix(diffuseColor.rgb, weatherColor, weatherWear);\n' +
         'diffuseColor.rgb *= mix(1.0, weathering.r, weatherOcclusion);\n' +
         // Grime: settles where the wide occlusion is deep, in patches, and never on worn edges.
-        'float weatherDirt = smoothstep(0.1, 0.55, 1.0 - weathering.b) * smoothstep(0.1, 0.6, weatherBroad.r + 0.35 * weatherFine.g);\n' +
+        'float weatherDirt = smoothstep(0.1, 0.55, 1.0 - weathering.b) * (0.35 + 0.65 * smoothstep(0.0, 1.1, weatherBroad.r + 0.3 * weatherFine.g));\n' +
         'weatherDirt = clamp(weatherDirt * weatherGrime * (1.0 - weatherWear) * (0.75 + 0.5 * weatherFine.b), 0.0, 1.0);\n' +
         'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.42, 0.39, 0.35) + vec3(0.025, 0.022, 0.018), weatherDirt);\n' +
         // Breakup: broad tone variation and smudged sheen across flat faces.
