@@ -188,7 +188,7 @@ function seat(place, x, z, reach) {
 
 // Swellings in the detail their size on screen needs: each level is left where its outline would
 // stray from a round one by about a pixel, which the edge antialiasing hides.
-const swells = options => [[swell(7, options), 100], [swell(5, options), 34], [swell(3, options), 13], [swell(2, options), 0]];
+const swells = options => [[swell(7, options), 130], [swell(5, options), 46], [swell(3, options), 18], [swell(2, options), 0]];
 
 function tint(random, base = 1, spread = .2) {
   const t = base - random() * spread;
@@ -917,12 +917,12 @@ function groundCover(root, random, place, area) {
   // These static pieces only shrink toward their origin in the vertex shader.
   // The larger patches for sub-decimetre granules and fluid save draw calls.
   const noduleMesh = instanced(root, swells({ seed: 3.1 }), rooted(bioMaterial(texture, [1, 1], skin), { own: .24, lift: 1.7, shade: .8 }),
-    nodules, { name: 'ground-nodules', pad: 0, cell: 24 });
-  const tuftMesh = instanced(root, [[papillae({ count: 8, rows: 6 }), 44], [papillae({ count: 7, sides: 4, rows: 4, mound: 2 }), 16], [papillae({ count: 6, sides: 3, rows: 2, mound: 0, thick: 1.2 }), 0]],
+    nodules, { name: 'ground-nodules', pad: 0, cell: 18 });
+  const tuftMesh = instanced(root, [[papillae({ count: 8, rows: 6 }), 70], [papillae({ count: 7, sides: 4, rows: 4, mound: 2 }), 24], [papillae({ count: 6, sides: 3, rows: 2, mound: 0, thick: 1.2 }), 0]],
     rooted(new THREE.MeshPhysicalMaterial({ color: look.tuft, roughness: .36, clearcoat: .5, clearcoatRoughness: .22 }), { own: .42, lift: 1.4, sway: .16, time: place.time }),
-    tufts, { name: 'papilla-tufts', cell: 26 });
+    tufts, { name: 'papilla-tufts', cell: 20 });
   const gritMesh = instanced(root, [[swell(2, { seed: 7.7, lumps: .22 }), 6], [swell(1, { seed: 7.7, lumps: .22, skirt: .2 }), 0]],
-    rooted(new THREE.MeshStandardMaterial({ color: look.grit, roughness: .34 }), { own: .35, lift: 1.5 }), grit, { name: 'floor-grit', pad: 0, cell: 32 });
+    rooted(new THREE.MeshStandardMaterial({ color: look.grit, roughness: .34 }), { own: .35, lift: 1.5 }), grit, { name: 'floor-grit', pad: 0, cell: 28 });
   return { setFraction: f => {
     for (const mesh of [noduleMesh, tuftMesh, gritMesh]) mesh?.setFraction(f);
     // The composition stands on the forms: even the plainest setting keeps most of them.
@@ -987,7 +987,7 @@ function minutiae(root, random, place, area, time) {
   const strands = chunkParts(root, parts, near => mergeGeometries(near.map(part => part.geometry)), new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(look.strand).lerp(new THREE.Color(look.fluid), .35), roughness: .35, clearcoat: .9, clearcoatRoughness: .15,
     transparent: true, opacity: .4, depthWrite: false,
-  }), { cell: 28, far: 24, name: 'filaments' });
+  }), { cell: 36, far: 24, name: 'filaments' });
   // Tiny bubbles clinging in the fluid along the foot of the walls and around obstacles.
   const bubbles = [];
   const bubbleAt = (x, z) => {
@@ -1263,7 +1263,7 @@ function apoptoticBodies(root, random, place) {
   };
   const material = bioMaterial('leukocyte', [1, 1], { color: 0xd4d0f0, roughness: .3, clearcoat: .8, emissive: 0x141838, emissiveIntensity: .4 });
   return instanced(root, [[bodies(11, 8), 30], [bodies(7, 5), 11], [bodies(5, 3), 0]], material,
-    clustered(random, place, { clusters: 150, per: 5, spread: 1.6, size: [.08, .2], lift: .3 }), { name: 'apoptotic-bodies', cell: 30 });
+    clustered(random, place, { clusters: 150, per: 5, spread: 1.6, size: [.08, .2], lift: .3 }), { name: 'apoptotic-bodies', cell: 24 });
 }
 
 // Inner ear: grit of calcite crystal, glinting rhombs scattered under the tectorial arches.
@@ -1281,7 +1281,7 @@ function crystalGrit(root, random, place) {
 function vesicles(root, random, place) {
   const material = new THREE.MeshStandardMaterial({ color: 0xc8b0ff, roughness: .3, emissive: 0x8a5aff, emissiveIntensity: 1.1 });
   return instanced(root, new THREE.SphereGeometry(1, 8, 6), material,
-    clustered(random, place, { clusters: 220, per: 22, spread: .9, size: [.015, .045], lift: .6 }), { name: 'vesicles', cell: 32, lod: new THREE.SphereGeometry(1, 5, 3) });
+    clustered(random, place, { clusters: 220, per: 22, spread: .9, size: [.015, .045], lift: .6 }), { name: 'vesicles', cell: 24, lod: new THREE.SphereGeometry(1, 5, 3) });
 }
 
 const FLAVOUR = {
