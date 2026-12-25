@@ -45,8 +45,8 @@ import { ENEMY_MODELS, animatePathogen, loadEnemyModels, pathogenMotion, setMach
 // red and amber organs, lilac in the green colon, candlelight in the blue ones. The number is its
 // strength on pathogens.
 const RIM_LIGHTS = {
-  artery: [0xc8e4ff, .9], junction: [0xc8e4ff, .9], heart: [0xc8e4ff, .8], lungs: [0xc8f0ff, .8], stomach: [0xa8e8ff, .9],
-  intestines: [0xa8e8ff, .9], colon: [0xd8c8ff, .9], lymph: [0xffd09c, .7], ear: [0xffd0a0, .85], brain: [0xffdca4, .85],
+  artery: [0xc8e4ff, .72], junction: [0xc8e4ff, .72], heart: [0xc8e4ff, .65], lungs: [0xc8f0ff, .7], stomach: [0xa8e8ff, .75],
+  intestines: [0xa8e8ff, .75], colon: [0xd8c8ff, .75], lymph: [0xffd09c, .65], ear: [0xffd0a0, .75], brain: [0xffdca4, .75],
 };
 import { presets, qualityFor } from './graphics-presets.mjs';
 import { RenderScale } from './render-scale.mjs';
