@@ -8,7 +8,7 @@
 // changes ease over a fifth of a second, or not at all with Settings > Reduce motion.
 import { translate, upper } from './i18n.mjs';
 import { clamp, fitLine, lines } from './ui-core.mjs';
-import { bannerEase, keycap } from './hud-feed.mjs';
+import { LOW_SUIT, bannerEase, keycap } from './hud-feed.mjs';
 import { compactHud, edgePoint, placeLabels } from './hud-layout.mjs';
 import { DANGER, UI_THEME as T } from './ui-theme.mjs';
 
@@ -47,7 +47,7 @@ export function buildCombat(ui, model, area, full, size, state) {
   ui.add({ kind: 'look', id: 'game:look', action: 'game:look', focusable: false }, full);
   // Screen-edge feedback sits under every panel: the hit vignette, where hits came from, and the
   // closing edges of a failing suit.
-  const hits = d.hits ?? [], low = d.health <= 30 ? .35 + .65 * (1 - Math.max(0, d.health) / 30) : 0;
+  const hits = d.hits ?? [], low = d.health <= LOW_SUIT ? .35 + .65 * (1 - Math.max(0, d.health) / LOW_SUIT) : 0;
   if (d.damage > 0 || hits.length || low > 0) ui.add({ kind: 'vitals', damage: d.damage || 0, hits, low }, full);
   if (d.scope) ui.add({ kind: 'scope' }, full);
   for (const path of d.paths ?? []) ui.add({ kind: 'path', ...path }, full);
@@ -206,7 +206,7 @@ function layout(ui, model, view) {
   else if (compact && !touch && d.turret) ui.add(text(d.turret, 10, '#8fe4dd', { align: 'right', outline: true }), block({ x: ammo.x, y: ammo.y - 18, w: ammoW, h: 16 }));
 
   // ---- bottom left: the suit, with its abilities above it (on touch their charge is on the buttons).
-  const suitW = compact ? 104 : 184, suitH = compact ? 44 : 98, health = d.health ?? 100, critical = health <= 30;
+  const suitW = compact ? 104 : 184, suitH = compact ? 44 : 98, health = d.health ?? 100, critical = health <= LOW_SUIT;
   const suit = block({ x, y: h - bottom - suitH, w: suitW, h: suitH });
   const suitColor = critical ? DANGER : health <= 50 ? '#ffd27a' : T.green, suitAlpha = presence('suit', health < 100);
   ui.add({ ...panel(suitColor, 'left'), alert: critical, alpha: suitAlpha }, suit);

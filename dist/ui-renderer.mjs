@@ -1,4 +1,4 @@
-import { isNonLatin, translate, upper, verbatim } from './i18n.mjs';
+import { CJK, isNonLatin, translate, upper, verbatim } from './i18n.mjs';
 import { fitLine, fitSize, lines, intersect, clamp } from './ui-core.mjs';
 import { DANGER, UI_THEME, nodeColor, uiFace, uiLineHeight } from './ui-theme.mjs';
 import { TIERS } from './achievements.mjs';
@@ -108,8 +108,14 @@ export class CanvasUiRenderer {
   }
   // Wrapped text centred in its box, top to bottom.
   centred(text, r, size, color, weight = 600, align = 'left', { tracking = 0, leading = 1.32, face } = {}) {
-    if (tracking && isNonLatin(translate(text))) tracking = 0;
+    text = translate(text);
+    if (tracking && isNonLatin(text)) tracking = 0;
     const metric = value => this.measure(value, size, weight, face) + Math.max(0, value.length - 1) * tracking;
+    // A word wider than the button makes the label a little smaller instead of breaking in two.
+    if (!CJK.test(text)) for (const word of String(text).split(' ')) {
+      const wide = metric(word);
+      if (wide > r.w) size = Math.max(size * .75, size * r.w / wide - .1);
+    }
     const list = lines(text, r.w, metric, size, weight, face), step = size * leading;
     const count = Math.min(list.length, Math.max(1, Math.floor(r.h / step + .12))), top = r.y + (r.h - count * step) / 2;
     if (list.length > count) list[count - 1] = this.shorten(list[count - 1] + ' ' + list[count], r.w, metric);
