@@ -444,8 +444,11 @@ export function thinUpClose(glow, near, far) {
   return glow;
 }
 
-// Many soft additive glows in one draw: camera-facing cards whose `halo` attribute is each one's
-// width in metres and its brightness.
+// Many soft additive glows in one draw: cards whose `halo` attribute is each one's width in metres
+// and its brightness. Each stands a little behind the body it surrounds and faces the camera's place,
+// whichever way the camera looks: or the trunk that rises from the body would lean through the card
+// and be cut in two, dark in front and lit behind. Right under a body, where it still would be, the
+// glow is gone.
 function haloBatch(map, places, colorOf) {
   const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1));
   geometry.instanceCount = places.length;
@@ -458,9 +461,11 @@ function haloBatch(map, places, colorOf) {
     uniforms: { map: { value: map } },
     vertexShader: `attribute vec3 at, tint; attribute vec2 halo; varying vec2 vUv; varying vec4 vTint;
       void main() {
-        vUv = uv; vTint = vec4(tint, halo.y);
         vec4 view = modelViewMatrix * vec4(at, 1.0);
-        view.xy += position.xy * halo.x;
+        float distant = length(view.xyz), away = 1. + 2.4 / distant;
+        vec3 to = view.xyz / distant, right = normalize(vec3(-to.z, 0., to.x));
+        vUv = uv; vTint = vec4(tint, halo.y * smoothstep(2.5, 5., distant));
+        view.xyz = view.xyz * away + (right * position.x + cross(right, to) * position.y) * halo.x * away;
         gl_Position = projectionMatrix * view;
       }`,
     fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
