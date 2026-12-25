@@ -1319,17 +1319,28 @@ function organPillars(root, area, obstacles, random) {
       mound.scale.set(size, size * .75, size);
       mound.position.set(x, -.2, z);
       root.add(mound);
+      // How far the lumpy body reaches in a direction (a unit vector in its own, unscaled space).
+      const body = mound.geometry.attributes.position, point = new THREE.Vector3(), out = new THREE.Vector3();
+      const reach = towards => {
+        let nearest = -1, length = 1;
+        for (let v = 0; v < body.count; v++) {
+          const r = point.fromBufferAttribute(body, v).length(), facing = point.dot(towards) / r;
+          if (facing > nearest) { nearest = facing; length = r; }
+        }
+        return length;
+      };
       const rugae = [];
       for (let i = 0; i < 7; i++) {
-        const tilt = (i / 7 - .5) * 1.6;
+        const tilt = (i / 7 - .5) * 1.6, thick = size * (.09 + random() * .04);
         const points = [];
         for (let k = 0; k <= 12; k++) {
-          const a = k / 12 * Math.PI;
-          const along = Math.cos(a) * size * 1.08;
-          const up = Math.sin(a) * size * .82;
-          points.push([x + along * Math.cos(tilt) + Math.sin(k * 1.7) * .15, up - .1, z + along * Math.sin(tilt) + (i - 3) * size * .12]);
+          // From under the floor on one side, over the top and under it on the other, each fold lying on the body.
+          const a = (k / 12 * 1.14 - .07) * Math.PI, along = Math.cos(a);
+          out.set(along * Math.cos(tilt) + Math.sin(k * 1.7) * .05, Math.sin(a) * 1.05, along * Math.sin(tilt) + (i - 3) * .12).normalize();
+          out.multiplyScalar(reach(out) * size + thick * .4);
+          points.push([x + out.x, out.y * .75 - .2, z + out.z]);
         }
-        rugae.push(tube(points, size * (.09 + random() * .04), 36, 8));
+        rugae.push(tube(points, thick, 36, 8));
       }
       root.add(new THREE.Mesh(mergeGeometries(rugae), fold));
     }

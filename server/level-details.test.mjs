@@ -196,3 +196,28 @@ test('the folds along the stomach wall run out of the wall and back into it', ()
     }
   }
 });
+
+test('the folds over a gastric mound lie on its body all the way across', () => {
+  const obstacles = arenaObstacles('stomach'), { root } = createLevelProps('stomach', { glow: null, floorHeight, obstacles });
+  const wearing = colour => root.children.filter(child => child.isMesh && child.material.color?.getHex() === colour);
+  const bodies = wearing(0xe0a080), coats = wearing(0xc87a62), sides = 8, folds = 7;
+  assert.deepEqual([bodies.length, coats.length], [obstacles.length, obstacles.length]);
+  const point = new THREE.Vector3(), middle = new THREE.Vector3();
+  obstacles.forEach(([x, z, size], index) => {
+    const body = bodies[index].geometry.attributes.position, coat = coats[index].geometry.attributes.position, length = coat.count / folds;
+    for (let fold = 0; fold < folds; fold++) for (let ring = fold * length + sides + 1; ring + sides < (fold + 1) * length - sides; ring += (sides + 1) * 5) {
+      middle.set(0, 0, 0);
+      for (let i = 0; i < sides; i++) middle.addScaledVector(point.fromBufferAttribute(coat, ring + i), 1 / sides);
+      if (middle.y < 0) continue;
+      middle.set((middle.x - x) / size, (middle.y + .2) / (size * .75), (middle.z - z) / size);
+      const away = middle.length();
+      let nearest = -1, reach = 1;
+      for (let v = 0; v < body.count; v++) {
+        const r = point.fromBufferAttribute(body, v).length(), facing = point.dot(middle) / r / away;
+        if (facing > nearest) { nearest = facing; reach = r; }
+      }
+      // A fold is at least .09 of the mound's size thick.
+      assert.ok(away - reach < .09, `a fold on the mound at ${x}, ${z} stands ${((away - reach) * size).toFixed(2)} m off it`);
+    }
+  });
+});
