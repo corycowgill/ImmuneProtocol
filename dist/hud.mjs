@@ -723,6 +723,8 @@ export function drawBranches() {
 export function drawCombatFeedback(aiming) {
   const { sim } = session, { hit } = hudFeed;
   hudFeed.aiming = !!aiming;
+  // Over the shoulder there is no sight to look through, so aiming keeps the crosshair.
+  hudFeed.shoulder = !!session.world.thirdPerson;
   drawWeaponHud(sim, aiming, session.world.weaponPose.aim > .86);
   hit.strength = clamp(Math.max(session.hitTimer * 7, session.killTimer * 4), 0, 1);
   hit.kill = session.killTimer > 0 ? clamp(session.killTimer / .34, 0, 1) : 0;

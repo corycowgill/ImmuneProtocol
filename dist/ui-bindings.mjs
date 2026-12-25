@@ -394,7 +394,7 @@ export class BrowserUiBindings {
       nodes: feed.nodes, markers: feed.markers, special: feed.special, dangers: feed.threats,
       mode: feed.wave.mode, wave: feed.wave.value, threats: feed.wave.threats, notes: feed.wave.notes, lanes: feed.wave.lanes, fill: feed.wave.fill,
       banner: feed.banner, outro: feed.outro, prompt: feed.prompt, training: feed.training, hint: feed.hint, forecast: feed.forecast, shielded: feed.shielded,
-      health: feed.suit.value, abilities: feed.abilities, call: feed.call, aiming: feed.aiming,
+      health: feed.suit.value, abilities: feed.abilities, call: feed.call, aiming: feed.aiming, shoulder: feed.shoulder,
       hit: feed.hit, damage: feed.flash, hits: feed.hitMarks,
       weapon: feed.ammo.label, ammo: String(feed.ammo.count).padStart(2, '0'), ammoState: feed.ammo.message, reload: feed.ammo.reload, reloadKey: feed.reloadKey,
       magazine: { count: feed.ammo.count, size: feed.ammo.size, hidden: feed.ammo.hidden },

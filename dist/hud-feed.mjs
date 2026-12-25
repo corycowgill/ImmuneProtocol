@@ -50,6 +50,7 @@ export const hudFeed = {
   // The touch button that should call for a tap: 'reload', 'repair' or null.
   call: null,
   aiming: false,
+  shoulder: false,
   // The hit marker: strength and kill fade from 1 to 0.
   hit: { strength: 0, kill: 0, crit: false },
   flash: 0,

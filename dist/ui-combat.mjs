@@ -67,8 +67,8 @@ export function buildCombat(ui, model, area, full, size, state) {
     if (ui.toast) ui.toast = zoom(ui.toast);
   }
   // The crosshair opens with the weapon's real spread, so it keeps screen pixels.
-  const hit = d.hit?.strength || 0;
-  if ((!d.aiming && !d.scope) || hit) ui.add({ kind: 'reticle', offset: d.spread, hit, crit: d.hit?.crit, kill: d.hit?.kill || 0, aiming: d.aiming || d.scope, color: '#eaf8d4' }, { x: size.w / 2 - 40, y: size.h / 2 - 40, w: 80, h: 80 });
+  const hit = d.hit?.strength || 0, sighted = d.scope || d.aiming && !d.shoulder;
+  if (!sighted || hit) ui.add({ kind: 'reticle', offset: d.spread, hit, crit: d.hit?.crit, kill: d.hit?.kill || 0, aiming: sighted, color: '#eaf8d4' }, { x: size.w / 2 - 40, y: size.h / 2 - 40, w: 80, h: 80 });
   // A lost mission's closing shot has the screen to itself. Fire still skips it, seen or not.
   const shown = glide(state, 'hud', d.closing ? 0 : 1, 420);
   if (shown === 0) ui.draw.length = 0;

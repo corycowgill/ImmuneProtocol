@@ -200,6 +200,15 @@ const touching = scene => {
   return found;
 };
 
+test('aiming hides the crosshair behind the sight, but keeps it over the shoulder, where no sight shows', () => {
+  const crosshair = hud => buildUiScreen(combat({ w: 1280, h: 720 }, false, hud), { w: 1280, h: 720 }, safe, state(), measure).draw.find(d => d.item?.kind === 'reticle' || d.kind === 'reticle');
+  const shown = hud => { const item = crosshair(hud); return !!item && !(item.item ?? item).aiming; };
+  assert.equal(shown({}), true);
+  assert.equal(shown({ aiming: true }), false);
+  assert.equal(shown({ aiming: true, shoulder: true }), true);
+  assert.equal(shown({ aiming: true, shoulder: true, scope: true }), false, 'a scope brings its own');
+});
+
 test('nothing in the combat HUD covers anything else, on a phone or a monitor', () => {
   const danger = [{ id: 'hazard', label: 'Acid flood incoming', detail: 'Get onto an island', seconds: 3, fraction: .4, color: '#ffca96', urgent: true },
     { id: 'surge', label: 'Amber Node', detail: 'Virus rush', seconds: 6, fraction: .5, color: '#ffbd7e' }];
