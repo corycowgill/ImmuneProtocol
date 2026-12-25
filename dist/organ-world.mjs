@@ -219,7 +219,7 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
   // Faster while the exhale blows; counted up, so the breath never skips when its pace changes.
   let breath = 0, last = 0;
   return (time, active) => {
-    breath += (time - last) * (active ? 1.8 : .83);
+    breath += (time - last) * (.83 + .97 * active);
     last = time;
     for (const swell of glows) swell(.3, time && Math.sin(breath));
     for (const { bunch, phase } of lungs) {
@@ -315,8 +315,10 @@ function makeBronchialPorts(root, skin, lobe, glow, floorHeight, nodes) {
     return { node, folds, membrane, airflow, airMotes, light, openness: 0, lastOpening: -1 };
   });
 
+  let blown = 0;
   return (sim, clock, dt, reduced) => {
     vents.visible = !!sim?.airway;
+    blown += dt * (sim?.organ?.phase === 'active' ? .85 : .48);
     if (!vents.visible) {
       for (const port of ports) port.openness = 0;
       return;
@@ -346,7 +348,7 @@ function makeBronchialPorts(root, skin, lobe, glow, floorHeight, nodes) {
       light.intensity = state.open ? 10 * open : 1.8 * open;
       if (!airflow.visible) continue;
       for (let mote = 0; mote < airMotes.count; mote++) {
-        const age = ((reduced ? .3 : clock * (sim.organ?.phase === 'active' ? .85 : .48)) + mote * .618) % 1;
+        const age = ((reduced ? .3 : blown) + mote * .618) % 1;
         const angle = mote * 2.39996;
         const radius = .35 + .065 * mote;
         airMotes.setXYZ(mote, Math.cos(angle) * radius * age, Math.sin(angle) * radius * age + age * .40, -.8 + age * 3.35);
@@ -399,7 +401,7 @@ function makeStomach(root, skin, lobe, random, glow) {
   });
   return (time, active, gastric) => {
     droplets.visible = gastric?.stage !== 'drained';
-    droplets.position.y = Math.sin(time * 1.6) * (active ? .25 : .1);
+    droplets.position.y = Math.sin(time * 1.6) * (.1 + .15 * active);
     simmer[0](.16, Math.sin(time * .9));
     simmer[1](.22, Math.sin(time * 1.6));
   };
@@ -634,7 +636,7 @@ function makeColon(root, skin, lobe, random, glow) {
   return (time, active) => {
     copper(.16, Math.sin(time * .6));
     mint(.24, Math.sin(time * 1.1));
-    const squeeze = active ? .07 : .02;
+    const squeeze = .02 + .05 * active;
     pouches.scale.set(1 - Math.sin(time * 1.6) * squeeze, 1, 1);
   };
 }
@@ -728,7 +730,7 @@ function makeLymph(root, skin, lobe, random, glow) {
   return (clock, active) => {
     time.value = clock;
     lymphocytes.position.y = Math.sin(clock * .9) * .05;
-    germinal.uniforms.core.value.copy(GERMINAL).multiplyScalar(1 + Math.sin(clock * 2.1) * .14 + (active ? .6 : 0));
+    germinal.uniforms.core.value.copy(GERMINAL).multiplyScalar(1 + Math.sin(clock * 2.1) * .14 + .6 * active);
   };
 }
 
@@ -778,7 +780,7 @@ function makeEar(root, skin, lobe, random, glow) {
   }), { cell: 14 });
   centerGlow(root, glow, .2, 5.8, -21, 0xd0c3e4, 169, 34);
   centerGlow(root, glow, -16, 3.8, -12, 0x98d1ee, 126, 32);
-  return (time, active) => { cilia.scale.y = 1 + Math.sin(time * 10) * (active ? .06 : .005); };
+  return (time, active) => { cilia.scale.y = 1 + Math.sin(time * 10) * (.005 + .055 * active); };
 }
 
 function makeBrain(root, skin, lobe, random, glow) {
@@ -848,13 +850,16 @@ function makeBrain(root, skin, lobe, random, glow) {
   centerGlow(root, glow, 5, 5, -27, 0xb28cfa, 188, 36);
   centerGlow(root, glow, -12, 4, -15, 0x92bde9, 108, 30);
   const spot = new THREE.Vector3(), spike = new THREE.Matrix4().makeScale(.12, .16, .12);
+  let run = 0, last = 0;
   return (time, active) => {
+    run += (time - last) * (.19 + .19 * active);
+    last = time;
     pathways.forEach((path, i) => {
-      path.getPointAt((offsets[i] + time * (active ? .38 : .19)) % 1, spot);
+      path.getPointAt((offsets[i] + Math.max(0, run)) % 1, spot);
       signals.setMatrixAt(i, spike.setPosition(spot));
     });
     signals.instanceMatrix.needsUpdate = true;
-    axonMaterial.emissiveIntensity = active ? .62 : .24;
+    axonMaterial.emissiveIntensity = .24 + .38 * active;
   };
 }
 
@@ -897,10 +902,15 @@ export function createOrganEnvironment(area, { membraneMaps, floorHeight, glow, 
     patched.add(material);
     patchShell(material, { area, kind: 'wall', detail, sheenTint, sheenStrength: .18, foot: .9 });
   });
+  // How far the organ is into its hazard's motion, 0 to 1: it swells and dies away over a second or
+  // so, or whatever moves with it would jump as the hazard starts and stops.
+  let active = 0, last = 0;
   return {
     root, maps, updateAirways, updateGastric,
     update(state, time, reduced, gastric, camera) {
-      updateAnatomy(reduced ? 0 : time, !reduced && state?.phase === 'active', gastric);
+      active = reduced ? 0 : THREE.MathUtils.damp(active, state?.phase === 'active' ? 1 : 0, 2.5, THREE.MathUtils.clamp(time - last, 0, .1));
+      last = time;
+      updateAnatomy(reduced ? 0 : time, active, gastric);
       updateHazard(state, time, reduced, gastric, camera);
     },
   };
