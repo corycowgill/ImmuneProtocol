@@ -129,6 +129,20 @@ test('no suit stands with its eye inside the scenery of an organ', () => {
   }
 });
 
+test("the colon's phages set their feet down past the edge a suit can walk to", () => {
+  const { root } = createLevelProps('colon', { glow: null, floorHeight });
+  const { position } = root.getObjectByName('phages').geometry.attributes;
+  let low = 0;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i), up = position.getY(i) - floorHeight(x, z);
+    if (up < 0 || up > 2.2) continue;
+    low++;
+    const [outX, outZ] = beyondRim(x, z, 0);
+    assert.ok(Math.hypot(outX - x, outZ - z) < .5, `a leg at ${x.toFixed(1)}, ${z.toFixed(1)} is ${Math.hypot(outX - x, outZ - z).toFixed(1)} m inside`);
+  }
+  assert.ok(low > 1000);
+});
+
 test('an organ swells into its hazard and out of it: nothing jumps as the phase turns', () => {
   for (const [area, reach] of [['lungs', 0], ['stomach', 0], ['colon', 31], ['brain', 0]]) {
     const organ = createOrganEnvironment(area, { membraneMaps: () => ({}), floorHeight, glow: null, nodes: [] });

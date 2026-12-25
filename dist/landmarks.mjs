@@ -1401,6 +1401,7 @@ function phageGeometry(random) {
   // The baseplate, its short pins biting into the wall of the gut, and the long jointed legs.
   const plate = [[.38, 1.78], [.7, 1.72], [.86, 1.55], [.82, 1.38], [.5, 1.3], [.16, 1.12], [0, .95]];
   parts.push(stamp(new THREE.LatheGeometry(plate.map(([r, y]) => new THREE.Vector2(r, y)), 6), 0));
+  const shins = [];
   for (let k = 0; k < 6; k++) {
     const angle = k / 6 * TAU + .3, reach = 2.7 + random() * .5, turn = (random() - .5) * .3;
     parts.push(stamp(strand([point3(.66, angle + .5, 1.45), point3(.95, angle + .5, .9), point3(1.05, angle + .5, .1)],
@@ -1408,14 +1409,32 @@ function phageGeometry(random) {
     const hip = point3(.74, angle, 1.55), knee = point3(reach * .62, angle + turn, 3.1 + random() * .5), foot = point3(reach, angle + turn * .5, -.1);
     // Thigh and shin, thick at the hip and drawn out to a claw, either side of a knuckle.
     parts.push(stamp(strand([hip, hip.clone().lerp(knee, .5).add(point3(.06, angle, -.08)), knee], { radius: t => .15 - .05 * t + .06 * Math.exp(-t * 9), segments: 5, radial: 6 }), 0));
+    const start = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
     parts.push(stamp(strand([knee, knee.clone().lerp(foot, .5).add(point3(.1, angle, .06)), foot], { radius: t => .1 - .05 * t, segments: 6, radial: 6, ends: [0, .45] }), 0));
+    shins.push({ knee, foot, start, end: start + parts.at(-1).attributes.position.count });
     const knuckle = lumpySphere(-2 / 3, 0, 1);
     knuckle.scale(.16, .16, .16);
     knuckle.translate(knee.x, knee.y, knee.z);
     parts.push(stamp(knuckle, 0));
   }
   for (const part of parts) part.deleteAttribute('uv');
-  return mergeGeometries(parts);
+  const phage = mergeGeometries(parts);
+  phage.userData.shins = shins;
+  return phage;
+}
+
+// Bends the shins of a phage, so that every foot that would come down where a suit can walk stands
+// just past the edge of that instead; the knees stay out over the room.
+function drawInFeet({ attributes: { position, normal } }, shins) {
+  for (const { knee, foot, start, end } of shins) {
+    const [toX, toZ] = beyondRim(foot.x, foot.z, .45), stepX = toX - foot.x, stepZ = toZ - foot.z, height = knee.y - foot.y;
+    for (let i = start; i < end; i++) {
+      const up = THREE.MathUtils.clamp((position.getY(i) - foot.y) / height, 0, 1), share = 1 - up ** 4;
+      position.setXYZ(i, position.getX(i) + stepX * share, position.getY(i), position.getZ(i) + stepZ * share);
+      const nx = normal.getX(i), nz = normal.getZ(i), ny = normal.getY(i) + (stepX * nx + stepZ * nz) * 4 * up ** 3 / height, length = Math.hypot(nx, ny, nz);
+      normal.setXYZ(i, nx / length, ny / length, nz / length);
+    }
+  }
 }
 
 // The phages' shells. The head is dark glass over the coiled genome that glows inside it: a lattice
@@ -1555,14 +1574,15 @@ function colon(root, random, time, place) {
   // Bacteriophages landed against the walls, heads glowing with their payload.
   const parts = [];
   for (const spot of spots) {
-    const geometry = phageGeometry(random), { size } = spot;
+    const geometry = phageGeometry(random), { size } = spot, { shins } = geometry.userData, floor = floorAt(place, spot.x, spot.z) - .1;
     focus.push([spot.x, 5, spot.z]);
-    geometry.scale(size, size, size);
-    geometry.rotateZ((random() - .5) * .2);
-    geometry.rotateY(random() * TAU);
+    const put = new THREE.Matrix4().makeScale(size, size, size);
+    put.premultiply(matrix.makeRotationZ((random() - .5) * .2)).premultiply(matrix.makeRotationY(random() * TAU));
     // Its feet flat on the floor, the rest leaning out over the room, clear of the wall as that arches in.
-    geometry.applyMatrix4(matrix.set(1, spot.inward.x * .42, 0, 0, 0, 1, 0, 0, 0, spot.inward.z * .42, 1, 0, 0, 0, 0, 1));
-    geometry.translate(spot.x, floorAt(place, spot.x, spot.z) - .1, spot.z);
+    put.premultiply(matrix.set(1, spot.inward.x * .42, 0, spot.x, 0, 1, 0, floor, 0, spot.inward.z * .42, 1, spot.z, 0, 0, 0, 1));
+    geometry.applyMatrix4(put);
+    for (const { knee, foot } of shins) { knee.applyMatrix4(put); foot.applyMatrix4(put); }
+    drawInFeet(geometry, shins);
     parts.push(geometry);
     contact(spot.x, spot.z, 4.6 * size, .55);
   }
