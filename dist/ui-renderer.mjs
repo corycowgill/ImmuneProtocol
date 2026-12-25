@@ -1,5 +1,5 @@
 import { CJK, isNonLatin, translate, upper, verbatim } from './i18n.mjs';
-import { fitLine, fitSize, lines, intersect, clamp } from './ui-core.mjs';
+import { fitLine, fitSize, lines, spacing, intersect, clamp } from './ui-core.mjs';
 import { DANGER, UI_THEME, nodeColor, uiFace, uiLineHeight } from './ui-theme.mjs';
 import { TIERS } from './achievements.mjs';
 import { KEYCAP, keycap } from './hud-feed.mjs';
@@ -1051,7 +1051,10 @@ export class CanvasUiRenderer {
     const x = r.x + 34, w = r.w - 44 - timeW, both = item.detail && !compact;
     if (time) this.label(time, { x: r.x + r.w - 10 - timeW, y: r.y, w: timeW, h: r.h - 3 }, timeSize, item.urgent ? '#ffd9c4' : color, 800, 'right');
     const title = upper(item.text), size = fitLine(title, w, this.measure, compact ? 11 : 12.5, 700, 8.5, .5);
-    const used = this.label(title, { x, y: r.y + (both ? r.h < 40 ? 2 : 5 : 0), w, h: both ? 17 : r.h - 3 }, size, '#fff3e2', 700, 'left', { tracking: .5 }) ?? 0;
+    // A quiet strip on an upright phone is narrow: a warning too long for its one row takes two.
+    const wraps = !both && this.measure(title, size, 700) + spacing(title, .5) > w;
+    if (wraps) this.centred(title, { x, y: r.y, w, h: r.h - 3 }, 9, '#fff3e2', 700, 'left', { leading: 1.2 });
+    const used = wraps ? w : this.label(title, { x, y: r.y + (both ? r.h < 40 ? 2 : 5 : 0), w, h: both ? 17 : r.h - 3 }, size, '#fff3e2', 700, 'left', { tracking: .5 }) ?? 0;
     if (both) this.label(item.detail, { x, y: r.y + r.h - (r.h < 40 ? 19 : 21), w, h: 15 }, fitLine(item.detail, w, this.measure, 11.5, 600, 9), color, 600);
     // On one line the detail shows only whole.
     else if (item.detail && this.measure(item.detail, 11, 600) <= w - used - 8) this.label(item.detail, { x: x + used + 8, y: r.y, w: w - used - 8, h: r.h - 3 }, 11, color, 600);
