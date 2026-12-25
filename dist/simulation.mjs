@@ -599,6 +599,10 @@ export class Simulation {
     })) return null;
     if (this.nodes.some(node => Math.hypot(point.x - node.x, point.z - node.z) < 1.9)) return null;
     if (this.gash && Math.hypot(point.x - this.gash.x, point.z - this.gash.z) < 1.6) return null;
+    // Nor inside what a suit walks up to and stops at (keepOffNodes): a brood nest, which would hide
+    // it, or the stomach's valves and lower passage.
+    if (this.enemies.some(enemy => enemy.nest && Math.hypot(point.x - enemy.x, point.z - enemy.z) < NEST.solid)) return null;
+    if (this.area === 'stomach' && GASTRIC_SOLIDS.some(([x, z, size]) => Math.hypot(point.x - x, point.z - z) < size)) return null;
     return point;
   }
 

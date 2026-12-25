@@ -52,6 +52,18 @@ test('brood nests appear far from the nodes, hatch larvae and hold the wave open
   assert.deepEqual(sim.pickups, []);
 });
 
+test('a nest does not take root over a turret, which it would hide', () => {
+  const nestOf = turret => {
+    const sim = new Simulation('artery', { encounterSeed: 4 });
+    sim.start();
+    if (turret) sim.turret = { x: turret.x, y: 0, z: turret.z, yaw: 0, pitch: 0, cooldown: 1e9, carried: true };
+    playUntil(sim, state => state.wave === 2 && state.enemies.some(enemy => enemy.nest));
+    return sim.enemies.find(enemy => enemy.nest);
+  };
+  const usual = nestOf(null), moved = nestOf(usual);
+  assert.ok(Math.hypot(moved.x - usual.x, moved.z - usual.z) > NEST.solid + 1);
+});
+
 test('a nest is solid: a suit that walks at one ends up beside it, and prediction agrees', () => {
   const sim = new Simulation('artery');
   sim.start();
