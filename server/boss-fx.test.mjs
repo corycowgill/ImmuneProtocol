@@ -70,14 +70,20 @@ test('a warning goes with its boss when it dies or its mission is replaced', () 
   assert.ok(fx.rings.every(ring => !ring.mesh.visible), 'and the blow never lands');
 });
 
-test('the White Cell never coils far enough to turn its pseudopods inside out', () => {
-  const world = fakeWorld(), view = bossView(), other = bossView();
+test('the bosses whose limbs would turn inside out never coil that far', () => {
   const warned = design => boss({ boss: design, warning: 'CRUSH', telegraph: { kind: 'crush', x: 0, z: 0, radius: 5, duration: 1, remaining: .1 } });
-  const cell = warned('macrophage'), colossus = warned('colossus');
-  for (let i = 0; i < 60; i++) { world.clock += 1 / 60; poseBoss(world, cell, view, 1 / 60, false); poseBoss(world, colossus, other, 1 / 60, false); }
-  assert.ok(view.clench <= .3 && view.clench > .25);
-  assert.ok(other.clench > .9);
-  assert.ok(view.model.rotation.x < other.model.rotation.x, 'it rears back further instead');
+  const coil = design => {
+    const world = fakeWorld(), view = bossView(), enemy = warned(design);
+    for (let i = 0; i < 60; i++) { world.clock += 1 / 60; poseBoss(world, enemy, view, 1 / 60, false); }
+    return view;
+  };
+  const whole = coil('leech');
+  assert.ok(whole.clench > .9);
+  for (const design of ['macrophage', 'colossus', 'thrombus']) {
+    const view = coil(design);
+    assert.ok(view.clench <= .3 && view.clench > .25, design);
+    assert.ok(view.model.rotation.x < whole.model.rotation.x, `${design} rears back further instead`);
+  }
 });
 
 test('a charge is painted as a lane toward its target', () => {

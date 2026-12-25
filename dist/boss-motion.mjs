@@ -29,9 +29,9 @@ export const SMASHES = new Set(['crush', 'slam', 'eruption', 'bite', 'latch', 's
 
 // How far each scan's coil (its Clench target) may be driven. The target draws every limb into the
 // body, and the White Cell's long pseudopods turn inside out on the way there: dark hoops open round
-// each of them past a third. The Titan's fibrin and horns swell into its hull past the same point.
-// The rest of their wind-up is carried by stance and glow.
-export const CLENCH_LIMIT = Object.freeze({ macrophage: .3, thrombus: .3 });
+// each of them past a third, and round the Colossus's folds of slime. The Titan's fibrin and horns
+// swell into its hull past the same point. The rest of their wind-up is carried by stance and glow.
+export const CLENCH_LIMIT = Object.freeze({ macrophage: .3, thrombus: .3, colossus: .3 });
 
 // The Tapeworm crawls: half the height of its scan (at unit scale), less what beds into the floor.
 // Its segments shrink toward the tail, and at one height the last of them hung half a metre up.
@@ -298,8 +298,8 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     // Its outline burns as the blow nears, as the smaller pathogens' does (pathogen-views.mjs), and
     // beats gold while it is open to fire, which reads on the bodies with no cleft to glow from. Its
     // skin dulls under that light, or the pale ones (the White Cell, the Tapeworm) would hide it.
-    const rim = motion.open * (.25 + .6 * beat);
-    if (view.membraneColor) membrane.color.copy(view.membraneColor).multiplyScalar(1 - .4 * motion.open);
+    const rim = motion.open * (.35 + .8 * beat);
+    if (view.membraneColor) membrane.color.copy(view.membraneColor).multiplyScalar(1 - .55 * motion.open);
     const heat = head ? windup ** 3 : 0;
     membrane.attackHeat?.value.setRGB(WINDUP.r * heat + OPEN.r * rim, WINDUP.g * heat + OPEN.g * rim, WINDUP.b * heat + OPEN.b * rim);
     if (membrane.coreHeat) {
