@@ -1673,7 +1673,7 @@ function brain(root, random, time, place) {
   }), time, { color: pulse, speed: 10, spacing: 18, tail: 4, strength, sweep: STORM }, 'neuron');
   root.add(new THREE.Mesh(mergeGeometries(parts), nerve(0xb08ae0, 0x2a1052, 0x7ad0ff, 2.4)));
   // The cell bodies glow amber and flare as they fire: the warm lights of a violet and blue chamber.
-  root.add(new THREE.Mesh(mergeGeometries(somas), nerve(0xffb48a, 0x90340c, 0xff9a48, 1.3)));
+  root.add(new THREE.Mesh(mergeGeometries(somas), nerve(0xe88850, 0x7a2606, 0xff7828, .8)));
   // The storm's wave across the floor, ahead of it lighting the neurons.
   ripples(root, time, place, { ...STORM, strength: .5 });
   return updates;
