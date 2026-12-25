@@ -71,7 +71,7 @@ export function rooted(material, { own = .5, lift = 1.35, sway = 0, time = null 
           rootFoot = smoothstep(.1, .8, rootFoot);
           vec3 body = mix(fromFloor, diffuseColor.rgb, rootOwn) * mix(.55, 1.12, vRoot.y);
           // A soft shadow in the crease where the body meets the floor.
-          diffuseColor.rgb = mix(body, floorHere, rootFoot) * (1. - 1.5 * rootFoot * (1. - rootFoot));
+          diffuseColor.rgb = mix(body, floorHere, rootFoot) * (1. - rootFoot * (1. - rootFoot));
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, mix(.62, .14, vRootTone.a), rootFoot);`)

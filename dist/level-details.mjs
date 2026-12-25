@@ -833,12 +833,13 @@ function edgeDebris(root, random, place, area) {
 
 // Every arena's floor carpet: low tissue nodules, papilla tufts and a scatter of fine granules.
 // These are the pieces' own colours; each also takes on the floor it grows from (ground-growth.mjs).
+// `lift` makes up for the brain's dark nerve texture.
 const COVER = {
   artery: { nodule: 0xc05050, tuft: 0xb04848, grit: 0xb87464 }, junction: { nodule: 0xb84c50, tuft: 0xa84648, grit: 0xb87464 },
   heart: { nodule: 0xc04854, tuft: 0xb4444c, grit: 0xbc7468 }, lungs: { nodule: 0xe8a8b4, tuft: 0xecb4be, grit: 0xf0ccd2 },
   stomach: { nodule: 0xc87848, tuft: 0xcc8c50, grit: 0xd8b070 }, intestines: { nodule: 0xe08878, tuft: 0xe8a090, grit: 0xf0c8b4 },
   colon: { nodule: 0xa87c4c, tuft: 0xb09458, grit: 0xc8b078 }, lymph: { nodule: 0xb8b0e0, tuft: 0xc8c0ec, grit: 0xdcd8f4 },
-  ear: { nodule: 0xa8b8e4, tuft: 0xb8ccf0, grit: 0xd4e2f6 }, brain: { nodule: 0xb090d8, tuft: 0xc4a4e8, grit: 0xdcccf4 },
+  ear: { nodule: 0xa8b8e4, tuft: 0xb8ccf0, grit: 0xd4e2f6 }, brain: { nodule: 0xdcc0ff, lift: 2.2, tuft: 0xc4a4e8, grit: 0xdcccf4 },
 };
 
 // Growth comes in drifts: how thick it stands at a point, 0 (clear tissue) to 1, in slow uneven
@@ -886,7 +887,7 @@ function groundCover(root, random, place, area) {
   const [texture] = (DECALS[area] ?? DECALS.artery).debris;
   // These static pieces only shrink toward their origin in the vertex shader.
   // The larger patches for sub-decimetre granules and fluid save draw calls.
-  const noduleMesh = instanced(root, swells({ seed: 3.1 }), rooted(bioMaterial(texture, [1, 1], { color: look.nodule, roughness: .36, clearcoat: .5, clearcoatRoughness: .2 }), { own: .4 }),
+  const noduleMesh = instanced(root, swells({ seed: 3.1 }), rooted(bioMaterial(texture, [1, 1], { color: look.nodule, roughness: .36, clearcoat: .5, clearcoatRoughness: .2 }), { own: .4, lift: look.lift }),
     nodules, { name: 'ground-nodules', pad: 0, cell: 16 });
   const tuftMesh = instanced(root, [[papillae({ count: 8, rows: 6 }), 44], [papillae({ count: 7, sides: 4, rows: 4, mound: 2 }), 16], [papillae({ count: 6, sides: 3, rows: 2, mound: 0, thick: 1.2 }), 0]],
     rooted(new THREE.MeshPhysicalMaterial({ color: look.tuft, roughness: .36, clearcoat: .5, clearcoatRoughness: .22 }), { own: .42, lift: 1.4, sway: .16, time: place.time }),
@@ -908,7 +909,8 @@ const MINUTIAE = {
 };
 
 // A resting bead: a cap of a sphere, on the same even web as the swellings.
-const drop = rings => swell(rings, { lumps: 0, skirt: .12, dip: .3 });
+const drop = rings => withRoot(swell(rings, { lumps: 0, skirt: .12, dip: .3 }),
+  y => 1 - THREE.MathUtils.smoothstep(y, -.25, .08), y => .35 + .5 * y);
 
 // The small things that read up close under the helmet lamp: beads of fluid clustered on the
 // ground (each throws back a hard glint), and hair-fine filaments lying across it in loose loops.
@@ -927,8 +929,9 @@ function minutiae(root, random, place, area, time) {
       drops.push({ x, y: place.floorHeight(x, z) - radius * .06, z, ry: random() * TAU, sx: radius * (1 + random() * .5), sy: radius * .5, sz: radius, color: tint(random, 1, .3) });
     }
   }
-  // Water over tissue: a dark, glass-smooth bead whose look is all reflection and glint.
-  const bead = new THREE.MeshPhysicalMaterial({ color: look.fluid, roughness: .04, metalness: 0, clearcoat: 1, clearcoatRoughness: .02, ior: 1.36, specularIntensity: 1 });
+  // Water over tissue: a glass-smooth bead, the floor's colour deepened, all reflection and glint.
+  const bead = rooted(new THREE.MeshPhysicalMaterial({ color: look.fluid, roughness: .04, metalness: 0, clearcoat: 1, clearcoatRoughness: .02, ior: 1.36, specularIntensity: 1 }),
+    { own: .35, lift: 1.05 });
   bead.userData.noScatter = true;
   const dropMesh = instanced(root, [[drop(4), 22], [drop(2), 6], [drop(1), 0]], bead, drops, { name: 'droplets', pad: 0, cell: 18 });
 
@@ -1051,8 +1054,8 @@ function minutiae(root, random, place, area, time) {
 
 // Creeping cells, crawling slow loops over the ground with their membranes rippling.
 const CRAWLERS = {
-  artery: 0xf0e4e0, junction: 0xf0e4e0, heart: 0xf0e0dc, lungs: 0xf6e8ee, stomach: 0xe8dcb0, intestines: 0xf4e0d8,
-  colon: 0xd8d8a8, lymph: 0xe8ecff, ear: 0xe4f0ff, brain: 0xe8dcff,
+  artery: 0xc89a90, junction: 0xc89a90, heart: 0xcc9c94, lungs: 0xe4c0ca, stomach: 0xc8ac70, intestines: 0xe0b4a4,
+  colon: 0xb8b478, lymph: 0xe8ecff, ear: 0xe4f0ff, brain: 0xe8dcff,
 };
 
 function crawlers(root, random, place, area, time) {
@@ -1066,7 +1069,8 @@ function crawlers(root, random, place, area, time) {
   const material = bioMaterial('leukocyte', [1, 1], { color: CRAWLERS[area] ?? 0xf0e4e0, roughness: .25, clearcoat: .9, clearcoatRoughness: .1 });
   material.onBeforeCompile = shader => {
     shader.uniforms.crawlTime = time;
-    shader.vertexShader = 'uniform float crawlTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    Object.assign(shader.uniforms, SHEET);
+    shader.vertexShader = SHEET_GLSL + 'uniform float crawlTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
         vec3 crawlOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float crawlSeed = fract(sin(dot(crawlOrigin.xz, vec2(12.9898, 78.233))) * 43758.5453);
@@ -1078,7 +1082,12 @@ function crawlers(root, random, place, area, time) {
         vec3 heading = normalize(vec3(-sin(crawlPhase), 0.0, cos(crawlPhase * 1.3)) + 1e-4);
         vec3 localHeading = normalize(inverse(mat3(instanceMatrix)) * heading);
         transformed *= 1.0 + ripple + .28 * max(0.0, dot(normalize(position), localHeading)) * (.6 + .4 * sin(crawlTime * .9 + crawlSeed * 9.));
+        // Keeping to the ground as it goes, and shaded underneath where it presses on it.
+        if (sheetOn > .5) crawlWorld.y = drawnGround(crawlOrigin.xz + crawlWorld.xz).a - drawnGround(crawlOrigin.xz).a;
         transformed += inverse(mat3(instanceMatrix)) * crawlWorld;
+        #ifdef USE_INSTANCING_COLOR
+          vColor.rgb *= mix(vec3(.42, .26, .28), vec3(1.), smoothstep(-.9, .15, position.y));
+        #endif
       #endif`);
   };
   material.customProgramCacheKey = () => 'crawler';

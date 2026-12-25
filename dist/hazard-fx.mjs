@@ -284,7 +284,7 @@ function exhale(root, u) {
     // Kept soft: over the airway's pale floor, additive chevrons and a bright rim read as a white dashed line.
     col = tint * (streak + chevron * .8 + rim * .5);
     alpha = inside * (streak * .28 * live + chevron * (.22 * warn * pulse + .16 * live) + rim * (.08 + .2 * warn * pulse) * max(warn, live));
-  `, { additive: true });
+  `, { additive: true, segments: [24, 128] });
   // Wind streaks: long thin ribbons flying down the corridor at different heights.
   // Before the exhale only a few faint streaks stir; the gale itself stays strong.
   quadField(root, u, 220, /* glsl */ `
@@ -526,10 +526,10 @@ function contraction(root, u, along) {
     // Bundles of fibres run the length of the roll, with finer strands in each.
     vec3 bundle = noised(vec2(vRoll.y * .22 + sin(over * 4.) * .3, over * 7. + time * .25));
     vec3 strand = noised(vec2(vRoll.y * .8, over * 26. + bundle.x * 3.));
-    vec3 pore = noised(vWorld3.xz * 5. + vWorld3.y * 3.);
+    vec3 pore = noised(vWorld3.xz * 7. + vWorld3.y * 5.);
     vec3 forward = vec3(${along === 'x' ? '0., 0., travel' : 'travel, 0., 0.'});
     vec3 uphill = normalize(forward - n * dot(forward, n) + vec3(0., 1e-4, 0.));
-    n = normalize(n - uphill * (bundle.z * .5 + strand.z * .34 * close) - vec3(pore.y, 0., pore.z) * .1 * close);
+    n = normalize(n - uphill * (bundle.z * .5 + strand.z * .34 * close) - vec3(pore.y, 0., pore.z) * .16 * close);
     float groove = smoothstep(.2, .55, bundle.x) * (.75 + .25 * strand.x);
     float lip = smoothstep(.55, .95, tall) * smoothstep(-.1, .3, over);
     float front = smoothstep(.3, .5, over);
@@ -539,6 +539,9 @@ function contraction(root, u, along) {
     vec3 flesh = mix(accent * 1.2, tint * vec3(1.1, .8, .8), groove);
     float vessel = smoothstep(.05, .0, abs(vnoise(vec2(vRoll.y * .55, over * 3.2) + bundle.yz * .2) - .5)) * (1. - front * .6);
     flesh = mix(flesh, accent * vec3(1.1, .7, 1.4), vessel * .6);
+    // Up close, the skin is a mosaic of domed glands with dark mouths.
+    vec3 gland = cells(vec2(vRoll.y, over * 4.5) * 2.4 + pore.yz * .08, 0.);
+    flesh *= mix(1., (.55 + .55 * smoothstep(.02, .2, gland.y)) * (.5 + .5 * smoothstep(.06, .2, gland.x)) * (.85 + .3 * gland.z), close);
     col = flesh * (key * .6 + fill * .22) * shade * (.7 + .5 * strand.x);
     // Light carried through the thin lip, and the glow of the squeeze in the grooves of its face.
     col += tint * vec3(1.35, .5, .34) * lip * (.45 + .7 * strand.x) * (.8 + .2 * sin(time * 5. + vRoll.y * .6));
