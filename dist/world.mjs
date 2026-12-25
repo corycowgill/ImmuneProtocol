@@ -1571,7 +1571,7 @@ export class World {
     }
     this.updateSelfView(sim, input, dt, reduceMotion);
     const aiming = input.aim && !sim.reloading && !sim.repairing;
-    // Play is sharp from the suit's feet to the far wall. Only the closing shot after a lost mission
+    // Play is sharp from the suit's feet to the far side. Only the closing shot after a lost mission
     // is seen through a lens: the chamber softens behind what failed as the camera settles on it.
     if (this.post) this.post.lens = this.outro ? THREE.MathUtils.smoothstep(this.outro.t, .5, 2.2) : 0;
     // Each weapon and optic zooms by its own amount; the Lancet scope zooms furthest.

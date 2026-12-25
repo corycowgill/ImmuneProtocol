@@ -6,9 +6,10 @@
 //      combine   the scene with those brought back to full resolution along depth edges, and the
 //                first-person weapon (drawn into its own target so it never picks up mist);
 //   2. halve     the picture at half size, which feeds both the lens blur of a staged shot
-//                (High, Ultra; never in play) and the bloom: a soft-knee cut, then a chain of smaller copies and
-//                back up (13-tap down, tent up), so glows spread naturally around lit tissue,
-//                muzzle flashes and hazards;
+//                (High, Ultra; in play only a trace of this copy is mixed into the farthest
+//                scenery) and the bloom: a soft-knee cut, then a chain of smaller copies and back up
+//                (13-tap down, tent up), so glows spread naturally around lit tissue, muzzle
+//                flashes and hazards;
 //   3. finish    edge antialiasing, lens blur, bloom, a gentle chromatic fringe toward the edges,
 //                the arena's tint, a shoulder that keeps the colour of highlights, the arena's
 //                contrast, ACES tone mapping at the renderer's exposure times the arena's, then the
@@ -130,6 +131,10 @@ export function leavesCover(material) {
   material.blendDstAlpha = THREE.OneFactor;
   return material;
 }
+
+// The softness kept in play (High, Ultra): how much, as a blur size in pixels, and from how many
+// metres on it begins to come in. Nothing shows of it short of about 40 m.
+const TRACE = .9, TRACE_FROM = 26;
 
 export class PostFX {
   constructor(renderer) {
@@ -742,13 +747,15 @@ export class PostFX {
     combine.tWeapon.value = weaponScene.visible ? this.weaponTarget.texture : null;
     combine.tAir.value = this.airTarget.texture;
     combine.mistColor.value.setRGB(...look.mist);
-    combine.focusFar.value = look.focusFar ?? 13;
+    // `lens` (0 to 1) is raised for a shot that is staged, and brings the soft distance nearer.
+    const staged = lensBlur ? this.lens ?? 0 : 0;
+    combine.focusFar.value = TRACE_FROM + ((look.focusFar ?? 13) - TRACE_FROM) * staged;
     combine.lampHazeStrength.value = look.lampHaze ?? 0;
     combine.coverage.value = this.coverage.visible;
     // Blur radius in pixels, scaled with the frame so it looks the same at any resolution. In play
-    // there is none: the far side of the arena is where the next fight is. `lens` (0 to 1) is raised
-    // for a shot that is staged. Under a quarter of a pixel there is nothing to see.
-    let dof = lensBlur ? (look.dof ?? 0) * this.height / 1080 * (this.lens ?? 0) : 0;
+    // there is none: the far side of the arena is where the next fight is. Under a quarter of a
+    // pixel there is nothing to see.
+    let dof = lensBlur ? (look.dof ?? 0) * this.height / 1080 * staged : 0;
     if (dof < .25) dof = 0;
     // Its program is built with the first frame, behind the loading screen, not when it is wanted.
     const rehearse = lensBlur && !this.blurReady;
@@ -757,7 +764,7 @@ export class PostFX {
 
     // With bloom switched off the finish pass adds none of it, so the chain is not run at all.
     const bloom = options.bloom === false ? 0 : look.bloom * 2.8 / this.levels;
-    if (bloom || dof || rehearse) {
+    if (bloom || lensBlur) {
       this.halve.uniforms.tInput.value = this.hdr.texture;
       this.halve.uniforms.texel.value.set(1 / this.width, 1 / this.height);
       this.pass(this.halve, this.down[0]);
@@ -773,10 +780,17 @@ export class PostFX {
 
     const finish = this.finish.uniforms;
     finish.tInput.value = this.hdr.texture;
-    if (!bloom && finish.tBloom.value) this.releaseBloom();
+    // What is switched off gives its targets back, once. (The half-size copy serves both.)
+    const unlit = !bloom && finish.tBloom.value;
+    if (unlit) this.releaseBloom(lensBlur ? 1 : 0);
+    if (!lensBlur && finish.tBlur.value) {
+      this.blurTarget.dispose();
+      if (!bloom && !unlit) this.down[0].dispose();
+    }
     finish.tBloom.value = bloom ? this.up[0].texture : null;
-    if (!lensBlur && finish.tBlur.value) this.blurTarget.dispose();
-    finish.tBlur.value = lensBlur ? this.blurTarget.texture : null;
+    // In play the farthest scenery takes a little of the half-size copy instead, or fibres thinner
+    // than a pixel break into beads that crawl as the view turns. No pass is drawn for it.
+    finish.tBlur.value = !lensBlur ? null : dof > TRACE ? this.blurTarget.texture : this.down[0].texture;
     finish.resolution.value.set(this.width, this.height);
     finish.time.value = reduceMotion ? 0 : time;
     finish.exposure.value = renderer.toneMappingExposure * look.exposure;
@@ -788,7 +802,7 @@ export class PostFX {
     finish.grain.value = reduceMotion || options.grain === false ? 0 : look.grain;
     finish.rush.value = reduceMotion ? 0 : this.rush ?? 0;
     finish.focus.value = this.focus ?? 0;
-    finish.dofSize.value = dof;
+    finish.dofSize.value = lensBlur ? Math.max(dof, TRACE) : 0;
     finish.tint.value.set(...look.tint);
     finish.lift.value.set(...look.lift);
     finish.gain.value.set(...look.gain);
