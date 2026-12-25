@@ -499,8 +499,8 @@ export class Simulation {
     this.missions = this.organMission?.waves ?? (this.area === 'heart' ? HEART_MISSIONS : this.area === 'junction' ? JUNCTION_MISSIONS : MISSIONS);
     this.hasTutorial = tutorial && this.area === 'artery';
     this.bossPractice = bossPractice && this.area === 'brain';
-    // Whether suits are offered boosts (boosts.mjs). Not in training, nor in practice against one boss.
-    this.boostsOn = boosts && !this.hasTutorial && !this.bossPractice;
+    // Whether suits are offered boosts (boosts.mjs). Not in practice against one boss.
+    this.boostsOn = boosts && !this.bossPractice;
     const activeUpgrades = !this.hasTutorial && Array.isArray(upgrades) ? upgrades : [];
     this.baseMagazineSize = activeUpgrades.includes('deep-magazine') ? FIELD_UPGRADES['deep-magazine'].magazineSize : RULES.magazine;
     this.repairAmount = activeUpgrades.includes('fast-sealer') ? FIELD_UPGRADES['fast-sealer'].repairAmount : REPAIR_PER_CYCLE;
@@ -552,7 +552,7 @@ export class Simulation {
   // Opens the cards for every suit. `hold` is a pause made for them at the start of a mission that has
   // no other: its clocks wait (see stepBoosts) until the cards are closed.
   openBoosts(hold = false) {
-    if (!this.boostsOn) return false;
+    if (!this.boostsOn || this.tutorial) return false;
     for (const suit of this.squadSuits()) offerBoosts(this, suit);
     this.boostOpened = this.clock;
     this.boostHold = hold ? BOOST_BREAK.open : 0;

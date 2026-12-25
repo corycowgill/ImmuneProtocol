@@ -287,7 +287,7 @@ export class AbilityFX {
       // Bolts from the body that was hit, or from the tissue under the sealer, to each one they reach:
       // from the near side of one to the near side of the other, as both would hide its ends.
       const start = this.struck(at, 1, .2), ends = targets.map(target => this.struck(target, 1, .1));
-      this.shocks.push({ ...start, life: SHOCK * .6, targets: ends, light, strays: 0, exact: true });
+      this.shocks.push({ ...start, life: SHOCK * .6, full: SHOCK * .6, targets: ends, light, strays: 0, exact: true });
       flare(start, .5, 3);
       for (const end of ends) { flare(end, .7, 4); sparks(end, 7, 4); }
       this.flash(x, y, z, color, reduceMotion ? 5 : 12, .2);
@@ -379,14 +379,14 @@ export class AbilityFX {
     const calm = reduceMotion ? .3 : 1;
     lightning.batch.begin(camera);
     for (const shock of this.shocks) {
-      const base = floorHeight(shock.x, shock.z), left = shock.life / SHOCK;
+      const base = floorHeight(shock.x, shock.z), left = shock.life / (shock.full ?? SHOCK);
       from.set(shock.x, shock.exact ? shock.y : base + .4, shock.z);
       lightning.tint(shock.light?.channel ?? CHANNEL, shock.light?.halo ?? HALO);
       for (const target of shock.targets) {
         // Reaches every pathogen at first; the later strokes find only some of them.
         if (!shock.exact && random() > .35 + left) continue;
         to.set(target.x, target.y, target.z);
-        lightning.bolt(from, to, shock.exact ? .1 : .075, calm * (.35 + .65 * left) * (.7 + random() * .5), reduceMotion ? 0 : 2);
+        lightning.bolt(from, to, shock.exact ? .14 : .075, calm * (.35 + .65 * left) * (.7 + random() * .5), reduceMotion ? 0 : 2);
       }
       const strays = Math.round((reduceMotion ? 3 : 9) / 9 * (shock.strays ?? 9) * (.3 + .7 * left));
       for (let i = 0; i < strays; i++) {

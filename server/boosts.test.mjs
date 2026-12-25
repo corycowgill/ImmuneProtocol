@@ -42,12 +42,15 @@ test('every mission offers a choice at a pause, and three working cards with two
   }
 });
 
-test('nobody is offered boosts in training, in practice against a boss, or after the last wave', () => {
-  assert.equal(mission('artery', { tutorial: true }).boostOffer, null);
-  const training = mission('artery', { tutorial: true });
-  training.tutorial = null;
-  training.clearWave();
-  assert.equal(training.boostOffer, null);
+test('nobody is offered boosts during the lesson, in practice against a boss, or after the last wave', () => {
+  // The first mission of someone new to the game begins with a lesson, and offers boosts like any other after it.
+  const first = mission('artery', { tutorial: true });
+  assert.ok(first.tutorial);
+  assert.equal(first.openBoosts(), false);
+  assert.equal(first.boostOffer, null);
+  first.tutorial = null;
+  first.clearWave();
+  assert.equal(first.boostOffer.length, 3);
   assert.equal(mission('brain', { bossPractice: true }).boostOffer, null);
   const last = mission();
   last.wave = last.waves;
