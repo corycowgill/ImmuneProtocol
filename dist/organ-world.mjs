@@ -18,10 +18,10 @@ const UP = new THREE.Vector3(0, 1, 0);
 const PROFILES = {
   lungs: {
     surfaces: ['leukocyte', 'mucosa', 'mucosa'],
-    seed: 78121, floor: 0xf0bcb8, wall: 0xb890a8, ceiling: 0x98708c,
-    background: 0x0e1828, fog: 0x203a58, density: .031, back: 0xffdcd4, key: 0x8cb8ff,
+    seed: 78121, floor: 0xf6bcae, wall: 0xb890a8, ceiling: 0x98708c,
+    background: 0x0c1624, fog: 0x1c3552, density: .031, back: 0xffdcd4, key: 0x8cb8ff,
     low: 0x2a2648, accent: 0xffd8c4, atmosphere: 0xfad8e3, hazard: 0xbeeafa,
-    light: { sky: 0x9cb0e8, ambient: .6, backlight: 1.7, fill: .9, warm: 420, side: 160, anatomy: 0xf9e5f1 },
+    light: { sky: 0xa8b0e0, ambient: .42, backlight: 1.8, fill: .9, warm: 420, side: 160, anatomy: 0xf9e5f1 },
   },
   stomach: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
@@ -91,7 +91,8 @@ function centerGlow(group, map, x, y, z, color, strength, radius) {
   scatter.scale.set(radius * .40, radius * .32, 1);
   scatter.position.copy(light.position);
   group.add(scatter);
-  return light;
+  // The organ breathes, and the light deep in it with it: wave runs from -1 to 1.
+  return (depth, wave) => { light.intensity = strength * (1 + depth * wave); };
 }
 
 function shapeCurve(coords) {
@@ -160,6 +161,7 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
   const branches = [];
   const capillaries = [];
   const lungs = [];
+  const glows = [];
   const ringSkin = skin(0xd6a0a2);
   // Alveoli: taut, thin-walled sacs, each wrapped in its net of capillaries (four tiles of the net
   // round the waist, so every patch of the ball holds whole ones).
@@ -180,7 +182,7 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
     const throat = place(airway, new THREE.CylinderGeometry(3.6, 4.65, 11, 40, 4, true), skin(0x71545a, { side: THREE.DoubleSide, roughness: .58 }), 0, .95, -5.6);
     throat.rotation.x = -Math.PI / 2;
     throat.scale.z = .70;
-    centerGlow(root, glow, side * 15, 3.8, -23, side < 0 ? 0xffb0a0 : 0x90c0ff, side < 0 ? 230 : 360, 28);
+    glows.push(centerGlow(root, glow, side * 15, 3.8, -23, side < 0 ? 0xffb0a0 : 0x90c0ff, side < 0 ? 230 : 360, 28));
     for (let cluster = 0; cluster < 5; cluster++) {
       const x = side * (22 + Math.cos(cluster * 1.4) * 3);
       const z = -31 + cluster * 12;
@@ -210,9 +212,14 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
   }
   tubes(root, branches, skin(0xbf8490));
   tubes(root, capillaries, skin(0xa15e72));
+  // Faster while the exhale blows; counted up, so the breath never skips when its pace changes.
+  let breath = 0, last = 0;
   return (time, active) => {
+    breath += (time - last) * (active ? 1.8 : .83);
+    last = time;
+    for (const swell of glows) swell(.3, time && Math.sin(breath));
     for (const { bunch, phase } of lungs) {
-      const pulse = Math.sin(time * (active ? 1.8 : .83) + phase);
+      const pulse = Math.sin(breath + phase);
       bunch.scale.set(1 + pulse * .065, 1 + pulse * .088, 1 + pulse * .06);
     }
   };
@@ -376,8 +383,7 @@ function makeStomach(root, skin, lobe, random, glow) {
     return [Math.cos(angle) * radius, Math.sin(angle) * radius * .7, roll * .5 * (1 - t * .55) + pucker * .3 * t - t * t * 4.2 - Math.max(0, .12 - t) * 14];
   });
   place(root, throat, skin(0xc06a52, { side: THREE.DoubleSide, roughness: .4, clearcoat: .8 }), 0, 2.8, -34.4);
-  centerGlow(root, glow, -9, 3.5, -25, 0xffb858, 380, 37);
-  centerGlow(root, glow, 9, 2.9, -25, 0xc8d850, 300, 31);
+  const simmer = [centerGlow(root, glow, -9, 3.5, -25, 0xffb858, 380, 37), centerGlow(root, glow, 9, 2.9, -25, 0xc8d850, 300, 31)];
   const droplets = instances(root, lobe.small, new THREE.MeshPhysicalMaterial({
     color: 0x89834d, roughness: .21, clearcoat: .95, transparent: true, opacity: .63,
   }), 87, index => {
@@ -390,6 +396,8 @@ function makeStomach(root, skin, lobe, random, glow) {
   return (time, active, gastric) => {
     droplets.visible = gastric?.stage !== 'drained';
     droplets.position.y = Math.sin(time * 1.6) * (active ? .25 : .1);
+    simmer[0](.16, Math.sin(time * .9));
+    simmer[1](.22, Math.sin(time * 1.6));
   };
 }
 
@@ -559,9 +567,13 @@ function makeIntestines(root, skin, lobe, random, glow) {
   tubes(root, folds, skin(0xf0b0a2));
   tubes(root, pillars, skin(0xd08078));
   // The villus forest itself lives in level-props.mjs.
-  centerGlow(root, glow, 4, 4, -34, 0xffa078, 280, 28);
-  centerGlow(root, glow, -16, 3.3, -9, 0xffb890, 200, 23);
-  return () => {};
+  // Light passes down the gut from one glow to the next, as food does.
+  const far = centerGlow(root, glow, 4, 4, -34, 0xffa078, 280, 28);
+  const near = centerGlow(root, glow, -16, 3.3, -9, 0xffb890, 200, 23);
+  return time => {
+    far(.22, Math.sin(time * .7));
+    near(.22, Math.sin(time * .7 - 1.6 * !!time));
+  };
 }
 
 function makeColon(root, skin, lobe, random, glow) {
