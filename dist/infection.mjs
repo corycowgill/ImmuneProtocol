@@ -36,7 +36,7 @@ export const DISEASE = Object.freeze({
   junction: { rot: [.42, .24, .5], crust: [.74, .34, .36], bruise: [.46, .24, .66], stale: [.82, .62, .76], vein: [.55, .24, .95], dry: 0, fuzz: [0, 0, 0], ember: .08, rate: 1, spark: 7 },
   heart: { rot: [.5, .24, .34], crust: [.82, .4, .24], bruise: [.48, .24, .52], stale: [.84, .62, .62], vein: [.95, .3, .42], dry: 0, fuzz: [0, 0, 0], ember: .12, rate: 1.4, spark: 5 },
   // Mould: dull grey-green under pale velvet, its threads hardly lit.
-  lungs: { rot: [.34, .38, .28], crust: [.72, .7, .5], bruise: [.56, .6, .48], stale: [.9, .92, .7], vein: [.42, .56, .34], dry: 1, fuzz: [.34, .4, .28], ember: 0, rate: .6, spark: 4 },
+  lungs: { rot: [.27, .3, .22], crust: [.72, .7, .5], bruise: [.56, .6, .48], stale: [.9, .92, .7], vein: [.42, .56, .34], dry: 1, fuzz: [.24, .28, .19], ember: 0, rate: .6, spark: 4 },
   // Rot: brown and olive, soft and greasy, with something sour in the cracks.
   stomach: { rot: [.4, .28, .2], crust: [.86, .5, .26], bruise: [.58, .36, .32], stale: [.82, .6, .42], vein: [.95, .36, .06], dry: .1, fuzz: [0, 0, 0], ember: .22, rate: .7, spark: 6 },
   intestines: { rot: [.36, .34, .2], crust: [.8, .58, .32], bruise: [.56, .46, .36], stale: [.96, .86, .5], vein: [.56, .68, .1], dry: 0, fuzz: [0, 0, 0], ember: .18, rate: .8, spark: 6 },
@@ -145,11 +145,13 @@ export const LIFE_GLSL = COMMON + /* glsl */ `
   }
   // Light in the cracks where the rot is still eating.
   vec3 lifeEmber() { return lifeVein * lifeWay.y * smoothstep(.72, 1., lifeScab) * exp(-.35 * (lifeEdge - .9) * (lifeEdge - .9)) * lifeRotten; }
-  // The healing front: x its bright line, y the light left on the tissue behind it.
-  vec2 lifeMended(float away, float relief) {
-    if (lifeWave.w <= 0.) return vec2(0.);
-    float behind = lifeWave.z - away + (relief - .5) * 2.4;
-    return lifeWave.w * vec2(exp(-behind * behind * .55), smoothstep(0., 1.5, behind) * exp(-behind * .16));
+  // The healing front as light on a surface: a thin bright line, a breath of colour round it, and behind
+  // it the tissue glowing warm in its own colours (vessels most of all) until it has settled.
+  vec3 lifeMended(float away, float relief, vec3 albedo, float vessels) {
+    float behind = lifeWave.z - away + (relief - .5) * 1.8;
+    float line = exp(-behind * behind * 7.), halo = exp(-behind * behind * .35), after = smoothstep(-.4, 1.2, behind) * exp(-max(0., behind) * .13);
+    vec3 warm = vec3(1., .8, .52);
+    return lifeWave.w * ((warm * .42 + lifeHeal * .26) * line + (warm * albedo * .8 + lifeHeal * .02) * halo + warm * (albedo * 1.1 + .09 * vessels) * after);
   }
 `;
 
@@ -196,7 +198,7 @@ export function diseased(material) {
       }`);
     shader.fragmentShader = 'varying vec2 vLife;\nuniform vec3 lifeRot, lifeHeal;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       diffuseColor.rgb = mix(diffuseColor.rgb, lifeRot * (dot(diffuseColor.rgb, vec3(.4, .45, .15)) + .03) * 1.15, vLife.x * .94);
-      totalEmissiveRadiance = totalEmissiveRadiance * (1. - .85 * vLife.x) + lifeHeal * vLife.y * (.12 + diffuseColor.rgb);`);
+      totalEmissiveRadiance = totalEmissiveRadiance * (1. - .85 * vLife.x) + (lifeHeal * .12 + vec3(1., .8, .52) * diffuseColor.rgb * 2.4) * vLife.y;`);
   };
   material.customProgramCacheKey = function () { return (own ? own.call(this) : plain) + '|diseased'; };
   material.needsUpdate = true;
@@ -321,13 +323,14 @@ export class Infection {
     }
     this.underBoss(sim, dt, ease, swept);
     if (this.healing) {
-      // Without motion the whole of it simply fades.
-      this.fade = reduceMotion ? Math.max(0, 1 - t / 1.5) : 1;
-      if (t >= HEALING_TIME || rolled(t) > 210) {
+      // Without motion the whole of it simply fades, and what is still hurt fades in again.
+      this.fade = reduceMotion ? Math.abs(1 - t / (HEALING_TIME / 2)) : 1;
+      const done = t >= HEALING_TIME || !reduceMotion && rolled(t) > 210;
+      if (done || reduceMotion && t >= HEALING_TIME / 2) {
         for (const site of [...this.front, ...this.steps, ...this.healing.final ? this.nodes : []]) site.reach = 0;
         this.cured = this.healing.final;
-        this.healing = null; this.fade = 1;
       }
+      if (done) { this.healing = null; this.fade = 1; }
     }
     const worst = nodes.reduce((sum, node) => sum + 1 - Math.max(0, Math.min(1, node.health / 100)), 0) / Math.max(1, nodes.length);
     this.room += ((over ? 0 : Math.max(worst, this.press * .22)) - this.room) * Math.min(1, dt * .8);

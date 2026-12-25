@@ -105,22 +105,24 @@ test('a cleared wave is washed away and leaves the nodes their wounds; the last 
   }
 });
 
-test('with reduced motion nothing rolls or pulses: the rot fades', () => {
-  const infection = new Infection(), sim = fight('brain');
-  infection.setArea('brain'); run(infection, sim, 12, true);
-  assert.equal(LIFE.lifeTime.value, 0);
-  sim.remaining = 0; sim.outro = { remaining: 4, duration: 4, final: true };
-  let last = 1;
-  for (let i = 0; i < 40; i++) {
-    infection.update(sim, 1 / 30, true);
-    assert.equal(LIFE.lifeWave.value.w, 0);
-    assert.ok(LIFE.lifeShow.value <= last);
-    last = LIFE.lifeShow.value;
+test('with reduced motion nothing rolls or pulses: the rot fades, and a wound that is left fades in again', () => {
+  for (const final of [false, true]) {
+    const infection = new Infection(), sim = fight('brain');
+    sim.nodes[0].health = 40;
+    infection.setArea('brain'); run(infection, sim, 12, true);
+    assert.equal(LIFE.lifeTime.value, 0);
+    sim.remaining = 0; sim.outro = { remaining: 4, duration: 4, final };
+    let last = LIFE.lifeShow.value, least = 1;
+    for (let i = 0; i < 110; i++) {
+      infection.update(sim, 1 / 30, true);
+      assert.equal(LIFE.lifeWave.value.w, 0);
+      assert.ok(Math.abs(LIFE.lifeShow.value - last) < .06, 'no step in it that would be a flash');
+      last = LIFE.lifeShow.value; least = Math.min(least, last);
+    }
+    assert.ok(least < .05);
+    assert.equal(LIFE.lifeCount.value, final ? 0 : 1);
+    assert.equal(LIFE.lifeShow.value, 1, 'ready for what comes next');
   }
-  assert.ok(last < .2);
-  run(infection, sim, 3, true);
-  assert.equal(LIFE.lifeCount.value, 0);
-  assert.equal(LIFE.lifeShow.value, 1, 'ready for the next mission');
 });
 
 test('the ground dies under a boss and recovers behind it', () => {

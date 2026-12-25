@@ -489,10 +489,7 @@ const GROUND_GLOW = /* glsl */ `
 const GROUND_LIFE = /* glsl */ `
   totalEmissiveRadiance *= 1. - .85 * lifeRotten;
   totalEmissiveRadiance += lifeGlow * (1.35 - groundRelief) + lifeEmber();
-  if (lifeWave.w > 0.) {
-    vec2 mended = lifeMended(distance(vGroundWorld.xz, lifeWave.xy), groundRelief);
-    totalEmissiveRadiance += lifeHeal * (mended.x * (.25 + .9 * groundRelief) + mended.y * (groundMaskValue.a * .8 + .5 * diffuseColor.rgb));
-  }`;
+  if (lifeWave.w > 0.) totalEmissiveRadiance += lifeMended(distance(vGroundWorld.xz, lifeWave.xy), groundRelief, diffuseColor.rgb, groundMaskValue.a);`;
 
 // Patches a floor material in place with the ground treatment and the floor caustics.
 // `time` and `detail` are shared { value } uniforms; `maps` comes from paintGround (or null).
@@ -785,10 +782,7 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
         ${palette.glow ? 'totalEmissiveRadiance += shellGlow * min(1., shellVesselMask);' : ''}
         ${SHELL_LIGHT(palette.beat ?? .22)}
         totalEmissiveRadiance += lifeGlow * (1.35 - shellHeight);
-        if (lifeWave.w > 0.) {
-          vec2 mended = lifeMended(distance(vShellWorld.xz, lifeWave.xy) + max(0., vShellWorld.y) * .7, shellHeight);
-          totalEmissiveRadiance += lifeHeal * (mended.x * (.1 + .4 * shellHeight) + mended.y * (min(1., shellVesselMask) * .3 + .4 * diffuseColor.rgb));
-        }`)
+        if (lifeWave.w > 0.) totalEmissiveRadiance += .6 * lifeMended(distance(vShellWorld.xz, lifeWave.xy) + max(0., vShellWorld.y) * .7, shellHeight, diffuseColor.rgb, min(1., shellVesselMask));`)
       .replace('#include <fog_fragment>', SHELL_FOG)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         ${CREVICE('shellCrevice')}
