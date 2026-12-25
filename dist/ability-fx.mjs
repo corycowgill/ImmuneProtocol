@@ -173,7 +173,8 @@ export class AbilityFX {
     if (flat) ring.mesh.position.set(0, 0, 0);
     else ring.mesh.position.set(x, y, z);
     ring.mesh.rotation.set(0, 0, 0);
-    ring.mesh.scale.setScalar(1);
+    // The size the first update gives it: a facing ring drew one frame a metre wide, filling the view.
+    ring.mesh.scale.setScalar(flat ? 1 : radius * .15);
     Object.assign(ring, { life, duration: life, radius, flat, x, y, z, facing: false });
     return ring;
   }
@@ -187,6 +188,7 @@ export class AbilityFX {
 
   // Called with each simulation event (and the camera position for facing rings).
   note(event, reduceMotion) {
+    if (event.type === 'melee' && !reduceMotion) this.strike(event);
     if (event.type === 'stun') {
       const ground = floorHeight(event.x, event.z) + .06;
       this.ring(event.x, ground, event.z, VOLT, event.radius, .55);
@@ -211,17 +213,22 @@ export class AbilityFX {
     }
     if (event.type === 'melee' && event.hits) {
       for (const target of event.targets ?? []) {
-        this.ring(target.x, target.y, target.z, 0xffc98a, .65, .18, false).facing = true;
-        if (reduceMotion) continue;
-        this.fx.sprite(this.fx.flare, target, { size: .5, grow: 3, life: .05, color: [1, .82, .55], power: 3 });
-        for (let i = 0; i < 9; i++) {
-          const turn = this.random() * TAU, speed = 2 + this.random() * 4;
-          this.spark(target.x, target.y, target.z, Math.cos(turn) * speed, 1 + this.random() * 3, Math.sin(turn) * speed, [1, .72, .35], .2 + this.random() * .35, .01);
-        }
+        this.ring(target.x, target.y, target.z, 0xffc98a, .42, .18, false).facing = true;
       }
     }
     if (event.type === 'throw' && event.stage === 'bounce' && !reduceMotion) {
       this.ring(event.x, floorHeight(event.x, event.z) + .05, event.z, event.kind === 'stun' ? VOLT : JADE, .35, .18);
+    }
+  }
+
+  // A bash that connects: a hot spark-spitting flash where the butt met the body.
+  strike(event) {
+    for (const target of event.targets ?? []) {
+      this.fx.sprite(this.fx.flare, target, { size: .5, grow: 3, life: .05, color: [1, .82, .55], power: 3 });
+      for (let i = 0; i < 9; i++) {
+        const turn = this.random() * TAU, speed = 2 + this.random() * 4;
+        this.spark(target.x, target.y, target.z, Math.cos(turn) * speed, 1 + this.random() * 3, Math.sin(turn) * speed, [1, .72, .35], .2 + this.random() * .35, .01);
+      }
     }
   }
 

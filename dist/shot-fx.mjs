@@ -175,6 +175,162 @@ export function createMuzzleFlash() {
   return flash;
 }
 
+const CASES = 40, CASE_LIFE = 4.5;
+// Spent cases, by weapon: length and radius in metres (a little over life size, to read at a
+// glance), colours of the tube and its base, and how long after the shot the action throws it.
+const CASINGS = {
+  carbine: { length: .062, radius: .0092, tube: 0xd8a23c, delay: 0 },
+  pistol: { length: .036, radius: .0092, tube: 0xd8a23c, delay: 0 },
+  sniper: { length: .1, radius: .013, tube: 0xd29a38, delay: .34 },
+  shotgun: { length: .078, radius: .0165, tube: 0xb01a14, delay: .24 },
+};
+
+// Spent cases in the arena itself: thrown spinning from the ejection port, they bounce across the
+// floor, ring to rest and lie there a few seconds. One draw for all of them.
+export class CasingPool {
+  constructor(scene, floorHeight) {
+    this.floorHeight = floorHeight;
+    // A shouldered tube open at the mouth, a rim round its base: unit length, unit radius, base down.
+    const outline = [[0, -.5], [1, -.5], [1.12, -.49], [1.12, -.42], [.86, -.41], [1, -.36], [1, .5], [.8, .5], [.78, .1]];
+    const geometry = new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)), 9);
+    const base = new THREE.InstancedBufferAttribute(new Float32Array(CASES * 3).fill(1), 3);
+    this.mesh = new THREE.InstancedMesh(geometry, new THREE.MeshStandardMaterial({ metalness: .5, roughness: .27, side: THREE.DoubleSide }), CASES);
+    this.mesh.instanceColor = base;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.name = 'spent-cases';
+    this.mesh.frustumCulled = false;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+    this.items = Array.from({ length: CASES }, () => ({
+      left: 0, delay: 0, position: new THREE.Vector3(), velocity: new THREE.Vector3(), turn: new THREE.Quaternion(), axis: new THREE.Vector3(1, 0, 0), color: new THREE.Color(), size: new THREE.Vector3(),
+    }));
+    this.next = 0;
+    this.used = 0;
+    this.matrix = new THREE.Matrix4();
+    this.scale = new THREE.Vector3();
+    this.spin = new THREE.Quaternion();
+    this.flat = new THREE.Quaternion();
+  }
+
+  // `port`: called when the case leaves (a pumped shell leaves later than its shot), it fills in
+  // where from and how fast: port(position, velocity) → false if there is no gun to throw it.
+  eject(weapon, port) {
+    const kind = CASINGS[weapon];
+    if (!kind) return;
+    const index = this.next, item = this.items[index];
+    this.next = (index + 1) % CASES;
+    this.used = Math.max(this.used, this.next || CASES);
+    Object.assign(item, { left: CASE_LIFE, delay: kind.delay, port, spin: 16 + Math.random() * 20, resting: false, thickness: kind.radius });
+    item.size.set(kind.radius, kind.length, kind.radius);
+    item.color.set(kind.tube);
+    item.axis.set(Math.random() - .5, Math.random() * .35, Math.random() - .5).normalize();
+    item.turn.setFromUnitVectors(Y_AXIS, this.scale.set(Math.random() - .5, .2, -1).normalize());
+    this.mesh.setColorAt(index, item.color);
+    this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  update(dt) {
+    let shown = false;
+    for (let i = 0; i < this.used; i++) {
+      const item = this.items[i];
+      const { position, velocity } = item;
+      if (item.left > 0) {
+        if (item.port) {
+          item.delay -= dt;
+          if (item.delay <= 0) { if (item.port(position, velocity) === false) item.left = 0; item.port = null; }
+        } else {
+          item.left -= dt;
+          if (!item.resting) this.fly(item, dt);
+        }
+      }
+      const size = item.port ? 0 : Math.min(1, Math.max(0, item.left) / .4);
+      if (item.left > 0) shown = true;
+      this.mesh.setMatrixAt(i, this.matrix.compose(position, item.turn, this.scale.copy(item.size).multiplyScalar(Math.max(1e-5, size))));
+    }
+    this.mesh.visible = shown;
+    this.mesh.count = this.used;
+    if (shown) this.mesh.instanceMatrix.needsUpdate = true;
+    else this.used = this.next = 0;
+  }
+
+  fly(item, dt) {
+    const { position, velocity } = item;
+    velocity.y -= 10.5 * dt;
+    position.addScaledVector(velocity, dt);
+    item.turn.premultiply(this.spin.setFromAxisAngle(item.axis, item.spin * dt));
+    if (velocity.y > 0) return;
+    const floor = this.floorHeight(position.x, position.z, position.y + .3) + item.thickness;
+    if (position.y > floor) return;
+    position.y = floor;
+    if (velocity.y > -.9) {
+      // At rest on its side, pointing whichever way it last tumbled.
+      item.resting = true;
+      velocity.set(0, 1, 0).applyQuaternion(item.turn);
+      velocity.y = 0;
+      if (velocity.lengthSq() < .01) velocity.set(1, 0, 0);
+      item.turn.setFromUnitVectors(Y_AXIS, velocity.normalize());
+      return;
+    }
+    velocity.set(velocity.x * .55 + (Math.random() - .5) * .5, velocity.y * -.38, velocity.z * .55 + (Math.random() - .5) * .5);
+    item.spin *= .6;
+    item.axis.set(Math.random() - .5, .3, Math.random() - .5).normalize();
+  }
+
+  clear() {
+    for (const item of this.items) { item.left = 0; item.port = null; }
+    this.used = this.next = this.mesh.count = 0;
+    this.mesh.visible = false;
+  }
+}
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+// Smoke off the player's own barrel: a wisp thrown out by each shot and, once a long burst has
+// heated the barrel, threads that curl up from the muzzle after the trigger is let go. Always
+// thin: it must never veil what the player is shooting at.
+export class MuzzleHeat {
+  constructor() { this.reset(); }
+
+  reset() { this.heat = this.since = this.next = 0; }
+
+  // muzzle and direction in the arena; aim 0..1 thins the smoke while the sights are up.
+  shot(fx, weapon, muzzle, direction, aim, spark) {
+    this.heat = Math.min(16, this.heat + (weapon === 'shotgun' || weapon === 'sniper' ? 5 : weapon === 'pistol' ? .6 : 1));
+    this.since = 0;
+    const heavy = weapon === 'sniper' || weapon === 'shotgun';
+    for (let i = 0; i < (heavy ? 3 : 1); i++) {
+      const speed = 1.6 + Math.random() * (heavy ? 3.2 : 1.4);
+      fx.sprite(fx.smoke, muzzle, {
+        size: .05, to: (heavy ? .34 : .2) * (.7 + Math.random() * .6), snap: 6, life: .3 + Math.random() * .25, opacity: (heavy ? .2 : .12) * (1 - aim * .6), color: SMOKE,
+        vx: direction.x * speed + (Math.random() - .5) * .5, vy: direction.y * speed + .25, vz: direction.z * speed + (Math.random() - .5) * .5, drag: 5,
+      });
+    }
+    // Unburnt grains thrown forward out of the bigger guns, and now and then from a rifle.
+    const sparks = weapon === 'shotgun' ? 7 : weapon === 'sniper' ? 5 : Math.random() < .4 ? 1 : 0;
+    for (let i = 0; i < sparks; i++) {
+      const speed = 9 + Math.random() * 12, wide = weapon === 'shotgun' ? 5 : 2.6;
+      spark(muzzle.x, muzzle.y, muzzle.z, direction.x * speed + (Math.random() - .5) * wide, direction.y * speed + (Math.random() - .3) * wide,
+        direction.z * speed + (Math.random() - .5) * wide, GRAIN, .1 + Math.random() * .16, .006);
+    }
+  }
+
+  // `muzzle()` finds the muzzle in the arena; asked only when there is smoke to make.
+  update(dt, fx, muzzle, aim) {
+    this.since += dt;
+    this.heat = Math.max(0, this.heat - dt * 3.5);
+    if (this.heat < 4 || this.since < .1) return;
+    this.next -= dt;
+    if (this.next > 0) return;
+    this.next = .055;
+    const strength = Math.min(1, (this.heat - 2.5) / 5);
+    fx.sprite(fx.smoke, muzzle(), {
+      size: .025, to: .13 + Math.random() * .1, snap: 2.2, life: .6 + Math.random() * .5, opacity: .17 * strength * (1 - aim * .7), color: SMOKE,
+      vx: (Math.random() - .5) * .16, vy: .3 + Math.random() * .2, vz: (Math.random() - .5) * .16, drag: .8,
+    });
+  }
+}
+const SMOKE = [.8, .76, .73], GRAIN = [1, .6, .2];
+
 // Camera-facing ribbons, `size` quads in one draw. Colours are vertex colours, past 1 to bloom.
 // `liquid` ribbons blend normally instead of adding light, so a pathogen's fluid reads as wet
 // matter rather than glowing rays.
@@ -353,162 +509,6 @@ export class TracerPool {
     this.batch.begin(); this.batch.end();
   }
 }
-
-const CASES = 40, CASE_LIFE = 4.5;
-// Spent cases, by weapon: length and radius in metres (a little over life size, to read at a
-// glance), colours of the tube and its base, and how long after the shot the action throws it.
-const CASINGS = {
-  carbine: { length: .062, radius: .0092, tube: 0xd8a23c, delay: 0 },
-  pistol: { length: .036, radius: .0092, tube: 0xd8a23c, delay: 0 },
-  sniper: { length: .1, radius: .013, tube: 0xd29a38, delay: .34 },
-  shotgun: { length: .078, radius: .0165, tube: 0xb01a14, delay: .24 },
-};
-
-// Spent cases in the arena itself: thrown spinning from the ejection port, they bounce across the
-// floor, ring to rest and lie there a few seconds. One draw for all of them.
-export class CasingPool {
-  constructor(scene, floorHeight) {
-    this.floorHeight = floorHeight;
-    // A shouldered tube open at the mouth, a rim round its base: unit length, unit radius, base down.
-    const outline = [[0, -.5], [1, -.5], [1.12, -.49], [1.12, -.42], [.86, -.41], [1, -.36], [1, .5], [.8, .5], [.78, .1]];
-    const geometry = new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)), 9);
-    const base = new THREE.InstancedBufferAttribute(new Float32Array(CASES * 3).fill(1), 3);
-    this.mesh = new THREE.InstancedMesh(geometry, new THREE.MeshStandardMaterial({ metalness: .5, roughness: .27, side: THREE.DoubleSide }), CASES);
-    this.mesh.instanceColor = base;
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.name = 'spent-cases';
-    this.mesh.frustumCulled = false;
-    this.mesh.count = 0;
-    this.mesh.visible = false;
-    scene.add(this.mesh);
-    this.items = Array.from({ length: CASES }, () => ({
-      left: 0, delay: 0, position: new THREE.Vector3(), velocity: new THREE.Vector3(), turn: new THREE.Quaternion(), axis: new THREE.Vector3(1, 0, 0), color: new THREE.Color(), size: new THREE.Vector3(),
-    }));
-    this.next = 0;
-    this.used = 0;
-    this.matrix = new THREE.Matrix4();
-    this.scale = new THREE.Vector3();
-    this.spin = new THREE.Quaternion();
-    this.flat = new THREE.Quaternion();
-  }
-
-  // `port`: called when the case leaves (a pumped shell leaves later than its shot), it fills in
-  // where from and how fast: port(position, velocity) → false if there is no gun to throw it.
-  eject(weapon, port) {
-    const kind = CASINGS[weapon];
-    if (!kind) return;
-    const index = this.next, item = this.items[index];
-    this.next = (index + 1) % CASES;
-    this.used = Math.max(this.used, this.next || CASES);
-    Object.assign(item, { left: CASE_LIFE, delay: kind.delay, port, spin: 16 + Math.random() * 20, resting: false, thickness: kind.radius });
-    item.size.set(kind.radius, kind.length, kind.radius);
-    item.color.set(kind.tube);
-    item.axis.set(Math.random() - .5, Math.random() * .35, Math.random() - .5).normalize();
-    item.turn.setFromUnitVectors(Y_AXIS, this.scale.set(Math.random() - .5, .2, -1).normalize());
-    this.mesh.setColorAt(index, item.color);
-    this.mesh.instanceColor.needsUpdate = true;
-  }
-
-  update(dt) {
-    let shown = false;
-    for (let i = 0; i < this.used; i++) {
-      const item = this.items[i];
-      const { position, velocity } = item;
-      if (item.left > 0) {
-        if (item.port) {
-          item.delay -= dt;
-          if (item.delay <= 0) { if (item.port(position, velocity) === false) item.left = 0; item.port = null; }
-        } else {
-          item.left -= dt;
-          if (!item.resting) this.fly(item, dt);
-        }
-      }
-      const size = item.port ? 0 : Math.min(1, Math.max(0, item.left) / .4);
-      if (item.left > 0) shown = true;
-      this.mesh.setMatrixAt(i, this.matrix.compose(position, item.turn, this.scale.copy(item.size).multiplyScalar(Math.max(1e-5, size))));
-    }
-    this.mesh.visible = shown;
-    this.mesh.count = this.used;
-    if (shown) this.mesh.instanceMatrix.needsUpdate = true;
-    else this.used = this.next = 0;
-  }
-
-  fly(item, dt) {
-    const { position, velocity } = item;
-    velocity.y -= 10.5 * dt;
-    position.addScaledVector(velocity, dt);
-    item.turn.premultiply(this.spin.setFromAxisAngle(item.axis, item.spin * dt));
-    if (velocity.y > 0) return;
-    const floor = this.floorHeight(position.x, position.z, position.y + .3) + item.thickness;
-    if (position.y > floor) return;
-    position.y = floor;
-    if (velocity.y > -.9) {
-      // At rest on its side, pointing whichever way it last tumbled.
-      item.resting = true;
-      velocity.set(0, 1, 0).applyQuaternion(item.turn);
-      velocity.y = 0;
-      if (velocity.lengthSq() < .01) velocity.set(1, 0, 0);
-      item.turn.setFromUnitVectors(Y_AXIS, velocity.normalize());
-      return;
-    }
-    velocity.set(velocity.x * .55 + (Math.random() - .5) * .5, velocity.y * -.38, velocity.z * .55 + (Math.random() - .5) * .5);
-    item.spin *= .6;
-    item.axis.set(Math.random() - .5, .3, Math.random() - .5).normalize();
-  }
-
-  clear() {
-    for (const item of this.items) { item.left = 0; item.port = null; }
-    this.used = this.next = this.mesh.count = 0;
-    this.mesh.visible = false;
-  }
-}
-const Y_AXIS = new THREE.Vector3(0, 1, 0);
-
-// Smoke off the player's own barrel: a wisp thrown out by each shot and, once a long burst has
-// heated the barrel, threads that curl up from the muzzle after the trigger is let go. Always
-// thin: it must never veil what the player is shooting at.
-export class MuzzleHeat {
-  constructor() { this.reset(); }
-
-  reset() { this.heat = this.since = this.next = 0; }
-
-  // muzzle and direction in the arena; aim 0..1 thins the smoke while the sights are up.
-  shot(fx, weapon, muzzle, direction, aim, spark) {
-    this.heat = Math.min(16, this.heat + (weapon === 'shotgun' || weapon === 'sniper' ? 5 : weapon === 'pistol' ? .6 : 1));
-    this.since = 0;
-    const heavy = weapon === 'sniper' || weapon === 'shotgun';
-    for (let i = 0; i < (heavy ? 3 : 1); i++) {
-      const speed = 1.6 + Math.random() * (heavy ? 3.2 : 1.4);
-      fx.sprite(fx.smoke, muzzle, {
-        size: .05, to: (heavy ? .34 : .2) * (.7 + Math.random() * .6), snap: 6, life: .3 + Math.random() * .25, opacity: (heavy ? .2 : .12) * (1 - aim * .6), color: SMOKE,
-        vx: direction.x * speed + (Math.random() - .5) * .5, vy: direction.y * speed + .25, vz: direction.z * speed + (Math.random() - .5) * .5, drag: 5,
-      });
-    }
-    // Unburnt grains thrown forward out of the bigger guns, and now and then from a rifle.
-    const sparks = weapon === 'shotgun' ? 7 : weapon === 'sniper' ? 5 : Math.random() < .4 ? 1 : 0;
-    for (let i = 0; i < sparks; i++) {
-      const speed = 9 + Math.random() * 12, wide = weapon === 'shotgun' ? 5 : 2.6;
-      spark(muzzle.x, muzzle.y, muzzle.z, direction.x * speed + (Math.random() - .5) * wide, direction.y * speed + (Math.random() - .3) * wide,
-        direction.z * speed + (Math.random() - .5) * wide, GRAIN, .1 + Math.random() * .16, .006);
-    }
-  }
-
-  // `muzzle()` finds the muzzle in the arena; asked only when there is smoke to make.
-  update(dt, fx, muzzle, aim) {
-    this.since += dt;
-    this.heat = Math.max(0, this.heat - dt * 3.5);
-    if (this.heat < 4 || this.since < .1) return;
-    this.next -= dt;
-    if (this.next > 0) return;
-    this.next = .055;
-    const strength = Math.min(1, (this.heat - 2.5) / 5);
-    fx.sprite(fx.smoke, muzzle(), {
-      size: .025, to: .13 + Math.random() * .1, snap: 2.2, life: .6 + Math.random() * .5, opacity: .17 * strength * (1 - aim * .7), color: SMOKE,
-      vx: (Math.random() - .5) * .16, vy: .3 + Math.random() * .2, vz: (Math.random() - .5) * .16, drag: .8,
-    });
-  }
-}
-const SMOKE = [.8, .76, .73], GRAIN = [1, .6, .2];
 
 // The reticle projected in a reflex or red-dot sight's glass: a lit dot inside a broken ring,
 // drawn additively so it glows over whatever is behind the window. Faces +Z (back toward the eye).

@@ -5,7 +5,7 @@
 // convulses through a chain of ruptures before it explodes) and leaves gore, debris and a
 // fading puddle behind. Every resource here is pooled; a saturated pool only drops decoration.
 import * as THREE from './vendor/three.module.js';
-import { groundLevel } from './arena-scene.mjs';
+import { floorHeight } from './arena-scene.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
 import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
@@ -211,7 +211,7 @@ export class DeathFX {
 
   // What a body or a piece of one at (x, y, z) falls onto: the floor, a shelf or a low clot, but
   // not the top of an arch it is passing under.
-  ground(x, z, y) { return this.world.groundUnder?.(x, z, y) ?? groundLevel(x, z, this.world.clock); }
+  ground(x, z, y) { return this.world.groundUnder?.(x, z, y) ?? floorHeight(x, z); }
 
   // Remembers this step's kills (and pathogens a boss devoured) for the views that vanish.
   note(events, viewer) {
@@ -371,7 +371,7 @@ export class DeathFX {
     for (let i = 0; i < count; i++) this.fragment(point, skin, options.gore ?? corpse.recipe.gore, { heat: corpse.recipe.flash, ...options });
   }
 
-  splat(x, z, color, size, { grow = .22, life = 7, opacity = .92, from = Infinity } = {}) {
+  splat(x, z, color, size, { grow = .22, life = 7, opacity = .92, from = this.ground(x, z) + 1.2 } = {}) {
     let item = this.splatPool.pop();
     if (!item) {
       item = this.splats.shift();
@@ -566,7 +566,7 @@ export class DeathFX {
         if (!view.rig) break;
         dieNanonaut(view.rig, model, corpse, dt);
         // Once down, a pool spreads under it; after lying still it sinks into the tissue.
-        if (!corpse.puddle && corpse.t > 1.2) corpse.puddle = this.splat(model.position.x, model.position.z, recipe.gore, recipe.splat, { grow: .5, life: recipe.time, from: model.position.y });
+        if (!corpse.puddle && corpse.t > 1.2) corpse.puddle = this.splat(model.position.x, model.position.z, recipe.gore, recipe.splat, { grow: .5, life: recipe.time });
         const sink = Math.max(0, corpse.t - recipe.lie) / Math.max(.1, recipe.time - recipe.lie);
         model.position.y = corpse.position.y - sink * sink * .5; // where it stood, even up on a mound
         break;
