@@ -1323,7 +1323,7 @@ function organPillars(root, area, obstacles, random) {
   } else if (area === 'lymph') {
     // Fibre pillars: collagen cords wound together, splayed into roots at the floor and fanning out
     // over the roof they hold up.
-    const fibre = bioMaterial('neural', [1, 1], { color: 0xefe2e6, roughness: .4, clearcoat: .7 });
+    const fibre = bioMaterial('neural', [2, 6], { color: 0xefe2e6, roughness: .4, clearcoat: .45, clearcoatRoughness: .4, normalScale: new THREE.Vector2(.5, .5) });
     const strands = [];
     for (const [x, z, size] of obstacles) {
       for (let i = 0; i < 9; i++) {
