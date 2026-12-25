@@ -194,7 +194,7 @@ export class GameLoading {
         () => this.armory(),
         ...Object.keys(WEAPON_TYPES).map(weapon => () => this.cards(weapon)),
         () => { this.streaming = true; return this.ahead(likely()); },
-        () => lane.add('cosmetics', () => bitByBit(prepareWeaponCosmetics(this.world.renderer))),
+        () => lane.add('cosmetics', turn => bitByBit(prepareWeaponCosmetics(this.world.renderer), turn)),
         () => lane.add('other quality', turn => rehearseWeapons(this.world, [likely().weaponLoadout], { pause: turn })),
         ...last,
       ],
