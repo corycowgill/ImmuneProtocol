@@ -18,7 +18,8 @@ const FORWARD = new THREE.Vector3(0, 0, 1);
 const HIT_FLASH = new THREE.Color(0xfff0e0);
 const WHITE_HOT = new THREE.Color(0xfff2d8);
 const { clamp, damp, lerp, smoothstep } = THREE.MathUtils;
-const shortest = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+// An angle as the same turn between -PI and PI. (Its trigonometric form cost more than the rest of a pose.)
+const shortest = angle => angle > Math.PI || angle < -Math.PI ? angle - TAU * Math.round(angle / TAU) : angle;
 // Scratch vectors for a machine's laser beam, reused every frame.
 const LASER_FROM = new THREE.Vector3(), LASER_TO = new THREE.Vector3(), LASER_DIRECTION = new THREE.Vector3();
 
@@ -116,7 +117,7 @@ export function steerBody(enemy, view, dt, frameDt) {
   const heading = enemy.heading ?? 0;
   const want = !attacking && speed > .3 ? Math.atan2(body.vx, body.vz) : heading;
   view.facing ??= want;
-  const { rate, limit } = attacking ? { rate: TURN.attackRate, limit: TURN.attackLimit } : TURN;
+  const rate = attacking ? TURN.attackRate : TURN.rate, limit = attacking ? TURN.attackLimit : TURN.limit;
   const turn = clamp(shortest(want - view.facing) * (1 - Math.exp(-rate * dt)), -limit * dt, limit * dt);
   view.facing = shortest(view.facing + turn);
   if (dt > 0) body.yawRate = damp(body.yawRate, turn / dt, 6, dt);
@@ -132,17 +133,23 @@ export function steerBody(enemy, view, dt, frameDt) {
 // Returns the offset; the tilt it brings is read from it in the body's own frame.
 const REEL = { stiffness: 190, damping: 15, kick: 26, speed: 6 };
 export function reelBody(enemy, view, dt) {
-  const reel = view.reel ??= { offset: new THREE.Vector3(), velocity: new THREE.Vector3() };
+  const reel = view.reel ??= { offset: new THREE.Vector3(), velocity: new THREE.Vector3(), rest: true };
   if (view.knock) {
     const weight = clamp(95 / (45 + (enemy.maxHealth ?? 60)), .3, 1.1);
     reel.velocity.addScaledVector(view.knock, REEL.kick * weight).clampLength(0, REEL.speed);
+    if (view.knock.lengthSq() > 0) reel.rest = false;
     view.knock.set(0, 0, 0);
   }
   const { offset, velocity } = reel;
+  if (reel.rest) return offset;
   for (let left = Math.min(dt, .1); left > 1e-4; left -= 1 / 60) {
     const step = Math.min(left, 1 / 60);
     velocity.addScaledVector(offset, -REEL.stiffness * step).multiplyScalar(Math.exp(-REEL.damping * step));
     offset.addScaledVector(velocity, step);
+  }
+  if (velocity.lengthSq() + offset.lengthSq() < 1e-7) {
+    reel.rest = true;
+    velocity.set(0, 0, 0); offset.set(0, 0, 0);
   }
   return offset;
 }
@@ -215,6 +222,8 @@ function showGlint(world, enemy, view, reduceMotion) {
 // builds behind it, so it stands out as a dark shape against its own light at any range and on every
 // quality tier. The glow is drawn wider far off, where the body itself is only a few pixels.
 function showHeat(world, enemy, view, heat) {
+  if (!heat && !view.hot) return;
+  view.hot = heat > 0;
   const membrane = view.attackMembrane, tint = ATTACK_GLOW[enemy.type] ?? WHITE_HOT;
   tellColor.copy(tint).lerp(WHITE_HOT, smoothstep(heat, .6, 2.6) * .6);
   membrane?.attackHeat?.value.copy(tellColor).multiplyScalar(heat);
@@ -242,8 +251,8 @@ function orient(model, yaw, pitch, roll, front = 0) {
 // Tips a body away from what pushed it, about its own axes.
 function tipBack(view, push, yaw, amount) {
   const along = push.x * Math.sin(yaw) + push.z * Math.cos(yaw), across = push.x * Math.cos(yaw) - push.z * Math.sin(yaw);
-  view.model.rotation.x += clamp(along * amount, -.5, .5);
-  view.model.rotation.z -= clamp(across * amount, -.5, .5);
+  const { rotation } = view.model;
+  rotation.set(rotation.x + clamp(along * amount, -.5, .5), rotation.y, rotation.z - clamp(across * amount, -.5, .5));
 }
 
 function updateBotView(world, enemy, view, dt, reduceMotion) {
@@ -465,7 +474,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     const angle = view.phase + body.sway;
     const swim = reduceMotion ? 0 : Math.min(1, Math.abs(body.forward) / 3);
     // Yaw last, so pitch and roll are about the body's own axes whichever way it faces.
-    view.model.rotation.order = 'YXZ';
+    if (view.model.rotation.order !== 'YXZ') view.model.rotation.order = 'YXZ';
     orient(view.model, view.facing + (reduceMotion ? 0 : body.roll + Math.sin(angle * 3.1) * .18 * swim),
       reduceMotion ? 0 : clamp(body.forward * .05, -.1, .22) + Math.sin(angle * .74) * .09,
       reduceMotion ? 0 : clamp(-body.yawRate * .12, -.35, .35) + Math.sin(angle * .66) * .1, FRONT[enemy.type]);
@@ -515,11 +524,14 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     if (enemy.fragment) view.model.scale.multiplyScalar(.62);
     if (!reduceMotion && enemy.action !== 'cling') {
       const push = reelBody(enemy, view, frameDt);
-      view.model.position.add(push);
-      tipBack(view, push, view.model.rotation.y, 1.5);
+      if (!view.reel.rest) {
+        view.model.position.add(push);
+        tipBack(view, push, view.model.rotation.y, 1.5);
+      }
     } else view.knock?.set(0, 0, 0);
     showHeat(world, enemy, view, view.heat);
     // The Shellback's bare back smoulders behind its cool plates: that is the side to shoot.
+    if (view.guard && !view.hot) view.attackMembrane?.attackHeat?.value.setRGB(0, 0, 0);
     if (view.guard) view.attackMembrane?.attackHeat?.value.lerp(BARE_BACK, .5 + (reduceMotion ? 0 : .2 * Math.sin(world.clock * 2.6 + view.phase)));
     dressElite(world, enemy, view, reduceMotion);
     placeShadow(world, enemy, view, 1.6);
@@ -663,8 +675,8 @@ export function poseEnemyAttack(world, enemy, view, reduceMotion, dt = 1 / 60) {
   body.tense = damp(body.tense, pitch == null ? 0 : 1, pitch == null ? 9 : 24, dt);
   if (pitch != null) body.pitch = pitch * motion;
   if (body.tense > .001 && enemy.action !== 'cling') {
-    model.rotation.x = lerp(model.rotation.x, body.pitch ?? 0, body.tense);
-    model.rotation.z *= 1 - body.tense;
+    const { rotation } = model;
+    rotation.set(lerp(rotation.x, body.pitch ?? 0, body.tense), rotation.y, rotation.z * (1 - body.tense));
   }
   body.pull = damp(body.pull, pull * motion, pull * motion < body.pull ? 26 : 16, dt);
   if (tremble > .01 && !reduceMotion) {

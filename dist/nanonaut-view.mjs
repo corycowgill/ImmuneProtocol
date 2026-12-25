@@ -974,7 +974,6 @@ export function dieNanonaut(rig, model, corpse, dt, floorAt = () => 0) {
     rig.full = null;
     playFull(rig, corpse.humanDeath);
     rig.flash.visible = false;
-    corpse.settled = 0;
   }
   blend(rig, { [corpse.humanDeath]: 1 }, dt, 18);
   rig.mixer.update(dt);
