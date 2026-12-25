@@ -8,12 +8,13 @@ import { DeathFX, DEATHS, BOSS_GORE } from './death-fx.mjs';
 import { PostFX } from './post-fx.mjs';
 import { ImpactFX } from './impact-fx.mjs';
 import { bakeShellNoise, paintGround, patchGround, patchShell, SHELL_TIME } from './ground-fx.mjs';
+import { Infection, infect } from './infection.mjs';
 import { createRepairTool } from './repair-tool.mjs';
 import { createDroneView, droneModelReady } from './drone.mjs';
 import { createHeartValve } from './heart-valve.mjs';
 import { HEART_VALVES } from './heart-chamber.mjs';
 import { createTerrainView } from './terrain-view.mjs';
-import { tissueLight } from './tissue-light.mjs';
+import { KEY_LIGHT, keyDirection, tissueLight } from './tissue-light.mjs';
 // How strongly the captured arena lights and reflects in its own surfaces.
 const ENVIRONMENT_LIGHT = .9;
 // Helmet lamp strength per arena (candela): brighter where the walls are dark or far. Its light
@@ -216,12 +217,8 @@ export class World {
     const ambient = new THREE.HemisphereLight(0xf6d4ba, 0x5c3c4e, .93);
     this.scene.add(ambient);
     const backlight = new THREE.DirectionalLight(0xffbd9e, 1.4);
-    backlight.position.set(-12, 10, -16);
     this.scene.add(backlight);
     const fill = new THREE.DirectionalLight(0xb3c9e3, .77);
-    // High enough that its cool sheen breaks up on the relief instead of lying on the wet floor
-    // like ice, as it does at a grazing angle.
-    fill.position.set(5, 9, 14);
     this.scene.add(fill);
     const warm = new THREE.PointLight(0xff8969, 72, 24, 2);
     // Well above any head: a suit or a creature right beside a lamp this strong burns out to white.
@@ -328,6 +325,7 @@ export class World {
     // Close-range ground detail and the second blended tissue; off on Low quality.
     this.groundDetail = { value: LOW_MEMORY ? 0 : 1 };
     this.causticFloors = new Map();
+    this.infection = new Infection();
     this.tissueViews = [
       makeTissue(this.scene, this.glow, normal, this.random),
       makeTissue(this.scene, this.glow, normal, randomSource(327113), true),
@@ -627,6 +625,11 @@ export class World {
     this.scene.add(this.terrainView);
     canopy.scale.y = roofScale(this.area);
     shadeRoofline(wall.geometry, canopy.geometry, roofScale(this.area));
+    // Nothing healthy stands on dead ground: whatever the floor's and the walls' own shaders do not
+    // cover takes the infection from where it stands.
+    this.infection.paint(Math.min(TISSUE_ANISOTROPY, this.renderer.capabilities.getMaxAnisotropy()));
+    this.infection.setArea(this.area);
+    infect(arteryDetails, junctionDetails, heartDetails, tinyVessels, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView);
     // Flesh scatters light: every soft surface of this arena gets the subsurface terms.
     for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, tinyVessels, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
     this.scene.background.setHex(profile?.background ?? blood.background);
@@ -659,6 +662,12 @@ export class World {
       if (sun != null) backlight.color.setHex(sun);
       for (const name in this.areaLights) this.areaLights[name].intensity = strength[name] ?? this.areaLights[name].intensity;
     }
+    // Every arena is lit from its own side: low over the first node (KEY_LIGHT), with the cool fill
+    // across from it, high enough that its sheen breaks up on the relief instead of lying on the wet
+    // floor like ice.
+    keyDirection(this.area, backlight.position).multiplyScalar(22);
+    backlight.intensity *= KEY_LIGHT[this.area][2];
+    keyDirection(this.area, fill.position).multiplyScalar(-15).setY(9);
     this.deaths?.clear();
     this.post?.setArea(this.area);
     this.renderScale?.newScene();
@@ -1141,6 +1150,7 @@ export class World {
   }
 
   updateTissue(sim, dt, reduceMotion) {
+    this.infection.update(sim, dt, reduceMotion);
     for (let i = 0; i < sim.nodes.length; i++) {
       const node = sim.nodes[i];
       const view = this.tissueViews[i];
@@ -1160,6 +1170,13 @@ export class World {
       light.intensity = 5.2 + state * 1.1 + (healing ? 2.2 : 0);
       glowOrb.material.color.copy(healing ? REPAIR_LIGHT : this.palette);
       glowOrb.material.opacity = healing ? .10 : node.underAttack ? .049 : .017;
+      // The node's own tissue dies with it: its lobes darken toward the arena's rot, roots first.
+      const dying = Math.round((1 - state) * 50) / 50;
+      if (view.dying !== dying || view.dyingIn !== this.area) {
+        view.dying = dying; view.dyingIn = this.area;
+        view.healthy ??= [[core.material, .55], [view.membrane, .7], [fiber, .8], [view.shell, 1]].map(([material, most]) => [material, material.color.clone(), most]);
+        for (const [material, color, most] of view.healthy) this.infection.deaden(material.color.copy(color), Math.min(1, dying * 1.35) * most * .85);
+      }
       const beat = reduceMotion ? 0 : Math.max(0, Math.sin(this.clock * 3.7 + i * .73)) ** 3;
       organ.scale.set(1 + beat * .027, 1 + beat * .044, 1 + beat * .026);
       core.material.emissive.copy(this.palette);
@@ -1554,9 +1571,9 @@ export class World {
     }
     this.updateSelfView(sim, input, dt, reduceMotion);
     const aiming = input.aim && !sim.reloading && !sim.repairing;
-    // Aiming brings the far side into focus: the lens blur eases out so scoped shots stay sharp.
-    // The closing shot after a lost mission stays sharp too: it is framed on what failed.
-    if (this.post) this.post.sharpen = THREE.MathUtils.damp(this.post.sharpen ?? 0, aiming || this.outro ? 1 : 0, 10, dt);
+    // Play is sharp from the suit's feet to the far wall. Only the closing shot after a lost mission
+    // is seen through a lens: the chamber softens behind what failed as the camera settles on it.
+    if (this.post) this.post.lens = this.outro ? THREE.MathUtils.smoothstep(this.outro.t, .5, 2.2) : 0;
     // Each weapon and optic zooms by its own amount; the Lancet scope zooms furthest.
     // Aim zoom keeps each optic's magnification relative to the chosen field of view.
     const baseFov = this.fieldOfView ?? 80;

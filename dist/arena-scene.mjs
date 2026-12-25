@@ -971,7 +971,7 @@ export function makeTissue(scene, glow, floorNormal, random, secondary = false) 
   const ring = makeHealthRing();
   root.add(ring.mesh);
 
-  return { root, organ, core, membrane, fiber, glowOrb, light, channel, wound, ring, opening: 0 };
+  return { root, organ, core, shell, membrane, fiber, glowOrb, light, channel, wound, ring, opening: 0 };
 }
 
 // A segmented ring on the floor around a tissue node, lit in the node's HUD colour for the share

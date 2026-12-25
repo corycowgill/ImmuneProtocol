@@ -9,6 +9,7 @@ import { ARENA_GROWTH, beyondRim } from './arena-scale.mjs';
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
 import { bioTexture } from './bio-textures.mjs';
+import { keyDirection } from './tissue-light.mjs';
 import { addLevelDetails, placement } from './level-details.mjs';
 import { morphing, turned } from './ground-growth.mjs';
 import { addLandmarks, crystalBurst, crystalStone, glassy, landmarkSeed, roofHeight, roofScale } from './landmarks.mjs';
@@ -1516,29 +1517,29 @@ export function tectorialMembrane(root, time, random) {
 // it has no surface to see: brightest down its middle, softening to nothing on every side, combed
 // into drifting rays. It thins away in the fog, close up, and when looked along. One draw for all.
 // Returns its clock and where each beam lands, for a glow on the floor there.
-const SUN_SLOPE = new THREE.Vector3(.36, -1, .48).normalize();
-function lightShafts(root, color, count, random, scale) {
+// `from`: the way to the arena's key light (tissue-light.mjs).
+function lightShafts(root, color, count, random, scale, from) {
+  const slope = new THREE.Vector3(-from.x, 0, -from.z).setLength(.6).setY(-1).normalize();
   const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1, 1, 6));
   geometry.instanceCount = count;
   const crown = new Float32Array(count * 4), beam = new Float32Array(count * 4), landings = [];
   for (let i = 0; i < count; i++) {
     const angle = random() * TAU, r = .3 + random() * .6;
     const x = Math.cos(angle) * FLOOR_X * r, z = Math.sin(angle) * FLOOR_Z * r;
-    const top = roofHeight(x, z, scale), width = 2.2 + random() * 3, strength = .6 + random() * .4, length = top / -SUN_SLOPE.y;
+    const top = roofHeight(x, z, scale), width = 2.2 + random() * 3, strength = .6 + random() * .4, length = top / -slope.y;
     crown.set([x, top, z, length], i * 4);
     beam.set([width, strength, random() * 50, 0], i * 4);
-    landings.push({ x: x + SUN_SLOPE.x * length, z: z + SUN_SLOPE.z * length, radius: width * 1.5, strength });
+    landings.push({ x: x + slope.x * length, z: z + slope.z * length, radius: width * 1.5, strength });
   }
   geometry.setAttribute('crown', new THREE.InstancedBufferAttribute(crown, 4));
   geometry.setAttribute('beam', new THREE.InstancedBufferAttribute(beam, 4));
   const material = new THREE.ShaderMaterial({
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), tint: { value: new THREE.Color(color) }, time: { value: 0 } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), tint: { value: new THREE.Color(color) }, time: { value: 0 }, slope: { value: slope } },
     vertexShader: /* glsl */ `
-      attribute vec4 crown, beam;
+      attribute vec4 crown, beam; uniform vec3 slope;
       varying vec2 vBeam; varying vec3 vRay; varying float vNear;
       #include <fog_pars_vertex>
       void main() {
-        const vec3 slope = vec3(${SUN_SLOPE.toArray().map(v => v.toFixed(5)).join(', ')});
         float down = .5 - position.y;
         vec3 axis = crown.xyz + slope * crown.w * down, sight = axis - cameraPosition;
         vec3 across = cross(slope, sight);
@@ -1601,7 +1602,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
   const updates = [];
   let quality = true;
   const shaftColor = SHAFT_COLORS[area] ?? 0xffffff;
-  const shafts = lightShafts(root, shaftColor, area === 'brain' ? 4 : 7, random, roofScale(area));
+  const shafts = lightShafts(root, shaftColor, area === 'brain' ? 4 : 7, random, roofScale(area), keyDirection(area));
   const detailQuality = addLevelDetails(area, root, { time, nodes, obstacles, keepOff, floorHeight });
   const heartbeat = () => {
     const phase = (time.value / 1.15) % 1;

@@ -97,6 +97,7 @@ test('switching presets restores sample counts and passes without a resize', () 
   ]) {
     renderer.draws.length = 0;
     fx.setQuality(quality);
+    fx.lens = 1; // as in a staged shot, the only time the far blur is drawn
     fx.render(scene, camera, scene, camera, 0, false);
     assert.equal(renderer.draws.length, passes);
     assert.equal(fx.sceneTarget.samples, samples);
@@ -176,17 +177,20 @@ test('the far blur is drawn only while something is blurred, and never read stal
   const renderer = fakeRenderer(), fx = new PostFX(renderer);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
   const { tBlur, dofSize } = fx.finish.uniforms;
+  // Nothing is blurred in play; the first frame only runs the pass so that its program exists.
   const draw = () => { renderer.draws.length = 0; fx.render(scene, camera, scene, camera, 0, false); return renderer.draws.includes(fx.blurTarget); };
+  assert.ok(draw() && dofSize.value === 0, 'built with the first frame, behind the loading screen');
+  assert.ok(!draw() && dofSize.value === 0, 'and not drawn in play');
+  fx.lens = 1; // a staged shot
   assert.ok(draw() && dofSize.value > 0 && tBlur.value === fx.blurTarget.texture);
   // Bloom and blur share the half-size picture: it is drawn once, and also without bloom.
   assert.equal(renderer.draws.filter(target => target === fx.down[0]).length, 1);
   fx.options = { bloom: false };
   assert.ok(draw() && renderer.draws.includes(fx.down[0]));
   fx.options = {};
-  // Aiming takes the blur away, and with it the pass.
-  fx.sharpen = 1;
+  fx.lens = 0;
   assert.ok(!draw() && dofSize.value === 0);
-  fx.sharpen = 0;
+  fx.lens = 1;
   let released = 0;
   fx.blurTarget.addEventListener('dispose', () => released++);
   fx.options = { dof: false };

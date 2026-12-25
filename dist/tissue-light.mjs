@@ -9,6 +9,21 @@
 // tissueLight(root) turns it on for the soft, non-metallic surfaces under an environment root.
 import * as THREE from './vendor/three.module.js';
 
+// Each arena's key light: where it stands, seen from where the suit starts (degrees round to the
+// right from straight ahead, and up from the horizon), and its strength against the arena's own. It
+// stands low beyond the first tissue node, so its shine on the wet ground is a road from the
+// player's feet to where the fight is, and what lies between stands dark against it. The shafts from
+// the roof (level-props.mjs) fall from the same side.
+export const KEY_LIGHT = Object.freeze({
+  artery: [0, 14, 1.7], junction: [-27, 17, 1.7], heart: [-3, 20, 1.6], lungs: [-24, 26, 1.35], stomach: [-32, 16, 1.5],
+  intestines: [-17, 19, 1.4], colon: [-27, 22, 1.35], lymph: [-40, 18, 1.7], ear: [-34, 13, 1.7], brain: [-29, 16, 1.6],
+});
+// The way to that light, as a unit vector.
+export function keyDirection(area, out = new THREE.Vector3()) {
+  const [round, up] = (KEY_LIGHT[area] ?? KEY_LIGHT.artery).map(angle => angle * Math.PI / 180);
+  return out.set(Math.sin(round) * Math.cos(up), Math.sin(up), -Math.cos(round) * Math.cos(up));
+}
+
 const DIFFUSE = 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );';
 const SCATTER = /* glsl */ `
   #ifdef TISSUE_SSS
