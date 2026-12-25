@@ -399,9 +399,12 @@ export function useMelee(sim, suit, input, dt) {
     if (!(gap <= reach && facing >= arc) && !latchedNearby) continue;
     hits.push({ enemy, dx, dz, distance });
   }
-  const freed = [];
+  const freed = [], points = [];
   for (const { enemy, dx, dz, distance } of hits) {
-    const point = { x: enemy.x, y: enemy.y, z: enemy.z };
+    // Struck on the side that faces the suit, where the blow can be seen to land.
+    const near = distance < 1e-3 ? 0 : Math.min(1, (enemy.radius ?? .8) * .92 / distance);
+    const point = { x: enemy.x - dx * near, y: enemy.y, z: enemy.z - dz * near };
+    points.push(point);
     if (interrupt(sim, enemy, stagger)) freed.push(enemy.id);
     if (pushable(enemy)) {
       const awayX = distance < 1e-3 ? forwardX : dx / distance;
@@ -414,7 +417,7 @@ export function useMelee(sim, suit, input, dt) {
   }
   sim.events.push({
     type: 'melee', playerId: player.id, hits: hits.length, freed: freed.length,
-    x: player.x, y: player.y, z: player.z, targets: hits.map(({ enemy }) => ({ x: enemy.x, y: enemy.y, z: enemy.z })),
+    x: player.x, y: player.y, z: player.z, targets: points,
   });
   if (hits.length) sim.ai?.emit?.('combat', player, { owner: -1, radius: 14 });
 }
