@@ -18,7 +18,7 @@ test('repeated explosions and rocket trails keep bounded reusable GPU resources'
   const fx = effects();
   const children = fx.scene.children.length;
   const capacities = [fx.spritePool.length, fx.ringPool.length, fx.rocketPool.length];
-  const sprites = new Set(fx.spritePool.map(item => item.sprite));
+  const sprites = new Set(fx.spritePool);
   const geometry = new Set(fx.ringPool.map(item => item.ring.geometry));
   const start = new THREE.Vector3(0, 1, 0), end = new THREE.Vector3(0, 1, -10);
   for (let run = 0; run < 80; run++) {
@@ -28,7 +28,7 @@ test('repeated explosions and rocket trails keep bounded reusable GPU resources'
     assert.equal(fx.sprites.length + fx.rings.length + fx.rockets.length, 0);
     assert.deepEqual([fx.spritePool.length, fx.ringPool.length, fx.rocketPool.length], capacities);
     assert.equal(fx.scene.children.length, children);
-    assert.ok(fx.spritePool.every(item => sprites.has(item.sprite)));
+    assert.ok(fx.spritePool.every(item => sprites.has(item)));
     assert.ok(fx.ringPool.every(item => geometry.has(item.ring.geometry)));
   }
 });
@@ -45,15 +45,76 @@ test('saturation drops only decorative effects and clear returns every resource 
   fx.clear(); fx.clear();
   assert.deepEqual([fx.spritePool.length, fx.ringPool.length, fx.rocketPool.length], capacities);
   assert.equal(new Set(fx.spritePool).size, capacities[0]);
-  assert.ok(fx.scene.children.every(child => !child.isSprite || !child.visible));
+  assert.equal(fx.batch.mesh.visible, false);
+  assert.equal(fx.batch.mesh.geometry.instanceCount, 0);
   assert.ok(fx.lights.every(light => light.intensity === 0 && light.userData.remaining === 0));
-  const sprite = fx.sprite(fx.smoke, { x: 0, y: 0, z: 0 }, { size: 1, life: 1, delay: .5, vx: 3, cool: true });
+  const sprite = fx.sprite(fx.smoke, { x: 0, y: 0, z: 0 }, { size: 1, life: 1, delay: .5, vx: 3, fuel: 1 });
   fx.clear();
   assert.equal(fx.sprite(fx.glow, { x: 1, y: 2, z: 3 }, { size: 2, life: 1 }), sprite);
   const item = fx.sprites[0];
   assert.equal(item.delay, 0);
-  assert.equal(item.vx, undefined);
-  assert.equal(item.cool, false);
+  assert.equal(item.vx, 0);
+  assert.equal(item.heat, 0);
+});
+
+test('every soft sprite of a blast is drawn in one instanced call, farthest first', () => {
+  const fx = effects(), camera = new THREE.PerspectiveCamera();
+  camera.updateMatrixWorld();
+  const { geometry } = fx.batch.mesh, place = geometry.attributes.place;
+  for (const z of [-4, -12, -8]) fx.sprite(fx.smoke, { x: 0, y: 1, z }, { size: 1, life: 1 });
+  fx.sprite(fx.smoke, { x: 0, y: 1, z: -6 }, { size: 1, life: 1, delay: .5 });
+  fx.draw(camera);
+  // The one still waiting its turn is not drawn.
+  assert.equal(geometry.instanceCount, 3);
+  assert.deepEqual([place.getZ(0), place.getZ(1), place.getZ(2)], [-12, -8, -4]);
+  fx.clear();
+  const meshes = fx.scene.children.filter(child => child.visible).length;
+  fx.explode(0, 1, -9);
+  fx.draw(camera);
+  assert.ok(geometry.instanceCount > 10);
+  // The batch and the ground ring.
+  assert.equal(fx.scene.children.filter(child => child.visible).length, meshes + 2);
+});
+
+test('a blast lights the arena on the very frame it goes off, and burns in its own colour', () => {
+  const fx = effects();
+  fx.explode(0, 1, -5);
+  const lit = fx.lights.filter(light => light.intensity > 0);
+  assert.equal(lit.length, 1);
+  assert.ok(lit[0].color.r > lit[0].color.g && lit[0].color.g > lit[0].color.b);
+  fx.clear();
+  fx.explode(0, 1, -5, 5, false, 'antibody');
+  const jade = fx.lights.find(light => light.intensity > 0);
+  assert.ok(jade.color.g > jade.color.r);
+  assert.ok(fx.sprites.filter(item => item.fuel > 0).every(item => item.ember[1] > item.ember[0]));
+});
+
+test('reduced motion and low quality build a blast from fewer sprites', () => {
+  const fx = effects();
+  const count = (reduceMotion, low) => {
+    fx.clear(); fx.low = low; fx.explode(0, 1, -5, 5, reduceMotion);
+    return fx.sprites.length;
+  };
+  const full = count(false, false);
+  assert.ok(count(true, false) < full * .5);
+  assert.ok(count(false, true) < full * .5);
+});
+
+test('a rocket is out of sight until it has cleared the tube, and trails smoke by distance', () => {
+  for (const frame of [1 / 30, 1 / 120]) {
+    const fx = effects();
+    fx.launch(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, -20), 1, false);
+    const [{ model }] = fx.rockets;
+    let puffs = 0;
+    const { sprite } = fx;
+    fx.sprite = (...args) => { if (args[0] === fx.smoke) puffs++; return sprite.apply(fx, args); };
+    for (let t = 0; t < .9; t += frame) {
+      fx.update(frame);
+      assert.equal(model.visible, -model.position.z > 1.2);
+    }
+    // One for every .75 m past the first two, whatever the frame rate.
+    assert.ok(Math.abs(puffs - 21) <= 2, String(puffs));
+  }
 });
 
 test('reused pathogen rigs retain isolated membrane materials and reset combat state', () => {

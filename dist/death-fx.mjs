@@ -5,7 +5,7 @@
 // convulses through a chain of ruptures before it explodes) and leaves gore, debris and a
 // fading puddle behind. Every resource here is pooled; a saturated pool only drops decoration.
 import * as THREE from './vendor/three.module.js';
-import { floorHeight } from './arena-scene.mjs';
+import { groundLevel } from './arena-scene.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
 import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
@@ -13,6 +13,7 @@ import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, w
 const TAU = Math.PI * 2;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const TMP = new THREE.Vector3();
+const ROLL = new THREE.Quaternion();
 
 function findMesh(object) {
   let mesh = null;
@@ -76,6 +77,63 @@ export function deathRecipe(enemy) {
   return DEATHS[enemy.type] ?? DEATHS.virus;
 }
 
+// The shapes a chunk comes in, as DeathFX.chunkMeshes orders them.
+const SHAPES = ['blob', 'shard', 'rod'];
+
+// `count` copies of a geometry in one draw, each with a colour and one more attribute of its own.
+function instances(scene, geometry, material, count, name, width) {
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
+  geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(count * width), width));
+  for (const attribute of [mesh.instanceMatrix, mesh.instanceColor, geometry.attributes[name]]) attribute.setUsage(THREE.DynamicDrawUsage);
+  mesh.userData.attributes = [mesh.instanceMatrix, mesh.instanceColor, geometry.attributes[name]];
+  mesh.frustumCulled = mesh.visible = false;
+  mesh.count = 0;
+  scene.add(mesh);
+  return mesh;
+}
+
+// Draws an instanced mesh's first `count` copies, sending only those to the GPU.
+function show(mesh) {
+  mesh.visible = mesh.count > 0;
+  if (!mesh.count) return;
+  for (const attribute of mesh.userData.attributes) {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, mesh.count * attribute.itemSize);
+    attribute.needsUpdate = true;
+  }
+}
+
+function chunkMaterial({ map, normalMap }) {
+  const material = new THREE.MeshStandardMaterial({ map, normalMap });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 finish;\nvarying vec4 vFinish;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFinish = finish;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vFinish;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.26, .38, vFinish.a);')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = .75 * vFinish.a;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vFinish.rgb;');
+  };
+  material.customProgramCacheKey = () => 'debris';
+  return material;
+}
+
+function puddleMaterial({ map, normalMap }) {
+  const material = new THREE.MeshStandardMaterial({
+    map, normalMap, normalScale: new THREE.Vector2(1.4, 1.4), transparent: true, depthWrite: false, roughness: .1, metalness: .08,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float soak;\nvarying float vSoak;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoak = soak;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSoak;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vSoak;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vColor * .1;');
+  };
+  material.customProgramCacheKey = () => 'puddles';
+  return material;
+}
+
 export class DeathFX {
   constructor(world) {
     this.world = world;
@@ -92,19 +150,25 @@ export class DeathFX {
     this.black = new THREE.Color(0);
     this.restQuat = new THREE.Quaternion();
     this.restEuler = new THREE.Euler();
-    this.geometries = {
+    // Wet tissue with veins and mottling, tinted per chunk; machine scrap wears it as grime.
+    const flesh = fleshTextures();
+    // Lumps, shards and rods: one draw per shape however many fly. `finish` is what each chunk
+    // glows with, and whether it is metal.
+    const lump = chunkMaterial(flesh);
+    this.chunkMeshes = Object.entries({
       blob: lumpGeometry(),
       shard: new THREE.TetrahedronGeometry(.55, 0),
       rod: new THREE.CylinderGeometry(.13, .1, 1, 6, 3),
-    };
-    // Wet tissue with veins and mottling, tinted per chunk; machine scrap wears it as grime.
-    const flesh = fleshTextures();
-    this.chunkPool = Array.from({ length: CHUNKS }, () => {
-      const mesh = new THREE.Mesh(this.geometries.blob, new THREE.MeshStandardMaterial({ roughness: .32, map: flesh.map, normalMap: flesh.normalMap }));
-      mesh.visible = false;
-      this.scene.add(mesh);
-      return { mesh, velocity: new THREE.Vector3(), spin: new THREE.Vector3(), size: new THREE.Vector3() };
+    }).map(([shape, geometry]) => {
+      const mesh = instances(this.scene, geometry, lump, CHUNKS, 'finish', 4);
+      mesh.name = 'debris-' + shape;
+      return mesh;
     });
+    this.chunkPool = Array.from({ length: CHUNKS }, () => ({
+      mesh: new THREE.Object3D(), // Its pose only: the instances above are what is drawn.
+      shape: 0, tint: new THREE.Color(), glow: new THREE.Color(), metal: 0,
+      velocity: new THREE.Vector3(), spin: new THREE.Vector3(), size: new THREE.Vector3(),
+    }));
     // Each fragment owns its geometry (its skin UVs are remapped per spawn) and two materials:
     // the species' skin outside, raw tissue inside and along the tear.
     const shapes = [
@@ -130,26 +194,24 @@ export class DeathFX {
       return { mesh, skin, inner, fragment: true, velocity: new THREE.Vector3(), spin: new THREE.Vector3(), size: new THREE.Vector3(), glow: new THREE.Color(), hot: new THREE.Color() };
     });
     for (const item of this.fragmentPool) item.pool = this.fragmentPool;
-    const puddle = splatTextures();
-    const plane = new THREE.PlaneGeometry(1, 1);
-    this.splatPool = Array.from({ length: SPLATS }, () => {
-      const mesh = new THREE.Mesh(plane, new THREE.MeshStandardMaterial({
-        map: puddle.map, normalMap: puddle.normalMap, normalScale: new THREE.Vector2(1.4, 1.4),
-        transparent: true, depthWrite: false, roughness: .1, metalness: .08,
-        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-      }));
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.renderOrder = 1;
-      mesh.visible = false;
-      this.scene.add(mesh);
-      return { mesh };
-    });
+    this.splatMesh = instances(this.scene, new THREE.PlaneGeometry(1, 1), puddleMaterial(splatTextures()), SPLATS, 'soak', 1);
+    this.splatMesh.name = 'puddles';
+    this.splatMesh.renderOrder = 1;
+    this.splatPool = Array.from({ length: SPLATS }, () => ({
+      position: new THREE.Vector3(), turn: new THREE.Quaternion(), color: new THREE.Color(),
+    }));
+    this.matrix = new THREE.Matrix4();
+    this.scale = new THREE.Vector3();
   }
 
   get fx() { return this.world.explosions; }
   get low() { return this.world.quality === 'low'; }
 
   random() { return this.world.random ? this.world.random() : Math.random(); }
+
+  // What a body or a piece of one at (x, y, z) falls onto: the floor, a shelf or a low clot, but
+  // not the top of an arch it is passing under.
+  ground(x, z, y) { return this.world.groundUnder?.(x, z, y) ?? groundLevel(x, z, this.world.clock); }
 
   // Remembers this step's kills (and pathogens a boss devoured) for the views that vanish.
   note(events, viewer) {
@@ -191,7 +253,7 @@ export class DeathFX {
       id, view, enemy, dir: this.push.clone(), recipe, radius, scale, delay, t: 0, fired: 0, landed: false, tick: 0,
       kind: enemy.type,
       position: model.position.clone(), rotation: model.rotation.clone(), size: model.scale.clone(),
-      floor: floorHeight(model.position.x, model.position.z),
+      floor: this.ground(model.position.x, model.position.z, model.position.y),
       velocity: new THREE.Vector3(this.push.x, 0, this.push.z).multiplyScalar(recipe.style === 'crash' ? 2.6 : 1.1),
       spin: new THREE.Vector3((this.random() - .5) * 7, (this.random() - .5) * 4, (this.random() - .5) * 7),
       devour: kill.devour,
@@ -206,27 +268,29 @@ export class DeathFX {
     return true;
   }
 
-  // Shows one debris chunk and one puddle (or hides them again) so their shaders compile while
-  // the arena is being prepared rather than on the first kill.
+  // Shows one of each piece of debris and a puddle (or hides them again) so their shaders compile
+  // while the arena is being prepared rather than on the first kill.
   warm(on, at = { x: 0, y: 0, z: 0 }) {
-    const chunk = this.chunkPool[0], splat = this.splatPool[0], fragment = this.fragmentPool[0];
-    if (!chunk || !splat || !fragment) return;
-    chunk.mesh.visible = splat.mesh.visible = on;
+    if (!on) { this.clear(); this.fragmentPool[0].mesh.visible = false; return; }
+    ['blob', 'shard', 'rod'].forEach((shape, i) => this.chunk({ x: at.x + i * .5, y: at.y + 1, z: at.z }, 0x803020, { shape, stain: false }));
+    this.splat(at.x, at.z, 0x803020, 1);
+    this.updateChunks(1 / 60);
+    this.updateSplats(1 / 60);
     // A fragment dressed in any loaded species' skin compiles the fragment shaders too.
+    const fragment = this.fragmentPool[0];
     let skin = null;
-    for (const template of this.world.enemyModels?.values?.() ?? []) if ((skin = skinOf(template.getObjectByName('attack-membrane')))) break;
-    fragment.mesh.visible = on && !!skin;
-    if (on && skin) {
-      wearSkin(fragment.skin, skin.material);
-      fragment.mesh.position.set(at.x + .5, at.y + .4, at.z);
-      fragment.mesh.scale.setScalar(.3);
-    }
-    if (on) {
-      chunk.mesh.position.set(at.x, at.y + .4, at.z);
-      chunk.mesh.scale.setScalar(.2);
-      splat.mesh.position.set(at.x, at.y + .04, at.z);
-      splat.mesh.scale.set(1, 1, 1);
-    }
+    for (const template of this.world.enemyModels?.values?.() ?? []) skin ??= skinOf(template.getObjectByName('attack-membrane'));
+    fragment.mesh.visible = !!skin;
+    if (!skin) return;
+    wearSkin(fragment.skin, skin.material);
+    fragment.mesh.position.set(at.x + .5, at.y + .4, at.z);
+    fragment.mesh.scale.setScalar(.3);
+  }
+
+  // Works out where a species' skin lies on its texture, 4 to 40 ms that its first death would
+  // otherwise wait for. A generator, so preparation can take a breath between species.
+  * skins() {
+    for (const template of this.world.enemyModels?.values?.() ?? []) yield skinOf(template.getObjectByName('attack-membrane'));
   }
 
   dying(id) {
@@ -239,14 +303,11 @@ export class DeathFX {
     const item = this.chunkPool.pop();
     if (!item) return;
     const { mesh, velocity, spin } = item;
-    mesh.geometry = this.geometries[shape];
-    const material = mesh.material;
-    material.color.setHex(color);
-    material.metalness = metal ? .75 : 0;
-    material.roughness = metal ? .38 : .26;
-    material.emissive.setHex(glow || color);
+    item.shape = SHAPES.indexOf(shape);
+    item.tint.setHex(color);
     // Wet tissue catches the arena light: a little self-glow keeps red chunks readable on a red floor.
-    material.emissiveIntensity = glow ? 1.4 : .45;
+    item.glow.setHex(glow || color).multiplyScalar(glow ? 1.4 : .45);
+    item.metal = metal ? 1 : 0;
     const angle = this.random() * TAU;
     const out = speed * (.45 + this.random() * .75);
     velocity.set(Math.cos(angle) * out + this.push.x * speed * .35, up * (.5 + this.random() * .8), Math.sin(angle) * out + this.push.z * speed * .35);
@@ -310,29 +371,30 @@ export class DeathFX {
     for (let i = 0; i < count; i++) this.fragment(point, skin, options.gore ?? corpse.recipe.gore, { heat: corpse.recipe.flash, ...options });
   }
 
-  splat(x, z, color, size, { grow = .22, life = 7, opacity = .92 } = {}) {
+  splat(x, z, color, size, { grow = .22, life = 7, opacity = .92, from = Infinity } = {}) {
     let item = this.splatPool.pop();
     if (!item) {
       item = this.splats.shift();
       if (!item) return null;
     }
-    const { mesh } = item;
-    mesh.material.color.setHex(color);
-    mesh.material.emissive.setHex(color);
-    mesh.material.emissiveIntensity = .1;
-    mesh.material.opacity = opacity;
-    mesh.position.set(x, floorHeight(x, z) + .035 + this.random() * .01, z);
-    mesh.rotation.z = this.random() * TAU;
-    mesh.scale.set(.01, .01, 1);
-    mesh.visible = true;
+    item.color.setHex(color);
+    const y = this.ground(x, z, from);
+    item.position.set(x, y + .035 + this.random() * .01, z);
+    // Laid to the slope it lies on, so a wide puddle neither floats nor dives under a rise; over a
+    // ledge it stays level.
+    const reach = Math.max(.15, size * .35);
+    const dx = this.ground(x + reach, z, y) - this.ground(x - reach, z, y), dz = this.ground(x, z + reach, y) - this.ground(x, z - reach, y);
+    if (Math.hypot(dx, dz) < reach * 1.2) TMP.set(-dx, reach * 2, -dz).normalize();
+    else TMP.set(0, 1, 0);
+    item.turn.setFromUnitVectors(Z_AXIS, TMP).multiply(ROLL.setFromAxisAngle(Z_AXIS, this.random() * TAU));
     Object.assign(item, { size, aspect: .75 + this.random() * .5, grow, life, remaining: life, opacity });
     this.splats.push(item);
     return item;
   }
 
   flash(point, color, size, life = .2) {
-    this.fx?.sprite(this.fx.glow, point, { size: size * 1.2, grow: size * 9, life, additive: true, color, opacity: 1 });
-    this.fx?.sprite(this.fx.flare, point, { size: size * .8, grow: size * 5, life: life * .7, additive: true, color: 0xffffff, opacity: .9 });
+    this.fx?.sprite(this.fx.glow, point, { size: size * 1.2, grow: size * 9, life, color, opacity: 1 });
+    this.fx?.sprite(this.fx.flare, point, { size: size * .8, grow: size * 5, life: life * .7, color: 0xffffff, opacity: .9 });
   }
 
   mist(point, color, size, count, { rise = .5, life = 1.2, opacity = .5 } = {}) {
@@ -341,8 +403,8 @@ export class DeathFX {
       const angle = this.random() * TAU;
       const spread = this.random() * size * .5;
       this.fx.sprite(this.fx.smoke, { x: point.x + Math.cos(angle) * spread, y: point.y + (this.random() - .3) * size * .4, z: point.z + Math.sin(angle) * spread }, {
-        size: size * (.5 + this.random() * .4), grow: size * (.8 + this.random()), life: life * (.75 + this.random() * .5), opacity,
-        color, fadeIn: .08, vx: Math.cos(angle) * size * .6, vy: rise * (.5 + this.random()), vz: Math.sin(angle) * size * .6,
+        size: size * .5, to: size * (.9 + this.random() * .7), snap: 5, life: life * (.55 + this.random() * .4), opacity: opacity * .8, wisp: .38,
+        color, power: .6, fadeIn: .08, vx: Math.cos(angle) * size * .6, vy: rise * (.5 + this.random()), vz: Math.sin(angle) * size * .6,
       });
     }
   }
@@ -403,7 +465,7 @@ export class DeathFX {
         break;
       case 'collapse':
         this.flash(position, recipe.flash, size * .7, .2);
-        corpse.puddle = this.splat(position.x, position.z, recipe.gore, recipe.splat * size, { grow: 1.1, life: 9 });
+        corpse.puddle = this.splat(position.x, position.z, recipe.gore, recipe.splat * size, { grow: 1.1, life: 9, from: position.y });
         break;
       case 'boss':
         this.flash(position, recipe.flash, size * .5, .24);
@@ -448,6 +510,8 @@ export class DeathFX {
       this.corpses[count++] = corpse;
     }
     this.corpses.length = count;
+    // Whatever else throws chunks from here on (shots, blasts) throws them every way.
+    this.push.set(0, 0, 0);
     this.updateChunks(dt);
     this.updateSplats(dt);
   }
@@ -491,7 +555,7 @@ export class DeathFX {
         this.glow(membrane, view, recipe.flash, 1.6 * (1 - k));
         if (!reduceMotion && (corpse.tick -= dt) <= 0) {
           corpse.tick = .06;
-          this.fx?.sprite(this.fx.glow, model.position, { size: .2, grow: .5, life: .6, additive: true, color: recipe.flash, opacity: .7,
+          this.fx?.sprite(this.fx.glow, model.position, { size: .2, grow: .5, life: .6, color: recipe.flash, opacity: .7,
             vx: (this.random() - .5) * 2.4, vy: .4 + this.random(), vz: (this.random() - .5) * 2.4 });
         }
         break;
@@ -502,7 +566,7 @@ export class DeathFX {
         if (!view.rig) break;
         dieNanonaut(view.rig, model, corpse, dt);
         // Once down, a pool spreads under it; after lying still it sinks into the tissue.
-        if (!corpse.puddle && corpse.t > 1.2) corpse.puddle = this.splat(model.position.x, model.position.z, recipe.gore, recipe.splat, { grow: .5, life: recipe.time });
+        if (!corpse.puddle && corpse.t > 1.2) corpse.puddle = this.splat(model.position.x, model.position.z, recipe.gore, recipe.splat, { grow: .5, life: recipe.time, from: model.position.y });
         const sink = Math.max(0, corpse.t - recipe.lie) / Math.max(.1, recipe.time - recipe.lie);
         model.position.y = corpse.position.y - sink * sink * .5; // where it stood, even up on a mound
         break;
@@ -526,7 +590,7 @@ export class DeathFX {
       if (view.motion.clench !== undefined) view.motion.influences[view.motion.clench] = Math.max(-1, Math.min(1, clench));
     }
     const shadow = view.shadow;
-    shadow.position.set(model.position.x, floorHeight(model.position.x, model.position.z) + .1, model.position.z);
+    shadow.position.set(model.position.x, this.ground(model.position.x, model.position.z, model.position.y) + .1, model.position.z);
     shadow.scale.setScalar(Math.max(.01, corpse.radius * 1.4 * (model.scale.x / Math.max(.001, size.x))) * (corpse.scale > 1 ? 1.3 : 1));
     return true;
   }
@@ -562,7 +626,7 @@ export class DeathFX {
         this.world.burst(point.x, point.y, point.z, recipe.gore, reduceMotion ? 8 : 26, 2.8);
         this.gore(point, recipe, corpse.size0, 3, { speed: 2.4, up: 3 });
         this.tear(point, corpse, 3, { size: .3 * corpse.size0, speed: 2.2, up: 2.6 });
-        corpse.puddle = this.splat(point.x, point.z, recipe.gore, recipe.splat * corpse.size0, { grow: 1.3, life: 8 });
+        corpse.puddle = this.splat(point.x, point.z, recipe.gore, recipe.splat * corpse.size0, { grow: 1.3, life: 8, from: point.y });
       }
     }
     const fall = Math.min(1, corpse.t / .38);
@@ -589,7 +653,7 @@ export class DeathFX {
         corpse.tick = .09;
         const angle = this.random() * TAU, reach = this.random() * corpse.size0 * .8;
         this.fx?.sprite(this.fx.glow, { x: corpse.position.x + Math.cos(angle) * reach, y: corpse.floor + .1, z: corpse.position.z + Math.sin(angle) * reach },
-          { size: .14, grow: .9, life: .45, additive: true, color: recipe.gore, opacity: .55, vx: 0, vy: .5, vz: 0 });
+          { size: .14, grow: .9, life: .45, color: recipe.gore, opacity: .55, vx: 0, vy: .5, vz: 0 });
       }
     } else this.glow(view.attackMembrane, view, recipe.flash, 1.4 * (1 - fall));
     model.scale.set(sx, Math.max(.02, sy), sz);
@@ -610,7 +674,7 @@ export class DeathFX {
       corpse.y = rest;
       if (corpse.vy < -2) {
         this.world.burst(position.x, rest, position.z, 0xffd27a, reduceMotion ? 6 : 20, 2.6);
-        this.fx?.sprite(this.fx.smoke, { x: position.x, y: rest, z: position.z }, { size: 1, grow: 2.5, life: 1, opacity: .45, color: 0x6a5a52, vx: 0, vy: .4, vz: 0 });
+        this.fx?.sprite(this.fx.smoke, { x: position.x, y: rest, z: position.z }, { size: 1, grow: 2.5, life: 1, opacity: .45, wisp: .3, color: 0x6a5a52, vx: 0, vy: .4, vz: 0 });
       }
       corpse.vy = Math.abs(corpse.vy) * .3;
       corpse.velocity.multiplyScalar(.5);
@@ -735,7 +799,7 @@ export class DeathFX {
         this.world.burst(ground.x, ground.y, ground.z, 0xc9a07a, reduceMotion ? 16 : 70, 7);
         this.world.burst(ground.x, ground.y, ground.z, 0xffb060, reduceMotion ? 8 : 30, 5);
         this.mist(ground, 0x3a3236, corpse.size0 * 2.2, reduceMotion ? 3 : this.low ? 5 : 10, { rise: .5, life: 2, opacity: .5 });
-        this.splat(ground.x, ground.z, 0x14161a, corpse.size0 * 1.1, { grow: .6, life: 14, opacity: .8 });
+        this.splat(ground.x, ground.z, 0x14161a, corpse.size0 * 1.1, { grow: .6, life: 14, opacity: .8, from: ground.y + .3 });
         for (let i = 0; i < (this.low ? 4 : 8); i++) {
           this.chunk(ground, i % 3 ? 0x8a9098 : 0x3a2a24, { shape: i % 2 ? 'shard' : 'rod', size: .3, speed: 7, up: 6, metal: true, glow: i % 3 ? 0 : 0xff5a20, life: 2.4 });
         }
@@ -820,19 +884,19 @@ export class DeathFX {
         this.tear(point, corpse, Math.ceil(recipe.chunks * .8), { size: .42 * size, speed: (recipe.splash ? 5 : 4) * Math.sqrt(size), up: 4.4 * Math.sqrt(size) });
         this.gore(point, recipe, size, Math.ceil(recipe.chunks * .5), { speed: recipe.splash ? 5 : 4 });
         this.mist(point, recipe.gore, size * 1.8, reduce ? 2 : this.low ? 3 : 6, { rise: .35, life: 1.1, opacity: .55 });
-        this.splat(point.x, point.z, recipe.gore, recipe.splat * size);
+        this.splat(point.x, point.z, recipe.gore, recipe.splat * size, { from: point.y });
         if (recipe.splash) {
           for (let i = 0; i < 4; i++) {
             const angle = i / 4 * TAU + this.random();
             const reach = size * (1.2 + this.random() * 1.2);
-            this.splat(point.x + Math.cos(angle) * reach, point.z + Math.sin(angle) * reach, recipe.gore, size * (.4 + this.random() * .4), { grow: .4 });
+            this.splat(point.x + Math.cos(angle) * reach, point.z + Math.sin(angle) * reach, recipe.gore, size * (.4 + this.random() * .4), { grow: .4, from: point.y });
           }
         }
         break;
       }
       case 'puff':
         this.tear(point, corpse, 4, { size: .26 * size, speed: 2.6, up: 2.6, life: 2 });
-        this.splat(point.x, point.z, recipe.gore, recipe.splat * size, { opacity: .6 });
+        this.splat(point.x, point.z, recipe.gore, recipe.splat * size, { opacity: .6, from: point.y });
         break;
       case 'melt':
         this.world.burst(point.x, corpse.floor + .15, point.z, recipe.gore, reduce ? 4 : 12, 1.4);
@@ -849,7 +913,7 @@ export class DeathFX {
             shape: i % 2 ? 'shard' : 'rod', size: .16, speed: 6, up: 6, metal: true, glow: hot ? 0xff5a20 : 0, life: 2,
           });
         }
-        this.splat(point.x, point.z, recipe.gore, recipe.splat, { opacity: .7, grow: .15 });
+        this.splat(point.x, point.z, recipe.gore, recipe.splat, { opacity: .7, grow: .15, from: point.y });
         break;
       }
       case 'collapse':
@@ -868,11 +932,11 @@ export class DeathFX {
         // The boss's hide comes apart in big curved slabs, glowing from the blast.
         this.tear(point, corpse, 18, { size: .2 * size, speed: 7, up: 7.5, life: 3.4 });
         this.mist(point, recipe.gore, size * 1.2, reduce ? 3 : 9, { rise: .7, life: 2.2, opacity: .55 });
-        this.splat(point.x, point.z, recipe.gore, size * 1.7, { grow: .5, life: 12 });
+        this.splat(point.x, point.z, recipe.gore, size * 1.7, { grow: .5, life: 12, from: point.y });
         for (let i = 0; i < 6; i++) {
           const angle = i / 6 * TAU + this.random();
           const reach = size * (1.4 + this.random() * 1.6);
-          this.splat(point.x + Math.cos(angle) * reach, point.z + Math.sin(angle) * reach, recipe.gore, size * (.25 + this.random() * .3), { grow: .5, life: 10 });
+          this.splat(point.x + Math.cos(angle) * reach, point.z + Math.sin(angle) * reach, recipe.gore, size * (.25 + this.random() * .3), { grow: .5, life: 10, from: point.y });
         }
         break;
       }
@@ -895,7 +959,7 @@ export class DeathFX {
         }
         for (let i = 0; i < (this.low ? 4 : 8); i++) this.chunk(point, 0xd88a9a, { shape: 'blob', size: .35, speed: 5, up: 7, life: 2.4 });
         this.mist(point, 0x26262a, size * 1.4, reduce ? 3 : this.low ? 5 : 10, { rise: .9, life: 2.6, opacity: .55 });
-        this.splat(point.x, point.z, 0x14161a, size * 1.5, { grow: .5, life: 14, opacity: .85 });
+        this.splat(point.x, point.z, 0x14161a, size * 1.5, { grow: .5, life: 14, opacity: .85, from: point.y });
         break;
       }
     }
@@ -945,12 +1009,12 @@ export class DeathFX {
         mesh.rotation.x += spin.x * dt;
         mesh.rotation.y += spin.y * dt;
         mesh.rotation.z += spin.z * dt;
-        const floor = floorHeight(mesh.position.x, mesh.position.z) + (item.fragment ? item.lift : item.size.y * .3);
+        const floor = this.ground(mesh.position.x, mesh.position.z, mesh.position.y + .3) + (item.fragment ? item.lift : item.size.y * .3);
         if (mesh.position.y <= floor) {
           mesh.position.y = floor;
           if (item.stain && !item.stained) {
             item.stained = true;
-            if (this.random() < .35) this.splat(mesh.position.x, mesh.position.z, item.color, item.size.x * 2.2, { grow: .12, life: 5, opacity: .75 });
+            if (this.random() < .35) this.splat(mesh.position.x, mesh.position.z, item.color, item.size.x * 2.2, { grow: .12, life: 5, opacity: .75, from: mesh.position.y + .3 });
           }
           if (Math.abs(velocity.y) < 1.2) {
             item.resting = true;
@@ -981,6 +1045,21 @@ export class DeathFX {
       this.chunks[count++] = item;
     }
     this.chunks.length = count;
+    this.writeChunks();
+  }
+
+  // The live chunks, sorted into their shapes' instances.
+  writeChunks() {
+    for (const mesh of this.chunkMeshes) mesh.count = 0;
+    for (const item of this.chunks) {
+      if (item.fragment) continue;
+      const mesh = this.chunkMeshes[item.shape], at = mesh.count++;
+      item.mesh.updateMatrix();
+      mesh.setMatrixAt(at, item.mesh.matrix);
+      mesh.instanceColor.setXYZ(at, item.tint.r, item.tint.g, item.tint.b);
+      mesh.geometry.attributes.finish.setXYZW(at, item.glow.r, item.glow.g, item.glow.b, item.metal);
+    }
+    for (const mesh of this.chunkMeshes) show(mesh);
   }
 
   // A fragment glows with the death flash as it flies, then cools to the species' own glow;
@@ -995,28 +1074,29 @@ export class DeathFX {
 
   updateSplats(dt) {
     let count = 0;
+    const { splatMesh } = this;
     for (const item of this.splats) {
       item.remaining -= dt;
-      if (item.remaining <= 0) {
-        item.mesh.visible = false;
-        this.splatPool.push(item);
-        continue;
-      }
+      if (item.remaining <= 0) { this.splatPool.push(item); continue; }
       const age = item.life - item.remaining;
       const grown = Math.min(1, age / item.grow);
       const spread = item.size * (1 - (1 - grown) ** 3);
-      item.mesh.scale.set(Math.max(.01, spread), Math.max(.01, spread * item.aspect), 1);
-      item.mesh.material.opacity = item.opacity * Math.min(1, item.remaining / 2);
+      splatMesh.setMatrixAt(count, this.matrix.compose(item.position, item.turn, this.scale.set(Math.max(.01, spread), Math.max(.01, spread * item.aspect), 1)));
+      splatMesh.instanceColor.setXYZ(count, item.color.r, item.color.g, item.color.b);
+      splatMesh.geometry.attributes.soak.setX(count, item.opacity * Math.min(1, item.remaining / 2));
       this.splats[count++] = item;
     }
-    this.splats.length = count;
+    this.splats.length = splatMesh.count = count;
+    show(splatMesh);
   }
 
   clear() {
     for (const corpse of this.corpses) this.finish(corpse);
     for (const item of this.chunks) { item.mesh.visible = false; (item.pool ?? this.chunkPool).push(item); }
-    for (const item of this.splats) { item.mesh.visible = false; this.splatPool.push(item); }
+    this.splatPool.push(...this.splats);
     this.corpses.length = this.chunks.length = this.splats.length = 0;
+    this.writeChunks();
+    this.updateSplats(0);
     this.killed.clear();
     this.lastEvents = null;
   }
