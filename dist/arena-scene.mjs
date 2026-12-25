@@ -377,10 +377,12 @@ function makeJunction(scene, skin, glow) {
     junction.add(farHaze);
   }
 
+  // The great vein crosses the whole chamber and is lost in the wall on either side.
+  const intoWall = side => wallPosition(Math.atan2(-29 / CHAMBER_DEPTH, side), 10.5).multiply(new THREE.Vector3(1.04, 1, 1.04));
   veins.push(
-    tubeGeometry([[-22.5, 8.9, -24.2], [-14.6, 7.9, -20.4], [-6.4, 7.45, -22.9], [-1.1, 6.17, -25.7],
-      [2.7, 6.57, -25.1], [11.9, 7.58, -21.5], [19.1, 7.66, -22.6], [24.5, 8.3, -25.6]].map((point) => new THREE.Vector3(...point)),
-    .91, .54, 24, 10),
+    tubeGeometry([intoWall(-1), ...[[-34, 9.7, -27.5], [-22.5, 8.9, -24.2], [-14.6, 7.9, -20.4], [-6.4, 7.45, -22.9], [-1.1, 6.17, -25.7],
+      [2.7, 6.57, -25.1], [11.9, 7.58, -21.5], [19.1, 7.66, -22.6], [24.5, 8.3, -25.6], [36, 9.5, -28.4]].map((point) => new THREE.Vector3(...point)), intoWall(1)],
+    .91, .54, 56, 10),
   );
   addMesh(junction, joinTubes(veins), vein);
 
