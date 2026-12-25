@@ -38,6 +38,9 @@ export const CARRIES = {
   shotgun: { finger: new THREE.Vector3(.3, .5, -.8), palm: new THREE.Vector3(.75, .6, .3), along: .6 },
   launcher: { along: 0 },
 };
+// And how it takes the carbine's charging handle: laid along the side of the receiver, the
+// fingers over the top of it.
+export const CHARGE_HOLD = { finger: new THREE.Vector3(.1, .75, -.65), palm: new THREE.Vector3(1, -.1, 0), along: .35 };
 const carryTurn = new THREE.Quaternion();
 // Where the sniper's bolt handle ends, shut, and how the trigger hand takes it.
 const KNOB = new THREE.Vector3(.125, .008, .03);
@@ -206,8 +209,8 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   supportHand.rotation.set(hand.rx - reach * .2 + hold.turn.x * held, reach * .15 + hold.turn.y * held, hand.rz + reach * .3 + hold.turn.z * held);
   // The suit's own hand closes its palm on the magazine, shell or rocket and stays on it all the
   // way; the procedural glove simply goes where its anchor does.
-  const suit = hand.mag ? world.carbine.suitHands : null;
-  if (suit) {
+  const suit = hand.mag || hand.action ? world.carbine.suitHands : null;
+  if (suit && hand.mag) {
     const { finger, palm, along } = CARRIES[RELOAD_STYLES[world.carbine.weapon]];
     if (finger) turnHand(suit.frames.Left, finger, palm, carryTurn).premultiply(magazine.quaternion);
     else carryTurn.copy(magazine.quaternion);
@@ -219,6 +222,10 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     // The shotgun's pump rides under the barrel; every other action sits on the receiver.
     if (world.carbine.weapon === 'shotgun') target.set(rest.x, rest.y, rest.z + rp.bolt / Math.max(pose.reloadWeight, .01));
     else target.set(seatAt.x - .05, seatAt.y + .1, seatAt.z + .06 + rp.bolt);
+    if (suit && world.carbine.weapon === 'carbine') {
+      supportHand.quaternion.slerp(turnHand(suit.frames.Left, CHARGE_HOLD.finger, CHARGE_HOLD.palm, carryTurn), hand.action);
+      palmTo(suit, 'Left', target, supportHand.quaternion, CHARGE_HOLD.along, target);
+    }
     supportHand.position.lerp(target, hand.action);
   }
   if (hand.port && !suit) supportHand.position.lerp(target.set(seatAt.x - .02, seatAt.y + .03, seatAt.z), hand.port);
