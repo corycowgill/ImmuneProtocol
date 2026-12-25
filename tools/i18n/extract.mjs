@@ -23,7 +23,7 @@ const SKIP_MODULES = new Set([
   'level-details.mjs', 'level-props.mjs', 'organ-world.mjs', 'arena-scene.mjs', 'heart-valve.mjs', 'mega-virus.mjs', 'terrain-view.mjs', 'ground-fx.mjs', 'weapon-skins.mjs', 'gpu-idle.mjs', 'render-scale.mjs',
   'arena-textures.mjs', 'bio-textures.mjs', 'decor-chunks.mjs', 'asset-loading.mjs', 'i18n.mjs', 'ai-debug.mjs',
   'tactical-ai.mjs', 'ai-navigation.mjs', 'ui-theme.mjs', 'ai-profiles.mjs', 'coop-protocol.mjs', 'settings-store.mjs',
-  'nanonaut.mjs', 'nanonaut-view.mjs', 'perf-overlay.mjs',
+  'nanonaut.mjs', 'nanonaut-view.mjs', 'perf-overlay.mjs', 'first-person-arms.mjs',
 ]);
 // Calls whose string arguments are never shown.
 const SILENT_CALLS = new Set([
@@ -58,6 +58,8 @@ function shown(text) {
   // SVG path data for drawn icons ('M4 12h15M14 6l6 6-6 6').
   if (/^[Mm][\d.\s,-]/.test(value) && /^[MmLlHhVvCcSsQqTtAaZz\d.\s,-]+$/.test(value)) return false;
   if (/<\/?[a-z][^>]*>|^[|:]/.test(value)) return false;
+  // Rotation orders ('YXZ').
+  if (/^[XYZ]{3}$/.test(value)) return false;
   // Keyboard event codes, wave lane patterns and CSS transform fragments.
   if (/^(?:Key[A-Z]|Digit\d|Arrow(?:Up|Down|Left|Right)$|(?:Shift|Control|Alt|Meta)(?:Left|Right)$|Numpad)|^[LRC]{3,}$|^assets\/|\($|^px[,)]$|^[a-z]+,$/.test(value)) return false;
   return true;

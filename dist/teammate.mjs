@@ -1,4 +1,3 @@
-import { translate } from './i18n.mjs';
 import * as THREE from './vendor/three.module.js';
 import { createArsenalView } from './arsenal-models.mjs';
 import { riggedSuit, suitModelVersion } from './suits.mjs';
@@ -9,7 +8,7 @@ import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 const DOWN = new THREE.Vector3(0, -1, 0);
 const { clamp, damp, lerp } = THREE.MathUtils;
 
-export function createTeammate(softMask, { marker: showMarker = true, hd = false } = {}) {
+export function createTeammate(softMask, { hd = false } = {}) {
   const root = new THREE.Group();
   root.name = 'Co-op teammate';
   root.visible = false;
@@ -140,53 +139,6 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
     return heldSealer;
   }
 
-  const markerCanvas = document.createElement('canvas');
-  markerCanvas.width = 280;
-  markerCanvas.height = 70;
-  const context = markerCanvas.getContext('2d');
-  const markerTexture = new THREE.CanvasTexture(markerCanvas);
-  markerTexture.colorSpace = THREE.SRGBColorSpace;
-  const marker = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: markerTexture, depthTest: false, depthWrite: false, sizeAttenuation: false, toneMapped: false,
-  }));
-  marker.scale.set(.220, .055, 1);
-  marker.renderOrder = 20;
-  marker.visible = showMarker;
-  root.add(marker);
-  let markerName;
-  let markerStatus;
-
-  function updateMarker(player) {
-    const status = player.downed ? 'Downed' : player.connected === false ? 'Disconnected' : '';
-    const fullName = player.name || 'Teammate';
-    if (!showMarker || (fullName === markerName && status === markerStatus)) return;
-    markerName = fullName;
-    markerStatus = status;
-    const name = Array.from(fullName).slice(0, 19).join('');
-    const label = status ? status + ' · ' + name : name;
-    const tint = status ? '#ffc09a' : '#aef3ff';
-    context.clearRect(0, 0, 280, 70);
-    context.font = 'bold 26px Arial, sans-serif';
-    const width = clamp(context.measureText(label).width + 34, 80, 274);
-    const left = (280 - width) * .5;
-    context.fillStyle = 'rgba(7,20,24,.94)';
-    context.fillRect(left, 6, width, 46);
-    context.strokeStyle = tint;
-    context.lineWidth = 2;
-    context.strokeRect(left + 1, 7, width - 2, 44);
-    context.fillStyle = tint;
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText(translate(label), 140, 29, width - 16);
-    context.beginPath();
-    context.moveTo(130, 51);
-    context.lineTo(150, 51);
-    context.lineTo(140, 66);
-    context.closePath();
-    context.fill();
-    markerTexture.needsUpdate = true;
-  }
-
   const armDirection = new THREE.Vector3();
   const elbow = new THREE.Vector3();
   const wrist = new THREE.Vector3();
@@ -265,9 +217,6 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
     body.rotation.z = reduceMotion ? 0 : Math.sin(stride) * .027 * gait * (1 - downedPose);
     shadow.position.set(0, .045, downedPose * .79);
     shadow.scale.set(1.25, lerp(1.1, 2.3, downedPose), 1);
-    marker.position.y = lerp(2.04, .71, downedPose);
-    marker.position.z = 1.25 * downedPose;
-    updateMarker(player);
 
     for (const [index, leg] of legs.entries()) {
       const swing = Math.sin(stride + index * Math.PI) * gait * .52 * (1 - downedPose);

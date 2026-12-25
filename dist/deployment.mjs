@@ -35,6 +35,7 @@ export function missionIntel(area, bossPractice = false) {
 
 function term(list, name, value, detail) {
   const row = document.createElement('div');
+  row.dataset.term = name;
   const dt = document.createElement('dt');
   dt.textContent = name;
   const dd = document.createElement('dd');

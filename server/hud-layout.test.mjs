@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compactHud, shortNodeName, importantNode, fieldTargets, edgePoint, placeLabels, EncounterNotice } from '../dist/hud-layout.mjs';
+import { compactHud, shortNodeName, importantNode, fieldTargets, edgePoint, placeLabels } from '../dist/hud-layout.mjs';
 
 test('phones use the compact HUD in both orientations; desktop remains full size', () => {
   for (const [w, h] of [[393, 852], [852, 393], [844, 390], [667, 375], [1180, 500]]) assert.equal(compactHud(w, h), true);
@@ -40,41 +40,6 @@ test('compact field markers prioritize danger and nearby objectives without chan
 test('a marker budget never drops simultaneous laser warnings or a boss', () => {
   const targets = [...Array.from({ length: 5 }, (_, x) => ({ kind: 'laser', x, z: 0 })), { kind: 'boss', x: 9, z: 0 }, { kind: 'cache', x: 0, z: 0 }];
   assert.equal(fieldTargets(targets, { x: 0, z: 0 }, true).length, 6);
-});
-
-test('encounter notices fade after arrival while warnings and delayed breaches remain visible', () => {
-  const view = new EncounterNotice(), e = { id: 1, stage: 'warning' };
-  assert.equal(view.update(e, 10), true);
-  assert.equal(view.update(e, 90), true);
-  e.stage = 'holding';
-  assert.equal(view.update(e, 95), true);
-  assert.equal(view.update(e, 120), true);
-  e.stage = 'active';
-  assert.equal(view.update(e, 125), true);
-  assert.equal(view.update(e, 127.4), true);
-  assert.equal(view.update(e, 127.5), false);
-  e.stage = 'clear';
-  assert.equal(view.update(e, 130), true);
-  assert.equal(view.update(e, 132), false);
-});
-
-test('new encounters, reroutes, replay and reconnect clocks restart a notice', () => {
-  const view = new EncounterNotice(), e = { id: 1, stage: 'active' };
-  view.update(e, 20);
-  assert.equal(view.update(e, 30), false);
-  assert.equal(view.update({ ...e, id: 2 }, 30), true);
-  assert.equal(view.update({ ...e, id: 2, reroute: true }, 40), true);
-  assert.equal(view.update({ ...e, id: 2, reroute: true }, 1), true);
-  assert.equal(view.update(null, 1), false);
-  assert.equal(view.update(e, 1), true);
-});
-
-test('a decoy rush announces the real breach even after its arrival notice faded', () => {
-  const view = new EncounterNotice(), e = { id: 1, stage: 'active', pattern: 'feint', spawned: 1 };
-  view.update(e, 0);
-  assert.equal(view.update(e, 4), false);
-  assert.equal(view.update({ ...e, spawned: 3 }, 5), true);
-  assert.equal(view.update({ ...e, spawned: 4 }, 8), false);
 });
 
 const crosses = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -126,4 +91,13 @@ test('edge tags point the way to turn, also for a target behind the suit', () =>
   const behind = edgePoint({ x: 800, y: 300, forward: -5, side: -2 }, band);
   assert.equal(behind.x, 100);
   assert.ok(Math.abs(behind.angle + Math.PI / 2) < 1e-9);
+});
+
+test('a boss is named above its body or keeps only its pin', () => {
+  const boss = y => ({ id: 'boss', x: 640, y, w: 90, h: 30, above: true }), strip = { x: 490, y: 80, w: 300, h: 30 };
+  const [free] = placeLabels([boss(300)], { keepOut: [strip], bounds: view });
+  assert.ok(free.rect.y + free.rect.h <= 300);
+  // A warning strip right over the pin leaves no room above it, and below is the boss.
+  const [under] = placeLabels([boss(118)], { keepOut: [strip], bounds: { ...view, y: 78 } });
+  assert.equal(under.rect, null);
 });

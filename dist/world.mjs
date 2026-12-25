@@ -203,7 +203,7 @@ export class World {
     this.teammateMuzzle = new THREE.Vector3();
     this.scene.add(this.teammateView.root);
     // The player's own suit, drawn only in the third-person camera view.
-    this.selfView = createTeammate(this.glow, { marker: false, hd: true });
+    this.selfView = createTeammate(this.glow, { hd: true });
     // Yaw first, so the body's lean (pitch and roll) is in its own frame.
     this.selfView.root.rotation.order = 'YXZ';
     this.thirdPivot = new THREE.Vector3();

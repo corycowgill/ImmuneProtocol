@@ -1,7 +1,7 @@
 import { CanvasUiRenderer } from './ui-renderer.mjs';
 import { BrowserUiBindings } from './ui-bindings.mjs';
 import { buildUiScreen } from './ui-screens.mjs';
-import { hitTest, inside, nextFocus, clamp, UiPointers } from './ui-core.mjs';
+import { hitTest, inside, menuZoom, nextFocus, clamp, UiPointers } from './ui-core.mjs';
 import { enableUiMedia, setUiViewport } from './ui-media.mjs';
 import { LANGUAGE_EVENT } from './i18n.mjs';
 import './language.mjs';
@@ -9,6 +9,7 @@ import './language.mjs';
 export class GameUi {
   constructor() {
     this.active = false; this.controls = {}; this.state = { scroll: {}, pages: {}, focus: null, hover: null, showFocus: false, popup: null, stick: { x: 0, z: 0 } };
+    this.zoom = 1;
     this.images = new Map(); this.resourceImages = new WeakSet(); this.kinetic = new Map(); this.dirty = true; this.changed = true; this.lastSnapshot = 0; this.lastPaint = 0;
   }
   bindControls(controls) { this.controls = controls; }
@@ -81,7 +82,8 @@ export class GameUi {
       console.error('Could not draw the game interface', error); this.failed = true; this.pointers.clear(); this.controls.clear?.(); this.controls.pause?.();
       this.state.popup = null; this.state.scroll = {}; this.kinetic.clear();
       this.model = { id: 'ui-recovery', type: 'dialog', title: 'Interface interrupted', canBack: false, body: [{ kind: 'text', text: 'Reload the game to continue. Your saved progress is kept.' }], footer: [{ kind: 'button', id: '@reload-ui', action: '@reload-ui', text: 'Reload game', primary: true }] };
-      this.scene = buildUiScreen(this.model, this.size ?? { w: innerWidth, h: innerHeight }, this.safe ?? { top: 0, left: 0, right: 0, bottom: 0 }, this.state, this.renderer.measure);
+      this.size ??= { w: innerWidth, h: innerHeight }; this.safe ??= { top: 0, left: 0, right: 0, bottom: 0 };
+      this.fit(); this.layout();
       this.renderer.render(this.scene, this.state); this.canvas.dataset.screen = 'ui-recovery'; this.syncAccess();
     }
   }
@@ -108,12 +110,21 @@ export class GameUi {
     const key = `${w}:${h}:${devicePixelRatio}:${Object.values(this.safe)}`;
     if (key !== this.sizeKey) {
       this.sizeKey = key; this.size = { w, h };
-      // Past two canvas pixels per screen pixel the interface looks the same and costs far more to fill.
-      this.renderer.resize(w, h, Math.min(2, devicePixelRatio));
       Object.assign(this.canvas.style, { width: w + 'px', height: h + 'px', left: (view?.offsetLeft || 0) + 'px', top: (view?.offsetTop || 0) + 'px' });
       this.invalidate();
     }
   }
+  // Menus are laid out in their own pixels, which grow with a large screen as the combat HUD's do
+  // (ui-combat.mjs), so a menu reads the same on a television as on a laptop.
+  fit() {
+    const { w, h } = this.size, { top, right, bottom, left } = this.safe;
+    const zoom = this.zoom = ['combat', 'intro'].includes(this.model.type) ? 1 : menuZoom(w, h);
+    this.view = { w: w / zoom, h: h / zoom };
+    this.viewSafe = { top: top / zoom, right: right / zoom, bottom: bottom / zoom, left: left / zoom };
+    // Past two canvas pixels per screen pixel the interface looks the same and costs far more to fill.
+    this.renderer.resize(w, h, Math.min(2, devicePixelRatio), zoom);
+  }
+  layout() { this.scene = buildUiScreen(this.model, this.view, this.viewSafe, this.state, this.renderer.measure); }
   frame(now) {
     if (!this.active || document.hidden) return;
     this.viewport();
@@ -151,13 +162,13 @@ export class GameUi {
     const live = combat || this.model.type === 'intro' || this.model.id === 'armory-dialog' || this.model.id === 'guide-dialog' || this.model.id === 'coop-dialog';
     if (!this.changed && (!live || now - this.lastPaint < (combat || this.model.type === 'intro' ? 16 : 32))) return;
     this.state.now = now;
-    this.scene = buildUiScreen(this.model, this.size, this.safe, this.state, this.renderer.measure);
+    this.fit(); this.layout();
     if (this.pendingReveal) {
       this.pendingReveal = false;
       const target = this.scene.hits.find(hit => hit.id === this.state.focus);
       if (target?.pane) {
         this.reveal(target);
-        this.scene = buildUiScreen(this.model, this.size, this.safe, this.state, this.renderer.measure);
+        this.layout();
       }
     }
     if (this.editing) {
@@ -165,7 +176,7 @@ export class GameUi {
       if (field) {
         const clip = field.clip;
         if (clip && (field.rect.y < clip.y || (field.rect.h <= clip.h && field.rect.y + field.rect.h > clip.y + clip.h))) {
-          this.reveal(field); this.scene = buildUiScreen(this.model, this.size, this.safe, this.state, this.renderer.measure);
+          this.reveal(field); this.layout();
           field = this.scene.hits.find(item => item.id === this.editing.id);
         }
         this.placeEditor(field);
@@ -178,7 +189,7 @@ export class GameUi {
     }
     for (const item of this.scene.draw) {
       const source = this.bindings.resources.get(item.src);
-      if (source?.tagName === 'CANVAS' && item.clip && item.rect.y < item.clip.y + item.clip.h && item.rect.y + item.rect.h > item.clip.y) setUiViewport(source, item.rect.w, item.rect.h);
+      if (source?.tagName === 'CANVAS' && item.clip && item.rect.y < item.clip.y + item.clip.h && item.rect.y + item.rect.h > item.clip.y) setUiViewport(source, item.rect.w * this.zoom, item.rect.h * this.zoom);
     }
     this.renderer.render(this.scene, this.state);
     if (toast && this.model.type !== 'intro') this.renderer.achievementToast(toast, this.toastPlace(combat));
@@ -191,13 +202,14 @@ export class GameUi {
   // Low in the centre, where console achievements appear. In combat the HUD's layout says where there
   // is room between the crosshair, the prompt and the panels (ui-combat.mjs).
   toastPlace(combat) {
-    const { w, h } = this.size, safe = this.safe, compact = w < 700 || h < 500;
+    const { w, h } = this.view, safe = this.viewSafe, compact = w < 700 || h < 500;
     const room = combat && this.scene.toast;
     if (room) return { cx: room.x, y: room.y, w: room.w, compact };
-    const y = h - Math.max(16, safe.bottom) - (compact ? 64 : 78) - (compact ? 18 : 40);
+    // Over a menu it stands on top of the footer, never on its buttons.
+    const high = compact ? 64 : 78, y = this.scene.footerTop ? this.scene.footerTop - high - 12 : h - Math.max(16, safe.bottom) - high - (compact ? 18 : 40);
     return { cx: w / 2, y, w: w - safe.left - safe.right, compact };
   }
-  point(event) { const r = this.canvas.getBoundingClientRect(); return { x: event.clientX - r.left, y: event.clientY - r.top, pointerType: event.pointerType, button: event.button, buttons: event.buttons, time: event.timeStamp }; }
+  point(event) { const r = this.canvas.getBoundingClientRect(); return { x: (event.clientX - r.left) / this.zoom, y: (event.clientY - r.top) / this.zoom, pointerType: event.pointerType, button: event.button, buttons: event.buttons, time: event.timeStamp }; }
   hit(point) {
     if (!this.scene) return null;
     return hitTest(this.scene.hits, point.x, point.y) ?? (() => {
@@ -233,7 +245,7 @@ export class GameUi {
       if (this.model?.type === 'combat' && !this.state.popup) { e.preventDefault(); return; }
       e.preventDefault(); const point = this.point(e);
       const pane = this.scene?.panes.find(p => inside(p.rect, point.x, point.y));
-      if (pane) { this.kinetic.delete(pane.id); this.scroll(pane.id, e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? pane.rect.h : 1)); }
+      if (pane) { this.kinetic.delete(pane.id); this.scroll(pane.id, e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? pane.rect.h : 1 / this.zoom)); }
     }, { passive: false });
     window.addEventListener('keydown', e => {
       if (document.documentElement.dataset.rebinding) return;
@@ -427,8 +439,8 @@ export class GameUi {
   }
   placeEditor(item) {
     if (!item) return;
-    const r = item.rect, view = window.visualViewport;
-    Object.assign(this.editor.style, { left: (r.x + (view?.offsetLeft || 0)) + 'px', top: (r.y + 24 + (view?.offsetTop || 0)) + 'px', width: r.w + 'px', height: '46px' });
+    const r = item.rect, view = window.visualViewport, k = this.zoom;
+    Object.assign(this.editor.style, { left: r.x * k + (view?.offsetLeft || 0) + 'px', top: (r.y + 24) * k + (view?.offsetTop || 0) + 'px', width: r.w * k + 'px', height: 46 * k + 'px', fontSize: 16 * k + 'px' });
   }
   closeEditor() { if (this.editor && !this.editor.hidden) { this.editor.blur(); this.editor.hidden = true; } this.editing = null; }
   syncAccess() {
@@ -455,7 +467,7 @@ export class GameUi {
         if (item.selected != null) el.setAttribute('aria-pressed', String(item.selected));
         if (item.expanded != null) el.setAttribute('aria-expanded', String(item.expanded));
       }
-      Object.assign(el.style, { left: item.rect.x + 'px', top: item.rect.y + 'px', width: Math.max(1, item.rect.w) + 'px', height: Math.max(1, item.rect.h) + 'px' });
+      Object.assign(el.style, { left: item.rect.x * this.zoom + 'px', top: item.rect.y * this.zoom + 'px', width: Math.max(1, item.rect.w * this.zoom) + 'px', height: Math.max(1, item.rect.h * this.zoom) + 'px' });
     });
     for (const [id, el] of old) if (!live.has(id)) el.remove();
   }

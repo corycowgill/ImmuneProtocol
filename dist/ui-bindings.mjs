@@ -71,11 +71,15 @@ export class BrowserUiBindings {
     if (tag === 'LABEL' && el.querySelector('input,select')) return this.control(el.querySelector('input,select'));
     if (tag === 'LABEL' && el.htmlFor) return null;
     if (el.id === 'deploy-threats') return grid([...el.children].map(child => ({ kind: 'icon-label', text: this.text(child), src: this.resource(child.querySelector('img')) })), 170, 4);
-    if (el.id === 'deploy-difficulty') return { kind: 'stack', children: [heading('Difficulty'), grid(this.controls('button', el).map(item => ({ ...item, variant: 'tab', height: 44 })), 90, 3), { kind: 'text', text: this.text(el.querySelector('.difficulty-detail')), size: 12 }] };
+    if (el.id === 'deploy-difficulty') return { kind: 'stack', children: [heading('Difficulty'), grid(this.controls('button', el).map(item => ({ ...item, variant: 'tab', height: 44 })), 90, 3), { kind: 'text', text: this.text(el.querySelector('.difficulty-detail p')), size: 13 },
+      // What it changes, a line each.
+      { kind: 'stack', gap: 3, children: [...el.querySelectorAll('.difficulty-detail li')].map(item => ({ kind: 'text', text: this.text(item), size: 12, color: '#a8b7bf' })) }] };
     if (el.id === 'deploy-intel') {
-      const rows = [...el.children], hazard = rows.find(row => row.querySelector('small'));
-      const stats = rows.filter(row => row !== hazard).map(row => ({ kind: 'stat', text: this.text(row.querySelector('dt')), detail: this.text(row.querySelector('dd')) }));
-      const title = hazard ? clean([...hazard.querySelector('dd').childNodes].filter(node => node.nodeType === 3).map(node => node.textContent).join(' ')) : '';
+      // The hazard has a line of its own; a figure's small print goes under it.
+      const rows = [...el.children], hazard = rows.find(row => row.dataset.term === 'Hazard');
+      const value = row => clean([...row.querySelector('dd').childNodes].filter(node => node.nodeType === 3).map(node => node.textContent).join(' '));
+      const stats = rows.filter(row => row !== hazard).map(row => ({ kind: 'stat', text: this.text(row.querySelector('dt')), detail: value(row), note: this.text(row.querySelector('small')) }));
+      const title = hazard ? value(hazard) : '';
       return { kind: 'stack', children: [grid(stats, 120, 2), ...(hazard ? [heading('Hazard / ' + title), { kind: 'text', text: this.text(hazard.querySelector('small')), size: 14 }] : [])] };
     }
     if (tag === 'DETAILS') {
@@ -85,7 +89,7 @@ export class BrowserUiBindings {
     if (tag === 'PROGRESS' || el.getAttribute('role') === 'meter') return { kind: 'meter', text: el.getAttribute('aria-label') ?? '', value: el.value ?? Number(el.getAttribute('aria-valuenow')), max: el.max ?? Number(el.getAttribute('aria-valuemax') || 100) };
     if (/^H[1-6]$/.test(tag) || tag === 'LEGEND') return heading(this.text(el));
     if (tag === 'DL') {
-      if (el.classList.contains('controls-list')) return { kind: 'stack', children: [...el.children].map(row => ({ kind: 'keyrow', text: this.text(row.querySelector('dt')), detail: clean([...row.querySelector('dd').childNodes].map(n => n.nodeName === 'KBD' ? ' ' + n.textContent + ' ' : n.textContent).join('')), keys: [...row.querySelector('dd').childNodes].map(n => n.nodeName === 'KBD' ? { key: clean(n.textContent) } : { text: clean(n.textContent) }).filter(part => part.key || part.text) })) };
+      if (el.classList.contains('controls-list')) return { kind: 'stack', children: [...el.children].map(row => ({ kind: 'keyrow', text: this.text(row.querySelector('dt')), detail: clean([...row.querySelector('dd').childNodes].map(n => n.nodeName === 'KBD' ? ' ' + n.textContent + ' ' : n.textContent).join('')), keys: [...row.querySelector('dd').childNodes].map(n => n.nodeName !== 'KBD' ? { text: clean(n.textContent) } : n.dataset.icon ? { icon: n.dataset.icon } : { key: clean(n.textContent) }).filter(part => part.icon || part.key || part.text) })) };
       const children = [...el.children], stats = [];
       for (let i = 0; i < children.length; i++) {
         const child = children[i]; if (!this.shown(child)) continue;
@@ -97,9 +101,12 @@ export class BrowserUiBindings {
           ...(bar ? { bar: parseFloat(bar.style.width) / 100 || 0, delta: parseFloat(delta?.style.width) / 100 || 0, change: child.dataset.change ?? 'none' } : {}) });
         else { const block = this.block(child, excluded); if (block) stats.push(block); }
       }
-      return grid(stats, 150, 3);
+      // Terms explained in sentences read as entries, not as figures.
+      if (stats.some(stat => stat.kind === 'stat' && String(stat.detail).length > 60)) return grid(stats.map(stat => ({ kind: 'stack', gap: 4, children: [{ kind: 'text', text: stat.text, size: 16, weight: 700, color: '#c8f794' }, { kind: 'text', text: stat.detail, size: 14 }] })), 300, 2);
+      // Three short figures stay on one row, down to a phone's width.
+      return grid(stats, stats.length === 3 && stats.every(stat => String(stat.detail ?? '').length < 9) ? 92 : 150, 3);
     }
-    if (['P', 'LI', 'SMALL', 'DT', 'DD', 'STRONG', 'EM'].includes(tag) && !el.querySelector('button,input,select,canvas,img,dl,ul,ol')) return { kind: 'text', text: this.text(el), size: tag === 'SMALL' ? 12 : 14, color: tag === 'SMALL' ? '#c4b6ad' : undefined };
+    if (['P', 'LI', 'SMALL', 'DT', 'DD', 'STRONG', 'EM'].includes(tag) && !el.querySelector('button,input,select,canvas,img,dl,ul,ol')) return !this.text(el) ? null : { kind: 'text', text: this.text(el), size: tag === 'SMALL' ? 12 : 14, color: tag === 'SMALL' ? '#c4b6ad' : undefined };
     const children = [...el.children].map(c => this.block(c, excluded)).filter(Boolean);
     if (!children.length) return !el.children.length && this.text(el) ? { kind: 'text', text: this.text(el), size: 14 } : null;
     if (el.classList.contains('coop-suit-options')) return grid(children, 140, 2);
@@ -310,6 +317,7 @@ export class BrowserUiBindings {
       model.contextKey = screen.summary ? screen.summary.earned + ':' + screen.summary.points : '';
     } else if (id === 'pause-dialog') {
       model.body = this.blocks(root.querySelector('.pause-info'), new Set([...root.querySelectorAll('h2,.eyebrow')]));
+      if (hudFeed.nodes.length) model.body.push(heading('Tissue nodes'), grid(hudFeed.nodes.map(node => ({ kind: 'node', text: node.name, detail: node.value + '%', note: node.state, tone: node.tone, value: node.value, color: node.color, size: 13, height: 32 })), 170, 3));
       model.pauseActions = model.footer.map(item => ({ ...item, tone: item.id === 'dom:quit' ? 'danger' : undefined }));
       model.footer = [];
       model.defaultFocus = this.id(this.get('resume'));
@@ -343,13 +351,19 @@ export class BrowserUiBindings {
       model.body = [this.block(this.get('new-campaign-detail'))].filter(Boolean);
       model.defaultFocus = model.footer[0]?.id;
     } else model.body = this.blocks(root, excluded);
+    if (id === 'result-dialog') {
+      // The title says how it went in colour, beside the place it happened.
+      model.tone = session.sim?.phase === 'won' ? 'good' : 'bad';
+      const art = this.doc.querySelector(`[data-deploy-area="${session.sim?.area}"] img`);
+      if (art) model.left = [{ kind: 'image', src: this.resource(art) }];
+    }
     if (id === 'result-dialog' && this.shown(this.get('campaign-reward'))) {
       const metrics = this.block(this.get('result-stats'))?.children ?? [];
-      model.report = { summary: metrics.map(item => ({ ...item, kind: 'keyrow', label: item.text, text: item.text.replace(/tissue average/i, 'Tissue') })), options: this.controls('#campaign-reward [data-upgrade]'), label: 'Choose a field upgrade' };
+      model.report = { summary: metrics.map(item => ({ ...item, kind: 'keyrow', label: item.text, text: /tissue average/i.test(item.text) ? 'Tissue' : item.text.charAt(0) + item.text.slice(1).toLowerCase() })), options: this.controls('#campaign-reward [data-upgrade]'), label: 'Choose a field upgrade' };
       model.reportDetails = this.blocks(root, new Set([...excluded, this.get('campaign-reward')]));
     } else if (id === 'extraction-dialog') {
       const metrics = this.block(root.querySelector('.extraction-stats'))?.children ?? [];
-      model.report = { summary: metrics.map(item => ({ ...item, kind: 'keyrow', label: item.text, text: item.text.replace(/tissue average/i, 'Tissue').replace(/suit integrity/i, 'Suit').replace(/loaded \/ reserve/i, 'Ammo') })), forecast: [heading('Overtime / ' + this.value('extraction-bonus')), { kind: 'text', text: this.value('extraction-detail'), size: 13 }, { kind: 'text', text: this.text(root.querySelector('.overtime-forecast p')), size: 13 }] };
+      model.report = { summary: metrics.map(item => ({ ...item, kind: 'keyrow', label: item.text, text: item.text.replace(/tissue average/i, 'Tissue').replace(/suit integrity/i, 'Suit').replace(/loaded \/ reserve/i, 'Ammo') })), forecast: [heading('Overtime / ' + this.value('extraction-bonus')), { kind: 'text', text: this.value('extraction-detail'), size: 14 }, { kind: 'text', text: this.text(root.querySelector('.overtime-forecast p')), size: 14 }] };
       model.reportDetails = this.blocks(root, excluded);
     }
     if (this.error) model.body.unshift({ kind: 'text', text: this.error, color: '#ff977d', size: 14 });
@@ -380,12 +394,13 @@ export class BrowserUiBindings {
       nodes: feed.nodes, markers: feed.markers, special: feed.special, dangers: feed.threats,
       mode: feed.wave.mode, wave: feed.wave.value, threats: feed.wave.threats, notes: feed.wave.notes, lanes: feed.wave.lanes, fill: feed.wave.fill,
       banner: feed.banner, outro: feed.outro, prompt: feed.prompt, training: feed.training, hint: feed.hint, forecast: feed.forecast, shielded: feed.shielded,
-      health: feed.suit.value, abilities: feed.abilities, call: feed.call, aiming: feed.aiming,
+      health: feed.suit.value, abilities: feed.abilities, call: feed.call, aiming: feed.aiming, shoulder: feed.shoulder,
       hit: feed.hit, damage: feed.flash, hits: feed.hitMarks,
       weapon: feed.ammo.label, ammo: String(feed.ammo.count).padStart(2, '0'), ammoState: feed.ammo.message, reload: feed.ammo.reload, reloadKey: feed.reloadKey,
       magazine: { count: feed.ammo.count, size: feed.ammo.size, hidden: feed.ammo.hidden },
       grip: feed.grip && { text: ['Grabbed', 'Bash it off'].join(' · '), key: feed.grip.key },
-      ally: coop && !coop.hidden ? content(this.get('coop-match-status')) || content(this.get('coop-ally')) : '',
+      squad: feed.squad,
+      ally: coop && !coop.hidden ? feed.squad.length ? feed.squadNote : content(this.get('coop-match-status')) || content(this.get('coop-ally')) : '',
       announcement: session.announcementTimer,
       weaponSlots: [...(strip?.children ?? [])].map((item, i) => {
         const active = item.dataset.active === 'true';

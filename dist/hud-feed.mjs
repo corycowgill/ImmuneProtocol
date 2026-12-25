@@ -17,6 +17,10 @@ export const hudFeed = {
   still: false,
   // Tissue nodes: [{ name, value, state, tone, color }]; tone is '', 'warn' or 'danger'.
   nodes: [],
+  // Co-op: the other suits, [{ id, name, health, downed, revived, color }], and what the squad needs to
+  // know beyond them (someone reconnecting, waiting to rejoin).
+  squad: [],
+  squadNote: '',
   // Everything marked in the world, most important first (hud.mjs drawMarkers). The layout decides
   // which show in view and which become screen-edge tags.
   markers: [],
@@ -46,6 +50,7 @@ export const hudFeed = {
   // The touch button that should call for a tap: 'reload', 'repair' or null.
   call: null,
   aiming: false,
+  shoulder: false,
   // The hit marker: strength and kill fade from 1 to 0.
   hit: { strength: 0, kill: 0, crit: false },
   flash: 0,

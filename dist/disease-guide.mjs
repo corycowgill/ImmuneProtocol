@@ -354,7 +354,7 @@ class PathogenViewer {
       this.camera.updateProjectionMatrix();
       this.needsFit = false;
     }
-    this.backdrop.resize(this.canvas.width, this.canvas.height);
+    this.backdrop.resize(this.canvas.width, this.canvas.height, this.canvas.width / Math.max(1, width));
     if (!reduceMotion) this.backdrop.update(dt);
     this.renderer.render(this.scene, this.camera);
     this.backdrop.renderOverlay(this.renderer);

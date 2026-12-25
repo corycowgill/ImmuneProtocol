@@ -47,7 +47,7 @@ try {
   $('menu').hidden = true; $('startup-load').hidden = true; $('game').hidden = false;
   $('game').dataset.area = area; $('touch-controls').hidden = true;
   const blank = { moveX: 0, moveZ: 0, lookX: 0, lookY: 0 };
-  let last = {};
+  let last = blank; // frame() may come before the first run(): no input, rather than NaN axes
   Object.assign(look, {
     sim, world,
     view({ x, z, yaw, pitch } = {}) {

@@ -24,7 +24,7 @@ floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
 const camera = new THREE.PerspectiveCamera(32, 16 / 9, .1, 100); camera.position.set(0, 2.4, 12); camera.lookAt(0, 1, 0);
 await loadSuitModels();
 const views = COOP_SUITS.map((suit, i) => {
-  const view = createTeammate(null, { marker: false }); scene.add(view.root);
+  const view = createTeammate(null); scene.add(view.root);
   const player = { id: 'p' + i, name: suit, suit, x: (i - 1.5) * 2.2, z: 0, yaw: Math.PI, pitch: 0, connected: true };
   return { view, player, home: player.x };
 });

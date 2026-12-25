@@ -43,6 +43,7 @@ import { briefingPlaying, playCampaignBriefing, playCampaignEnding, playCredits,
 import { byId, isTouch, reducedMotion, pad, clamp, setText } from './dom.mjs';
 import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, qualityKey, checkpointKey, unlockedKey, practiceLoadoutKey, weaponLoadoutKey, weaponModKey, weaponFinishKey, coopNameKey, megaVirusKey, musicVolumeKey, effectsVolumeKey, readSetting, writeSetting, profiles } from './settings-store.mjs';
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
+import { hudFeed } from './hud-feed.mjs';
 import { game, touchTurret, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
 import { announce, applyEvents, clearAnnouncement } from './field-events.mjs';
 import {
@@ -530,10 +531,12 @@ function syncCoopIndicators() {
   }).join(' / ') : 'Online co-op');
   // A teammate reconnecting no longer holds the match; their countdown sits beside the squad.
   const squad = allies.length ? allies.map(ally => (ally.name || 'Teammate') + ': ' + (ally.downed ? 'Down' : Math.ceil(ally.health) + '%')).join(' / ') : 'Connected';
-  setText(byId('coop-match-status'), !connected ? 'Reconnecting…'
-    : down ? (session.sim.wave < session.sim.waves ? 'Suit down · Rejoin next wave' : 'Suit down · Teammate still active')
-      : away.length ? (allies.length ? squad + ' · ' : '') + away.map(partner => partner.name).join(' / ') + ' reconnecting · ' + reconnectTime + 's'
-        : partners.length ? squad : 'Squad of one');
+  const reconnecting = away.length ? away.map(partner => partner.name).join(' / ') + ' reconnecting · ' + reconnectTime + 's' : '';
+  const news = !connected ? 'Reconnecting…'
+    : down ? (session.sim.wave < session.sim.waves ? 'Suit down · Rejoin next wave' : 'Suit down · Teammate still active') : '';
+  setText(byId('coop-match-status'), news || (reconnecting ? (allies.length ? squad + ' · ' : '') + reconnecting : partners.length ? squad : 'Squad of one'));
+  // The HUD draws the suits themselves (hudFeed.squad), so it only needs the rest.
+  hudFeed.squadNote = news || reconnecting || (allies.length ? '' : partners.length ? squad : 'Squad of one');
 }
 
 function syncCoopRoom() {

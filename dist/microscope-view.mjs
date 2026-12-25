@@ -121,7 +121,7 @@ export function paintPlate(context, width, height, seed) {
 }
 
 // The eyepiece in front of the specimen: black surround, reticle, scale bar and slide label.
-export function paintEyepiece(context, width, height, label) {
+export function paintEyepiece(context, width, height, label, ratio) {
   const cx = width / 2, cy = height / 2, radius = fieldRadius(width, height);
   context.clearRect(0, 0, width, height);
   const edge = context.createRadialGradient(cx, cy, radius * .93, cx, cy, radius * 1.01);
@@ -166,7 +166,7 @@ export function paintEyepiece(context, width, height, label) {
   context.fillStyle = 'rgba(214,230,220,.62)';
   context.textBaseline = 'alphabetic';
   context.textAlign = 'left';
-  const small = Math.round(Math.max(10, Math.min(13, radius / 22)));
+  const small = Math.round(ratio * Math.max(10, Math.min(13, radius / ratio / 22)));
   context.font = `500 ${small}px "IBM Plex Mono", monospace`;
   // Top right and bottom left: the game UI puts its LIVE tag top left and the drag hint bottom right.
   context.textAlign = 'right';
@@ -227,7 +227,8 @@ export class MicroscopeBackdrop {
   }
 
   // Repaints both layers when the viewer's pixel size or specimen changes.
-  resize(width, height) {
+  // `ratio` is how many of its pixels fill one on screen, so its labels keep their size.
+  resize(width, height, ratio = 1) {
     width = Math.max(1, Math.round(width));
     height = Math.max(1, Math.round(height));
     const key = width + 'x' + height + ':' + this.seed;
@@ -240,7 +241,7 @@ export class MicroscopeBackdrop {
       canvas.height = height;
     }
     paintPlate(this.plateCanvas.getContext('2d'), width, height, this.seed);
-    paintEyepiece(this.eyepieceCanvas.getContext('2d'), width, height, this.label);
+    paintEyepiece(this.eyepieceCanvas.getContext('2d'), width, height, this.label, ratio);
     this.plate?.dispose();
     this.eyepiece?.dispose();
     this.plate = new THREE.CanvasTexture(this.plateCanvas);
