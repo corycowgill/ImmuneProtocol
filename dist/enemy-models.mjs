@@ -41,7 +41,8 @@ export const ENEMY_MODELS = Object.freeze({
   'boss-thrombus': { size: .87, glow: 0x4a0c0a, lift: .077 },
   'boss-leech': { size: 1, glow: 0x3a2206 },
   'boss-bloom': { size: 1, glow: 0x0c3a30 },
-  'boss-drill': { size: 1, glow: 0x4a1208, tint: 0xd88a70 },
+  // Dark and cold against the stomach, which is every shade of red and orange.
+  'boss-drill': { size: 1, glow: 0x2a1a3a, tint: 0x74688c },
   'boss-tapeworm': { size: 1, glow: 0x4a3a18, tint: 0xf0cf9c },
   'boss-colossus': { size: 1, glow: 0x343a08 },
   'boss-macrophage': { size: 1, glow: 0x34204a, lift: -.06 },

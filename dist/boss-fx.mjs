@@ -58,7 +58,7 @@ varying vec3 vMark, vPlace;
 void main() {
   // It lies on the flat of things: where it would hang down the side of a shelf it is left out.
   vec3 slope = cross(dFdx(vPlace), dFdy(vPlace));
-  float lies = smoothstep(.35, .6, abs(slope.y) / max(length(slope), 1e-6));
+  float lies = smoothstep(.5, .72, abs(slope.y) / max(length(slope), 1e-6));
   float along = vMark.r, across = vMark.g;
   float edge, inside, front, pattern;
   if (shape < .5) {
@@ -92,7 +92,7 @@ void main() {
   vec3 warm = mix(vec3(1.0, .5, .08), vec3(1.0, .1, .04), smoothstep(.4, 1.0, fill));
   vec3 rim = mix(warm, hot, .25);
   // The edge says where it is safe, so it burns brightest: the player is often standing inside.
-  float glow = edge * (1.1 + 1.5 * fill) + inside * (.02 + .06 * fill) + pattern * inside * (.07 + .13 * fill) + pattern * (1.0 - inside) * .04 + front * .55;
+  float glow = edge * (.95 + .85 * fill) + inside * (.02 + .06 * fill) + pattern * inside * (.07 + .13 * fill) + pattern * (1.0 - inside) * .04 + front * .55;
   vec3 color = rim * glow + vec3(1.0, .92, .8) * flash * (edge * 1.1 + inside * .12);
   // The ground inside it is darkened, so it reads on pale wet tissue as well as on dark.
   float shade = max(edge, .34 + .2 * inside) * (1.0 - smoothstep(.97, 1.0, shape < .5 || shape > 1.5 ? along : abs(across))) * (1.0 - flash);

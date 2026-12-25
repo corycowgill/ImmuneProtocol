@@ -6,7 +6,7 @@
 import * as THREE from './vendor/three.module.js';
 import { NANOBOT, NANOBOT_LAYOUT } from './nanobot-boss.mjs';
 
-// What every boss burns with while it is open to fire (boss-motion.mjs).
+// What every boss burns with while it is open to fire (boss-motion.mjs); on the pink brain, red-hot.
 const OPEN = new THREE.Color(0xffc04a);
 const UP = new THREE.Vector3(0, 1, 0);
 const SCALE = new THREE.Vector3(), FROM = new THREE.Vector3(), TO = new THREE.Vector3();
@@ -120,9 +120,9 @@ export function dressNanobot(world, enemy, view, dt, reduceMotion, enemies = [])
     const exposed = !enemy.shielded && enemy.state !== 'enter';
     const beat = reduceMotion ? .5 : .5 + .5 * Math.sin(world.clock * (exposed ? 7 : 2.4));
     n.open = THREE.MathUtils.damp(n.open, exposed ? 1 : 0, 7, dt);
-    if (n.brainGlow.color) n.brainGlow.material.emissive.copy(n.brainGlow.color).lerp(OPEN, .6 * n.open);
-    // A hit on the exposed brain makes it flare.
-    n.brainGlow.material.emissiveIntensity = n.brainGlow.base * (.8 + beat * .5 + n.open * (3 + beat * 3 + view.hit * 3));
+    if (n.brainGlow.color) n.brainGlow.material.emissive.copy(n.brainGlow.color).lerp(OPEN, .8 * n.open);
+    // A hit on the exposed brain makes it flare. (Its baked emission is faint, hence the numbers.)
+    n.brainGlow.material.emissiveIntensity = n.brainGlow.base * (.8 + beat * .5 + n.open * (15 + beat * 11 + view.hit * 10));
   }
 
   // Belly cannon: an aiming line while it warns, a burning beam while it sweeps.
