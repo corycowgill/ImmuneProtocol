@@ -96,7 +96,7 @@ export function achievementScreenModel(tracker) {
   const views = [{ id: 'all', text: 'Overview', body: overview }, ...CATEGORIES.map(category => {
     const items = ACHIEVEMENTS.filter(item => item.category === category.id);
     const earned = items.filter(item => tracker.isUnlocked(item.id)).length;
-    return { id: category.id, text: category.name, body: [section(category.name + ' · ' + earned + ' of ' + items.length), grid(items)] };
+    return { id: category.id, text: category.name, body: [section(category.name + ' · ' + earned + ' of ' + items.length + ' unlocked'), grid(items)] };
   })];
   const details = Object.fromEntries(ACHIEVEMENTS.map(item => [item.id, detailNodes(tracker, item)]));
   return { views, details, summary };

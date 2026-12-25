@@ -2036,7 +2036,7 @@
   "{0} of {1} achievements earned, {2} of {3} points": "achievement-ui.mjs",
   "{0} of {1} earned · {2} / {3} G": "achievement-ui.mjs",
   "{0} of {1} ready": "game.mjs",
-  "{0} of {1} unlocked": "armory-screen.mjs",
+  "{0} of {1} unlocked": "achievement-ui.mjs,armory-screen.mjs",
   "{0} OPEN": "field-events.mjs",
   "{0} opens next": "hud.mjs",
   "{0} options": "armory-screen.mjs",

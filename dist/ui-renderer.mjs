@@ -540,7 +540,9 @@ export class CanvasUiRenderer {
       this.box(r, on ? '#1c2d27f0' : active ? '#1a272ff0' : '#111b22e6', focused ? t.green : on ? color : t.line);
       const size = Math.min(r.w - 16, r.h - 30);
       this.emblem(item.src, r.x + r.w / 2, r.y + 8 + size / 2, size / 2, on ? color : '#ffffff30');
-      this.text(item.text, { x: r.x + 4, y: r.y + r.h - 20, w: r.w - 8, h: 14 }, fitLine(item.text, r.w - 8, this.measure, 10, 600, 7.5), on ? color : t.muted, 600, 'center', 1, 1.2);
+      // A name too long for one row under its emblem takes two.
+      if (this.measure(item.text, 7.5, 600) > r.w - 8) this.centred(item.text, { x: r.x + 4, y: r.y + r.h - 22, w: r.w - 8, h: 20 }, 8, on ? color : t.muted, 600, 'center', { leading: 1.15 });
+      else this.text(item.text, { x: r.x + 4, y: r.y + r.h - 20, w: r.w - 8, h: 14 }, fitLine(item.text, r.w - 8, this.measure, 10, 600, 7.5), on ? color : t.muted, 600, 'center', 1, 1.2);
       if (item.disabled) {
         // A boss emblem still to be earned; the item draws faded, the lock at full strength.
         c.globalAlpha = 1;
@@ -847,11 +849,14 @@ export class CanvasUiRenderer {
     const x = art.x + side + 14, w = r.x + r.w - 12 - x;
     this.text(item.text, { x, y: r.y + 11, w, h: 22 }, fitLine(item.text, w, this.measure, 16, 700, 12), earned ? t.paper : '#c6d1d5', 700, 'left', 1, 1.25);
     let small = 12;
-    while (small > 10 && lines(item.detail, w, this.measure, small).length > 2) small -= .5;
+    while (small > 8.5 && lines(item.detail, w, this.measure, small).length > 2) small -= .5;
     const used = this.text(item.detail, { x, y: r.y + 34, w, h: 36 }, small, earned ? '#b9c7cc' : t.faint, 500, 'left', 2, 1.4);
     if (item.reward) {
       // Under the description, which takes two lines in most languages.
-      const ry = r.y + (used > 20 ? 70 : 54), reward = upper('REWARD · ' + upper(item.reward)), mono = (text, size, weight) => this.measure(text, size, weight, 'mono');
+      const ry = r.y + (used > 20 ? 70 : 54), mono = (text, size, weight) => this.measure(text, size, weight, 'mono');
+      // The lock or tick beside it says it is a reward where there is no room for the word.
+      let reward = upper('REWARD · ' + upper(item.reward));
+      if (fitLine(reward, w - 17, mono, 9, 700, 6.5, .4) <= 7) reward = upper(item.reward);
       this.icon(earned ? 'check' : 'lock', { x, y: ry, w: 12, h: 12 }, earned ? t.green : t.muted);
       this.text(reward, { x: x + 17, y: ry, w: w - 17, h: 14 }, fitLine(reward, w - 17, mono, 9, 700, 6.5, .4), earned ? t.green : t.muted, 700, 'left', 1, 1.3, 'mono', .4);
     }
