@@ -23,28 +23,28 @@ const PROFILES = {
     seed: 78121, floor: 0xf6bcae, wall: 0xb890a8, ceiling: 0x98708c,
     background: 0x0c1624, fog: 0x1c3552, density: .031, back: 0xffdcd4, key: 0x8cb8ff,
     low: 0x2a2648, accent: 0xffd8c4, atmosphere: 0xfad8e3, hazard: 0xbeeafa,
-    light: { sky: 0xa8b0e0, ambient: .42, backlight: 1.8, fill: .9, warm: 420, side: 160, anatomy: 0xf9e5f1 },
+    light: { sky: 0xa8b0e0, ambient: .42, backlight: 1.8, fill: .9, warm: 360, side: 160, anatomy: 0xf9e5f1 },
   },
   stomach: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
     seed: 12579, floor: 0xe0e068, wall: 0xb87858, ceiling: 0x74583a,
     background: 0x14150a, fog: 0x3a4012, density: .034, back: 0xffc070, key: 0xb8d45c,
     low: 0x2c2c0c, accent: 0xffc060, atmosphere: 0xdab77b, hazard: 0xd9e982,
-    light: { sky: 0xe8b868, ambient: .45, backlight: 2.4, fill: .7, warm: 320, side: 110, anatomy: 0xdacbb3 },
+    light: { sky: 0xe8b868, ambient: .45, backlight: 2.4, fill: .7, warm: 270, side: 110, anatomy: 0xdacbb3 },
   },
   intestines: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
     seed: 15387, floor: 0xffe0b4, wall: 0xa86c98, ceiling: 0x8c5a88,
     background: 0x1a0c24, fog: 0x472256, density: .037, back: 0xffcca4, key: 0xb084f4,
     low: 0x301234, accent: 0xffb48c, atmosphere: 0xf3ad9b, hazard: 0xffba79,
-    light: { sky: 0xd890c0, ambient: .35, backlight: 2.4, fill: .9, warm: 310, side: 140, anatomy: 0xffedf3 },
+    light: { sky: 0xd890c0, ambient: .35, backlight: 2.4, fill: .9, warm: 265, side: 140, anatomy: 0xffedf3 },
   },
   colon: {
     surfaces: ['biofilm', 'mucosa', 'mucosa'],
     seed: 33719, floor: 0xe0b088, wall: 0xa09058, ceiling: 0x707048,
     background: 0x10180c, fog: 0x2a3c1c, density: .032, back: 0xf0d0a8, key: 0x60e8a8,
     low: 0x24341a, accent: 0xffa870, atmosphere: 0xd9c78f, hazard: 0xffa45c,
-    light: { sky: 0xa8c890, ambient: .5, backlight: 3, fill: 1.5, warm: 320, side: 260, anatomy: 0xc0dcae },
+    light: { sky: 0xa8c890, ambient: .5, backlight: 3, fill: 1.5, warm: 270, side: 260, anatomy: 0xc0dcae },
   },
   lymph: {
     surfaces: ['leukocyte', 'leukocyte', 'neural'],
@@ -58,14 +58,14 @@ const PROFILES = {
     seed: 57839, floor: 0x8a98a4, wall: 0x4c7080, ceiling: 0x3e6478,
     background: 0x061016, fog: 0x0e2430, density: .024, back: 0xfff2dc, key: 0x58c8e0,
     low: 0x0c2430, accent: 0xffe0b8, atmosphere: 0xadcce5, hazard: 0x8fe9ea,
-    light: { sky: 0x60b0c8, ambient: .64, backlight: 1.6, fill: 1.1, warm: 280, anatomy: 0xaaceda },
+    light: { sky: 0x60b0c8, ambient: .64, backlight: 1.6, fill: 1.1, warm: 240, anatomy: 0xaaceda },
   },
   brain: {
     surfaces: ['neural', 'neural', 'neural'],
     seed: 90119, floor: 0x9490c8, wall: 0x7a68b0, ceiling: 0x5a50a8,
     background: 0x0c0a1c, fog: 0x1a1b3c, density: .024, back: 0xd8b4f4, key: 0x6ab0ff,
     low: 0x241a48, accent: 0xffa468, atmosphere: 0xb69fef, hazard: 0xdcadff,
-    light: { sky: 0x8c88ff, sun: 0xffb8a8, ambient: .75, backlight: 1.75, fill: 1.5, warm: 460, anatomy: 0xc0bcee },
+    light: { sky: 0x8c88ff, sun: 0xffb8a8, ambient: .75, backlight: 1.75, fill: 1.5, warm: 390, anatomy: 0xc0bcee },
   },
 };
 
@@ -827,9 +827,10 @@ function makeEar(root, skin, lobe, random, glow) {
   }
   tubes(root, canalArches, skin(0xae93ad));
   tubes(root, [at(lobe, [0, 5, -28.8], [2.6, 2.5, 2])], skin(0xb79db4));
-  // Cilia: fine hairs in rows along the walls, all combed the same way.
+  // Cilia: fine hairs in rows along the walls, all combed the same way. Plain skin: made of wall
+  // tissue (patchShell below), its vessels, blotches and wet foot turned them into black spears.
   const cilium = strand([[0, 0, 0], [.1, .5, .04], [.5, 1, .2]], { radius: t => .5 - .36 * t, segments: 4, radial: 5, ends: [0, .2], tile: 1 });
-  const cilia = chunkInstances(instances(root, cilium, skin(0xd2b4ae), 420, index => {
+  const cilia = chunkInstances(instances(root, cilium, skin(0xf0dcd4, { map: null, normalMap: null }), 420, index => {
     const side = index % 2 ? -1 : 1;
     const lane = Math.floor(index / 56);
     const z = -34 + random() * 51;
@@ -910,12 +911,13 @@ function makeBrain(root, skin, lobe, random, glow) {
   centerGlow(root, glow, 5, 5, -27, 0xb28cfa, 188, 36);
   centerGlow(root, glow, -12, 4, -15, 0x92bde9, 108, 30);
   const spot = new THREE.Vector3(), spike = new THREE.Matrix4().makeScale(.12, .16, .12);
+  // Counted up, so the spikes only quicken when the pace changes, and never leap along their axons.
   let run = 0, last = 0;
   return (time, active) => {
-    run += (time - last) * (.19 + .19 * active);
+    run += Math.max(0, time - last) * .19 * (1 + active);
     last = time;
     pathways.forEach((path, i) => {
-      path.getPointAt((offsets[i] + Math.max(0, run)) % 1, spot);
+      path.getPointAt((offsets[i] + run) % 1, spot);
       signals.setMatrixAt(i, spike.setPosition(spot));
     });
     signals.instanceMatrix.needsUpdate = true;

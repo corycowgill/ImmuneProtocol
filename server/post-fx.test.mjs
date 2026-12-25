@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
-import { LOOKS, PostFX } from '../dist/post-fx.mjs';
+import { leavesCover, LOOKS, PostFX } from '../dist/post-fx.mjs';
+import { createHazardFX, HAZARD_AREAS } from '../dist/hazard-fx.mjs';
+import { createLevelProps } from '../dist/level-props.mjs';
+import { makeHealthRing } from '../dist/arena-scene.mjs';
+import { GroundShadowMaterial } from '../dist/ground-ring.mjs';
+import { Simulation } from '../dist/simulation.mjs';
 import { CAUSTICS, addCaustics, addTissueSheen } from '../dist/surface-fx.mjs';
 
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
@@ -210,6 +215,28 @@ test('see-through effects are marked in the scene, once, between the solid and t
   assert.ok(!fx.coverage.visible);
   fx.dispose();
   assert.equal(scene.children.length, 0);
+});
+
+test('what lies on the floor or grows out of it is never taken for smoke, and draws the same colours', () => {
+  const marks = material => material.blendSrcAlpha !== THREE.ZeroFactor || material.blendDstAlpha !== THREE.OneFactor || material.blending !== THREE.CustomBlending;
+  const paint = leavesCover(new THREE.MeshBasicMaterial({ transparent: true }));
+  assert.deepEqual([paint.blendSrc, paint.blendDst, paint.blendEquation], [THREE.SrcAlphaFactor, THREE.OneMinusSrcAlphaFactor, THREE.AddEquation]);
+  const light = leavesCover(new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending }));
+  assert.deepEqual([light.blendSrc, light.blendDst], [THREE.SrcAlphaFactor, THREE.OneFactor]);
+  const own = leavesCover(new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
+  assert.deepEqual([own.blendSrc, own.blendDst], [THREE.OneFactor, THREE.OneMinusSrcAlphaFactor]);
+  for (const material of [paint, light, own, new GroundShadowMaterial().clone(), makeHealthRing().mesh.material]) assert.ok(!marks(material));
+  // Solid dressing (it has a `root` and hides what is behind it) and everything offset onto the surface below it.
+  const wrong = new Set();
+  for (const area of AREAS) {
+    const { obstacles, nodes } = new Simulation(area), scene = new THREE.Scene();
+    scene.add(createLevelProps(area, { glow: null, floorHeight: () => 0, obstacles, nodes }).root);
+    if (HAZARD_AREAS.includes(area)) createHazardFX(area, scene, () => 0);
+    scene.traverse(({ name, parent, geometry, material }) => {
+      if (material?.transparent && (geometry.attributes.root && material.depthWrite || material.polygonOffset) && marks(material)) wrong.add(area + ' ' + (name || parent.name));
+    });
+  }
+  assert.deepEqual([...wrong], []);
 });
 
 test('the hue deep shadow turns to changes its colour, never its brightness', () => {

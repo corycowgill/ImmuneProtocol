@@ -10,6 +10,7 @@ const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
 import { bioTexture } from './bio-textures.mjs';
 import { addLevelDetails, placement } from './level-details.mjs';
+import { morphing, turned } from './ground-growth.mjs';
 import { addLandmarks, crystalBurst, crystalStone, glassy, landmarkSeed, roofHeight, roofScale } from './landmarks.mjs';
 
 // Large-scale set dressing and ambient VFX for every arena: blood-cell rivers and a pumping valve
@@ -455,15 +456,15 @@ function haloBatch(map, places, colorOf) {
   geometry.setAttribute('halo', new THREE.InstancedBufferAttribute(new Float32Array(places.length * 2), 2).setUsage(THREE.DynamicDrawUsage));
   const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
     uniforms: { map: { value: map } },
-    vertexShader: `attribute vec3 at, tint; attribute vec2 halo; varying vec2 vUv; varying vec3 vTint;
+    vertexShader: `attribute vec3 at, tint; attribute vec2 halo; varying vec2 vUv; varying vec4 vTint;
       void main() {
-        vUv = uv; vTint = tint * halo.y;
+        vUv = uv; vTint = vec4(tint, halo.y);
         vec4 view = modelViewMatrix * vec4(at, 1.0);
         view.xy += position.xy * halo.x;
         gl_Position = projectionMatrix * view;
       }`,
-    fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
-      void main() { vec4 glow = texture2D(map, vUv); gl_FragColor = vec4(vTint * glow.rgb, glow.a); }`,
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
+      void main() { gl_FragColor = vTint * texture2D(map, vUv); }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   mesh.name = 'halos';
@@ -817,7 +818,9 @@ function placeOnRing(patrol, ring, angle, random) {
 // ---------------------------------------------------------------- small intestine
 
 function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
-  const geometry = fingerGeometry(16, 14), farther = fingerGeometry(9, 9);
+  // Bent onto the coarser finger before it takes its place (ground-growth.mjs).
+  const finger = (rows, radial) => turned(fingerGeometry(rows, radial), radial, rows);
+  const whole = morphing([[finger(16, 14), 300], [finger(8, 7), 0]]);
   const tall = addSway(bioMaterial('mucosa', [2, 7], {
     color: 0xffd9d0, roughness: .46, clearcoat: .55, sheen: .7, sheenColor: 0xffc2b8, emissive: 0x3a0a10, emissiveIntensity: .18,
   }), time, .022, .8, 'villus-tall');
@@ -840,7 +843,7 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
     const scale = 1.0 + random() * .16, width = .8 + random() * .7;
     placements.push([...beyondRim(Math.cos(angle) * FLOOR_X * scale, Math.sin(angle) * FLOOR_Z * scale, width * .6 + .4), width, 7 + random() * 11]);
   }
-  const forest = new THREE.InstancedMesh(geometry, tall, placements.length);
+  const forest = new THREE.InstancedMesh(whole[0][0], tall, placements.length);
   placements.forEach(([x, z, width, height], index) => {
     tempE.set((random() - .5) * .12, random() * TAU, (random() - .5) * .12);
     tempM.compose(tempA.set(x, -.3, z), tempQ.setFromEuler(tempE), tempS.set(width, height, width));
@@ -849,9 +852,10 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
     forest.setColorAt(index, new THREE.Color(tint, tint * (.86 + random() * .1), tint * (.88 + random() * .1)));
   });
   root.add(forest);
-  chunkInstances(forest, { lod: farther, lodPixels: 110 });
+  chunkInstances(forest, { lod: whole });
   const grassCount = 2600;
-  const meadow = new THREE.InstancedMesh(fingerGeometry(6, 7), grass, grassCount);
+  const blades = morphing([[finger(10, 12), 170], [finger(5, 6), LOD_COARSE_PX], [finger(3, 5), 0]]);
+  const meadow = new THREE.InstancedMesh(blades[0][0], grass, grassCount);
   for (let i = 0; i < grassCount; i++) {
     let x, z;
     do {
@@ -869,7 +873,7 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
     meadow.setColorAt(i, new THREE.Color(tint, tint * .9, tint * .9));
   }
   root.add(meadow);
-  const patches = chunkInstances(meadow, { cell: 21, lod: [[fingerGeometry(9, 12), 170], [fingerGeometry(6, 7), LOD_COARSE_PX], [fingerGeometry(3, 5), 0]] });
+  const patches = chunkInstances(meadow, { cell: 21, lod: blades });
   return quality => patches.setFraction(quality ? 1 : 800 / grassCount);
 }
 
@@ -1080,9 +1084,10 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
   for (const [x, z, size] of obstacles) {
     body(tempA.set(x, size * .75, z), tempS.set(size * .7, size * 1.05, size * .7), 3, .1, Math.round(x * 13 + z));
     const top = new THREE.Vector3(x + (random() - .5) * 3, 19, z + (random() - .5) * 3);
-    // The soma draws up into it without a seam.
+    // The soma draws up into it without a seam: its foot flares, but stays inside the body, or its
+    // open rim would stand round the body like a lampshade.
     neuronParts.push(strand([[x, size * 1.1, z], [x + .3, 5.4, z - .3], [x + .6, 8, z - .4], [x - .4, 13, z + .5], top],
-      { radius: t => size * (.34 * (1 - t) ** 1.4 + .4 * Math.exp(-t * 11)) + .08, segments: 36, radial: 12, ends: [0, .3], tile: 0 }));
+      { radius: t => size * (.34 * (1 - t) ** 1.4 + .2 * Math.exp(-t * 11)) + .08, segments: 36, radial: 12, ends: [0, .3], tile: 0 }));
     for (let branch = 0; branch < 5; branch++) {
       const y = 6 + branch * 2.6;
       const angle = random() * TAU;
@@ -1100,9 +1105,10 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
     somas.push(new THREE.Vector3(x, size * .9, z), top);
   }
   for (let i = 0; i < 30; i++) body(somas[i], tempS.setScalar(.9 + random() * 1.3), 1, .18, 400 + i);
-  // A halo round each body that flares when a signal reaches it.
+  // A halo round each body that flares when a signal reaches it. It keeps clear of the ceiling, where
+  // the trunks end, which would slice it flat.
   const flashes = new Float32Array(somas.length);
-  const halos = haloBatch(glow, somas, index => index % 3 ? 0x9fc6ff : 0xd5a6ff);
+  const halos = haloBatch(glow, somas.map(({ x, y, z }) => new THREE.Vector3(x, Math.min(y, roofHeight(x, z, roofScale('brain')) - 4), z)), index => index % 3 ? 0x9fc6ff : 0xd5a6ff);
   root.add(halos);
   const fibres = [];
   const fibreParts = [];
@@ -1168,7 +1174,8 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
     return { line, life: 0 };
   });
   const point = new THREE.Vector3();
-  return (dt, active) => {
+  let charge = .3;
+  return (dt, active, reduced) => {
     const rate = active ? 2.1 : 1;
     for (let i = 0; i < pulseCount; i++) {
       const pulse = pulses[i];
@@ -1190,7 +1197,8 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
       halo.setXY(i, 5 + flashes[i] * 5, .08 + flashes[i] * .5);
     }
     halo.needsUpdate = true;
-    fibreMaterial.emissiveIntensity = (active ? .7 : .3) + Math.sin(time.value * 7) * .04;
+    charge = reduced ? (active ? .7 : .3) : THREE.MathUtils.damp(charge, active ? .7 : .3, 2.5, dt);
+    fibreMaterial.emissiveIntensity = charge + Math.sin(time.value * 7) * .04;
     for (const arc of arcs) {
       arc.life -= dt;
       if (arc.life <= 0 && Math.random() < dt * (active ? 2.2 : .6)) {
@@ -1231,20 +1239,27 @@ function macrophage(root, glow, time) {
   const light = new THREE.PointLight(0xbff7e2, 0, 18, 2);
   light.position.y = 2;
   cell.group.add(light);
-  let x = 0, z = -26;
-  return (dt, organ, floorHeight) => {
+  let x = 0, z = -26, reach = .8, grip = .2, shine = 20, glowing = .07;
+  return (dt, organ, floorHeight, reduced) => {
+    // With reduced motion the clock stands still: it is simply where, and as, the hazard has it.
+    const ease = (from, to, rate = 5) => reduced ? to : THREE.MathUtils.damp(from, to, rate, dt);
     if (organ) {
-      x = THREE.MathUtils.damp(x, organ.x, organ.phase === 'recovery' ? .5 : 1.8, dt);
-      z = THREE.MathUtils.damp(z, organ.z, organ.phase === 'recovery' ? .5 : 1.8, dt);
+      x = ease(x, organ.x, organ.phase === 'recovery' ? .5 : 1.8);
+      z = ease(z, organ.z, organ.phase === 'recovery' ? .5 : 1.8);
     }
     const active = organ?.phase === 'active';
     const warning = organ?.phase === 'warning';
     cell.group.position.set(x, floorHeight(x, z) + 4.4, z);
     arms.rotation.y += dt * (active ? .9 : .2);
-    arms.scale.setScalar(active ? 1.12 + Math.sin(time.value * 4) * .05 : warning ? 1 : .8);
-    cell.reach.value.set(Math.sin(time.value * .7), -.4, Math.cos(time.value * .7), active ? .5 : .2);
-    light.intensity = active ? 160 : warning ? 60 + Math.sin(time.value * 9) * 40 : 20;
-    cell.aura.material.opacity = active ? .22 : .07;
+    // It reaches out, tightens and lights up over half a second, never from one frame to the next.
+    reach = ease(reach, active ? 1.12 + Math.sin(time.value * 4) * .05 : warning ? 1 : .8);
+    grip = ease(grip, active ? .5 : .2);
+    shine = ease(shine, active ? 160 : warning ? 60 + Math.sin(time.value * 9) * 56 : 20);
+    glowing = ease(glowing, active ? .22 : .07);
+    arms.scale.setScalar(reach);
+    cell.reach.value.set(Math.sin(time.value * .7), -.4, Math.cos(time.value * .7), grip);
+    light.intensity = shine;
+    cell.aura.material.opacity = glowing;
   };
 }
 
@@ -1259,7 +1274,7 @@ function organPillars(root, area, obstacles, random) {
     const cell = bioMaterial('red-cell', [1, 1], { color: 0xc23a36, roughness: .34, clearcoat: .7, sheen: .6, sheenColor: 0xff9c8a,
       emissive: 0x3a0306, emissiveIntensity: .3 });
     const fibrin = bioMaterial('neural', [1, 1], { color: 0xf0d2c0, roughness: .45, clearcoat: .5 });
-    const cells = new THREE.InstancedMesh(redCellGeometry(32, CLOT_CELL), cell, obstacles.length * 22), strands = [];
+    const cells = new THREE.InstancedMesh(turned(redCellGeometry(32, CLOT_CELL), 32, 16), cell, obstacles.length * 22), strands = [];
     for (const [index, [x, z, size]] of obstacles.entries()) {
       const mound = new THREE.Mesh(lumpySphere(4, .24, Math.round(x * 5 + z * 3)), clot);
       // Its height is shared with the simulation (solids.mjs), which lets a suit climb onto it.
@@ -1295,7 +1310,7 @@ function organPillars(root, area, obstacles, random) {
     }
     root.add(cells);
     // Fine up close, coarse across the chamber. One patch to a clot: they stand far apart.
-    chunkInstances(cells, { cell: 12, pad: .1, lod: [[cells.geometry, 90], [redCellGeometry(22), 40], [redCellGeometry(), 0]] });
+    chunkInstances(cells, { cell: 12, pad: .1, lod: morphing([[cells.geometry, 90], [turned(redCellGeometry(16), 16, 8), 30], [turned(redCellGeometry(8), 8, 8), 0]]) });
     chunkParts(root, strands, parts => mergeGeometries(parts.map(({ points, radius }) => strand(points, { radius, segments: 56, radial: 6, ends: [.05, .05], tile: .7 }))), fibrin, { cell: 12, name: 'clot-fibrin' });
   } else if (area === 'lungs') {
     // Alveolar bunches: sacs budding off a bronchiole that climbs through the middle of them. All
@@ -1367,7 +1382,7 @@ function organPillars(root, area, obstacles, random) {
   } else if (area === 'lymph') {
     // Fibre pillars: collagen cords wound together, splayed into roots at the floor and fanning out
     // over the roof they hold up.
-    const fibre = bioMaterial('neural', [1, 1], { color: 0xefe2e6, roughness: .4, clearcoat: .7 });
+    const fibre = bioMaterial('neural', [2, 6], { color: 0xefe2e6, roughness: .4, clearcoat: .45, clearcoatRoughness: .4, normalScale: new THREE.Vector2(.5, .5) });
     const strands = [];
     for (const [x, z, size] of obstacles) {
       for (let i = 0; i < 9; i++) {
@@ -1468,10 +1483,10 @@ export function tectorialMembrane(root, time, random) {
         float frayed = 1.0 - smoothstep(.25, .8, vSheet.y + (.13 - fine) * 3.2 + (.13 - coarse) * 2.0);
         float crest = 1.0 - smoothstep(.0, .07, vSheet.y);
         float facing = abs(dot(normalize(vNormal), normalize(vEye)));
-        float turned = pow(1.0 - facing, 2.0);
+        float turned = (1.0 - facing) * (1.0 - facing);
         float alpha = (.03 + .5 * strands * (.45 + .55 * turned) + .22 * turned) * frayed + crest * .35;
         // A shimmer of sound runs along it now and then.
-        float wave = exp(-pow((fract(vSheet.x / 46.0 - time * .22) - .5) * 9.0, 2.0));
+        float along = fract(vSheet.x / 46.0 - time * .22) - .5, wave = exp(-81.0 * along * along);
         vec3 color = mix(vec3(.06, .15, .26), vec3(.42, .66, .86), strands * .75 + crest * .3) + vec3(.12, .42, .6) * wave * (strands + crest);
         float thin = 1.0;
         #ifdef USE_FOG
@@ -1640,7 +1655,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
 
   if (area === 'lymph') {
     const cell = macrophage(root, glow, time);
-    updates.push((dt, sim) => cell(dt, sim?.organ, floorHeight));
+    updates.push((dt, sim, reduced) => cell(dt, sim?.organ, floorHeight, reduced));
     const patrol = immunePatrol(root, glow, time, 3, random, [.8, .96]);
     updates.push(dt => patrol(dt, floorHeight));
     organPillars(root, area, obstacles, random);
@@ -1650,7 +1665,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
 
   if (area === 'brain') {
     const web = neuralWeb(root, glow, time, random, nodes, obstacles);
-    updates.push((dt, sim) => web(dt, sim?.organ?.phase === 'active' || sim?.boss?.state === 'exposed'));
+    updates.push((dt, sim, reduced) => web(dt, sim?.organ?.phase === 'active' || sim?.boss?.state === 'exposed', reduced));
   }
 
   if (area === 'lungs' || area === 'stomach' || area === 'ear') {

@@ -4,10 +4,10 @@ import * as THREE from '../dist/vendor/three.module.js';
 import { createLevelProps } from '../dist/level-props.mjs';
 import { arenaObstacles, TISSUE_NODES } from '../dist/simulation.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
-import { chunkInstances, cullDecor, TAPER } from '../dist/decor-chunks.mjs';
+import { chunkInstances, cullDecor, LOD_BACK, LOD_BEND, TAPER } from '../dist/decor-chunks.mjs';
 import { presets } from '../dist/graphics-presets.mjs';
 import { floorHeight, wallMargin } from '../dist/arena-scene.mjs';
-import { colony } from '../dist/ground-growth.mjs';
+import { colony, morphing, swell } from '../dist/ground-growth.mjs';
 
 const nodesOf = area => TISSUE_NODES[area] ?? ORGAN_MISSIONS[area]?.nodes ?? [];
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
@@ -220,4 +220,65 @@ test('the folds over a gastric mound lie on its body all the way across', () => 
       assert.ok(away - reach < .09, `a fold on the mound at ${x}, ${z} stands ${((away - reach) * size).toFixed(2)} m off it`);
     }
   });
+});
+
+test('a patch reaches the next mesh before it changes to it, and never jumps on the way', () => {
+  const levels = morphing([[swell(8), 130], [swell(4), 34], [swell(2), 0]]);
+  const batch = new THREE.InstancedMesh(levels[0][0], new THREE.MeshBasicMaterial(), 1);
+  batch.setMatrixAt(0, new THREE.Matrix4());
+  const scene = new THREE.Scene();
+  scene.add(batch);
+  const [patch] = chunkInstances(batch, { pad: 0, lod: levels }).children;
+  const camera = new THREE.PerspectiveCamera(75, 16 / 9, .06, 400);
+  // How bent the patch is, counted in levels: 1 is the second mesh, whichever of the two draws it.
+  const way = distance => {
+    camera.position.set(0, 0, distance);
+    camera.updateMatrixWorld(); scene.updateMatrixWorld();
+    cullDecor(camera, null, 1080);
+    return levels.findIndex(([geometry]) => geometry === patch.geometry) + patch.morphTargetInfluences[0];
+  };
+  const trip = [];
+  for (let distance = 1.5; distance < 90; distance *= 1.005) trip.push(distance);
+  let before = 0;
+  for (const distance of trip) { const now = way(distance); assert.ok(now >= before && now - before < .02, `${distance} m out: ${before} to ${now}`); before = now; }
+  assert.equal(before, 2);
+  for (const distance of trip.reverse()) { const now = way(distance); assert.ok(now <= before && before - now < .02, `${distance} m back: ${before} to ${now}`); before = now; }
+  assert.equal(before, 0);
+});
+
+test('no form within reach changes its mesh without being bent onto it first', () => {
+  // Cells and bodies whose levels were compared on screen and show no change (a sway that hides it, or
+  // a finer first mesh) need no bend.
+  const alike = new Set(['alveoli', 'lymphocytes', 'crawlers', 'hair-bundles', 'clinging-bubbles', 'floor-grit']);
+  const still = [];
+  for (const area of AREAS) {
+    const props = createLevelProps(area, { glow: new THREE.Texture(), floorHeight, nodes: nodesOf(area), obstacles: arenaObstacles(area) });
+    props.root.traverse(object => {
+      const { lod } = object.userData;
+      if (!lod) return;
+      const bends = lod.levels.every(({ geometry }) => geometry.morphAttributes.position);
+      lod.levels.forEach(({ px }, k) => {
+        if (!px) return;
+        if (bends) assert.ok(px >= lod.levels[k + 1].px * LOD_BEND, `${area} ${object.parent.name}: ${px} pixels leaves no room for the bend to ${lod.levels[k + 1].px}`);
+        // A piece this small is a speck: under 20 pixels in radius.
+        else if (px > 20 && !alike.has(object.parent.name)) still.push(`${area} ${object.parent.name} at ${px} pixels`);
+      });
+    });
+  }
+  assert.deepEqual([...new Set(still)], []);
+  assert.ok(LOD_BEND > LOD_BACK);
+});
+
+test('the hair-fine lines on the floor know how thick they are, so none is drawn thinner than a pixel', () => {
+  const { root } = createLevelProps('artery', { glow: null, floorHeight: () => 0, obstacles: [], nodes: [] });
+  const patches = root.getObjectByName('filaments').children;
+  assert.ok(patches.length);
+  for (const { geometry, material } of patches) {
+    assert.ok(geometry.attributes.hair.array.every(radius => radius >= .003 && radius < .009));
+    const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>' };
+    material.onBeforeCompile(shader);
+    assert.match(shader.vertexShader, /transformed \+= normal/);
+    cullDecor(new THREE.PerspectiveCamera(74, 16 / 9, .05, 220), null, 720);
+    assert.equal(shader.uniforms.pictureRows.value, 720);
+  }
 });

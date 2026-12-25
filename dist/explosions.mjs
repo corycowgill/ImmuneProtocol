@@ -7,6 +7,7 @@ import * as THREE from './vendor/three.module.js';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { groundRing, layRing } from './ground-ring.mjs';
 import { CORE, GLOW, PUFF, SpriteBatch } from './fx-sprites.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const TAU = Math.PI * 2;
 const SPRITES = 224;
@@ -64,8 +65,8 @@ export class ExplosionFX {
     this.spritePool = Array.from({ length: SPRITES }, () => ({}));
     // The ground shockwave follows the floor (ground-ring.mjs), so uneven ground never cuts it up.
     this.ringPool = Array.from({ length: 16 }, () => {
-      const ring = new THREE.Mesh(groundRing([[.72, 0], [.93, 1], [1, 0]]), new THREE.MeshBasicMaterial({
-        color: 0xffd9a8, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+      const ring = new THREE.Mesh(groundRing([[.72, 0], [.93, 1], [1, 0]]), leavesCover(new THREE.MeshBasicMaterial({
+        color: 0xffd9a8, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })));
       ring.frustumCulled = false;
       ring.visible = false;
       scene.add(ring);

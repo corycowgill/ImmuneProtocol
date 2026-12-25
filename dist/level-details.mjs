@@ -10,14 +10,15 @@
 // obstacles, and tall pieces stand at the walls or hang overhead. Floor scatter is instanced and
 // split into cullable patches (decor-chunks.mjs), and each preset selects a density.
 import * as THREE from './vendor/three.module.js';
-import { TAPER, chunkInstances, chunkParts } from './decor-chunks.mjs';
+import { PICTURE_ROWS, TAPER, chunkInstances, chunkParts } from './decor-chunks.mjs';
 import { ARENA_GROWTH, beyondRim, grow } from './arena-scale.mjs';
 import { wallMargin } from './arena-scene.mjs';
 import { behindStands, roofScale } from './landmarks.mjs';
 import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
-import { colony, crater, films, papillae, rooted, spreadPlatelet, swell, withRoot } from './ground-growth.mjs';
+import { ball, colony, crater, films, joined, morphing, papillae, rooted, spreadPlatelet, swell, turned, withRoot } from './ground-growth.mjs';
 import { floorLayout } from './floor-layout.mjs';
 import { seeded, bioMaterial, tissueSheen, addSway, lumpySphere, redCellGeometry, mergeGeometries, tube, taperedTube, tectorialMembrane, SplineCurve } from './level-props.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
@@ -187,9 +188,9 @@ function seat(place, x, z, reach) {
   return { x, z, y: Math.min(h(x, z), (east + west) / 2, (south + north) / 2), slope: [(east - west) / (2 * reach), (south - north) / (2 * reach)] };
 }
 
-// Swellings in the detail their size on screen needs: each level is left where its outline would
-// stray from a round one by about a pixel, which the edge antialiasing hides.
-const swells = options => [[swell(7, options), 130], [swell(5, options), 46], [swell(3, options), 18], [swell(2, options), 0]];
+// Swellings in the detail their size on screen needs. Half the rings make a mesh whose corners are
+// all corners of the one before, so a piece bent onto the next level (morphing) lies on it exactly.
+const swells = options => morphing([[swell(8, options), 150], [swell(4, options), 40], [swell(2, options), 0]]);
 
 function tint(random, base = 1, spread = .2) {
   const t = base - random() * spread;
@@ -308,7 +309,8 @@ function bloodstream(root, random, place, time) {
         sx: .45 + random() * .25, color: tint(random, 1, .3) });
     }
   }
-  instanced(root, [[redCellGeometry(26), 60], [redCellGeometry(), 14], [redCellGeometry(8), 0]], cell, cells, { name: 'red-cell-drifts' });
+  const disc = segments => turned(redCellGeometry(segments), segments, 8);
+  instanced(root, morphing([[disc(28), 60], [disc(14), 14], [disc(7), 0]]), cell, cells, { name: 'red-cell-drifts' });
   // Platelets: small pale discs scattered over the floor.
   // Platelets sit wet and amber in the blood rather than reading as pale gravel.
   const platelet = rooted(bioMaterial('leukocyte', [1, 1], { color: 0xb8705a, roughness: .42, clearcoat: .5 }), { own: .55 });
@@ -377,7 +379,7 @@ function lungs(root, random, place, time) {
   instanced(root, [[lumpySphere(1, .07, 31), 90], [lumpySphere(.5, .07, 31), 40], [lumpySphere(0, .07, 31), 0]], sac, sacs, { name: 'alveoli', cell: 30 });
   // Cilia carpets: patches of fine brushes that beat in waves.
   const hair = rooted(new THREE.MeshPhysicalMaterial({ color: 0xf2c8cc, roughness: .42, clearcoat: .4 }), { own: .55, lift: 1.6, sway: .4, time });
-  const brush = (count, sides, rows, mound) => papillae({ count, sides, rows, mound, thick: .42, seed: 9 });
+  const brush = (count, sides, rows, mound) => papillae({ count, of: 13, sides, rows, mound, thick: .42, seed: 9 });
   const cilia = [];
   for (let patch = 0; patch < 46; patch++) {
     const spot = place.inside(.5);
@@ -390,7 +392,7 @@ function lungs(root, random, place, time) {
       cilia.push({ ...seat(place, x, z, w * .6), ry: random() * TAU, sx: w, sy: h, color: tint(random, 1, .2) });
     }
   }
-  const carpet = instanced(root, [[brush(13, 5, 6, 3), 60], [brush(11, 3, 4, 2), 22], [brush(8, 3, 2, 0), 0]], hair, cilia, { name: 'cilia', cell: 28 });
+  const carpet = instanced(root, morphing([[brush(13, 6, 6, 3), 60], [brush(13, 3, 3, 3), 22], [brush(8, 3, 2, 0), 0]]), hair, cilia, { name: 'cilia', cell: 28 });
   // Mucus strands hanging from the bronchial canopy.
   hangingStrands(root, random, 40, new THREE.MeshPhysicalMaterial(tissueSheen({ color: 0xf4e6cc, roughness: .12, clearcoat: 1, clearcoatRoughness: .08,
     emissive: 0x302414, emissiveIntensity: .3, sheen: .6, sheenColor: 0xffffff })));
@@ -415,7 +417,7 @@ function stomach(root, random, place, time) {
     if (pits.some(other => Math.hypot(other.x - x, other.z - z) < (other.sx + s) * 1.2)) continue;
     pits.push({ ...seat(place, x, z, s), y: place.floorHeight(x, z) + .012, ry: random() * TAU, sx: s, sy: s * (.6 + random() * .4), color: tint(random, 1, .25) });
   }
-  instanced(root, [[crater(8), 60], [crater(5), 16], [crater(3), 0]], pitMaterial, pits, { name: 'gastric-pits', cell: 30, pad: 0 });
+  instanced(root, morphing([[crater(8), 50], [crater(4), 14], [crater(2), 0]]), pitMaterial, pits, { name: 'gastric-pits', cell: 30, pad: 0 });
   // Mucus globs and chyme scattered across the floor.
   const mucus = { color: 0xe6cf90, roughness: .1, clearcoat: 1, clearcoatRoughness: .05, emissive: 0x302808, emissiveIntensity: .3 };
   const glob = rooted(new THREE.MeshPhysicalMaterial(mucus), { own: .6, lift: 1.8 });
@@ -472,15 +474,13 @@ function ear(root, random, place, time) {
       for (let i = 0; i < 7; i++) {
         const spread = (i - 3) / 3;
         const h = .45 + row * .32 - Math.abs(spread) * .08;
-        const rod = new THREE.CylinderGeometry(.03, .04, h, sides, 1, true);
-        rod.translate(spread * .32, h / 2, -Math.abs(spread) * .18 + row * .09);
-        rods.push(rod);
-        const tip = new THREE.SphereGeometry(.045, ...tips);
-        tip.translate(spread * .32, h, -Math.abs(spread) * .18 + row * .09);
-        rods.push(tip);
+        const rod = turned(new THREE.LatheGeometry([new THREE.Vector2(.04, 0), new THREE.Vector2(.03, h)], sides), sides, 1);
+        rods.push(rod.translate(spread * .32, 0, -Math.abs(spread) * .18 + row * .09));
+        const end = new THREE.Vector3(spread * .32, h, -Math.abs(spread) * .18 + row * .09);
+        rods.push(ball(new THREE.SphereGeometry(.045, ...tips).translate(end.x, end.y, end.z), end));
       }
     }
-    return mergeGeometries(rods);
+    return joined(rods);
   };
   const bundleMaterial = addSway(bioMaterial('leukocyte', [1, 2], { color: 0xe6faff, roughness: .25, clearcoat: .8,
     emissive: 0x2a8aa0, emissiveIntensity: .55 }), time, .12, 2.2, 'ear-bundles');
@@ -492,7 +492,7 @@ function ear(root, random, place, time) {
     const s = .8 + random() * .9;
     bundles.push({ x, y: place.floorHeight(x, z) - .02, z, ry: random() * TAU, sx: s, color: tint(random, 1, .2) });
   }
-  const field = instanced(root, [[bundle(6, [6, 4]), 60], [bundle(4, [4, 2]), 24], [bundle(3, [3, 2]), 0]], bundleMaterial, bundles, { name: 'hair-bundles', cell: 28 });
+  const field = instanced(root, morphing([[bundle(6, [6, 4]), 60], [bundle(4, [4, 2]), 24], [bundle(3, [3, 2]), 0]]), bundleMaterial, bundles, { name: 'hair-bundles', cell: 28 });
   // Otoconia: tiny calcite crystals strewn over the floor.
   const prism = new THREE.CylinderGeometry(.5, .5, 1, 6);
   prism.translate(0, .5, 0);
@@ -625,7 +625,7 @@ function intestines(root, random, place, time) {
     const s = 1.2 + random() * 1.4;
     mounds.push({ ...seat(place, x, z, s), ry: random() * TAU, sx: s, sy: s * (.2 + random() * .12), color: tint(random, 1, .15) });
   }
-  instanced(root, [[swell(12, { seed: 51, lumps: .1 }), 200], [swell(7, { seed: 51, lumps: .1 }), 40], [swell(4, { seed: 51, lumps: .1 }), 0]], mound, mounds, { name: 'peyers-patches', pad: 0 });
+  instanced(root, morphing([[swell(12, { seed: 51, lumps: .1 }), 170], [swell(6, { seed: 51, lumps: .1 }), 44], [swell(3, { seed: 51, lumps: .1 }), 0]]), mound, mounds, { name: 'peyers-patches', pad: 0 });
   // Clear mucus threads sagging from the canopy, each gathering a drop at its tip.
   hangingStrands(root, random, 26, new THREE.MeshPhysicalMaterial({ color: 0xf6d8cc, roughness: .1, clearcoat: 1, clearcoatRoughness: .06,
     transparent: true, opacity: .6, depthWrite: false }), { top: [13, 16], drop: [3, 7], radius: [.025, .06] });
@@ -797,11 +797,11 @@ function groundDecals(root, random, place, area) {
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setIndex(index);
-    const material = new THREE.MeshStandardMaterial({
+    const material = leavesCover(new THREE.MeshStandardMaterial({
       map: decalTexture(kind), color: palette[kind], vertexColors: true, transparent: true, depthWrite: false,
       opacity: kind === 'scar' ? .55 : .75, roughness: .55,
       metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    });
+    }));
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'ground-decals-' + kind;
     // Straight after the floor: they hover a little over it, so drawn later they would tint the
@@ -932,15 +932,15 @@ function groundCover(root, random, place, area) {
   const form = big => sites.filter(site => site.big === big).map(site => ({ x: site.x, y: place.floorHeight(site.x, site.z), z: site.z, ry: site.turn,
     sx: site.r * 1.08, sy: site.height, sz: site.r * (.86 + random() * .22), color: tint(random, 1.1, .3) }));
   const forms = [
-    instanced(root, [[colony(large, 14, 1.7), 190], [colony(large, 9, 1.7), 70], [colony(large, 5, 1.7), 26], [colony(large, 3, 1.7), 0]], formSkin, form(true),
+    instanced(root, morphing([[colony(large, 14, 1.7), 130], [colony(large, 7, 1.7), 44], [colony(large, 4, 1.7), 18], [colony(large, 2, 1.7), 0]]), formSkin, form(true),
       { name: 'ground-forms', cell: 40, pad: .4 }),
-    instanced(root, [[colony(small, 9, 4.1), 90], [colony(small, 6, 4.1), 36], [colony(small, 3, 4.1), 0]], formSkin, form(false), { name: 'ground-buds', cell: 34, pad: .4 }),
+    instanced(root, morphing([[colony(small, 8, 4.1), 56], [colony(small, 4, 4.1), 0]]), formSkin, form(false), { name: 'ground-buds', cell: 34, pad: .4 }),
   ];
   // These static pieces only shrink toward their origin in the vertex shader.
   // The larger patches for sub-decimetre granules and fluid save draw calls.
   const noduleMesh = instanced(root, swells({ seed: 3.1 }), rooted(bioMaterial(texture, [1, 1], skin), { own: .24, lift: 1.7, shade: .8 }),
     nodules, { name: 'ground-nodules', pad: 0, cell: 18 });
-  const tuftMesh = instanced(root, [[papillae({ count: 8, rows: 6 }), 70], [papillae({ count: 7, sides: 4, rows: 4, mound: 2 }), 24], [papillae({ count: 6, sides: 3, rows: 2, mound: 0, thick: 1.2 }), 0]],
+  const tuftMesh = instanced(root, morphing([[papillae({ count: 8, sides: 8, rows: 6 }), 84], [papillae({ count: 8, sides: 4, rows: 3 }), 26], [papillae({ count: 6, of: 8, sides: 3, rows: 2, mound: 0 }), 0]]),
     rooted(new THREE.MeshPhysicalMaterial({ color: look.tuft, roughness: .36, clearcoat: .5, clearcoatRoughness: .22 }), { own: .42, lift: 1.4, sway: .16, time: place.time }),
     tufts, { name: 'papilla-tufts', cell: 20 });
   const gritMesh = instanced(root, [[swell(2, { seed: 7.7, lumps: .22 }), 6], [swell(1, { seed: 7.7, lumps: .22, skirt: .2 }), 0]],
@@ -988,7 +988,7 @@ function minutiae(root, random, place, area, time) {
   const bead = rooted(new THREE.MeshPhysicalMaterial({ color: look.fluid, roughness: .04, metalness: 0, clearcoat: 1, clearcoatRoughness: .02, ior: 1.36, specularIntensity: 1 }),
     { own: .35, lift: 1.05 });
   bead.userData.noScatter = true;
-  const dropMesh = instanced(root, [[drop(4), 22], [drop(2), 6], [drop(1), 0]], bead, drops, { name: 'droplets', pad: 0, cell: 28 });
+  const dropMesh = instanced(root, morphing([[drop(4), 22], [drop(2), 6], [drop(1), 0]]), bead, drops, { name: 'droplets', pad: 0, cell: 28 });
 
   const parts = [];
   for (let i = 0; i < 400; i++) {
@@ -1003,13 +1003,27 @@ function minutiae(root, random, place, area, time) {
       z += Math.sin(heading) * length / steps;
     }
     if (!points.every(([px, , pz]) => keepClear(px, pz))) continue;
-    parts.push({ x: points[0][0], z: points[0][2], geometry: tube(points, .003 + random() * .005, 24, 3) });
+    const radius = .003 + random() * .005, geometry = tube(points, radius, 24, 3);
+    geometry.setAttribute('hair', new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(radius), 1));
+    parts.push({ x: points[0][0], z: points[0][2], geometry });
   }
-  // Hair-fine, so only the stretches within a few strides are drawn.
-  const strands = chunkParts(root, parts, near => mergeGeometries(near.map(part => part.geometry)), new THREE.MeshPhysicalMaterial({
+  const hair = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(look.strand).lerp(new THREE.Color(look.fluid), .35), roughness: .35, clearcoat: .9, clearcoatRoughness: .15,
     transparent: true, opacity: .4, depthWrite: false,
-  }), { cell: 36, far: 24, name: 'filaments' });
+  });
+  // A line thinner than a pixel is drawn as a row of dashes that crawl as one walks. From a few
+  // metres on these are drawn a pixel wide instead, and that much fainter.
+  hair.onBeforeCompile = shader => {
+    shader.uniforms.pictureRows = PICTURE_ROWS;
+    shader.vertexShader = 'attribute float hair;\nuniform float pictureRows;\nvarying float vHair;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float hairLeast = 2. * distance((modelMatrix * vec4(position, 1.)).xyz, cameraPosition) / (projectionMatrix[1][1] * pictureRows);
+      vHair = min(1., hair / hairLeast);
+      transformed += normal * max(0., hairLeast - hair);`);
+    shader.fragmentShader = 'varying float vHair;\n' + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vHair;');
+  };
+  hair.customProgramCacheKey = () => 'floor-hair';
+  // Hair-fine, so only the stretches within a few strides are drawn.
+  const strands = chunkParts(root, parts, near => mergeGeometries(near.map(part => part.geometry)), hair, { cell: 36, far: 24, name: 'filaments' });
   // Tiny bubbles clinging in the fluid along the foot of the walls and around obstacles.
   const bubbles = [];
   const bubbleAt = (x, z) => {
@@ -1047,7 +1061,7 @@ function minutiae(root, random, place, area, time) {
     ring.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
     ring.setAttribute('across', new THREE.Float32BufferAttribute(wave, 1));
     ring.setIndex(index);
-    const rings = new THREE.InstancedMesh(ring, new THREE.ShaderMaterial({
+    const rings = new THREE.InstancedMesh(ring, leavesCover(new THREE.ShaderMaterial({
       uniforms: { ...SHEET, time, tint: { value: new THREE.Color(look.strand).lerp(new THREE.Color(look.fluid), .3) } },
       vertexShader: SHEET_GLSL + /* glsl */ `
         attribute float across;
@@ -1076,11 +1090,11 @@ function minutiae(root, random, place, area, time) {
           vec3 normal = normalize(vec3(vOut * slope, 1.).xzy);
           vec3 view = normalize(vView);
           float glint = pow(max(0., dot(reflect(-view, normal), normalize(vec3(.35, 1., .25)))), 18.);
-          float rim = pow(1. - max(0., dot(normal, view)), 4.);
+          float rim = pow(1. - clamp(dot(normal, view), 0., 1.), 4.);
           gl_FragColor = vec4(tint, vFade * edge * (glint * .55 + rim * .35 + .05));
         }`,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    }), wetSpots.length);
+    })), wetSpots.length);
     rings.name = 'ripples';
     wetSpots.forEach(([x, z], i) => {
       const r = .2 + random() * .3;
@@ -1192,7 +1206,7 @@ function pollen(root, random, place) {
     parts.push(spike(4));
     if (seen.size % 2) coarse.push(spike(3));
   }
-  const geometry = [[mergeGeometries(parts), 34], [mergeGeometries(coarse), 10], [new THREE.IcosahedronGeometry(1.15, 1), 0]];
+  const geometry = [[mergeGeometries(parts), 18], [mergeGeometries(coarse), 8], [new THREE.IcosahedronGeometry(1.15, 1), 0]];
   const items = [];
   for (let cluster = 0; cluster < 170; cluster++) {
     const spot = place.inside(.3);
@@ -1267,7 +1281,8 @@ function fatDroplets(root, random, place) {
   const material = new THREE.MeshPhysicalMaterial({ color: 0xf0c048, roughness: .05, clearcoat: 1, clearcoatRoughness: .03, ior: 1.47,
     emissive: 0x3a2000, emissiveIntensity: .3 });
   material.userData.noScatter = true;
-  return instanced(root, [[new THREE.SphereGeometry(1, 20, 12), 34], [new THREE.SphereGeometry(1, 10, 7), 11], [new THREE.SphereGeometry(1, 6, 4), 0]], material,
+  const droplet = (around, up) => ball(new THREE.SphereGeometry(1, around, up));
+  return instanced(root, morphing([[droplet(20, 12), 34], [droplet(10, 6), 11], [droplet(5, 3), 0]]), material,
     clustered(random, place, { clusters: 240, per: 16, spread: 1.2, size: [.03, .16], lift: .75 }), { name: 'fat-droplets', cell: 30 });
 }
 
@@ -1277,14 +1292,14 @@ function apoptoticBodies(root, random, place) {
     const parts = [];
     for (let k = 0; k < 7; k++) {
       const bleb = new THREE.SphereGeometry(.45 + Math.sin(k * 3.7) * .15, around, up);
-      bleb.translate(Math.cos(k * 2.4) * .55, .2 + Math.sin(k * 1.9) * .25, Math.sin(k * 2.4) * .55);
-      parts.push(bleb);
+      const middle = new THREE.Vector3(Math.cos(k * 2.4) * .55, .2 + Math.sin(k * 1.9) * .25, Math.sin(k * 2.4) * .55);
+      parts.push(ball(bleb.translate(middle.x, middle.y, middle.z), middle));
     }
-    parts.push(new THREE.SphereGeometry(.6, around + 1, up + 1));
-    return mergeGeometries(parts);
+    parts.push(ball(new THREE.SphereGeometry(.6, around + 1, up + 1)));
+    return joined(parts);
   };
   const material = bioMaterial('leukocyte', [1, 1], { color: 0xd4d0f0, roughness: .3, clearcoat: .8, emissive: 0x141838, emissiveIntensity: .4 });
-  return instanced(root, [[bodies(11, 8), 30], [bodies(7, 5), 11], [bodies(5, 3), 0]], material,
+  return instanced(root, morphing([[bodies(12, 8), 20], [bodies(6, 4), 8], [bodies(5, 3), 0]]), material,
     clustered(random, place, { clusters: 150, per: 5, spread: 1.6, size: [.08, .2], lift: .3 }), { name: 'apoptotic-bodies', cell: 24 });
 }
 

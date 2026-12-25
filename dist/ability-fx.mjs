@@ -6,6 +6,7 @@ import * as THREE from './vendor/three.module.js';
 import { baseFloorHeight, floorHeight } from './arena-scene.mjs';
 import { groundRing, layRing, softRing } from './ground-ring.mjs';
 import { RibbonBatch } from './shot-fx.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const JADE = 0x6dffc1;
 const VOLT = 0x7fd8ff;
@@ -160,9 +161,9 @@ export class AbilityFX {
     // never draws as a hard white line that bloom turns into a band.
     let ring = this.rings.find(item => item.life <= 0 && item.flat === flat);
     if (!ring) {
-      const mesh = new THREE.Mesh(flat ? groundRing([[.87, 0], [.96, 1], [1, 0]]) : softRing(), new THREE.MeshBasicMaterial({
+      const mesh = new THREE.Mesh(flat ? groundRing([[.87, 0], [.96, 1], [1, 0]]) : softRing(), leavesCover(new THREE.MeshBasicMaterial({
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexColors: true,
-      }));
+      })));
       mesh.renderOrder = 5;
       mesh.frustumCulled = !flat;
       this.scene.add(mesh);

@@ -25,6 +25,7 @@ import { ORGAN_MISSIONS } from './organs.mjs';
 import { JUNCTION_INLETS } from './simulation.mjs';
 import { bioMaterial, lumpySphere, mergeGeometries, strand, seeded, SplineCurve } from './level-props.mjs';
 import { particles } from './level-details.mjs';
+import { leavesCover } from './post-fx.mjs';
 
 const TAU = Math.PI * 2;
 const FLOOR_X = 42 * ARENA_GROWTH;
@@ -197,7 +198,7 @@ export function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0
       }` : ''}
       void main() {
         vec3 normal = normalize(vNormal), view = normalize(vView);
-        float facing = abs(dot(normal, view));
+        float facing = min(1.0, abs(dot(normal, view)));
         float edge = pow(1.0 - facing, ${rimPower.toFixed(2)});
         vec3 edgeColor = rim;
         ${film ? `edgeColor = mix(rim, .55 + .45 * cos(edge * 7.0 + time * .5 + vLocal.y * 2.0 + vec3(0., 2.1, 4.2)), ${film.toFixed(2)});` : ''}
@@ -701,7 +702,8 @@ function glslColor(hex) {
 function waveGlsl(wave, at, time) {
   const [ox, oz] = wave.origin;
   const reach = (wave.reach ?? wave.period * wave.speed).toFixed(2);
-  return `(exp(-pow((length(${at} - vec2(${ox.toFixed(2)}, ${oz.toFixed(2)})) - mod(${time} + ${(wave.offset ?? 0).toFixed(3)}, ${wave.period.toFixed(3)}) * ${wave.speed.toFixed(2)}) / ${wave.width.toFixed(2)}, 2.0))
+  // (pow() of a negative number is undefined in GLSL, abs() keeps its base positive.)
+  return `(exp(-pow(abs(length(${at} - vec2(${ox.toFixed(2)}, ${oz.toFixed(2)})) - mod(${time} + ${(wave.offset ?? 0).toFixed(3)}, ${wave.period.toFixed(3)}) * ${wave.speed.toFixed(2)}) / ${wave.width.toFixed(2)}, 2.0))
     * (1.0 - smoothstep(0.0, ${reach}, mod(${time} + ${(wave.offset ?? 0).toFixed(3)}, ${wave.period.toFixed(3)}) * ${wave.speed.toFixed(2)})))`;
 }
 
@@ -734,6 +736,7 @@ function ripples(root, time, place, wave) {
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3,
   });
+  leavesCover(material);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'floor-ripples';
   mesh.renderOrder = 2;
@@ -859,6 +862,7 @@ function contactShadows(root, place, items) {
     `,
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   });
+  leavesCover(material);
   const mesh = new THREE.Mesh(mergeGeometries(parts), material);
   mesh.name = 'contact-shadows';
   mesh.renderOrder = 1;
@@ -911,6 +915,7 @@ function glowPools(root, time, place, items) {
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
   });
+  leavesCover(material);
   const mesh = new THREE.Mesh(mergeGeometries(parts), material);
   mesh.name = 'glow-pools';
   mesh.renderOrder = 2;

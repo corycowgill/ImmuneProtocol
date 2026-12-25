@@ -308,7 +308,7 @@ export function createVisorOverlay(uniforms) {
         // The glove's edge pushes a bead of goo ahead of it and clears the visor behind it.
         float w = wipeLine(uv);
         float cleared = smoothstep(gooWipe + .015, gooWipe - .03, w);
-        float bead = exp(-pow((w - gooWipe - .025) / .03, 2.)) * gooCoat * (.6 + .4 * noise(p * 14.));
+        float past = (w - gooWipe - .025) / .03, bead = exp(-past * past) * gooCoat * (.6 + .4 * noise(p * 14.));
         // Smears left behind: short, broken streaks along the stroke and a few thin smudges.
         float patches = smoothstep(.48, .72, fbm(p * 2.2 + gooSeed * 1.3));
         float streaks = smoothstep(.66, .92, noise(vec2(w * 5. + gooSeed, uv.y * 52.))) * patches;
