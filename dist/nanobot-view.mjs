@@ -29,7 +29,7 @@ function shieldMaterial() {
       uniform float time, strength;
       varying vec3 vNormal; varying vec3 vView; varying vec3 vLocal;
       void main() {
-        float rim = pow(1. - abs(dot(normalize(vNormal), normalize(vView))), 2.6);
+        float rim = pow(max(0., 1. - abs(dot(normalize(vNormal), normalize(vView)))), 2.6);
         // Hexagonal-ish cells drifting over the bubble.
         vec3 p = vLocal * 6.;
         float cells = abs(sin(p.x + time * .6) * sin(p.y * 1.15 - time * .4) * sin(p.z + p.x * .5));

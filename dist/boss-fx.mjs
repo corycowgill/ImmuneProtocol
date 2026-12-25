@@ -66,7 +66,7 @@ void main() {
     float r = along;
     edge = smoothstep(.9, .975, r) * (1.0 - smoothstep(.985, 1.0, r));
     inside = step(r, fill);
-    front = exp(-pow((r - fill) * 32.0, 2.0)) * step(.02, fill);
+    front = exp(-1024.0 * (r - fill) * (r - fill)) * step(.02, fill);
     pattern = .5 + .5 * sin(r * 40.0 - time * 6.0);
   } else if (shape > 1.5) {
     // A fan (the Nano Bot's laser sweep): its rim and two sides, the side the beam starts from
@@ -75,7 +75,7 @@ void main() {
     float sides = smoothstep(.02, .0, t) + smoothstep(.98, 1.0, t);
     edge = (smoothstep(.95, .985, r) * (1.0 - smoothstep(.99, 1.0, r)) + sides * 1.5) * smoothstep(.0, .08, r);
     inside = step(t, fill);
-    front = exp(-pow((t - fill) * 40.0, 2.0)) * smoothstep(.0, .1, r);
+    front = exp(-1600.0 * (t - fill) * (t - fill)) * smoothstep(.0, .1, r);
     float band = fract(t * laneLength - time * 1.6);
     pattern = smoothstep(.0, .15, band) * (1.0 - smoothstep(.3, .45, band)) * smoothstep(.05, .2, r);
   } else {
@@ -84,7 +84,7 @@ void main() {
     edge = smoothstep(.86, .95, side) * (1.0 - smoothstep(.97, 1.0, side));
     edge *= smoothstep(0.0, .03, along) * (1.0 - smoothstep(.97, 1.0, along));
     inside = step(along, fill);
-    front = exp(-pow((along - fill) * 30.0, 2.0)) * (1.0 - side * .5);
+    front = exp(-900.0 * (along - fill) * (along - fill)) * (1.0 - side * .5);
     float chevron = fract(along * laneLength / 2.2 - side * .45 - time * 1.8);
     pattern = smoothstep(.0, .12, chevron) * (1.0 - smoothstep(.28, .4, chevron)) * (1.0 - smoothstep(.85, 1.0, side));
   }

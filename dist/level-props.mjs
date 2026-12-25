@@ -1430,10 +1430,10 @@ export function tectorialMembrane(root, time, random) {
         float frayed = 1.0 - smoothstep(.25, .8, vSheet.y + (.13 - fine) * 3.2 + (.13 - coarse) * 2.0);
         float crest = 1.0 - smoothstep(.0, .07, vSheet.y);
         float facing = abs(dot(normalize(vNormal), normalize(vEye)));
-        float turned = pow(1.0 - facing, 2.0);
+        float turned = (1.0 - facing) * (1.0 - facing);
         float alpha = (.03 + .5 * strands * (.45 + .55 * turned) + .22 * turned) * frayed + crest * .35;
         // A shimmer of sound runs along it now and then.
-        float wave = exp(-pow((fract(vSheet.x / 46.0 - time * .22) - .5) * 9.0, 2.0));
+        float along = fract(vSheet.x / 46.0 - time * .22) - .5, wave = exp(-81.0 * along * along);
         vec3 color = mix(vec3(.06, .15, .26), vec3(.42, .66, .86), strands * .75 + crest * .3) + vec3(.12, .42, .6) * wave * (strands + crest);
         float thin = 1.0;
         #ifdef USE_FOG

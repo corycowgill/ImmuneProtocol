@@ -298,7 +298,7 @@ export class PostFX {
         vec3 world = cameraPos + dir * z;
         vec3 toSurface = normalize(dir);
         float level = smoothstep(.86, .97, surfaceN.y);
-        float facing = max(0., dot(-toSurface, surfaceN));
+        float facing = clamp(dot(-toSurface, surfaceN), 0., 1.);
         // A film of fluid over the tissue: a gentler curve than bare water, so the floor a few
         // metres ahead already mirrors, as it does in a wet street at night.
         float fresnel = .12 + .88 * pow(1. - facing, 3.);

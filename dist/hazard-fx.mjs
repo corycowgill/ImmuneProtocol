@@ -435,14 +435,14 @@ function acid(root, u) {
 
       // Wet: the dark canopy and its lamps mirrored in the skin, sharp glints off the chop.
       vec3 mirror = reflect(-view, normal);
-      float fres = .03 + .97 * pow(1. - max(0., dot(view, normal)), 5.);
+      float fres = .03 + .97 * pow(1. - clamp(dot(view, normal), 0., 1.), 5.);
       vec3 canopy = mix(vec3(.05, .03, .012), vec3(.42, .3, .12), smoothstep(.15, .95, mirror.y + slope.x * .05));
       float lamp = pow(max(0., dot(mirror, normalize(vec3(.32, 1., .24)))), 260.) + .25 * pow(max(0., dot(mirror, normalize(vec3(-.5, .62, -.42)))), 90.);
       col = mix(col, canopy, min(.75, fres));
       col += mix(tint, vec3(1.), .55) * lamp * 1.6;
       if (dome > 0.) {
         vec3 film = normalize(vec3(rel2.x / size, sqrt(max(.02, 1. - q * q)), rel2.y / size));
-        float skin = pow(1. - max(0., dot(view, film)), 2.5), shine = pow(max(0., dot(reflect(-view, film), normalize(vec3(.32, 1., .24)))), 60.);
+        float skin = pow(1. - clamp(dot(view, film), 0., 1.), 2.5), shine = pow(max(0., dot(reflect(-view, film), normalize(vec3(.32, 1., .24)))), 60.);
         col = mix(col, col * .8 + tint * skin * .55 + shine * vec3(1.1, 1.1, .85), dome);
       }
       vec3 foamy = mix(tint, vec3(1., 1., .82), .42) * (.5 + .45 * live);
@@ -548,7 +548,7 @@ function contraction(root, u, along) {
     col += tint * vec3(1.35, .5, .34) * lip * skin * (.35 + .7 * strand.x) * (.8 + .2 * sin(time * 5. + vRoll.y * .6));
     col += tint * (1. - groove) * front * live * .3;
     // Slick with mucus: one broad sheen, sharp glints on the fibres, a pale film along the lip.
-    float rim = pow(1. - max(0., dot(n, view)), 4.);
+    float rim = pow(1. - clamp(dot(n, view), 0., 1.), 4.);
     vec3 mirror = reflect(-view, n);
     float glint = pow(max(0., dot(mirror, normalize(vec3(.32, 1., .24)))), 70.) + .35 * pow(max(0., dot(mirror, normalize(vec3(-.5, .62, -.42)))), 24.);
     col += mix(tint, vec3(1., .88, .8), .45) * (glint * .85 * (1. - .85 * front) + rim * .16) * shade;

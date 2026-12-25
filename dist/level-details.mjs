@@ -1053,7 +1053,7 @@ function minutiae(root, random, place, area, time) {
           vec3 normal = normalize(vec3(vOut * slope, 1.).xzy);
           vec3 view = normalize(vView);
           float glint = pow(max(0., dot(reflect(-view, normal), normalize(vec3(.35, 1., .25)))), 18.);
-          float rim = pow(1. - max(0., dot(normal, view)), 4.);
+          float rim = pow(1. - clamp(dot(normal, view), 0., 1.), 4.);
           gl_FragColor = vec4(tint, vFade * edge * (glint * .55 + rim * .35 + .05));
         }`,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
