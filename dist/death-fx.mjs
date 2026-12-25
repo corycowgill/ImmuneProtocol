@@ -10,7 +10,7 @@ import { FLOOR_GLSL } from './ground-ring.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 import { CLENCH_LIMIT } from './boss-motion.mjs';
 import { setClench } from './enemy-models.mjs';
-import { keepArmsLength } from './pathogen-views.mjs';
+import { bodyGlow, keepArmsLength } from './pathogen-views.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
 import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
 import { leavesCover } from './post-fx.mjs';
@@ -54,7 +54,10 @@ export const DEATHS = Object.freeze({
   crawler: { style: 'crash', flash: 0xffb060, gore: 0x1a1414, splat: 1.6, curl: true },
   // The Nanonaut falls the way the killing shot pushed it (motion capture), its suit vents and bleeds,
   // and it lies there a while before the host's tissue takes it.
-  nanonaut: { style: 'human', flash: 0xffc08a, gore: 0x5a0d0c, splat: 1.1, time: 9, lie: 6 },
+  nanonaut: { style: 'human', flash: 0xffc08a, gore: 0x5a0d0c, splat: 1.1, time: 9, lie: 6,
+    // Seconds into a captured fall at which the body gives way: until then its actor is on his feet,
+    // and a soldier shot dead stood with his arms out for as long.
+    from: { MDeathBack: 1.35, MDeathBlown: .75 } },
   colony: { style: 'collapse', flash: 0xd8ff9a, gore: 0x7a9a3a, splat: 1.5, time: 1.5 },
   nest: { style: 'collapse', flash: 0xffd080, gore: 0xb0482a, splat: 1.5, time: 1.4 },
   segment: { style: 'rupture', flash: 0xfff0c0, gore: 0xc8a860, chunk: 'blob', chunks: 9, swell: .2, time: .12, splat: 1.2 },
@@ -289,6 +292,10 @@ export class DeathFX {
   // Shows one of each piece of debris and a puddle (or hides them again) so their shaders compile
   // while the arena is being prepared rather than on the first kill.
   warm(on, at = { x: 0, y: 0, z: 0 }) {
+    // The light of an elite or a wind-up, which none of the rehearsal's pathogens gives off.
+    if (!this.warmGlow) this.world.scene.add(this.warmGlow = bodyGlow(this.world));
+    this.warmGlow.visible = on;
+    this.warmGlow.position.set(at.x, at.y + 1, at.z);
     if (!on) { this.clear(); this.fragmentPool[0].mesh.visible = false; return; }
     ['blob', 'shard', 'rod'].forEach((shape, i) => this.chunk({ x: at.x + i * .5, y: at.y + 1, z: at.z }, 0x803020, { shape, stain: false }));
     this.splat(at.x, at.z, 0x803020, 1);
@@ -593,7 +600,9 @@ export class DeathFX {
       case 'crash': clench = this.poseCrash(corpse, dt, reduceMotion); break;
       case 'human': {
         if (!view.rig) break;
+        const shot = !corpse.humanDeath;
         lying = dieNanonaut(view.rig, model, corpse, dt, (x, z) => this.ground(x, z, corpse.position.y + .3));
+        if (shot && view.rig.actions[corpse.humanDeath]) view.rig.actions[corpse.humanDeath].time = recipe.from[corpse.humanDeath] ?? 0;
         // Once down, a pool spreads under it; after lying still it sinks into the tissue.
         if (!corpse.puddle && (lying.still && corpse.t > .8 || corpse.t > 2.5)) corpse.puddle = this.splat(lying.x, lying.z, recipe.gore, recipe.splat, { grow: .5, life: recipe.time, from: corpse.position.y + .3 });
         const sink = Math.max(0, corpse.t - recipe.lie) / Math.max(.1, recipe.time - recipe.lie);
@@ -618,6 +627,8 @@ export class DeathFX {
       view.motion.mixer.update(dt * 2.4);
       setClench(view.motion, clench * (CLENCH_LIMIT[corpse.enemy.boss] ?? 1));
     }
+    // An elite's halo goes out with it.
+    if (view.eliteHalo?.visible) view.eliteHalo.material.opacity *= Math.exp(-dt * 5);
     const shadow = view.shadow;
     if (lying) {
       // A fallen soldier's shadow lies under its body, not where it stood, and as long as it is.

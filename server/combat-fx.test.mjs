@@ -224,7 +224,7 @@ test('what falls comes to rest on a clot, on a shelf and under an arch it passes
 });
 
 // One pathogen shot dead, its body played out: `each` sees the model every frame.
-function die(type, { eye = 40, each = () => {} } = {}) {
+function die(type, { eye = 40, each = () => {}, extra = {} } = {}) {
   let seed = 3;
   const sprites = [], random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const world = { scene: new THREE.Scene(), clock: 0, random, burst() {}, groundUnder: () => 0, releaseEnemyView() {}, camera: new THREE.PerspectiveCamera(),
@@ -236,7 +236,7 @@ function die(type, { eye = 40, each = () => {} } = {}) {
   model.add(body);
   model.position.set(0, 1.6, 0);
   model.rotation.order = 'YXZ';
-  const view = { model, shadow: new THREE.Object3D(), type, enemy: { id: 7, type, radius: .9, x: 0, y: 1.6, z: 0 }, attackMembrane: body.material };
+  const view = { model, shadow: new THREE.Object3D(), type, enemy: { id: 7, type, radius: .9, x: 0, y: 1.6, z: 0 }, attackMembrane: body.material, ...extra };
   world.scene.add(model);
   deaths.note([{ type: 'kill', id: 7 }], { x: 0, y: 1.7, z: eye });
   assert.ok(deaths.claim(7, view));
@@ -264,4 +264,11 @@ test('a body that bursts hands over to a flash its own width, and is thrown clea
   die('virus', { eye: 1.5, each: model => {
     assert.ok(Math.hypot(model.position.x, model.position.z - 1.5) > model.scale.x, 'the eye is outside it');
   } });
+});
+
+test('an elite\'s halo goes out as its body melts', () => {
+  const eliteHalo = { visible: true, material: { opacity: .6 } }, seen = [];
+  die('amoeba', { extra: { eliteHalo }, each: () => seen.push(eliteHalo.material.opacity) });
+  assert.ok(seen[0] > .5, 'not at a stroke');
+  assert.ok(seen[45] < .03, 'and long before the body is gone');
 });

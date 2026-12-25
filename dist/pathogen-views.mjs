@@ -206,11 +206,29 @@ export function attackHeat(action, progress, reduceMotion = false) {
   }
 }
 
+// A light metres across that belongs to a body: an elite's halo, a wind-up's glow. A plain sprite of that
+// size is cut in a line along the floor, and through the body it stands in, half of it in front and half
+// behind. This one thins out as it nears the floor (`ground`) and lies `behind` metres past its middle.
+export function bodyGlow(world) {
+  const material = new THREE.SpriteMaterial({ map: world.glow, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const ground = { value: -1e3 }, behind = { value: 0 };
+  Object.assign(material.userData, { ground, behind });
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { glowGround: ground, glowBehind: behind });
+    shader.vertexShader = 'uniform float glowGround, glowBehind;\nvarying float vGlowAbove;\n' + shader.vertexShader.replace('mvPosition.xy += rotatedPosition;', `mvPosition.xy += rotatedPosition;
+      mvPosition.xyz *= 1.0 + glowBehind / max(.2, -mvPosition.z);
+      vGlowAbove = cameraPosition.y + dot(viewMatrix[1].xyz, mvPosition.xyz) - glowGround;`);
+    shader.fragmentShader = 'varying float vGlowAbove;\n' + shader.fragmentShader.replace('#include <alphamap_fragment>', `diffuseColor.a *= smoothstep(.05, 1.0, vGlowAbove);
+      #include <alphamap_fragment>`);
+  };
+  material.customProgramCacheKey = () => 'body-glow';
+  return new THREE.Sprite(material);
+}
+
 const tellColor = new THREE.Color(), away = new THREE.Vector3();
 // One soft additive glow per attacking body, made the first time it winds up and reused with it.
 function tellSprite(world, view) {
-  view.tell = new THREE.Sprite(new THREE.SpriteMaterial({ map: world.glow, color: 0xffffff, transparent: true,
-    depthWrite: false, blending: THREE.AdditiveBlending }));
+  view.tell = bodyGlow(world);
   view.tell.renderOrder = 1;
   world.scene.add(view.tell);
 }
@@ -259,6 +277,7 @@ function showHeat(world, enemy, view, heat) {
   const distance = away.length() || 1, far = smoothstep(distance, 5, 20);
   view.tell.position.copy(view.model.position).addScaledVector(away, radius * .7 / distance);
   view.tell.scale.setScalar(radius * lerp(3.1, 5.2, far) * (.55 + .45 * strength));
+  view.tell.material.userData.ground.value = groundLevel(enemy.x, enemy.z, world.clock);
   view.tell.material.color.copy(tellColor);
   view.tell.material.opacity = lerp(.4, 1, far) * strength;
 }
@@ -892,8 +911,7 @@ function dressElite(world, enemy, view, reduceMotion) {
     view.eliteKind = kind;
     view.eliteColor = kind ? new THREE.Color(ELITES[kind].color) : null;
     if (kind && !view.eliteHalo) {
-      view.eliteHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: world.glow, color: 0xffffff, transparent: true,
-        depthWrite: false, blending: THREE.AdditiveBlending }));
+      view.eliteHalo = bodyGlow(world);
       view.model.add(view.eliteHalo);
     }
     if (view.eliteHalo) {
@@ -926,6 +944,9 @@ function dressElite(world, enemy, view, reduceMotion) {
     view.eliteHalo.scale.set(2.2 * breathe, 3.2 * breathe, 1);
   } else view.eliteHalo.scale.setScalar((enemy.radius ?? 1) * 4.6 * breathe / Math.max(.2, view.model.scale.x));
   view.eliteHalo.material.opacity = .6 + (reduceMotion ? 0 : .12 * Math.sin(world.clock * 5 + view.phase));
+  const { ground, behind } = view.eliteHalo.material.userData;
+  ground.value = groundLevel(enemy.x, enemy.z, world.clock);
+  behind.value = (enemy.radius ?? 1) * 1.1;
   // An armoured elite is visibly bulkier.
   if (kind === 'armoured') view.model.scale.multiplyScalar(1.12);
 }

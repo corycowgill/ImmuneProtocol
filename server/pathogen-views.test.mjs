@@ -4,8 +4,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { World } from '../dist/world.mjs';
+import { groundLevel } from '../dist/arena-scene.mjs';
 import { addPathogenRim, createGuardCarapace } from '../dist/enemy-models.mjs';
 import { STRIKE_TIME, aimGlint, attackHeat, blockShot, bodyShape, skinPoint } from '../dist/pathogen-views.mjs';
+
+// The glyph over an elite is painted on a canvas; what it looks like does not matter here.
+const paint = new Proxy({ createRadialGradient: () => ({ addColorStop() {} }) }, { get: (target, key) => target[key] ?? (() => {}), set: () => true });
+globalThis.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => paint }) };
 
 const SPECIES = ['virus', 'bacillus', 'spore', 'phage', 'flagellate', 'splitter', 'blister', 'filovirus', 'amoeba', 'rogue', 'guard'];
 
@@ -318,4 +323,21 @@ test('suits on screen keep bodies out of theirs, and one that holds on is let in
   const nest = enemy('amoeba', { nest: true, scale: 3.4, x: .4 });
   step(world, [nest]);
   assert.ok(strayed(world, nest) < 1e-9);
+});
+
+test('the light of an elite or a wind-up lies behind its body and thins out at the floor', () => {
+  const world = stage(['virus']), body = enemy('virus', { z: -8, elite: 'swift', action: 'virus-windup', actionProgress: .8 });
+  world.camera.position.set(0, 1.7, 0);
+  for (let i = 0; i < 40; i++) step(world, [body]);
+  const { eliteHalo, tell } = world.enemyViews.get(body.id);
+  const { ground, behind } = eliteHalo.material.userData;
+  assert.ok(behind.value >= body.radius, 'no part of it is drawn over the body');
+  assert.ok(Math.abs(ground.value - groundLevel(body.x, body.z, world.clock)) < 1e-6);
+  assert.equal(tell.material.customProgramCacheKey(), eliteHalo.material.customProgramCacheKey(), 'one program for both');
+  // The lines it leans on are still in three.js's own shader.
+  const { vertexShader, fragmentShader } = THREE.ShaderLib.sprite, shader = { uniforms: {}, vertexShader, fragmentShader };
+  eliteHalo.material.onBeforeCompile(shader);
+  assert.match(shader.vertexShader, /vGlowAbove = /);
+  assert.match(shader.fragmentShader, /diffuseColor\.a \*= smoothstep/);
+  assert.equal(shader.uniforms.glowGround, ground);
 });
