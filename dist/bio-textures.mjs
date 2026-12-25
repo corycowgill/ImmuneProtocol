@@ -224,6 +224,7 @@ function build(name) {
   const { height, strength } = RECIPES[name](random, color);
   const albedo = new Uint8Array(SIZE * SIZE * 4);
   const normal = new Uint8Array(SIZE * SIZE * 4);
+  const mean = height.reduce((sum, value) => sum + value, 0) / height.length;
   for (let y = 0; y < SIZE; y++) {
     const up = ((y + SIZE - 1) % SIZE) * SIZE, row = y * SIZE, down = ((y + 1) % SIZE) * SIZE;
     for (let x = 0; x < SIZE; x++) {
@@ -237,7 +238,8 @@ function build(name) {
       normal[i * 4] = 127.5 * (1 - dx / length);
       normal[i * 4 + 1] = 127.5 * (1 + dy / length);
       normal[i * 4 + 2] = 127.5 * (1 + 1 / length);
-      normal[i * 4 + 3] = 255;
+      // The height itself, for shaders that darken crevices (ground-fx.mjs).
+      normal[i * 4 + 3] = Math.min(255, Math.max(0, 127.5 + (height[i] - mean) * 255));
     }
   }
   return { albedo, normal };

@@ -49,10 +49,11 @@ import { BOSS_FLOATS, LEVEL_BOSSES } from './level-bosses.mjs';
 import { chunkInstances, cullDecor, isDecorPatch } from './decor-chunks.mjs';
 import { updateShownMatrices } from './shown-matrices.mjs';
 import { ScreenMultisample } from './screen-multisample.mjs';
-import { randomSource, configureTile, glowTexture, contactShadowTexture, cloudTexture, fallbackTissue, normalFromImage, membraneMaps, reflectionTexture } from './arena-textures.mjs';
-import { TAU, UP, floorHeight, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
+import { randomSource, configureTile, glowTexture, contactShadowTexture, fallbackTissue, normalFromImage, replaceTexture, membraneMaps, reflectionTexture } from './arena-textures.mjs';
+import { TAU, UP, floorHeight, baseFloorHeight, floorTint, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
 import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareArea as prepareAreaOf, prepareMission as prepareMissionOf } from './world-preparation.mjs';
 import { BossFX } from './boss-fx.mjs';
+import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 import { roofScale } from './landmarks.mjs';
 import { noteBossEvent, noteNanobotEvent } from './boss-motion.mjs';
 import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf, blockShot, STRIKE_TIME } from './pathogen-views.mjs';
@@ -191,7 +192,9 @@ export class World {
     backlight.position.set(-12, 10, -16);
     this.scene.add(backlight);
     const fill = new THREE.DirectionalLight(0xb3c9e3, .77);
-    fill.position.set(4, 4, 16);
+    // High enough that its cool sheen breaks up on the relief instead of lying on the wet floor
+    // like ice, as it does at a grazing angle.
+    fill.position.set(5, 9, 14);
     this.scene.add(fill);
     const warm = new THREE.PointLight(0xff8969, 72, 24, 2);
     warm.position.set(-9, 3.2, 9);
@@ -358,28 +361,17 @@ export class World {
     this.capturedEnvironments = new Map();
     this.textureReady = loadTexture(new URL('./assets/tissue.webp', import.meta.url).href).then(asset => {
       configureTile(asset, anisotropy, true);
-      const normalMap = normalFromImage(asset.image, anisotropy);
-      for (const material of this.room.surfaces) {
-        material.map = asset;
-        material.normalMap = normalMap;
-      }
-      tile.dispose();
+      replaceTexture(tile, asset);
+      replaceTexture(normal, normalFromImage(asset.image, anisotropy, LOW_MEMORY ? 512 : 1024));
     }).catch(() => {
       // The generated tissue stays in use if the photo texture cannot be loaded.
     });
     this.textureReady.finally(() => { this.textureSettled = true; });
 
-    this.shadowGeometry = new THREE.PlaneGeometry(2, 2);
-    // Contact shadows under pathogens. Each view clones this and fades its copy with hover height.
-    this.shadowMaterial = new THREE.MeshBasicMaterial({
-      map: contactShadowTexture(),
-      color: 0x070103,
-      opacity: .85,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    });
+    // Contact shadows under pathogens, laid over the uneven floor (ground-ring.mjs). Each view
+    // clones the material and fades its copy with hover height.
+    this.shadowGeometry = shadowGrid(2);
+    this.shadowMaterial = new GroundShadowMaterial({ map: contactShadowTexture(), opacity: .95 });
 
     this.particlePositions = new Float32Array(MAX_PARTICLES * 3);
     this.particleColors = new Float32Array(MAX_PARTICLES * 3);
@@ -511,12 +503,12 @@ export class World {
       setTerrainArea(this.area);
       shapeFloor(this.room.floor.geometry);
     }
-    const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, growths, cilia } = this.room;
+    const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels, growths, cilia } = this.room;
     arteryDetails.visible = this.area === 'artery';
     junctionDetails.visible = junction;
     heartDetails.visible = heart;
-    growths.visible = !profile;
-    cilia.visible = !profile;
+    // The bloodstream's own wall vessels and floor growths; every organ dresses itself.
+    tinyVessels.visible = growths.visible = cilia.visible = !profile;
     if (heart && !this.heart) this.heart = this.makeHeart();
     if (this.heart) this.heart.group.visible = heart;
     if (profile && !this.organEnvironments.has(area)) {
@@ -576,14 +568,14 @@ export class World {
     // Shelves and ridges wear this arena's floor, so they are built once its material is chosen.
     this.terrainView?.removeFromParent();
     this.terrainView = this.terrainViews.get(this.area) ??
-      createTerrainView(terrainFor(this.area), baseFloorHeight, this.area, floor.material);
+      createTerrainView(terrainFor(this.area), baseFloorHeight, this.area, floor.material, floorTint);
     this.terrainViews.set(this.area, this.terrainView);
     this.scene.add(this.terrainView);
     canopy.scale.y = roofScale(this.area);
     // Flesh scatters light: every soft surface of this arena gets the subsurface terms.
-    for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, growths, cilia, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
+    for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, tinyVessels, growths, cilia, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
     this.scene.background.setHex(profile?.background ?? (heart ? 0x26181f : junction ? 0x1d1115 : 0x230f11));
-    this.scene.fog.color.setHex(profile?.fog ?? (heart ? 0x3c2228 : junction ? 0x332528 : 0x3a2228));
+    this.scene.fog.color.setHex(profile?.fog ?? (heart ? 0x44222c : junction ? 0x3a2630 : 0x48262c));
     // Larger arenas need thinner haze so the far side of the chamber still reads.
     this.scene.fog.density = (profile?.density ?? (heart ? .024 : junction ? .029 : .030)) * .64;
 
@@ -600,10 +592,9 @@ export class World {
     warm.intensity = profile ? 93 : heart ? 47 : junction ? 42 : 72;
     side.visible = !junction && !heart;
     side.color.setHex(profile?.key ?? 0xff7561);
-    const { cells, motes, clouds } = this.atmosphere;
+    const { cells, motes } = this.atmosphere;
     cells.visible = !profile;
     motes.material.color.setHex(profile?.atmosphere ?? 0xffffff);
-    clouds.forEach(({ cloud }, index) => cloud.material.color.setHex(profile?.atmosphere ?? (index > 4 ? 0xb77266 : 0xfac597)));
     this.deaths?.clear();
     this.post?.setArea(this.area);
     this.renderScale?.newScene();
@@ -646,6 +637,7 @@ export class World {
       // A heart wound turns its face to the valve it sits in front of.
       view.root.rotation.y = junction ? (i === 0 ? .31 : -.31)
         : node.valveIndex != null ? HEART_VALVES[node.valveIndex].yaw : [0, -.49, .62, .2][i];
+      view.ring.lay(view.root);
       view.opening = 0;
       view.wound.reshape(0);
       view.channel.visible = false;
@@ -708,7 +700,7 @@ export class World {
 
   // Gives an arena's floor its unique painted ground, blended tissue, wetness and caustics.
   dressGround(material, area) {
-    const maps = paintGround(area, { nodes: TISSUE_NODES[area] ?? [], obstacles: arenaObstacles(area), size: LOW_MEMORY ? 1024 : 2048 });
+    const maps = paintGround(area, { nodes: TISSUE_NODES[area] ?? [], obstacles: arenaObstacles(area), pieces: terrainFor(area), size: LOW_MEMORY ? 1024 : 2048 });
     if (maps) for (const texture of [maps.macro, maps.mask]) texture.anisotropy = Math.min(TISSUE_ANISOTROPY, this.renderer.capabilities.getMaxAnisotropy());
     return patchGround(material, { time: this.surfaceTime, area, maps, detail: this.groundDetail });
   }
@@ -1003,14 +995,13 @@ export class World {
     const { growths, cilia } = this.room;
     growths.setFraction(low ? 330 / growths.total : preset.detail);
     cilia.setFraction(low ? 170 / cilia.total : preset.detail);
-    const { cells, cellPath, motes, clouds } = this.atmosphere;
+    const { cells, cellPath, motes } = this.atmosphere;
     this.cellBudget = low ? 35 : Math.round(cellPath.length * preset.particles);
     cells.count = this.cellBudget;
     this.particleBudget = Math.round(MAX_PARTICLES * preset.particles);
     const pool = this.particlePool ??= [];
     while (this.particles.length > this.particleBudget) pool.push(this.particles.pop());
     motes.geometry.setDrawRange(0, low ? 280 : Math.round(motes.geometry.attributes.position.count * preset.particles));
-    clouds.forEach(({ cloud }, index) => { cloud.visible = low ? index % 3 === 2 : index % 10 < preset.particles * 10; });
     for (const props of this.levelProps.values()) props.setQuality(!low, preset.detail);
     this.resize(true);
   }
@@ -1040,7 +1031,7 @@ export class World {
 
   updateAtmosphere(dt) {
     this.clock += dt;
-    const { cells, cellPath, motes, clouds } = this.atmosphere;
+    const { cells, cellPath, motes } = this.atmosphere;
     // Compact only visible instances. Keep the original colours indexed by path
     // so turning the camera never changes a cell's tint.
     this.cellFrustum.setFromProjectionMatrix(this.cellProjection.multiplyMatrices(
@@ -1070,11 +1061,6 @@ export class World {
     }
     motes.position.x = Math.sin(this.clock * .15) * .43;
     motes.position.y = Math.sin(this.clock * .22) * .28;
-    for (let i = 0; i < clouds.length; i++) {
-      const { cloud, x, y, z } = clouds[i];
-      if (!cloud.visible) continue;
-      cloud.position.set(x + Math.sin(this.clock * .14 + i) * .94, y + Math.sin(this.clock * .09 + i) * .38, z);
-    }
   }
 
   updateTissue(sim, dt, reduceMotion) {

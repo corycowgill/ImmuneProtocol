@@ -58,6 +58,19 @@ export const SPECULAR_AA = /* glsl */ `
   #endif
 `;
 
+// A lamp mirrored in a film of fluid is thousands of times brighter than the tissue round it. Left
+// alone, one unseen light burned whole stretches of floor to cream, as bright as an explosion, and
+// a wider lobe only spread the same energy further. So each layer's direct highlight is squeezed
+// toward a ceiling on wet tissue: a dim sheen passes through unchanged, a burning spot stays a
+// glint, and only things that really glow bloom.
+const GLINT_CEILING = '1.1';
+export const TISSUE_GLINT = /* glsl */ `
+  #ifdef TISSUE_SSS
+    reflectedLight.directSpecular /= 1.0 + max( reflectedLight.directSpecular.r, max( reflectedLight.directSpecular.g, reflectedLight.directSpecular.b ) ) / ${GLINT_CEILING};
+    clearcoatSpecularDirect /= 1.0 + max( clearcoatSpecularDirect.r, max( clearcoatSpecularDirect.g, clearcoatSpecularDirect.b ) ) / ${GLINT_CEILING};
+  #endif
+`;
+
 // Every lit surface writes a finite colour: the scene's half-float target overflows to infinity
 // past ~65000, and an infinite or NaN pixel turns into a black dot ringed by bloom.
 export const FINITE_OUTPUT = /* glsl */ `
@@ -73,6 +86,7 @@ export function patchTissueLighting() {
     .replace(SPECULAR, 'if ( dotNL > 0.0 ) ' + SPECULAR)
     .replace(COAT, 'if ( dotNLcc > 0.0 ) ' + COAT);
   THREE.ShaderChunk.lights_fragment_begin = SPECULAR_AA + THREE.ShaderChunk.lights_fragment_begin;
+  THREE.ShaderChunk.lights_fragment_end += TISSUE_GLINT;
   THREE.ShaderChunk.opaque_fragment = FINITE_OUTPUT + THREE.ShaderChunk.opaque_fragment;
   patched = true;
 }

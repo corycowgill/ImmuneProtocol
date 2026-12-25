@@ -3,6 +3,7 @@ import { WEAPON_ACCENTS, normalizeTurretBuild } from './weapon-mods.mjs';
 import { decalTexture } from './weapon-skins.mjs';
 import { createCharms, createKit, paint, stickerTexture } from './arsenal-models.mjs';
 import { fuse } from './mesh-lod.mjs';
+import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const FACTORY_ACCENT = 0xb07a4a;
@@ -59,10 +60,7 @@ export function createTurret(glow) {
   const model = new THREE.Group();
   model.visible = false;
 
-  const contact = part(model, new THREE.PlaneGeometry(2.8, 2.8), new THREE.MeshBasicMaterial({
-    color: 0x0c0307, map: glow, opacity: .85, transparent: true, depthWrite: false,
-    polygonOffset: true, polygonOffsetFactor: -2,
-  }), 0, .035 + SINK, 0);
+  const contact = part(model, shadowGrid(2.8), new GroundShadowMaterial({ map: glow, opacity: .85 }), 0, .045 + SINK, 0);
   contact.rotation.x = -Math.PI / 2;
   const stand = new THREE.Group(), legs = new THREE.Group();
   model.add(stand, legs);

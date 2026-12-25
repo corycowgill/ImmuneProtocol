@@ -84,7 +84,7 @@ export const LOOKS = Object.freeze({
   // Bile: olive air and amber light over the red wall.
   stomach: { ...BASE, exposure: .86, saturation: .98, contrast: 1.45, tint: [.97, 1.06, .86], lift: [.001, .001, 0], gain: [1.02, 1.01, .92], mist: [.62, .5, .26], mistDensity: 0.019, shadowTone: [.0002, .0014, 0] },
   // Peach and coral.
-  intestines: { ...BASE, exposure: .76, saturation: .85, contrast: 1.48, tint: [.98, 1.05, .95], lift: [.001, .0005, .001], mist: [.72, .4, .38], mistDensity: 0.017, shadowTone: [0, .0008, .002] },
+  intestines: { ...BASE, exposure: .76, saturation: .85, contrast: 1.48, tint: [.98, 1.05, .95], lift: [.001, .0005, .001], mist: [.52, .4, .5], mistDensity: 0.017, shadowTone: [0, .0008, .002] },
   // Murky olive and copper, with the mint caps for its lights.
   colon: { ...BASE, exposure: .94, saturation: .98, contrast: 1.4, tint: [1, 1.06, .87], lift: [.001, .001, 0], gain: [1, 1.02, .92], mist: [.5, .44, .26], mistDensity: 0.020, shadowTone: [.0002, .0012, .0004] },
   // Clear cool blue around ivory, against brain's violet and ear's teal.
@@ -92,7 +92,7 @@ export const LOOKS = Object.freeze({
   // Cold teal and slate.
   ear: { ...BASE, exposure: .9, saturation: 1.14, contrast: 1.42, tint: [.89, 1.05, 1.01], lift: [0, .0014, .004], gain: [.98, 1.02, 1.01], mist: [.46, .58, .66], mistDensity: 0.016, shadowTone: [0, .0018, .005] },
   // Violet, held back a little so the pathogens' own colours stand out from it.
-  brain: { ...BASE, contrast: 1.3, bloom: .68, saturation: .98, tint: [1, .97, 1.07], lift: [.001, .0003, .0025], gain: [1.02, .97, 1.05], mist: [.48, .34, .64], mistDensity: 0.017, shadowTone: [.0003, .0004, .003] },
+  brain: { ...BASE, contrast: 1.3, bloom: .68, saturation: .98, tint: [1, .97, 1.07], lift: [.001, .0003, .0025], gain: [1.02, .97, 1.05], mist: [.34, .38, .62], mistDensity: 0.017, shadowTone: [.0003, .0004, .003] },
 });
 
 // The reflection march: Ultra takes finer steps.

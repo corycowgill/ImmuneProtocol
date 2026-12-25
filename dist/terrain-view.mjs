@@ -1,239 +1,203 @@
-// The hard-edged raised ground (terrain.mjs): plaque shelves and low ridges, as lumpy fatty
-// deposits with a glossy, slightly translucent coat. Mounds need no mesh: they are part of the
-// floor (arena-scene.mjs shapeFloor).
+// The hard-edged raised ground (terrain.mjs): shelves, ledges, terraces and low ridges, drawn as
+// the floor itself swelling up. Each piece wears the arena's own floor material and lies on the
+// floor's undulation; its foot flares out of the ground in uneven roots, its side leans in to a
+// rounded lip, and its flat top sits exactly where a suit stands on it. The darkness and the wet
+// line where it meets the floor are painted into the floor's own masks (ground-fx.mjs). Mounds
+// need no mesh: they are part of the floor (arena-scene.mjs shapeFloor).
 import * as THREE from './vendor/three.module.js';
 import { pieceTop } from './terrain.mjs';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { LOW_MEMORY } from './asset-loading.mjs';
 
-// Phones and low-memory devices get lighter raised ground.
-const SEGMENTS = LOW_MEMORY ? 28 : 48;
-
-// Each arena's raised ground in its own tissue: [top colour, foot colour, clearcoat, roughness].
-export const TERRAIN_LOOKS = {
-  artery: [[.6, .42, .24], [.45, .14, .12], .35, .5],
-  junction: [[.6, .42, .24], [.45, .14, .12], .35, .5],
-  heart: [[.62, .3, .26], [.4, .1, .1], .45, .45],
-  lungs: [[.86, .5, .55], [.5, .16, .22], .3, .62],
-  stomach: [[.78, .38, .3], [.42, .12, .1], .7, .35],
-  intestines: [[.88, .5, .44], [.5, .17, .16], .55, .42],
-  colon: [[.58, .36, .3], [.32, .14, .12], .45, .5],
-  lymph: [[.88, .78, .58], [.52, .32, .26], .3, .55],
-  ear: [[.88, .85, .78], [.5, .44, .4], .75, .3],
-  brain: [[.78, .58, .62], [.42, .22, .28], .35, .55],
+// The colour each arena's mounds take where the floor rises into them (arena-scene.mjs floorTint).
+export const PLAQUE_TINTS = {
+  artery: [.6, .42, .24], junction: [.6, .42, .24], heart: [.62, .3, .26], lungs: [.86, .5, .55], stomach: [.78, .38, .3],
+  intestines: [.88, .5, .44], colon: [.58, .36, .3], lymph: [.88, .78, .58], ear: [.88, .85, .78], brain: [.78, .58, .62],
 };
+
+const FLOOR_UV = 4.6; // world metres per floor UV unit (arena-scene.mjs floorGeometry)
+const TAU = Math.PI * 2;
 
 function noise(x, y, z) {
   return Math.sin(x * 2.1 + z * 1.3) * Math.cos(z * 1.7 - y * 2.3) * .5 + Math.sin(x * 5.3 - z * 4.1 + y * 3.7) * .25 +
     Math.sin(x * 11.7 + y * 9.1 + z * 10.3) * .1;
 }
 
-const plaque = look => new THREE.MeshPhysicalMaterial({
-  vertexColors: true, roughness: look[3], metalness: 0, clearcoat: look[2], clearcoatRoughness: .35,
-  sheen: .25, sheenColor: new THREE.Color().setRGB(...look[0]), sheenRoughness: .6,
-});
-
-// Raised ground in the arena's own floor: the floor material's colour, texture and normal map,
-// projected in world space on all three axes (so sheer sides do not stretch) at the floor's own
-// scale, so a terrace's top reads as the same tissue as the ground around it. Vertex colours carry
-// only shading (occlusion toward the foot, streaks, the stomach's acid tideline).
-const FLOOR_UV = 4.6; // world metres per floor UV unit (arena-scene floorGeometry)
-function floorMatched(floor, look) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true });
-  // The floor is lifted by its own ground shading (detail, caustics); match its overall brightness.
-  material.color.copy(floor.color).multiplyScalar(1.22);
-  for (const key of ['map', 'normalMap', 'roughnessMap']) if (floor[key]) material[key] = floor[key];
-  if (floor.normalScale) material.normalScale.copy(floor.normalScale);
-  material.roughness = floor.roughness ?? look[3];
-  material.metalness = floor.metalness ?? 0;
-  // Standard (not physical) lighting: no clearcoat or sheen layers; a wet look comes from lower roughness.
-  material.roughness = Math.max(.2, material.roughness - (floor.clearcoat ?? 0) * .25);
-  const scale = texture => ({ value: (texture?.repeat?.x ?? 1) / FLOOR_UV });
-  const uniforms = { triScale: scale(floor.map), triNormalScale: scale(floor.normalMap), triRoughScale: scale(floor.roughnessMap) };
-  // Each projection is sampled only where it carries weight: a flat top costs one fetch, not three.
-  const sample = (name, factor) => `triplanar(${name}, ${factor})`;
-  material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vTriPos;\nvarying vec3 vTriNormal;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriPos = (modelMatrix * vec4(transformed, 1.)).xyz;\nvTriNormal = normalize(mat3(modelMatrix) * objectNormal);');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-varying vec3 vTriPos;
-varying vec3 vTriNormal;
-uniform float triScale, triNormalScale, triRoughScale;
-vec3 triW;
-// Each projection blends the tissue at two scales and angles: one scale alone repeated the
-// texture's swirl bands along a whole ridge, which read as wood grain (catalog L-05).
-const mat2 triTurn = mat2(.8, -.6, .6, .8);
-vec4 triSample(sampler2D t, vec2 p, float s) {
-  return mix(texture2D(t, p * s), texture2D(t, triTurn * p * s * 2.31 + vec2(.37, .71)), .45);
-}
-vec4 triplanar(sampler2D t, float s) {
-  vec4 c = vec4(0.);
-  float w = 0.;
-  if (triW.x > .03) { c += triSample(t, vTriPos.zy, s) * triW.x; w += triW.x; }
-  if (triW.y > .03) { c += triSample(t, vTriPos.xz, s) * triW.y; w += triW.y; }
-  if (triW.z > .03) { c += triSample(t, vTriPos.xy, s) * triW.z; w += triW.z; }
-  return c / max(w, .0001);
-}`)
-      .replace('#include <map_fragment>', `triW = pow(abs(normalize(vTriNormal)), vec3(4.));
-triW /= triW.x + triW.y + triW.z;
-#ifdef USE_MAP
-diffuseColor *= ${sample('map', 'triScale')};
-#endif`)
-      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = roughness;
-#ifdef USE_ROUGHNESSMAP
-roughnessFactor *= ${sample('roughnessMap', 'triRoughScale')}.g;
-#endif`)
-      .replace('#include <normal_fragment_maps>', `#ifdef USE_NORMALMAP
-{
-  vec3 wn = normalize(vTriNormal);
-  vec3 nx = triSample(normalMap, vTriPos.zy, triNormalScale).xyz * 2. - 1.;
-  vec3 ny = triSample(normalMap, vTriPos.xz, triNormalScale).xyz * 2. - 1.;
-  vec3 nz = triSample(normalMap, vTriPos.xy, triNormalScale).xyz * 2. - 1.;
-  nx.xy *= normalScale; ny.xy *= normalScale; nz.xy *= normalScale;
-  nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
-  ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
-  nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
-  vec3 worldNormal = normalize(nx.zyx * triW.x + ny.xzy * triW.y + nz.xyz * triW.z);
-  normal = normalize((viewMatrix * vec4(worldNormal, 0.)).xyz);
-}
-#endif`);
-  };
-  material.customProgramCacheKey = () => 'terrain-floor-matched';
-  return material;
+// The edge of a piece as points [x, z, outward x, outward z]: a circle, or for a ridge the
+// outline of its rounded bar. Also how far in from the edge its middle lies.
+function outline(piece) {
+  if (piece.kind === 'shelf') {
+    const count = Math.round(THREE.MathUtils.clamp(TAU * piece.radius / (LOW_MEMORY ? .6 : .34), LOW_MEMORY ? 18 : 28, 52));
+    return { depth: piece.radius, edge: Array.from({ length: count }, (_, i) => {
+      const a = i / count * TAU, nx = Math.cos(a), nz = Math.sin(a);
+      return [piece.x + nx * piece.radius, piece.z + nz * piece.radius, nx, nz];
+    }) };
+  }
+  const half = piece.width / 2, length = Math.hypot(piece.x2 - piece.x1, piece.z2 - piece.z1);
+  const along = [(piece.x2 - piece.x1) / length, (piece.z2 - piece.z1) / length];
+  const across = [-along[1], along[0]];
+  const steps = Math.max(2, Math.round(length / (LOW_MEMORY ? .8 : .45))), arc = LOW_MEMORY ? 5 : 9;
+  const edge = [];
+  // Down one side, round the far end, back up the other side and round the near end.
+  for (const [x, z, way] of [[piece.x1, piece.z1, 1], [piece.x2, piece.z2, -1]]) {
+    for (let i = 0; i < steps; i++) {
+      const t = i / steps * length * way;
+      edge.push([x + along[0] * t - across[0] * half * way, z + along[1] * t - across[1] * half * way, -across[0] * way, -across[1] * way]);
+    }
+    const [ex, ez] = way > 0 ? [piece.x2, piece.z2] : [piece.x1, piece.z1];
+    for (let i = 0; i < arc; i++) {
+      const a = -Math.PI / 2 + i / arc * Math.PI, c = Math.cos(a) * way, s = Math.sin(a) * way;
+      const nx = along[0] * c + across[0] * s, nz = along[1] * c + across[1] * s;
+      edge.push([ex + nx * half, ez + nz * half, nx, nz]);
+    }
+  }
+  return { depth: half, edge };
 }
 
-function colorize(geometry, top, look, shadeOnly = false, tideline = 0) {
-  const position = geometry.attributes.position;
-  const colors = new Float32Array(position.count * 3);
+// What a shelf stands on: the tier beneath it in a terrace, otherwise the floor (0).
+function support(piece, pieces) {
+  let height = 0;
+  if (piece.kind !== 'shelf') return height;
+  for (const other of pieces) {
+    if (other === piece || other.kind !== 'shelf' || other.breathe || other.top >= piece.top) continue;
+    if (Math.hypot(other.x - piece.x, other.z - piece.z) + piece.radius < other.radius + .05) height = Math.max(height, other.top);
+  }
+  return height;
+}
+
+// One piece, built in the arena's own space. `floorTint(color, x, z)` is the floor's vertex colour.
+function raisedGeometry(piece, pieces, area, baseFloor, floorTint) {
+  const { depth, edge } = outline(piece);
+  const from = support(piece, pieces), rise = piece.top - from;
+  // One swelling curve: a hollow foot that rises out of the floor, then a round shoulder. At the
+  // edge a suit can stand on, the shoulder is already nearly at the top.
+  const flare = Math.min(.62, .2 + rise * .3), shoulder = Math.min(.42, rise * .46, depth * .5), beyond = shoulder * .42;
+  const foot = rise * .4, crown = rise - foot;
+  // Rings from the buried toe up to the middle of the top: [outward from the edge, height, how much
+  // of the flare it takes, whether it belongs to the top].
+  const rings = [[beyond + .1, from - .14, 1.2, 0], [beyond, from - .02, 1, 0]];
+  for (const a of LOW_MEMORY ? [.8] : [.45, .9, 1.25]) rings.push([beyond, from + foot * (1 - Math.cos(a)), 1 - Math.sin(a), 0]);
+  for (const a of LOW_MEMORY ? [.1, .8] : rise > 1.3 ? [.05, .3, .55, .85, 1.2] : [.05, .45, .85, 1.2]) {
+    rings.push([beyond - shoulder * (1 - Math.cos(a)), from + foot + crown * Math.sin(a), 0, 0]);
+  }
+  const inside = beyond - shoulder;
+  for (const f of depth < 1 ? [.96, .5, 0] : LOW_MEMORY ? [.97, .5, 0] : [.97, .78, .42, 0]) rings.push([inside - (depth + inside) * (1 - f), piece.top, 0, 1]);
+
+  const columns = edge.length, count = columns * rings.length;
+  const positions = new Float32Array(count * 3), uvs = new Float32Array(count * 2), colors = new Float32Array(count * 3), lifts = new Float32Array(count);
   const color = new THREE.Color();
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    const n = noise(x * 1.3, y * 1.3, z * 1.3);
-    // Fatty yellow on top, blushing to tissue red where it meets the floor, with darker streaks.
-    const up = THREE.MathUtils.clamp(y / Math.max(.1, top), 0, 1);
-    if (shadeOnly) {
-      // Occlusion toward the foot, faint streaks, and (stomach) a dark wet band where the acid sits.
-      const shade = (.74 + .26 * up ** .7) * (.94 + n * .08) * (n > .38 ? .9 : 1);
-      const wet = tideline ? 1 - .45 * Math.exp(-(((y - tideline) / .12) ** 2)) : 1;
-      color.setRGB(shade * wet, shade * wet * (tideline ? .97 : 1), shade * wet * (tideline ? .9 : 1));
-      color.toArray(colors, i * 3);
-      continue;
+  // Gastric rugae: parallel folds across the top that wander a little.
+  const rugae = area === 'stomach' ? (piece.x * 12.9898 + piece.z * 78.233) % Math.PI : null;
+  for (let i = 0; i < columns; i++) {
+    const [ex, ez, nx, nz] = edge[i];
+    // Uneven roots round the foot; a different draw for every tier, so a terrace's do not line up.
+    const root = Math.max(.35, 1 + 1.1 * noise(ex * .9 + piece.top * 7, piece.top * 3, ez * .9));
+    const pleat = noise(ex * 1.7 - piece.top * 5, 1.3, ez * 1.7);
+    let run = 0, lastOut = 0, lastHeight = piece.top;
+    // From the lip outward the tissue is unrolled over the side, so it neither stretches nor breaks.
+    const unrolled = new Float32Array(rings.length);
+    const place = rings.map(([out, height, share, top]) => {
+      const up = (height - from) / rise;
+      return [out + Math.min(.8, flare * root) * share + (top ? 0 : pleat * .16 * Math.min(1, rise) * Math.max(0, 1 - up) * Math.max(0, Math.min(1, up * 4))), height];
+    });
+    for (let r = rings.length - 1; r >= 0; r--) {
+      const [out, height] = place[r];
+      if (!rings[r][3]) run += Math.hypot(out - lastOut, height - lastHeight); else run = out;
+      unrolled[r] = run;
+      lastOut = out;
+      lastHeight = height;
     }
-    const [r, g, b] = look[0];
-    color.setRGB(r + n * .07, g * (.8 + up * .2) + n * .05, b * (.85 + up * .15));
-    if (n > .38) color.multiplyScalar(.78);
-    color.lerp(new THREE.Color().setRGB(...look[1]), (1 - up) * .6);
-    color.toArray(colors, i * 3);
+    for (let r = 0; r < rings.length; r++) {
+      const top = rings[r][3], k = r * columns + i;
+      let [out, height] = place[r];
+      const x = ex + nx * out, z = ez + nz * out;
+      if (top) {
+        height += noise(x * .8, 0, z * .8) * .03;
+        if (rugae !== null) {
+          const dx = Math.cos(rugae), dz = Math.sin(rugae);
+          height += .07 * Math.sin((x * dx + z * dz + Math.sin((x * dz - z * dx) * 1.3) * .35) * 3.4);
+        }
+      }
+      positions[k * 3] = x;
+      positions[k * 3 + 1] = baseFloor(x, z) + height;
+      positions[k * 3 + 2] = z;
+      uvs[k * 2] = (ex + nx * unrolled[r]) / FLOOR_UV;
+      uvs[k * 2 + 1] = (ez + nz * unrolled[r]) / FLOOR_UV;
+      lifts[k] = Math.min(1, Math.max(0, height / piece.top));
+      // The floor's own colour, deep and red at the foot, streaked down the side, catching light on the lip.
+      const climb = top ? 1 : THREE.MathUtils.smoothstep((height - from) / Math.min(.9, rise), 0, .9);
+      floorTint(color, x, z, .5 * climb);
+      // At the toe it is the floor itself; the hollow just above is the deepest.
+      const hollow = Math.sin(Math.min(1, Math.max(0, climb * 1.6)) * Math.PI);
+      let shade = top ? 1 : 1 - .34 * hollow - .2 * Math.max(0, pleat + .1) * Math.min(1, climb * 4) * (1 - climb) + .06 * climb;
+      // The stomach's acid leaves a dark band where it stands.
+      if (area === 'stomach') shade *= 1 - .45 * Math.exp(-(((height - .34) / .12) ** 2));
+      color.r *= shade;
+      color.g *= shade * (1 - .16 * hollow);
+      color.b *= shade * (1 - .14 * hollow);
+      color.toArray(colors, k * 3);
+    }
   }
+  const index = [];
+  for (let r = 0; r + 1 < rings.length; r++) for (let i = 0; i < columns; i++) {
+    const a = r * columns + i, b = r * columns + (i + 1) % columns, c = a + columns, d = b + columns;
+    index.push(a, c, b);
+    // The innermost ring is a single point (or a ridge's spine): its triangles have no area.
+    if (r + 2 < rings.length || piece.kind === 'ridge') index.push(b, c, d);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-}
-
-function lumpy(geometry, amount, scale = 1) {
-  const position = geometry.attributes.position;
-  const normal = new THREE.Vector3();
+  geometry.setIndex(index);
   geometry.computeVertexNormals();
-  const normals = geometry.attributes.normal;
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    normal.fromBufferAttribute(normals, i);
-    const push = noise(x * scale, y * scale, z * scale) * amount;
-    position.setXYZ(i, x + normal.x * push, y + normal.y * push * .5, z + normal.z * push);
+  // Neighbouring points on the innermost ring share a place but not a normal; the top is level there.
+  // The toe takes the floor's own normal, so the light runs from the one onto the other unbroken.
+  const normal = geometry.attributes.normal;
+  for (let i = 0; i < columns; i++) {
+    normal.setXYZ((rings.length - 1) * columns + i, 0, 1, 0);
+    for (const ring of [0, 1]) normal.setXYZ(ring * columns + i, 0, 1, 0);
   }
-  geometry.computeVertexNormals();
+  geometry.userData.lifts = lifts;
+  return geometry;
 }
 
-function shelfMesh(piece, material, baseFloor, look, options = {}) {
-  const { radius, top } = piece;
-  // Profile from buried foot to the flat top, with a rounded lip.
-  // Rings across the top as well as down the side, so the top can carry folds and lumps.
-  const profile = [
-    [radius + .35, -.35], [radius + .32, 0], [radius + .2, top * .45], [radius + .06, top * .86],
-    [radius - .12, top], ...[.82, .64, .46, .28, .12].map(f => [radius * f, top + .02]), [0, top + .02],
-  ].map(([x, y]) => new THREE.Vector2(x, y));
-  const geometry = new THREE.LatheGeometry(profile, SEGMENTS);
-  lumpy(geometry, .09, 1.6);
-  if (options.rugae) {
-    // Gastric rugae: parallel folds across the top that wander a little.
-    const position = geometry.attributes.position;
-    const angle = (piece.x * 12.9898 + piece.z * 78.233) % Math.PI;
-    const dx = Math.cos(angle), dz = Math.sin(angle);
-    for (let i = 0; i < position.count; i++) {
-      const y = position.getY(i);
-      if (y < top - .1) continue;
-      const x = position.getX(i), z = position.getZ(i);
-      const along = x * dx + z * dz + Math.sin((x * dz - z * dx) * 1.3) * .35;
-      position.setY(i, y + .07 * Math.sin(along * 3.4) * Math.min(1, (y - top + .1) / .1));
-    }
-    geometry.computeVertexNormals();
-  }
-  colorize(geometry, top, look, options.shadeOnly, options.tideline ?? 0);
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.position.set(piece.x, baseFloor(piece.x, piece.z), piece.z);
-  mesh.userData.piece = piece;
-  mesh.userData.base = mesh.position.y;
-  return mesh;
-}
-
-function ridgeMesh(piece, material, baseFloor, look, options = {}) {
-  const length = Math.hypot(piece.x2 - piece.x1, piece.z2 - piece.z1);
-  const half = piece.width / 2;
-  const geometry = new THREE.CapsuleGeometry(half, length, LOW_MEMORY ? 5 : 8, LOW_MEMORY ? 12 : 18);
-  geometry.rotateZ(Math.PI / 2);
-  // Squash it into a low hump whose crest stands at the ridge's height.
-  geometry.scale(1, piece.top / half, 1);
-  lumpy(geometry, .07, 2.2);
-  colorize(geometry, piece.top, look, options.shadeOnly);
-  const mesh = new THREE.Mesh(geometry, material);
-  const cx = (piece.x1 + piece.x2) / 2, cz = (piece.z1 + piece.z2) / 2;
-  mesh.position.set(cx, baseFloor(cx, cz), cz);
-  mesh.rotation.y = -Math.atan2(piece.z2 - piece.z1, piece.x2 - piece.x1);
-  return mesh;
-}
-
-// floor: the arena's floor material; with it the raised ground wears the same tissue.
-export function createTerrainView(pieces, baseFloor, area = 'artery', floor = null) {
+// `floor`: the arena's floor material, which the raised ground wears; `floorTint`: the colour the
+// floor's own vertices carry at a point.
+export function createTerrainView(pieces, baseFloor, area = 'artery', floor = null, floorTint = color => color.setRGB(1, 1, 1)) {
   const group = new THREE.Group();
   group.name = 'terrain';
-  const look = TERRAIN_LOOKS[area] ?? TERRAIN_LOOKS.artery;
-  const material = floor?.map || floor?.normalMap ? floorMatched(floor, look) : plaque(look);
-  const options = { shadeOnly: material.customProgramCacheKey?.() === 'terrain-floor-matched', rugae: area === 'stomach', tideline: area === 'stomach' ? .34 : 0 };
-  const breathing = [];
-  for (const piece of pieces) {
-    if (piece.kind === 'shelf') {
-      const mesh = shelfMesh(piece, material, baseFloor, look, options);
-      group.add(mesh);
-      if (piece.breathe) breathing.push(mesh);
-    }
-    if (piece.kind === 'ridge') group.add(ridgeMesh(piece, material, baseFloor, look, options));
+  const material = floor ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5 });
+  const raised = pieces.filter(piece => piece.kind !== 'mound');
+  const build = piece => raisedGeometry(piece, raised, area, baseFloor, floorTint);
+  // Everything that stays put is one mesh, so an arena of islands or terraces is a single draw.
+  const still = raised.filter(piece => !piece.breathe).map(build);
+  if (still.length) {
+    const geometry = mergeGeometries(still);
+    for (const part of still) part.dispose();
+    geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'terrain-static';
+    group.add(mesh);
   }
-  // Everything that stays put is baked into one mesh: an arena of islands or terraces is a single
-  // draw call instead of one per piece. Breathing platforms move, so they stay separate.
-  const still = group.children.filter(mesh => !breathing.includes(mesh));
-  if (still.length > 1) {
-    const indexed = still.every(mesh => mesh.geometry.index);
-    const geometries = still.map(mesh => {
-      mesh.updateMatrix();
-      const geometry = indexed ? mesh.geometry.clone() : mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-      return geometry.applyMatrix4(mesh.matrix);
-    });
-    const merged = mergeGeometries(geometries);
-    if (merged) {
-      for (const mesh of still) { mesh.geometry.dispose(); group.remove(mesh); }
-      for (const geometry of geometries) geometry.dispose();
-      merged.computeBoundingSphere();
-      const mesh = new THREE.Mesh(merged, material);
-      mesh.name = 'terrain-static';
-      group.add(mesh);
-    }
-  }
-  // Breathing platforms follow the simulation clock so they match where the suit stands.
+  const breathing = raised.filter(piece => piece.breathe).map(piece => {
+    const mesh = new THREE.Mesh(build(piece), material);
+    const position = mesh.geometry.attributes.position;
+    position.setUsage(THREE.DynamicDrawUsage);
+    mesh.geometry.computeBoundingSphere();
+    mesh.geometry.boundingSphere.radius += piece.breathe.amp;
+    group.add(mesh);
+    return { piece, position, rest: position.array.slice(), lifts: mesh.geometry.userData.lifts, height: 0 };
+  });
+  // Breathing platforms swell with the simulation's clock, so they match where the suit stands:
+  // the foot stays rooted in the floor and the top rises and falls.
   group.userData.update = time => {
-    for (const mesh of breathing) {
-      const { piece, base } = mesh.userData;
-      mesh.position.y = base + pieceTop(piece, time) - piece.top;
+    for (const breath of breathing) {
+      const height = pieceTop(breath.piece, time) - breath.piece.top;
+      if (height === breath.height) continue;
+      breath.height = height;
+      for (let i = 0; i < breath.lifts.length; i++) breath.position.array[i * 3 + 1] = breath.rest[i * 3 + 1] + height * breath.lifts[i];
+      breath.position.needsUpdate = true;
     }
   };
   return group;

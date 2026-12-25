@@ -636,18 +636,18 @@ function colon(root, random, place, time) {
 
 // ---------------------------------------------------------------- ground decals and edge debris
 
-// Decal colours per arena: vessels, bruises, healed scars and glossy mucus film.
+// Decal colours per arena: vessels, bruises and healed scars. (Wet patches are the ground shader's.)
 const DECALS = {
-  artery: { vein: 0x4a0a10, bruise: 0x5a1820, scar: 0xe8b4a8, film: 0xfff0e0, debris: ['red-cell', 0x8a2a28] },
-  heart: { vein: 0x520c16, bruise: 0x641a26, scar: 0xeab0a8, film: 0xfff0e8, debris: ['red-cell', 0x8a2a28] },
-  junction: { vein: 0x4a0a10, bruise: 0x5a1820, scar: 0xe8b4a8, film: 0xfff0e0, debris: ['red-cell', 0x8a2a28] },
-  lungs: { vein: 0x9a3a52, bruise: 0xb06478, scar: 0xfff0f4, film: 0xffffff, debris: ['leukocyte', 0xe0b0bc] },
-  stomach: { vein: 0x6a2a18, bruise: 0x8a5a28, scar: 0xf8e0b8, film: 0xf4f0b0, debris: ['mucosa', 0xb07848] },
-  intestines: { vein: 0x7a2228, bruise: 0x9a4a48, scar: 0xffe0d8, film: 0xfff4e8, debris: ['mucosa', 0xc07870] },
-  colon: { vein: 0x4a3014, bruise: 0x5a6028, scar: 0xf0e0b8, film: 0xe8f0b0, debris: ['biofilm', 0x7a6a38] },
-  lymph: { vein: 0x5a4a8a, bruise: 0x7a7aa8, scar: 0xf4f4ff, film: 0xf0f4ff, debris: ['leukocyte', 0xc8c4dc] },
-  ear: { vein: 0x3a5a8a, bruise: 0x6a7aa0, scar: 0xf0f8ff, film: 0xe8f8ff, debris: ['leukocyte', 0xb8c0d8] },
-  brain: { vein: 0x4a2a7a, bruise: 0x6a4a90, scar: 0xf0e8ff, film: 0xf4ecff, debris: ['neural', 0x9a80b8] },
+  artery: { vein: 0x4a0a10, bruise: 0x5a1820, scar: 0xe8b4a8, debris: ['red-cell', 0x8a2a28] },
+  heart: { vein: 0x520c16, bruise: 0x641a26, scar: 0xeab0a8, debris: ['red-cell', 0x8a2a28] },
+  junction: { vein: 0x4a0a10, bruise: 0x5a1820, scar: 0xe8b4a8, debris: ['red-cell', 0x8a2a28] },
+  lungs: { vein: 0x9a3a52, bruise: 0xb06478, scar: 0xfff0f4, debris: ['leukocyte', 0xe0b0bc] },
+  stomach: { vein: 0x6a2a18, bruise: 0x8a5a28, scar: 0xf8e0b8, debris: ['mucosa', 0xb07848] },
+  intestines: { vein: 0x7a2228, bruise: 0x9a4a48, scar: 0xffe0d8, debris: ['mucosa', 0xc07870] },
+  colon: { vein: 0x4a3014, bruise: 0x5a6028, scar: 0xf0e0b8, debris: ['biofilm', 0x7a6a38] },
+  lymph: { vein: 0x5a4a8a, bruise: 0x7a7aa8, scar: 0xf4f4ff, debris: ['leukocyte', 0xc8c4dc] },
+  ear: { vein: 0x3a5a8a, bruise: 0x6a7aa0, scar: 0xf0f8ff, debris: ['leukocyte', 0xb8c0d8] },
+  brain: { vein: 0x4a2a7a, bruise: 0x6a4a90, scar: 0xf0e8ff, debris: ['neural', 0x9a80b8] },
 };
 
 // One soft-edged white decal shape on a small canvas; colour comes from the material.
@@ -692,11 +692,11 @@ function decalTexture(kind) {
       ctx.stroke();
     }
   } else {
-    for (let i = 0; i < (kind === 'bruise' ? 16 : 10); i++) {
+    for (let i = 0; i < 16; i++) {
       const a = random() * Math.PI * 2, d = random() * size * .22;
       const x = size / 2 + Math.cos(a) * d, y = size / 2 + Math.sin(a) * d, r = size * (.1 + random() * .16);
       const gradient = ctx.createRadialGradient(x, y, 0, x, y, r);
-      gradient.addColorStop(0, `rgba(255,255,255,${kind === 'bruise' ? .5 : .6})`);
+      gradient.addColorStop(0, 'rgba(255,255,255,.5)');
       gradient.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, size, size);
@@ -718,7 +718,7 @@ function decalTexture(kind) {
 function groundDecals(root, random, place, area) {
   if (typeof document === 'undefined') return;
   const palette = DECALS[area] ?? DECALS.artery;
-  const spots = { vein: [], bruise: [], scar: [], film: [] };
+  const spots = { vein: [], bruise: [], scar: [] };
   for (const node of place.nodes) {
     for (let i = 0; i < 26; i++) {
       const a = random() * TAU, r = 4.6 + random() * 7;
@@ -742,10 +742,6 @@ function groundDecals(root, random, place, area) {
   for (let i = 0; i < 50; i++) {
     const [x, z] = place.rim(.86, .96);
     spots.scar.push([x, z, 1.2 + random() * 2.2]);
-  }
-  for (let i = 0; i < 150; i++) {
-    const spot = place.inside(-1.5);
-    if (spot) spots.film.push([...spot, 1 + random() * 3]);
   }
   const grid = 6;
   for (const [kind, list] of Object.entries(spots)) {
@@ -778,7 +774,7 @@ function groundDecals(root, random, place, area) {
     geometry.setIndex(index);
     const material = new THREE.MeshStandardMaterial({
       map: decalTexture(kind), color: palette[kind], vertexColors: true, transparent: true, depthWrite: false,
-      opacity: kind === 'film' ? .5 : kind === 'scar' ? .55 : .75, roughness: kind === 'film' ? .05 : .55,
+      opacity: kind === 'scar' ? .55 : .75, roughness: .55,
       metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
     const mesh = new THREE.Mesh(geometry, material);

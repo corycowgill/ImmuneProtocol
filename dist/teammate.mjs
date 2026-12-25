@@ -4,6 +4,7 @@ import { createArsenalView } from './arsenal-models.mjs';
 import { riggedSuit, suitModelVersion } from './suits.mjs';
 import { cloneSkinned, createNanonautRig, fireNanonaut, flinchNanonaut, poseNanonaut } from './nanonaut-view.mjs';
 import { createRepairTool } from './repair-tool.mjs';
+import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 const { clamp, damp, lerp } = THREE.MathUtils;
@@ -21,10 +22,7 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
   const frame = new THREE.MeshStandardMaterial({ color: 0x28353c, metalness: .57, roughness: .45 });
   const fabric = new THREE.MeshStandardMaterial({ color: 0x191f24, roughness: .88 });
   const signal = new THREE.MeshStandardMaterial({ color: 0x77daea, emissive: 0x34bfd9, emissiveIntensity: .82, roughness: .38 });
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
-    color: 0x160a0d, map: softMask, transparent: true, opacity: .48, depthWrite: false, polygonOffset: true,
-    polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-  }));
+  const shadow = new THREE.Mesh(shadowGrid(1, 6), new GroundShadowMaterial({ map: softMask, opacity: .9 }));
   shadow.rotation.x = -Math.PI / 2;
   root.add(shadow);
   shadow.visible = false;
@@ -265,8 +263,8 @@ export function createTeammate(softMask, { marker: showMarker = true, hd = false
     body.position.y = rise + .23 * downedPose - crouchPose * .5 * (1 - downedPose);
     body.rotation.x = downedPose * 1.52 + climbPose * .45 + (player.sliding ? -.35 : 0);
     body.rotation.z = reduceMotion ? 0 : Math.sin(stride) * .027 * gait * (1 - downedPose);
-    shadow.position.set(0, .025, downedPose * .79);
-    shadow.scale.set(.88, lerp(.73, 2.15, downedPose), 1);
+    shadow.position.set(0, .045, downedPose * .79);
+    shadow.scale.set(1.25, lerp(1.1, 2.3, downedPose), 1);
     marker.position.y = lerp(2.04, .71, downedPose);
     marker.position.z = 1.25 * downedPose;
     updateMarker(player);

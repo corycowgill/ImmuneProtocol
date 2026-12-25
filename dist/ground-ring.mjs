@@ -38,6 +38,32 @@ export function layRing(geometry, x, z, radius, lift, floorHeight) {
   geometry.computeBoundingSphere();
 }
 
+// The floor's own undulation (arena-scene.mjs baseFloorHeight) for a vertex shader.
+export const FLOOR_GLSL = /* glsl */ `
+  float layFloor(vec2 p) {
+    return .115 * sin(p.x * .67 + p.y * .16) * cos(p.y * .46) + .075 * cos(p.y * .98 - p.x * .24) + .035 * sin(p.x * 2.8 + p.y * 1.7);
+  }
+`;
+
+// A blob of shadow or stain that lies on the floor wherever its mesh goes: every vertex of its
+// grid follows the floor's rises and dips from the height the mesh was placed at, so no part of
+// it is cut off by a swell or left hanging over a hollow. A class, so clones keep the shader.
+export class GroundShadowMaterial extends THREE.MeshBasicMaterial {
+  constructor(options) {
+    super({ color: 0x070103, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...options });
+  }
+  onBeforeCompile(shader) {
+    shader.vertexShader = FLOOR_GLSL + shader.vertexShader.replace('#include <project_vertex>', `
+      vec4 laid = modelMatrix * vec4(transformed, 1.);
+      laid.y += layFloor(laid.xz) - layFloor(modelMatrix[3].xz);
+      vec4 mvPosition = viewMatrix * laid;
+      gl_Position = projectionMatrix * mvPosition;`);
+  }
+  customProgramCacheKey() { return 'ground-shadow'; }
+}
+// The grid it is drawn on, in the XY plane like the quad it replaces (turn it flat with rotation.x).
+export const shadowGrid = (size, cells = 10) => new THREE.PlaneGeometry(size, size, cells, cells);
+
 // The same soft ring standing up (in the XY plane, unit radius), for rings that face the camera.
 export function softRing(rows = [[.72, 0], [.9, 1], [1, 0]]) {
   const geometry = groundRing(rows);

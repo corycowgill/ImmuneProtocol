@@ -268,6 +268,11 @@ function ridgeDistance(piece, x, z) {
   return Math.hypot(x - (piece.x1 + dx * t), z - (piece.z1 + dz * t));
 }
 
+// How far a point lies outside the edge of a shelf's or ridge's top (negative inside it).
+export function edgeDistance(piece, x, z) {
+  return piece.kind === 'ridge' ? ridgeDistance(piece, x, z) - piece.width / 2 : Math.hypot(x - piece.x, z - piece.z) - piece.radius;
+}
+
 // The top of a piece at a time (breathing shelves rise and fall).
 export function pieceTop(piece, time = 0) {
   const b = piece.breathe;

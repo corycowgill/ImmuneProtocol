@@ -21,7 +21,8 @@
 //   - the floor caustics (surface-fx.mjs) and, in the brain and inner ear, faintly glowing veins.
 import * as THREE from './vendor/three.module.js';
 import { CAUSTIC_GLSL, causticTerm, causticUniforms } from './surface-fx.mjs';
-import { floorHeight, baseFloorHeight } from './arena-scene.mjs';
+import { floorHeight, baseFloorHeight, VESSEL_BEAT } from './arena-scene.mjs';
+import { edgeDistance } from './terrain.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 import { bioTexture } from './bio-textures.mjs';
 
@@ -31,18 +32,19 @@ export const GROUND_EXTENT = Object.freeze([Math.round(51 * ARENA_GROWTH) + 4, M
 const CHAMBER = [Math.round(51 * ARENA_GROWTH), Math.round(71 * ARENA_GROWTH)];
 
 // Each arena's ground palette: vein and stain colours and the second material's tint are
-// multipliers on the floor's own colour; wet is how much of the floor is glossy.
+// multipliers on the floor's own colour; wet is how much of the floor is glossy; inner is the light
+// that comes through the walls and the canopy where they are thin.
 export const GROUND = Object.freeze({
-  artery: { vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.95, .62, .58], surface: 'neural', wet: .5, veins: 80 },
-  junction: { vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.95, .62, .58], surface: 'neural', wet: .45, veins: 70 },
-  heart: { vein: [.46, .14, .16], stain: [.58, .28, .3], second: [.9, .56, .52], surface: 'neural', wet: .5, veins: 60 },
-  lungs: { vein: [.72, .3, .42], stain: [.92, .78, .84], second: [1.06, .88, .92], surface: 'neural', wet: .15, veins: 90 },
-  stomach: { vein: [.6, .3, .2], stain: [.86, .72, .42], second: [1.1, 1, .7], surface: 'biofilm', wet: .65, veins: 50 },
-  intestines: { vein: [.68, .26, .28], stain: [.9, .7, .64], second: [1.06, .9, .84], surface: 'leukocyte', wet: .55, veins: 70 },
-  colon: { vein: [.5, .34, .2], stain: [.62, .64, .36], second: [.86, .8, .56], surface: 'neural', wet: .55, veins: 50 },
-  lymph: { vein: [.55, .5, .76], stain: [.82, .82, .96], second: [1, 1, 1.08], surface: 'neural', wet: .3, veins: 60 },
-  ear: { vein: [.48, .58, .8], stain: [.82, .9, 1], second: [.96, 1, 1.1], surface: 'neural', wet: .3, veins: 60, glow: [.015, .12, .18] },
-  brain: { vein: [.55, .34, .8], stain: [.82, .7, .95], second: [.95, .86, 1.08], surface: 'leukocyte', wet: .35, veins: 90, glow: [.2, .06, .34] },
+  artery: { inner: [.42, .07, .032], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.56, .23, .28], surface: 'leukocyte', wet: .5, veins: 80 },
+  junction: { inner: [.32, .05, .06], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.5, .22, .3], surface: 'leukocyte', wet: .45, veins: 70 },
+  heart: { inner: [.3, .03, .035], vein: [.46, .14, .16], stain: [.5, .22, .25], second: [.42, .16, .2], surface: 'leukocyte', wet: .5, veins: 60 },
+  lungs: { inner: [.3, .12, .14], vein: [.72, .3, .42], stain: [.92, .78, .84], second: [1.06, .88, .92], surface: 'neural', wet: .15, veins: 90 },
+  stomach: { inner: [.3, .13, .03], vein: [.6, .3, .2], stain: [.86, .72, .42], second: [1.1, 1, .7], surface: 'biofilm', wet: .65, veins: 50 },
+  intestines: { inner: [.34, .15, .04], vein: [.5, .17, .3], stain: [.72, .5, .6], second: [.78, .58, .7], surface: 'leukocyte', wet: .55, veins: 70 },
+  colon: { inner: [.2, .12, .03], vein: [.5, .34, .2], stain: [.62, .64, .36], second: [.86, .8, .56], surface: 'neural', wet: .55, veins: 50 },
+  lymph: { inner: [.08, .11, .24], vein: [.55, .5, .76], stain: [.82, .82, .96], second: [1, 1, 1.08], surface: 'neural', wet: .3, veins: 60 },
+  ear: { inner: [.03, .13, .19], vein: [.48, .58, .8], stain: [.82, .9, 1], second: [.96, 1, 1.1], surface: 'neural', wet: .3, veins: 60, glow: [.015, .12, .18] },
+  brain: { inner: [.36, .11, .1], vein: [.46, .36, .86], stain: [.72, .72, 1], second: [1, .84, .86], surface: 'leukocyte', wet: .35, veins: 90, glow: [.2, .06, .34] },
 });
 
 function seeded(seed) {
@@ -50,7 +52,7 @@ function seeded(seed) {
 }
 
 // Paints an arena's macro and mask textures. Returns null where there is no canvas (tests).
-export function paintGround(area, { nodes = [], obstacles = [], size = 2048 } = {}) {
+export function paintGround(area, { nodes = [], obstacles = [], pieces = [], size = 2048 } = {}) {
   if (typeof document === 'undefined') return null;
   const palette = GROUND[area] ?? GROUND.artery;
   const random = seeded([...area].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 101) >>> 0);
@@ -226,6 +228,23 @@ export function paintGround(area, { nodes = [], obstacles = [], size = 2048 } = 
       data[o + 3] = veinData[o];
     }
   }
+  // Where a shelf or ridge grows out of the floor: a dark crease round its foot, with fluid lying in
+  // it. The raised ground wears this same material, so the crease runs up onto its flared side.
+  for (const piece of pieces) {
+    if (piece.kind === 'mound') continue;
+    const reach = .5 + Math.min(1, piece.top) * .75, span = (piece.radius ?? piece.width / 2) + reach;
+    const x1 = piece.x ?? Math.min(piece.x1, piece.x2), x2 = piece.x ?? Math.max(piece.x1, piece.x2);
+    const z1 = piece.z ?? Math.min(piece.z1, piece.z2), z2 = piece.z ?? Math.max(piece.z1, piece.z2);
+    for (let j = Math.max(0, Math.floor(pz(z1 - span, half))); j <= Math.min(half - 1, pz(z2 + span, half)); j++) {
+      for (let i = Math.max(0, Math.floor(px(x1 - span, half))); i <= Math.min(half - 1, px(x2 + span, half)); i++) {
+        const out = edgeDistance(piece, (i + .5) / half * 2 * hx - hx, (j + .5) / half * 2 * hz - hz);
+        if (out < .06 || out > reach) continue;
+        const near = (1 - out / reach) ** 1.5, o = (j * half + i) * 4;
+        data[o] *= 1 - .55 * near;
+        data[o + 2] = Math.min(255, data[o + 2] + near * 120);
+      }
+    }
+  }
   const macro = new THREE.CanvasTexture(colorCanvas);
   const mask = new THREE.DataTexture(data, half, half);
   // Both are laid out with row 0 at the floor's -z edge, as the shader reads them.
@@ -315,7 +334,7 @@ const GROUND_GLSL = NO_TILE_GLSL + /* glsl */ `
 `;
 
 const MAP_FRAGMENT = /* glsl */ `
-  float groundWet = 0., groundShade = 1., groundBlend = 0.;
+  float groundWet = 0., groundShade = 1., groundBlend = 0., groundFilm = 0.;
   vec4 groundMaskValue = vec4(1., 0., 0., 0.);
   #ifdef USE_MAP
     vec2 macroUv = (vGroundWorld.xz + groundExtent) / (2. * groundExtent);
@@ -333,7 +352,6 @@ const MAP_FRAGMENT = /* glsl */ `
     albedo *= macroValue.rgb * 2.;
     groundWet = groundMaskValue.b;
     groundShade = groundMaskValue.r;
-    albedo *= mix(1., .7, groundWet);
     albedo *= .3 + .7 * groundShade;
     diffuseColor *= vec4(albedo, baseTex.a);
   #endif
@@ -346,25 +364,45 @@ const NORMAL_FRAGMENT = /* glsl */ `
     // groove is ever thinner than a pixel and no highlight can flicker between neighbours.
     ${NORMAL_INDEX}
     vec3 mapN = normalSharp.xyz * 2. - 1.;
+    // Fluid lies in the low ground and fills the tissue's own hollows (the normal map keeps the
+    // height in alpha), so a puddle has a crisp shore that follows the relief: a flat, dark, clear
+    // film with matt tissue standing out of it, not one varnish over everything. It runs off
+    // slopes, so the sides of the raised ground stay tissue.
+    groundFilm = smoothstep(0., .2, groundWet - .42 + (.5 - normalSharp.a) * .7) * smoothstep(.62, .92, dot(normal, viewMatrix[1].xyz));
     float detailFade = groundDetail * (1. - smoothstep(3., 14., length(vViewPosition)));
     // (The gradients are taken outside the branch: inside, Direct3D would run it everywhere.)
     vec2 detailDx = dFdx(vNormalMapUv) * 9.4, detailDy = dFdy(vNormalMapUv) * 9.4;
     if (detailFade > .01) {
       vec2 detailUv = vNormalMapUv * 4.7 + .31;
-      vec3 detailN = textureGrad(normalMap, detailUv, detailDx, detailDy).xyz * 2. - 1.;
-      mapN.xy += detailN.xy * .7 * detailFade;
+      vec4 detail = textureGrad(normalMap, detailUv, detailDx, detailDy);
+      detailFade *= 1. - .7 * groundFilm;
+      mapN.xy += (detail.xy * 2. - 1.) * .7 * detailFade;
+      // The same sample's height (alpha): fine crevices are darker and rougher than the crests, so
+      // the ground stays sharp at the player's feet, where the colour map alone runs out of detail.
+      diffuseColor.rgb *= mix(1., .62 + .76 * detail.a, detailFade);
+      roughnessFactor = clamp(roughnessFactor + (.5 - detail.a) * .22 * detailFade, .05, 1.);
     }
     // Relief varies across the floor (smooth glossy sheets beside rough ridged tissue), and the
     // second tissue and puddles are smoother than the first, so no stretch reads as one pattern.
-    float relief = mix(.35, 1.25, groundNoise(vGroundWorld.xz * .045 + 17.)) * mix(1., .45, groundBlend) * mix(1., .4, groundWet);
+    float relief = mix(.35, 1.25, groundNoise(vGroundWorld.xz * .045 + 17.)) * mix(1., .45, groundBlend) * mix(1., .3, groundFilm);
     mapN.xy *= normalScale * relief;
     // Where the normal varies inside the pixel: the grooves between cells.
     groundCrevice = normalSpread(normalWide) * min(1., relief * 1.5);
     normal = normalize(tbn * mapN);
   #else
     #include <normal_fragment_maps>
+    groundFilm = smoothstep(.36, .6, groundWet);
   #endif
+  diffuseColor.rgb *= mix(vec3(1.), vec3(.62, .52, .52), groundFilm);
+  roughnessFactor = mix(roughnessFactor, .24, groundFilm);
 `;
+
+// The coat of fluid. Where it only wets the tissue it follows the relief, so its highlight breaks up
+// into the texture; where it pools it levels out into a clear mirror.
+const COAT = film => /* glsl */ `#include <clearcoat_normal_fragment_begin>
+  #ifdef USE_CLEARCOAT
+    clearcoatNormal = normalize(mix(clearcoatNormal, normal, mix(.7, .06, ${film})));
+  #endif`;
 
 // The grooves between cells are crevices: rougher inside, and with most of the surroundings
 // hidden from them, so their reflection is spread and dimmed (specular occlusion).
@@ -399,17 +437,16 @@ export function patchGround(material, { time, area, maps, detail }) {
       vGroundWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     shader.fragmentShader = GROUND_GLSL + CAUSTIC_GLSL + shader.fragmentShader
       .replace('#include <map_fragment>', MAP_FRAGMENT)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, .1, groundWet);`)
       .replace('#include <normal_fragment_maps>', NORMAL_FRAGMENT)
+      .replace('#include <clearcoat_normal_fragment_begin>', COAT('groundFilm'))
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${causticTerm('vGroundWorld')}
         ${palette.glow ? GROUND_GLOW : ''}`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         ${CREVICE('groundCrevice')}
         #ifdef USE_CLEARCOAT
-          material.clearcoat = mix(material.clearcoat, 1., groundWet);
-          material.clearcoatRoughness = mix(material.clearcoatRoughness, .04, groundWet);
+          material.clearcoat = mix(material.clearcoat, 1., groundFilm);
+          material.clearcoatRoughness = mix(material.clearcoatRoughness, .06, groundFilm);
         #endif`);
   };
   material.customProgramCacheKey = () => 'ground-' + area;
@@ -473,8 +510,8 @@ const SHELL_GLSL = NO_TILE_GLSL + /* glsl */ `
   uniform sampler2D shellSecondMap;
   uniform highp sampler3D shellNoiseMap;
   #define NOISE_SIZE ${NOISE_SIZE.toFixed(1)}
-  uniform vec3 shellSecond, shellVein, shellGlow, sheenTint;
-  uniform float shellWall, shellDetail, sheenStrength, shellTime;
+  uniform vec3 shellSecond, shellVein, shellGlow, shellInner, sheenTint;
+  uniform float shellWall, shellDetail, sheenStrength, shellTime, shellBeat;
   ${SHELL_HASH}
   // Value noise from a baked lattice (bakeShellNoise): one filtered read in place of eight hashes.
   // The smoothstep between lattice points is applied to the coordinate before the hardware blends.
@@ -483,9 +520,12 @@ const SHELL_GLSL = NO_TILE_GLSL + /* glsl */ `
     return textureLod(shellNoiseMap, (i + f * f * (3. - 2. * f) + .5) / NOISE_SIZE, 0.).r;
   }
   float shellFbm(vec3 p) {
-    float v = 0., a = .5;
-    for (int i = 0; i < 4; i++) { v += a * shellNoise(p); p = p * 2.07 + vec3(13.1, 7.3, 3.7); a *= .5; }
-    return v;
+    vec3 shift = vec3(13.1, 7.3, 3.7), q = p * 2.07 + shift;
+    float v = .5 * shellNoise(p) + .25 * shellNoise(q);
+    // Low detail stops at the two broad octaves, brought up to the same range.
+    if (shellDetail < .5) return v * 1.25;
+    q = q * 2.07 + shift;
+    return v + .125 * shellNoise(q) + .0625 * shellNoise(q * 2.07 + shift);
   }
   // Branching vessels: the crest lines of warped noise, kept to some stretches of the surface.
   float shellVessels(vec3 p) {
@@ -494,24 +534,30 @@ const SHELL_GLSL = NO_TILE_GLSL + /* glsl */ `
     if (present <= 0.) return 0.;
     vec3 warp = vec3(shellNoise(p * .5), shellNoise(p * .5 + 17.), shellNoise(p * .5 + 31.)) - .5;
     float ridge = 1. - abs(shellNoise(p + warp * 2.2) * 2. - 1.);
+    if (shellDetail < .5) return smoothstep(.93, .985, ridge) * present; // Low detail: the main branches.
     float fine = 1. - abs(shellNoise(p * 2.3 + warp * 3. + 5.) * 2. - 1.);
     return (smoothstep(.93, .985, ridge) + smoothstep(.95, .99, fine) * .55) * present;
   }
 `;
 
 const SHELL_MAP = /* glsl */ `
-  float shellWet = 0., shellBlend = 0., shellVesselMask = 0.;
+  float shellWet = 0., shellBlend = 0., shellVesselMask = 0., shellThin = 0., shellHeight = .5;
+  // The anti-tiling index comes from the place in the chamber, not from the map's own coordinates:
+  // those start again where the wall closes on itself, which would leave a seam up the wall.
+  float shellIndex = shellNoise(vShellWorld * .08) * 8.;
   #ifdef USE_MAP
     vec3 sw = vShellWorld;
-    float noTileMapIndex = noTileIndex(vMapUv);
+    float noTileMapIndex = shellIndex;
     vec4 baseTex = textureNoTileAt(map, vMapUv, noTileMapIndex);
     vec4 secondTex = shellDetail > .5 ? textureNoTile(shellSecondMap, mat2(.8, -.6, .6, .8) * vMapUv * .7 + vec2(.2, .53)) : baseTex;
     float baseHeight = dot(baseTex.rgb, vec3(.333)), secondHeight = dot(secondTex.rgb, vec3(.333));
     // Low detail keeps to the first tissue, without working out where the second would lie.
     if (shellDetail >= .5) shellBlend = smoothstep(.0, .22, shellFbm(sw * .045) + (secondHeight - baseHeight) * .9 - .42);
     vec3 albedo = mix(baseTex.rgb, secondTex.rgb * shellSecond, shellBlend);
-    // Broad blotches of lighter and darker tissue.
-    albedo *= .68 + .62 * shellFbm(sw * .028 + 3.);
+    // Broad blotches of lighter and darker tissue; the lighter ones are thin, and let light through.
+    float broad = shellFbm(sw * .028 + 3.);
+    albedo *= .68 + .62 * broad;
+    shellThin = .16 + .84 * smoothstep(.36, .62, broad);
     // Vessels: on the walls they run mostly upward; on the canopy they spread across it.
     vec3 vesselSpace = shellWall > .5 ? sw * vec3(.16, .07, .16) : sw * vec3(.14, .3, .14);
     shellVesselMask = shellVessels(vesselSpace);
@@ -546,6 +592,7 @@ const SHELL_MAP = /* glsl */ `
       }
       // Where the wall meets the floor it sits in shadow.
       albedo *= mix(.45, 1., smoothstep(-.3, 3.2, sw.y));
+      shellThin *= smoothstep(.2, 6., sw.y) * mix(1., .4, smoothstep(9., 20., sw.y));
     } else {
       // Moisture gathers in drips across the canopy.
       shellWet = smoothstep(.62, .82, shellNoise(sw * vec3(.3, .3, .3) + 9.)) * .8;
@@ -558,18 +605,20 @@ const SHELL_MAP = /* glsl */ `
 const SHELL_NORMAL = /* glsl */ `
   float shellCrevice = 0.;
   #ifdef USE_NORMALMAP_TANGENTSPACE
-    // Sampled pre-blurred over about two pixels (band-limited to what the screen can show), so no
-    // groove is ever thinner than a pixel and no highlight can flicker between neighbours.
-    ${NORMAL_INDEX}
+    // (Sampled like the floor's, see above.)
+    vec4 normalSharp, normalWide;
+    textureNoTileWide(normalMap, vNormalMapUv, shellIndex, normalSharp, normalWide);
     vec3 mapN = normalSharp.xyz * 2. - 1.;
+    shellHeight = normalSharp.a;
     // Up close the wall breaks into finer pores and creases, fading out before it can shimmer.
     float shellNear = shellDetail * (1. - smoothstep(3., 12., length(vViewPosition)));
     // (The gradients are taken outside the branch: inside, Direct3D would run it everywhere.)
     vec2 detailDx = dFdx(vNormalMapUv) * 10.6, detailDy = dFdy(vNormalMapUv) * 10.6;
     if (shellNear > .01) {
       vec2 detailUv = vNormalMapUv * 5.3 + .47;
-      vec3 detailN = textureGrad(normalMap, detailUv, detailDx, detailDy).xyz * 2. - 1.;
-      mapN.xy += detailN.xy * .6 * shellNear;
+      vec4 detail = textureGrad(normalMap, detailUv, detailDx, detailDy);
+      mapN.xy += (detail.xy * 2. - 1.) * .6 * shellNear;
+      diffuseColor.rgb *= mix(1., .62 + .76 * detail.a, shellNear);
     }
     float relief = mix(.35, 1.3, shellNoise(vShellWorld * .05 + 7.)) * mix(1., .5, shellBlend) * mix(1., .45, shellWet);
     mapN.xy *= normalScale * relief;
@@ -579,6 +628,21 @@ const SHELL_NORMAL = /* glsl */ `
     #include <normal_fragment_maps>
   #endif
 `;
+
+// Lit from within: behind the chamber lies more living tissue, and where the wall is thin its light
+// comes through, deep and saturated, with the fibres and the vessels in the wall dark against it.
+// It swells a little with each heartbeat. Without it the far side of the chamber is a black hole.
+const SHELL_LIGHT = /* glsl */ `
+  #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
+    shellThin *= vColor.r; // Dark in the creases between the wall's muscle columns.
+  #endif
+  totalEmissiveRadiance += shellInner * shellThin * (.35 + 1.3 * shellHeight) * (1. - .8 * min(1., shellVesselMask)) * (.86 + .22 * shellBeat);`;
+// The walls stand behind everything, so a little less of the haze is laid over them: the chamber's
+// shape still reads from its far end.
+const SHELL_FOG = /* glsl */ `
+  #ifdef USE_FOG
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, (1. - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth)) * .82);
+  #endif`;
 
 // Patches a wall ('wall') or canopy ('canopy') material in place. `detail` is a shared { value }.
 // Shared clock for the running fluid on every wall (world.mjs advances it).
@@ -594,6 +658,7 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
     shellSecond: { value: new THREE.Vector3(...palette.second) },
     shellVein: { value: new THREE.Vector3(...palette.vein) },
     shellGlow: { value: new THREE.Vector3(...(palette.glow ?? [0, 0, 0])) },
+    shellInner: { value: new THREE.Vector3(...palette.inner) }, shellBeat: VESSEL_BEAT,
     sheenTint: { value: new THREE.Color(sheenTint) }, sheenStrength: { value: sheenStrength },
   };
   material.userData.shell = uniforms;
@@ -610,8 +675,11 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, .12, shellWet);`)
       .replace('#include <normal_fragment_maps>', SHELL_NORMAL)
+      .replace('#include <clearcoat_normal_fragment_begin>', COAT('shellWet'))
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        ${palette.glow ? 'totalEmissiveRadiance += shellGlow * min(1., shellVesselMask);' : ''}`)
+        ${palette.glow ? 'totalEmissiveRadiance += shellGlow * min(1., shellVesselMask);' : ''}
+        ${SHELL_LIGHT}`)
+      .replace('#include <fog_fragment>', SHELL_FOG)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         ${CREVICE('shellCrevice')}
         #ifdef USE_CLEARCOAT
