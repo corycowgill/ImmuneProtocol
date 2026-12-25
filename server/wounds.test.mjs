@@ -5,6 +5,7 @@ import * as THREE from '../dist/vendor/three.module.js';
 import { World } from '../dist/world.mjs';
 import { addHostileRim, addPathogenRim } from '../dist/enemy-models.mjs';
 import { blockShot, turnsShot, woundView } from '../dist/pathogen-views.mjs';
+import { DeathFX } from '../dist/death-fx.mjs';
 import { WOUNDS, healWounds, openWounds, setWoundDetail, settleWounds, woundBody } from '../dist/wounds.mjs';
 
 const paint = new Proxy({ createRadialGradient: () => ({ addColorStop() {} }) }, { get: (target, key) => target[key] ?? (() => {}), set: () => true });
@@ -166,6 +167,19 @@ test('the blow rings out through the skin, and not at all with reduced motion', 
   woundBody(mesh, { point: { x: 0, y: 0, z: 1 }, eye });
   for (let i = 0; i < 90; i++) settleWounds(mesh.material, 1 / 60);
   assert.equal(woundState.value.y, 0);
+});
+
+test('the shot that kills rings out through the corpse too, and its hole stays on it', () => {
+  const mesh = body(), { woundState } = mesh.material.wounds;
+  woundBody(mesh, { point: { x: 0, y: 0, z: 1 }, eye, kind: 'machine' });
+  const deaths = Object.assign(Object.create(DeathFX.prototype), {
+    clock: 0, killed: new Map(), push: new THREE.Vector3(), pose: () => true, updateChunks() {}, updateSplats() {},
+    corpses: [{ view: { skin: mesh }, dir: new THREE.Vector3(), delay: 0, t: 0, duration: 9 }],
+  });
+  for (let i = 0; i < 120; i++) deaths.update(1 / 60);
+  assert.equal(woundState.value.y, 0);
+  assert.equal(mesh.material.wounds.woundHot.value.r, 0);
+  assert.equal(holes(mesh), 1);
 });
 
 test('a hit is torn open from where it was fired: a teammate, a turret or a blast', () => {

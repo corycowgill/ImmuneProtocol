@@ -14,7 +14,7 @@ import { bodyGlow, keepArmsLength } from './pathogen-views.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
 import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
 import { leavesCover } from './post-fx.mjs';
-import { setRawFlesh } from './wounds.mjs';
+import { setRawFlesh, settleWounds } from './wounds.mjs';
 
 const TAU = Math.PI * 2;
 const Y_AXIS = new THREE.Vector3(0, 1, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -529,6 +529,7 @@ export class DeathFX {
     for (const [id, kill] of this.killed) if (this.clock - kill.at > KILL_MEMORY) this.killed.delete(id);
     let count = 0;
     for (const corpse of this.corpses) {
+      settleWounds(corpse.view.skin?.material, dt, reduceMotion); // the shot that killed it still rings out
       if (corpse.delay > 0) {
         corpse.delay -= dt;
         if (corpse.delay > 0) { this.corpses[count++] = corpse; continue; }

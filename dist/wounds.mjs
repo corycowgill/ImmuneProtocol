@@ -54,12 +54,15 @@ export const WOUND_DENT = /* glsl */ `
       if (float(i) >= woundState.x) break;
       vec3 way = woundWay[i], from = position - woundAt[i].xyz;
       float size = woundAt[i].w, along = dot(from, way);
-      vec3 off = from - along * way, n = position / size;
-      // Torn, not drilled: the edge wanders in and out once or twice on its way round.
-      float ragged = .17 * sin(n.x * 2.3 + 1.7 * sin(n.y * 3.1)) * sin(n.y * 2.9 + 1.4 * sin(n.z * 2.7)) + .05 * sin(n.z * 6. + 2. * sin(n.x * 5.));
+      vec3 off = from - along * way;
+      // Most of a body is nowhere near the hole, or is its far side, which the shot never met.
+      if (along > blowAt.w * .45 || dot(off, off) > size * size * 2.7) continue;
+      // Torn, not drilled: the edge wanders in and out on its way round.
+      vec3 n = position * woundScale * 5.;
+      float ragged = .17 * sin(n.x * 2.3 + 1.7 * sin(n.y * 3.1)) * sin(n.y * 2.9 + 1.4 * sin(n.z * 2.7)) + .05 * sin(n.z * 6. + n.x * 4.);
       float out_ = length(off) / size, dig = 1. - out_ + ragged * smoothstep(.1, .6, out_);
-      // Only what the shot met on its way in, not the far side of the body.
       dig -= 2. * smoothstep(0., .5, along / blowAt.w - .15);
+      if (dig < -.4) continue;
       sunk += way * size * smoothstep(-.05, .9, dig);
       if (dig > vWound.w) {
         vWound = vec4(-off / max(length(off), 1e-6), dig);

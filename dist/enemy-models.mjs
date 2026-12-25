@@ -3,6 +3,7 @@ import { versionQuery } from './asset-versions.mjs';
 import { loadModel } from './asset-loading.mjs';
 import { cloneSkinned, createNanonautDisplay } from './nanonaut-view.mjs';
 import { buildLods, lodsReady } from './mesh-lod.mjs';
+import { bioTexture } from './bio-textures.mjs';
 import { openWounds, WOUND_VERTEX, WOUND_DENT, WOUND_FRAGMENT, WOUND_COLOR, WOUND_ROUGHNESS, WOUND_METALNESS, WOUND_NORMAL, WOUND_EMISSIVE } from './wounds.mjs';
 
 // Photoreal pathogen models. Each one is a 3D scan that tools/enemies/process.py
@@ -15,10 +16,12 @@ import { openWounds, WOUND_VERTEX, WOUND_DENT, WOUND_FRAGMENT, WOUND_COLOR, WOUN
 // `flare`: how far Clench may be driven backwards (1 when not given). Thin parts flared past it turn
 // inside out and show the dark or white backs of their skin. `closed`: a body whose skin has a second
 // wall inside, drawn from the front only so that wall never shows through. `kin`: the colour its
-// outline takes with distance (addPathogenRim), by which a species is known at twenty metres.
+// outline takes with distance (addPathogenRim), by which a species is known at twenty metres. `hide`:
+// a boss's finer skin, close to: the tissue it is made of (bio-textures.mjs), its repeats and strength.
+// Only two are better for it; hard, dark or crystal shells looked the same or wrong.
 export const ENEMY_MODELS = Object.freeze({
   virus: { kin: 0xff5a3c, size: .9, glow: 0x4a160c },
-  spore: { kin: 0xa6b6ff, size: .82, glow: 0x3c1240 },
+  spore: { kin: 0xc4deff, size: .82, glow: 0x3c1240 },
   // Brightened so its gold body holds up under the arenas' cooler fill and split toning.
   bacillus: { kin: 0xffc83c, size: 1, glow: 0x4a3a0c, brighten: 1.45, flare: .4 },
   splitter: { kin: 0xd65cff, size: 1, glow: 0x5a1a6a, brighten: 1.7 },
@@ -49,8 +52,8 @@ export const ENEMY_MODELS = Object.freeze({
   // Dark and cold against the stomach, which is every shade of red and orange, its tip in the floor.
   'boss-drill': { size: 1, glow: 0x2a1a3a, tint: 0x74688c, lift: -.09 },
   'boss-tapeworm': { size: 1, glow: 0x4a3a18, tint: 0xf0cf9c, flare: .3 },
-  'boss-colossus': { size: 1, glow: 0x343a08, flare: .15 },
-  'boss-macrophage': { size: 1, glow: 0x34204a, lift: -.06, flare: .3 },
+  'boss-colossus': { hide: ['biofilm', 13, .3], size: 1, glow: 0x343a08, flare: .15 },
+  'boss-macrophage': { hide: ['leukocyte', 13, .5], size: 1, glow: 0x34204a, lift: -.06, flare: .3 },
   'boss-screamer': { size: 1, glow: 0x1c2e4a, flare: .3 },
   // The finale's second boss, a war machine built in Blender by tools/enemies/build_nanobot.py.
   'boss-nanobot': { size: 1, glow: 0xffffff },
@@ -97,19 +100,21 @@ export function addPathogenRim(material, boss = material?.userData.bossRim) {
   // Without a kin's colour (machines, bosses) it stays the arena's.
   const kin = material.userData.kin, rimKin = kin == null ? RIM.pathogenRim : { value: new THREE.Color(kin) };
   const { range, far, lift } = PATHOGEN_RIM;
+  // A boss is walked up to, and its scan's finest detail is a hand across.
+  const hide = material.userData.hide, skin = material.bossSkin = hide && { bossSkin: { value: bioTexture(hide[0], [1, 1], true) }, bossSkinScale: { value: new THREE.Vector2(hide[1], hide[2]) } };
   const previous = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     previous?.call(material, shader, renderer);
-    Object.assign(shader.uniforms, RIM, wounds, { attackHeat, coreHeat, rimBody, rimKin });
+    Object.assign(shader.uniforms, RIM, wounds, skin, { attackHeat, coreHeat, rimBody, rimKin });
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', WOUND_VERTEX + '\nvoid main() {')
       .replace('#include <skinning_vertex>', WOUND_DENT + '\n#include <skinning_vertex>');
     shader.fragmentShader = lean(shader.fragmentShader
-      .replace('void main() {', WOUND_FRAGMENT + '\nuniform vec3 pathogenRim, rimKin, attackHeat, coreHeat, backLight, backColor;\nuniform vec2 rimBody;\nuniform float pathogenRimStrength;\nvoid main() {')
-      .replace('#include <color_fragment>', '#include <color_fragment>\n' + WOUND_COLOR)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + WOUND_ROUGHNESS)
+      .replace('void main() {', WOUND_FRAGMENT + (hide ? SKIN_FRAGMENT : '') + '\nuniform vec3 pathogenRim, rimKin, attackHeat, coreHeat, backLight, backColor;\nuniform vec2 rimBody;\nuniform float pathogenRimStrength;\nvoid main() {')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + (hide ? SKIN_COLOR : '') + WOUND_COLOR)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (hide ? SKIN_ROUGHNESS : '') + WOUND_ROUGHNESS)
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + WOUND_METALNESS)
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + WOUND_NORMAL)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (hide ? SKIN_NORMAL : '') + WOUND_NORMAL)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${WOUND_EMISSIVE}
         vec3 rimNormal = normalize(normal), rimUp = viewMatrix[1].xyz;
@@ -139,18 +144,33 @@ export function addPathogenRim(material, boss = material?.userData.bossRim) {
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directDiffuse *= .5 + .5 * rimOpen;'), material);
   };
   const key = material.customProgramCacheKey?.bind(material);
-  material.customProgramCacheKey = () => (key ? key() : '') + '|pathogen-rim' + (oneMap(material) ? '|one-map' : '');
+  material.customProgramCacheKey = () => (key ? key() : '') + '|pathogen-rim' + (hide ? '|hide' : '') + spared(material);
   return material;
 }
 
-// What pays for it. A body's roughness, metalness and occlusion are three channels of one picture,
-// which three.js reads three times over; and of the thirty lamps in an arena most are dark, or too
-// far off to reach this body, and still have every highlight worked out for them.
-const oneMap = ({ roughnessMap, metalnessMap, aoMap }) => !!roughnessMap && roughnessMap === metalnessMap && (!aoMap || aoMap === roughnessMap);
+// The pores and wrinkles of a boss's hide: one fetch, gone by 20 m, where it would only sparkle, and
+// absent on Low (woundFine). Its raised parts are worn paler and drier.
+const SKIN_FRAGMENT = '\nuniform sampler2D bossSkin;\nuniform vec2 bossSkinScale;\n';
+const SKIN_COLOR = `
+        vec4 hide = vec4(.5);
+        if (woundFine > 0. && bossSkinScale.y > 0.) hide = mix(vec4(.5), texture2D(bossSkin, vNormalMapUv * bossSkinScale.x), bossSkinScale.y * (1. - smoothstep(9., 20., length(vViewPosition))));
+        diffuseColor.rgb *= .8 + .4 * hide.a;
+`;
+const SKIN_ROUGHNESS = 'roughnessFactor = clamp(roughnessFactor + (hide.a - .5) * .25, .05, 1.);\n';
+const SKIN_NORMAL = 'normal = normalize(normal + tbn * vec3(hide.xy * 2. - 1., 0.));\n';
+
+// What pays for it. A body's roughness, metalness and occlusion are three channels of one picture and
+// its glow is its colour, which three.js reads five times over for the two; and of the thirty lamps in
+// an arena most are dark, or too far off to reach this body, and still have every highlight worked out.
+const samePicture = (a, b) => a === b || a.source === b.source && a.channel === b.channel && a.rotation === b.rotation && a.repeat.equals(b.repeat) && a.offset.equals(b.offset);
+const spares = ({ map, emissiveMap, roughnessMap, metalnessMap, aoMap }) => [
+  roughnessMap && metalnessMap && samePicture(roughnessMap, metalnessMap) && ['metalnessmap_fragment', 'texture2D( metalnessMap, vMetalnessMapUv )', 'texelRoughness'],
+  roughnessMap && aoMap && samePicture(roughnessMap, aoMap) && ['aomap_fragment', 'texture2D( aoMap, vAoMapUv )', 'texelRoughness'],
+  map && emissiveMap && samePicture(map, emissiveMap) && ['emissivemap_fragment', 'texture2D( emissiveMap, vEmissiveMapUv )', 'sampledDiffuseColor'],
+].filter(Boolean);
+const spared = material => spares(material).map(([chunk]) => '|' + chunk).join('');
 function lean(fragment, material) {
-  if (oneMap(material)) fragment = fragment
-    .replace('#include <metalnessmap_fragment>', THREE.ShaderChunk.metalnessmap_fragment.replace('texture2D( metalnessMap, vMetalnessMapUv )', 'texelRoughness'))
-    .replace('#include <aomap_fragment>', THREE.ShaderChunk.aomap_fragment.replace('texture2D( aoMap, vAoMapUv )', 'texelRoughness'));
+  for (const [chunk, read, known] of spares(material)) fragment = fragment.replace(`#include <${chunk}>`, THREE.ShaderChunk[chunk].replace(read, known));
   return fragment.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(/(?<!\) )RE_Direct\( directLight/g, 'if ( directLight.visible ) RE_Direct( directLight'));
 }
 
@@ -251,7 +271,7 @@ export function addHostileRim(material) {
         totalEmissiveRadiance += diffuseColor.rgb * mix(.04, ${lift.toFixed(2)}, hostileFar);`), material);
   };
   const key = material.customProgramCacheKey?.bind(material);
-  material.customProgramCacheKey = () => (key ? key() : '') + '|hostile-rim' + (oneMap(material) ? '|one-map' : '');
+  material.customProgramCacheKey = () => (key ? key() : '') + '|hostile-rim' + spared(material);
   return material;
 }
 
@@ -340,7 +360,7 @@ export function cloneEnemyModel(template) {
 
 function prepare(type, gltf) {
   if (ENEMY_MODELS[type].humanoid) return prepareHumanoid(type, gltf);
-  const { size, glow, brighten = 1, tint, lift = 0, flare = 1, closed, kin } = ENEMY_MODELS[type];
+  const { size, glow, brighten = 1, tint, lift = 0, flare = 1, closed, kin, hide } = ENEMY_MODELS[type];
   // gltfpack keeps the named node as a dequantisation wrapper around the mesh,
   // so the name and the clip's track targets move onto the mesh itself.
   const node = gltf.scene.getObjectByName('attack-membrane');
@@ -383,6 +403,7 @@ function prepare(type, gltf) {
   // Flesh is no metal: a boss's metalness channel holds its heat mask instead (addPathogenRim).
   if (boss && type !== 'boss-nanobot') mesh.material.metalness = 0;
   if (kin != null) mesh.material.userData.kin = kin;
+  if (hide) mesh.material.userData.hide = hide;
   gltf.scene.traverse(part => { if (part.isMesh) [part.material].flat().forEach(material => addPathogenRim(material, boss)); });
   const root = new THREE.Group();
   root.name = type + ' pathogen';
