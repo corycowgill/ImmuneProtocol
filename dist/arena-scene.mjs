@@ -451,10 +451,10 @@ function capillaryTunnel(side, offset) {
       + Math.sin(z * 1.64 + x * .31) * .07;
     color.setRGB(.91 + pigment, .68 + pigment, .61 + pigment * .76);
   });
-  const lips = [0, .13, .28].map((along, i) => {
-    const section = crossSection(along);
-    const points = Array.from({ length: 15 }, (_, j) => section(angleAt(j / 14)));
-    return tubeGeometry(points, .31 - i * .067, .63, 29, 9);
+  // The lips run along rings of the lining's own vertices, or they would dip in and out of it.
+  const lips = [0, 6, 12].map((ring, i) => {
+    const points = Array.from({ length: 33 }, (_, j) => sections[ring](angleAt(j / 32)));
+    return tubeGeometry(points, .31 - i * .03, .63, 64, 9);
   });
   return { geometry, lips };
 }
@@ -490,14 +490,16 @@ function makeJunction(scene, skin, glow) {
     addMesh(junction, joinTubes(tunnel.lips), lip);
     const points = (coordinates) => coordinates.map(([x, y, z]) => new THREE.Vector3(x * side, y, z).add(offset));
     veins.push(
-      tubeGeometry(points([[23, 0, 11], [22, 4.3, 6], [20, 6.2, 1], [17, 6.8, -6],
-        [13.4, 6.3, -12], [12.3, 5.4, -16.4], [13.8, 5.35, -20.6]]), .75, .38, 28, 10),
+      // Each runs out of the floor, over the outside of the tunnel, and is lost in its lining or its
+      // lip, in its neighbour or in the floor again: none of them has a cut end in sight.
+      tubeGeometry(points([[23.3, -1.4, 13], [23, 0, 11], [22, 4.3, 6], [20, 6.2, 1], [17, 6.9, -6],
+        [13.6, 6.5, -12], [12.5, 6.05, -16], [13.3, 5.55, -19.2], [14.9, 4.95, -21.4], [16.1, 4.2, -22.5]]), .75, .02, 40, 10),
       tubeGeometry(points([[17.5, 6.6, -4.9], [15.5, 6.5, -7.6], [12.8, 6.1, -10.2],
-        [10.1, 5.7, -13.2], [7.9, 3.9, -17.8]]), .39, .39, 21, 8),
-      tubeGeometry(points([[21, 0, -12], [19.3, 1.8, -12], [17.1, 3.1, -12.9],
-        [14.8, 4.43, -14.9], [13.4, 5.19, -16.4]]), .48, .45, 22, 8),
-      tubeGeometry(points([[9.3, .08, -17.1], [7.7, .21, -18.4], [5.7, .31, -19.6],
-        [3.7, .37, -21.7], [1.8, .57, -26.6]]), .39, .49, 18, 8),
+        [10.1, 5.7, -13.4], [9.1, 5.2, -16.4], [9.47, 4.25, -18.42]]), .39, .3, 24, 8),
+      tubeGeometry(points([[21.6, -1, -11.9], [21, 0, -12], [19.7, 2.1, -12.3], [18, 3.9, -13.5],
+        [16.2, 5.05, -14.9], [14.5, 5.75, -16], [12.7, 5.95, -16.3]]), .48, .4, 28, 8),
+      tubeGeometry(points([[10.6, -.7, -16.2], [9.3, .08, -17.1], [7.7, .21, -18.4], [5.7, .31, -19.6],
+        [3.7, .3, -21.7], [2, .15, -26.6], [1.4, -.7, -28.8]]), .39, .49, 22, 8),
     );
 
     const branchLight = new THREE.PointLight(light, 198, 26, 2);
@@ -514,16 +516,18 @@ function makeJunction(scene, skin, glow) {
     junction.add(farHaze);
   }
 
-  // The great vein crosses the whole chamber and is lost in the wall on either side.
-  const intoWall = side => wallPosition(Math.atan2(-29 / CHAMBER_DEPTH, side), 10.5).multiply(new THREE.Vector3(1.04, 1, 1.04));
+  // The great vein crosses the whole chamber and spreads into the wall on either side, below the
+  // shade under the roof, where it can be seen to.
+  const intoWall = side => wallPosition(Math.atan2(-29 / CHAMBER_DEPTH, side), 7.6).multiply(new THREE.Vector3(1.04, 1, 1.04));
+  const spread = (way, length) => Math.exp(-((way * length / 5) ** 2));
   veins.push(
-    tubeGeometry([intoWall(-1), ...[[-34, 9.7, -27.5], [-22.5, 8.9, -24.2], [-14.6, 7.9, -20.4], [-6.4, 7.45, -22.9], [-1.1, 6.17, -25.7],
-      [2.7, 6.57, -25.1], [11.9, 7.58, -21.5], [19.1, 7.66, -22.6], [24.5, 8.3, -25.6], [36, 9.5, -28.4]].map((point) => new THREE.Vector3(...point)), intoWall(1)],
-    .91, .54, 56, 10),
+    tubeGeometry([intoWall(-1), ...[[-34, 9.3, -27.5], [-22.5, 8.9, -24.2], [-14.6, 7.9, -20.4], [-6.4, 7.45, -22.9], [-1.1, 6.17, -25.7],
+      [2.7, 6.57, -25.1], [11.9, 7.58, -21.5], [19.1, 7.66, -22.6], [24.5, 8.3, -25.6], [36, 9.1, -28.4]].map((point) => new THREE.Vector3(...point)), intoWall(1)],
+    .91, (along, length) => 1 - .46 * along ** 1.6 + .7 * spread(along, length) + 1.1 * spread(1 - along, length), 72, 10),
   );
   addMesh(junction, joinTubes(veins), vein);
 
-  const ridge = addMesh(junction, texturedLobe(1, 28, 20, .12), lip,
+  const ridge = addMesh(junction, texturedLobe(1, 56, 40, .12), lip,
     new THREE.Vector3(.35, 9.4, -25.3), [5.4, 5.8, 4.4]);
   ridge.rotation.set(.11, -.23, -.17);
   return junction;
