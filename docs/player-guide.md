@@ -178,10 +178,11 @@ Choose **Easy**, **Medium**, or **Hard** on the deployment briefing. Hover, focu
 | Pathogen and Mega Virus health | −25% | Standard | +15% |
 | Tissue damage | −35% | Standard | +10% in two-node arenas, standard in three-node arenas |
 | Suit damage, including hazards | −40% | Standard | +15% |
+| Soldiers firing on one suit at once | One | Two | Three |
 | Tissue restored per repair pulse | +30% | Standard | −15% |
 | Auto-turret placements | Two, so you can move it once | One | One |
 
-**The campaign's curve.** Some missions adjust these to keep the campaign climbing toward its finale rather than spiking in the middle. On Medium, Intestinal Bend and Colonic Reservoir send slower, thinner waves (one pathogen in six and one in five held back) whose attacks tear tissue less (−38% and −45%); Inner Ear's waves come faster and tear tissue 20% harder; and Neural Cortex, the finale, sends faster waves with a few extra, tougher pathogens (+15% health) that tear tissue 60% harder. Hard pushes the finale further still and eases the tissue damage in Intestinal Bend and Colonic Reservoir so every mission can be won. The same exceptions as before keep Hard's extra pathogens out of the long organ missions.
+**The campaign's curve.** Some missions adjust these to keep the campaign climbing toward its finale rather than spiking in the middle. On Medium, Intestinal Bend and Colonic Reservoir send slower, thinner waves (one pathogen in six and one in five held back) whose attacks tear tissue less (−38% and −45%); attacks tear tissue 15% less in the lungs and 20% less in the stomach; Inner Ear, whose boss is a match for a suit on its own, eases both tissue (−10%) and suit damage (−15%); and Neural Cortex, the finale, sends faster waves with a few extra, tougher pathogens (+15% health) that tear tissue 10% harder. Hard pushes the finale further still and eases the tissue damage in Intestinal Bend and Colonic Reservoir so every mission can be won. The same exceptions as before keep Hard's extra pathogens out of the long organ missions.
 
 Capillary Junction thins or reinforces each surge but always keeps the pathogen that triggers its forecast, and Overtime follows the same rules. The Heart Valve colonies and flank patrol, the bronchus and gastric counterattacks, the lower-passage flank, and the Mega Virus brood keep their numbers and timing; only their health and damage change. Online co-op plays at the difficulty its host picks. The best score on the main menu counts runs from every difficulty.
 
