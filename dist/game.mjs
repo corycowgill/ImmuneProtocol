@@ -1273,7 +1273,7 @@ function finish() {
     difficultyTag().toUpperCase();
   setText(returnMenu, session.onlineRun ? 'Leave room' : endless ? 'Endless' : practice ? 'Free Mode' : 'Main menu');
   let detail;
-  const allNodes = session.sim.nodes.length > 2 ? 'All three tissue nodes' : 'Both tissue nodes';
+  const count = session.sim.nodes.length, allNodes = count > 3 ? 'All four valves' : count > 2 ? 'All three tissue nodes' : 'Both tissue nodes';
   if (complete) detail = 'The Mega Virus is down. The infection is contained across all ' + campaignAreas.length + ' missions.';
   else if (won) {
     if (session.sim.overtimeBonus > 0) detail = 'Overtime cleared. +' + session.sim.overtimeBonus.toLocaleString() + ' score.';
