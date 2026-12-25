@@ -43,7 +43,7 @@ function placeBossShadow(world, enemy, view) {
   placeShadow(world, enemy, view, BOSS_FLOATS.includes(enemy.boss) ? 1.3 : 1.8);
   const spread = BOSS_FLOATS.includes(enemy.boss) ? view.shadow.scale.x / (enemy.radius * 1.3) : 1;
   view.shadow.scale.set(wide * reach * spread, long * reach * spread, 1);
-  view.shadow.rotation.z = enemy.heading || 0;
+  view.shadow.rotation.z = view.model.rotation.y;
 }
 
 // A strike at tissue (world.mjs sets view.strike): how long it lasts and how far it reaches.
@@ -68,6 +68,14 @@ const ATTACK_GLOW = {
   colony: new THREE.Color(0xd8ff4a),
 };
 
+// Turns a machine toward a heading at a rate it could turn; returns how fast it is turning.
+function turnBot(view, heading, dt, rate, limit) {
+  view.facing ??= heading;
+  const turn = clamp(shortest(heading - view.facing) * (1 - Math.exp(-rate * dt)), -limit * dt, limit * dt);
+  view.facing = shortest(view.facing + turn);
+  return dt > 0 ? turn / dt : 0;
+}
+
 // The Crawler runs on eight legs. Each leg is its own node pivoted at the hip; two alternating
 // sets of four (an insect's tetrapod gait) swing and lift with the distance it covers, and the
 // body crouches and splays its legs while it locks its laser.
@@ -80,14 +88,10 @@ function updateCrawlerView(world, enemy, view, dt, reduceMotion, charge) {
   const dx = enemy.x - last.x, dz = enemy.z - last.z;
   const moved = Math.hypot(dx, dz);
   last.set(enemy.x, 0, enemy.z);
-  // Face the way it runs; while it holds a laser lock, face its aim.
-  if (enemy.laser || enemy.action?.startsWith('laser')) view.facing = enemy.heading ?? view.facing ?? 0;
-  else if (moved > .002 && moved < 2) {
-    const target = Math.atan2(dx, dz);
-    let turn = target - (view.facing ?? target);
-    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-    view.facing = (view.facing ?? target) + turn * Math.min(1, dt * 12);
-  }
+  // Face the way it runs; while it holds a laser lock, spin round to its aim.
+  view.facing ??= enemy.heading ?? 0;
+  if (enemy.laser || enemy.action?.startsWith('laser')) turnBot(view, enemy.heading ?? 0, dt, TURN.attackRate, TURN.attackLimit);
+  else if (moved > .002 && moved < 2) turnBot(view, Math.atan2(dx, dz), dt, 12, TURN.attackLimit);
   const speed = dt > 0 ? moved / dt : 0;
   view.stride = THREE.MathUtils.damp(view.stride ?? 0, Math.min(1, speed / 4), 10, dt);
   view.gait = (view.gait ?? view.phase) + moved * 4.2;
@@ -96,7 +100,7 @@ function updateCrawlerView(world, enemy, view, dt, reduceMotion, charge) {
   const ground = baseFloorHeight(enemy.x, enemy.z);
   const bob = reduceMotion ? 0 : Math.abs(Math.sin(view.gait)) * .05 * view.stride;
   view.model.position.y = enemy.y + ground - view.crouch * .14 + bob;
-  view.model.rotation.set(reduceMotion ? 0 : -view.crouch * .12 + view.stride * .05, view.facing ?? enemy.heading ?? 0,
+  view.model.rotation.set(reduceMotion ? 0 : -view.crouch * .12 + view.stride * .05, view.facing,
     reduceMotion ? 0 : Math.sin(view.gait) * .035 * view.stride);
   for (const leg of view.legs) {
     const phase = view.gait + leg.set * Math.PI;
@@ -112,7 +116,7 @@ function updateCrawlerView(world, enemy, view, dt, reduceMotion, charge) {
 const FRONT = { bacillus: .9 - .8, filovirus: .93 - .85, flagellate: -.55 };
 // Round bodies have no front: they roll slowly as they drift.
 const ROUND = new Set(['virus', 'splitter', 'spore', 'blister']);
-const TURN = { rate: 6, limit: 4.5, attackRate: 14, attackLimit: 14 };
+const TURN = { rate: 6, limit: 4.5, attackRate: 14, attackLimit: 14, grabLimit: 9 };
 
 // Turns a body toward where it is going (or toward what it is attacking) at a rate a body of its
 // size could turn, and leans it into its travel and its turns. `dt` runs slow while it is stunned.
@@ -273,7 +277,12 @@ function updateBotView(world, enemy, view, dt, reduceMotion) {
   const push = reduceMotion ? null : reelBody(enemy, view, dt);
   if (!crawler) {
     view.model.rotation.order = 'YXZ';
-    view.model.rotation.set(0, enemy.heading || 0, reduceMotion ? 0 : Math.sin(world.clock * 1.7 + view.phase) * .025);
+    // Its route picks a new way every few steps, and a lock aims it at once: it swings round to
+    // either, banking into the turn, and is on its aim long before the laser fires.
+    const locked = enemy.action?.startsWith('laser');
+    const turn = turnBot(view, enemy.heading || 0, dt, locked ? TURN.attackRate : TURN.rate, locked ? TURN.attackLimit : TURN.limit);
+    view.bank = damp(view.bank ?? 0, clamp(-turn * .07, -.3, .3), 7, dt);
+    view.model.rotation.set(0, view.facing, reduceMotion ? 0 : view.bank + Math.sin(world.clock * 1.7 + view.phase) * .025);
   }
   view.model.scale.setScalar(1 + view.hit * .025);
   const charge = enemy.action === 'laser-windup' ? enemy.actionProgress : enemy.action === 'laser-fire' ? 1 : 0;
@@ -369,7 +378,8 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
         view.hit = view.strike = view.clench = 0;
         view.bossMotion = null;
         view.lastPosition = view.facing = view.body = view.reel = null;
-        view.block = view.heat = 0;
+        view.block = view.heat = view.bank = 0;
+        view.room = view.hold = null;
         view.model.scale.setScalar(1);
         view.knock?.set(0, 0, 0);
         view.phase = world.random() * TAU;
@@ -504,7 +514,8 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     }
     // It balls up around the wound as it is hit.
     if (!reduceMotion) animatePathogen(view.motion, dt, clamp(view.clench + view.hit * .5, -1, 1));
-    if (enemy.latched) world.updateTethers(enemy, view, angle, reduceMotion);
+    if (enemy.latched) world.updateTethers(enemy, view, angle, reduceMotion, dt);
+    else if (view.hold) view.hold.lean = null;
     // Tearing at tissue, it lunges at the node: a short thrust, however far off the node is.
     view.strike = Math.max(0, view.strike - frameDt);
     if (view.strike > 0 && !enemy.latched && !reduceMotion) {
@@ -685,8 +696,12 @@ export function poseEnemyAttack(world, enemy, view, reduceMotion, dt = 1 / 60) {
       break;
   }
   // Into the pose fast, out of it slower; the strike itself snaps forward out of the pull-back.
-  body.tense = damp(body.tense, pitch == null ? 0 : 1, pitch == null ? 9 : 24, dt);
-  if (pitch != null) body.pitch = pitch * motion;
+  body.tense = damp(body.tense, pitch == null ? 0 : 1, pitch == null ? 9 : 18, dt);
+  // From coiled to flung out is a matter of two or three frames, each of them drawn, not none.
+  if (pitch != null) body.pitch = body.pitch == null ? pitch * motion : toward(body.pitch, pitch * motion, FLING.tilt * dt);
+  const { size } = body;
+  if (size) model.scale.set(toward(size.x, model.scale.x, FLING.size * dt), toward(size.y, model.scale.y, FLING.size * dt), toward(size.z, model.scale.z, FLING.size * dt));
+  (body.size ??= new THREE.Vector3()).copy(model.scale);
   if (body.tense > .001 && enemy.action !== 'cling') {
     const { rotation } = model;
     rotation.set(lerp(rotation.x, body.pitch ?? 0, body.tense), rotation.y, rotation.z * (1 - body.tense));
@@ -701,6 +716,9 @@ export function poseEnemyAttack(world, enemy, view, reduceMotion, dt = 1 / 60) {
   view.heat = attackHeat(enemy.action, progress, reduceMotion);
   if (attackMembrane) {
     attackMembrane.emissive.copy(view.membraneGlow).lerp(ATTACK_GLOW[enemy.type], Math.min(1, glow * .58 + view.heat * .25));
+// How fast a body may tip (radians) and change shape (lengths of itself) a second.
+const FLING = Object.freeze({ tilt: 18, size: 10 });
+const toward = (from, to, most) => from + clamp(to - from, -most, most);
     attackMembrane.emissiveIntensity = view.membraneIntensity + glow * .66 + view.heat * .2;
     // An elite's membrane burns in its mutation's colour, until it is about to strike.
     if (view.eliteColor) {
@@ -782,7 +800,7 @@ function dressElite(world, enemy, view, reduceMotion) {
   if (kind === 'armoured') view.model.scale.multiplyScalar(1.12);
 }
 
-export function updateTethers(world, enemy, view, angle, reduceMotion) {
+export function updateTethers(world, enemy, view, angle, reduceMotion, dt = 1 / 60) {
   if (!view.tethers) {
     view.tethers = [-1, 1].map(() => addMesh(world.scene, world.tetherGeometry, world.tetherMaterial));
   }
@@ -799,12 +817,16 @@ export function updateTethers(world, enemy, view, angle, reduceMotion) {
   const lean = view.guard ? .65 : 1;
   const pull = (.58 + (reduceMotion ? 0 : Math.sin(angle * 3) * .06) - windup * .44 * motion + tear * .69 * motion) * lean;
   // Leaning in toward what it holds, about its own right axis (the order is yaw first).
-  const toward = Math.atan2(x, z);
-  view.facing = toward;
-  if (view.guard) view.model.rotation.set(pull, enemy.heading, 0);
-  else orient(view.model, toward, pull, 0, FRONT[enemy.type]);
-  view.model.position.x -= x * (windup * .23 - tear * .18) * motion;
-  view.model.position.z -= z * (windup * .23 - tear * .18) * motion;
+  view.facing = shortest(hold.yaw);
+  if (view.guard) view.model.rotation.set(hold.lean, enemy.heading, 0);
+  else orient(view.model, hold.yaw, hold.lean, 0, FRONT[enemy.type]);
+  view.model.position.x -= x * hold.draw;
+  view.model.position.z -= z * hold.draw;
+  placeTethers(world, enemy, view);
+}
+
+function placeTethers(world, enemy, view) {
+  const { anchor, x, z, windup, tear } = view.hold;
   view.tethers.forEach((tether, index) => {
     const spread = index === 0 ? -.15 : .15;
     world.tetherStart.set(view.model.position.x + x * .20 + z * spread,
@@ -871,3 +893,9 @@ export function updateProjectiles(world, projectiles, reduceMotion) {
     } else world.scene.remove(view.model, view.trail, view.halo);
   }
 }
+  const hold = Object.assign(view.hold ??= { lean: null, yaw: 0, draw: 0 }, { anchor, x, z, windup, tear });
+  // It swings into its hold from however it swam up, and flings itself in out of each pull-back.
+  if (hold.lean == null) hold.lean = view.model.rotation.x, hold.yaw = view.facing ?? enemy.heading ?? 0, hold.draw = 0;
+  hold.lean = toward(hold.lean, pull, FLING.tilt * .5 * dt);
+  hold.draw = toward(hold.draw, (windup * .23 - tear * .18) * motion, FLING.size * .6 * dt);
+  hold.yaw += clamp(shortest(Math.atan2(x, z) - hold.yaw) * (1 - Math.exp(-TURN.attackRate * dt)), -TURN.grabLimit * dt, TURN.grabLimit * dt);
