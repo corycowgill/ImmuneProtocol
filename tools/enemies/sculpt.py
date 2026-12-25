@@ -178,10 +178,14 @@ def near_path(co, points, radius):
     best = np.zeros(len(co), np.float32)
     points = np.array(points, np.float32)
     for start, end in zip(points[:-1], points[1:]):
+        # Only what lies in the box around this stretch of it: a master has hundreds of thousands of vertices.
+        reach = np.maximum(start, end) + radius, np.minimum(start, end) - radius
+        inside = np.flatnonzero((co[:, 0] < reach[0][0]) & (co[:, 0] > reach[1][0]) & (co[:, 1] < reach[0][1]) & (co[:, 1] > reach[1][1]))
+        near = co[inside]
         segment = end - start
-        t = np.clip(((co - start) @ segment) / max(segment @ segment, 1e-9), 0, 1)
-        distance = np.linalg.norm(co - (start + t[:, None] * segment), axis=1)
-        best = np.maximum(best, np.clip(1 - distance / radius, 0, 1))
+        t = np.clip(((near - start) @ segment) / max(segment @ segment, 1e-9), 0, 1)
+        distance = np.linalg.norm(near - (start + t[:, None] * segment), axis=1)
+        best[inside] = np.maximum(best[inside], np.clip(1 - distance / radius, 0, 1))
     return best
 
 

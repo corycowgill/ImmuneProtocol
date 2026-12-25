@@ -63,7 +63,7 @@ void main() {
     float r = along;
     edge = smoothstep(.9, .975, r) * (1.0 - smoothstep(.985, 1.0, r));
     inside = step(r, fill);
-    front = exp(-pow((r - fill) * 18.0, 2.0)) * step(.02, fill);
+    front = exp(-pow((r - fill) * 32.0, 2.0)) * step(.02, fill);
     pattern = .5 + .5 * sin(r * 40.0 - time * 6.0);
   } else if (shape > 1.5) {
     // A fan (the Nano Bot's laser sweep): its rim and two sides, the side the beam starts from
@@ -88,7 +88,8 @@ void main() {
   // Amber turning to red as the blow nears.
   vec3 warm = mix(vec3(1.0, .5, .08), vec3(1.0, .1, .04), smoothstep(.4, 1.0, fill));
   vec3 rim = mix(warm, hot, .25);
-  float glow = edge * (1.1 + 1.5 * fill) + inside * (.03 + .1 * fill) + pattern * inside * (.1 + .24 * fill) + pattern * (1.0 - inside) * .05 + front * .8;
+  // The edge says where it is safe, so it burns brightest: the player is often standing inside.
+  float glow = edge * (1.1 + 1.5 * fill) + inside * (.02 + .06 * fill) + pattern * inside * (.07 + .13 * fill) + pattern * (1.0 - inside) * .04 + front * .55;
   vec3 color = rim * glow + vec3(1.0, .92, .8) * flash * (edge * 1.1 + inside * .12);
   // The ground inside it is darkened, so it reads on pale wet tissue as well as on dark.
   float shade = max(edge, .34 + .2 * inside) * (1.0 - smoothstep(.97, 1.0, shape < .5 || shape > 1.5 ? along : abs(across))) * (1.0 - flash);

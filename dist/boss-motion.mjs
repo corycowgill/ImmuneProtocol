@@ -29,8 +29,9 @@ export const SMASHES = new Set(['crush', 'slam', 'eruption', 'bite', 'latch', 's
 
 // How far each scan's coil (its Clench target) may be driven. The target draws every limb into the
 // body, and the White Cell's long pseudopods turn inside out on the way there: dark hoops open round
-// each of them past a third. The rest of its wind-up is carried by its stance and its glow.
-export const CLENCH_LIMIT = Object.freeze({ macrophage: .3 });
+// each of them past a third. The Titan's fibrin and horns swell into its hull past the same point.
+// The rest of their wind-up is carried by stance and glow.
+export const CLENCH_LIMIT = Object.freeze({ macrophage: .3, thrombus: .3 });
 
 // The Tapeworm crawls: half the height of its scan (at unit scale), less what beds into the floor.
 // Its segments shrink toward the tail, and at one height the last of them hung half a metre up.
@@ -294,8 +295,11 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     if (roar > 0) membrane.emissive.lerp(ROAR, Math.min(.85, roar * .8));
     if (view.hit > 0) membrane.emissive.lerp(HIT_FLASH, view.hit * .55);
     membrane.emissiveIntensity = (view.membraneIntensity ?? 1) + view.clench / limit * .9 + exposed + glow + view.hit * 1.4 + roar * 1.2;
-    // Its outline burns as the blow nears, as the smaller pathogens' does (pathogen-views.mjs).
-    membrane.attackHeat?.value.copy(WINDUP).multiplyScalar(head ? 1.5 * windup ** 3 : 0);
+    // Its outline burns as the blow nears, as the smaller pathogens' does (pathogen-views.mjs), and
+    // beats gold while it is open to fire, which reads on the bodies with no cleft to glow from.
+    const rim = motion.open * (.12 + .4 * beat);
+    const heat = head ? windup ** 3 : 0;
+    membrane.attackHeat?.value.setRGB(WINDUP.r * heat + OPEN.r * rim, WINDUP.g * heat + OPEN.g * rim, WINDUP.b * heat + OPEN.b * rim);
     if (membrane.coreHeat) {
       const ember = (EMBER[enemy.boss] ?? 0) * (reduceMotion ? 1 : 1 + .3 * Math.sin(clock * 2.1 + phase));
       membrane.coreHeat.value.copy(CORE).lerp(OPEN, motion.open)

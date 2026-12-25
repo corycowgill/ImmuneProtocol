@@ -9,6 +9,9 @@ albedo separates plates from flesh, crystals from gel, hooks from skin.
 import math
 import random
 
+import bmesh
+import bpy
+import numpy as np
 from mathutils import Vector
 
 import sculpt
@@ -23,55 +26,175 @@ def seat(body, centre, direction, depth=0):
     return (location if hit else Vector(centre) + Vector(direction)) - Vector(direction) * depth
 
 
+def red_cell(name, place, normal, radius, spin):
+    """One biconcave red cell lying in the clot, its face turned toward `normal`."""
+    around, rows = 26, (0, .3, .55, .72, .86, .96, 1)
+    # The measured profile of a red cell (Evans and Fung), a little plumper so it survives the bake.
+    thick = [.62 * math.sqrt(max(0, 1 - r * r)) * (.38 + 2 * r * r - 1.3 * r ** 4) for r in rows]
+    points = [(r, t) for r, t in zip(rows, thick)] + [(r, -t) for r, t in reversed(list(zip(rows[:-1], thick[:-1])))]
+    bm = bmesh.new()
+    rings = [[bm.verts.new((r * math.cos(k * TAU / around), r * math.sin(k * TAU / around), t)) for k in range(around)] for r, t in points[1:-1]]
+    top, bottom = bm.verts.new((0, 0, points[0][1])), bm.verts.new((0, 0, points[-1][1]))
+    for k in range(around):
+        n = (k + 1) % around
+        bm.faces.new((top, rings[0][k], rings[0][n]))
+        bm.faces.new((bottom, rings[-1][n], rings[-1][k]))
+        for a, b in zip(rings[:-1], rings[1:]):
+            bm.faces.new((a[k], b[k], b[n], a[n]))
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = sculpt.link(bpy.data.objects.new(name, mesh))
+    obj.location = place
+    obj.scale = (radius, radius * spin.uniform(.86, 1), radius)
+    turn = Vector(normal).to_track_quat('Z', 'Y').to_euler()
+    turn.rotate_axis('Z', spin.uniform(0, TAU))
+    turn.rotate_axis('X', spin.uniform(-.75, .75))
+    obj.rotation_euler = turn
+    return obj
+
+
+def taut(body, anchors, radius, step=.055, sink=.35):
+    """A strand pulled tight over the body through `anchors`: it bridges hollows in a straight
+    line and beds into whatever it presses against."""
+    path = []
+    for start, end in zip(anchors[:-1], anchors[1:]):
+        count = max(2, int((end - start).length / step))
+        for index in range(count):
+            path.append(start.lerp(end, index / count))
+    path.append(anchors[-1].copy())
+    for _ in range(3):
+        for index, point in enumerate(path):
+            _hit, near, normal, _face = body.closest_point_on_mesh(point)
+            if (point - near).dot(normal) < radius * (1 - sink):
+                path[index] = near + normal * radius * (1 - sink)
+        path = [path[0]] + [(a + b * 2 + c) / 4 for a, b, c in zip(path[:-2], path[1:-1], path[2:])] + [path[-1]]
+    return path
+
+
 def thrombus():
-    """Thrombus Titan: a hulking clot of fused red cells in a fibrin net, with a ram of platelet plates."""
+    """Thrombus Titan: a hunched mass of packed, darkened red cells, roped tight in fibrin, that
+    charges behind a ram of platelet scale. Its clot is split to a hot core along its maw, chest and
+    back: those splits are its heat mask, and burn when a stun has cracked it open."""
     rng = random.Random(7101)
-    centre = Vector((0, .1, .78))
-    lumps = [{'co': centre, 'radius': 1.25, 'size': (1.02, 1.3, .74)},
-             {'co': (0, -.95, .82), 'radius': .95, 'size': (1, .8, .86), 'stiffness': 1.8}]
+    # The body: a high hump over the shoulders, a low head thrust forward under it, fists planted wide.
+    lumps = [{'co': (0, .3, 1.0), 'radius': 1.32, 'size': (1, 1.02, .9)},
+             {'co': (0, -.2, 1.5), 'radius': 1.22, 'size': (1.05, .9, .78), 'stiffness': 1.8},
+             {'co': (0, .95, .72), 'radius': 1.0, 'size': (.95, .8, .8)},
+             {'co': (0, -.98, 1.02), 'radius': .98, 'size': (.92, .8, .52), 'stiffness': 2.6},
+             {'co': (0, -.98, .3), 'radius': .8, 'size': (.95, .82, .36), 'stiffness': 2.6}]
+    for side in (-1, 1):
+        lumps += [{'co': (side * .8, -.35, 1.28), 'radius': .95, 'stiffness': 1.8},
+                  {'co': (side * 1.02, -.55, .8), 'radius': .78, 'stiffness': 1.8},
+                  {'co': (side * 1.02, -.8, .28), 'radius': .84, 'size': (.95, 1.1, .8), 'stiffness': 2.2},
+                  {'co': (side * .78, .8, .5), 'radius': .82, 'stiffness': 1.8},
+                  {'co': (side * .86, .95, .18), 'radius': .66, 'size': (1, 1.15, .75), 'stiffness': 2}]
     for _ in range(9):
         angle = rng.uniform(0, TAU)
-        lumps.append({'co': (math.cos(angle) * .78, .15 + math.sin(angle) * 1.02, rng.uniform(.3, 1.05)), 'radius': rng.uniform(.5, .72), 'stiffness': 1.5})
-    for side in (-1, 1):
-        for along in (-.85, -.1, .75):
-            lumps.append({'co': (side * .86, along, .2), 'radius': .56, 'stiffness': 1.7})
+        lumps.append({'co': (math.cos(angle) * .62, .25 + math.sin(angle) * .7, rng.uniform(1.1, 1.6)), 'radius': rng.uniform(.45, .68), 'stiffness': 1.4})
     body = metaballs('thrombus_body', lumps)
+    centre = Vector((0, .1, 1.0))
     parts, discs, plates, ropes = [body], [], [], []
-    for direction in spiral(46, -.15, .3, rng):
-        if direction.y < -.45:
+
+    def surface(point):
+        _hit, near, normal, _face = body.closest_point_on_mesh(Vector(point))
+        return near, normal
+
+    # Cells packed over the hump, flanks and limbs, half sunk, every one tilted its own way.
+    for direction in spiral(170, -.45, .35, rng):
+        place, normal = surface(centre + direction * 1.8)
+        if place.y < -.9 and abs(place.x) < .72 or place.z < .1:
             continue
-        place = seat(body, centre, direction, .05)
-        radius = rng.uniform(.17, .26)
+        radius = rng.uniform(.13, .25)
+        place = place + normal * radius * rng.uniform(-.1, .14)
         discs.append(place)
-        parts.append(blob('cell', place, radius, (1, 1, .32), (rng.uniform(0, TAU), rng.uniform(0, TAU), rng.uniform(0, TAU)), 3))
-    # The ram: overlapping plates across the front, largest at the brow.
-    for row, (height, count, size) in enumerate(((1.1, 3, .44), (.72, 4, .4), (.36, 3, .36))):
+        parts.append(red_cell('cell', place, normal, radius, rng))
+    for side in (-1, 1):
+        for _ in range(16):
+            place, normal = surface((side * rng.uniform(.8, 1.5), rng.uniform(-1.5, -.4), rng.uniform(.12, .8)))
+            discs.append(place)
+            parts.append(red_cell('cell', place, normal, rng.uniform(.12, .2), rng))
+    # The ram: scales of packed platelets shingled down over the brow and snout, each row riding over
+    # the next, with two horns where it has caked thickest.
+    for row, (height, count, size, spread) in enumerate(((1.42, 4, .3, .46), (1.24, 5, .3, .4), (1.05, 6, .27, .33), (.9, 5, .22, .34))):
         for index in range(count):
-            angle = (index - (count - 1) / 2) * .62
-            direction = Vector((math.sin(angle), -math.cos(angle), (height - .8) * .8)).normalized()
-            place = seat(body, (0, -.7, .8), direction, -.03)
+            angle = (index - (count - 1) / 2) * spread
+            place, normal = surface((math.sin(angle) * 1.05, -.55 - math.cos(angle) * 1.15, height))
+            place = place + normal * (.045 - .008 * row)
             plates.append(place)
-            plate = blob('plate', place, size, (1, .3, 1.12), (0, 0, 0), 3)
-            plate.rotation_euler = direction.to_track_quat('-Y', 'Z').to_euler()
+            plate = blob('plate', place, size, (.92, .17, 1.05), (0, 0, 0), 4)
+            tilt = normal.to_track_quat('-Y', 'Z').to_euler()
+            tilt.rotate_axis('X', -.42)
+            tilt.rotate_axis('Z', rng.uniform(-.2, .2))
+            tilt.rotate_axis('Y', rng.uniform(-.25, .25))
+            plate.rotation_euler = tilt
             parts.append(plate)
-    for index in range(7):
-        along = -.7 + index * .32
-        points = []
-        for step in range(9):
-            a = math.pi * step / 8
-            points.append((math.cos(a) * 1.16 + rng.uniform(-.05, .05), along + math.sin(step * 1.3 + index) * .16, math.sin(a) * 1.02 + .12))
-        ropes.append(points)
-        parts.append(tube('rope', points, .05, lambda t: 1))
-    obj = fuse(parts, 'thrombus', floor=.02)
-    co, _ = vertices(obj)
-    rope = sum((near_path(co, points, .1) for points in ropes), 0)
-    paint(obj, {'r': near_points(co, discs, .3) * (1 - rope), 'g': near_points(co, plates, .52), 'b': rope})
+    for side in (-1, 1):
+        root, normal = surface((side * .56, -1.1, 1.5))
+        points = [root - normal * .16, root + Vector((side * .16, -.06, .16)), root + Vector((side * .3, -.3, .24)), root + Vector((side * .3, -.58, .16)), root + Vector((side * .2, -.76, .02))]
+        plates += points[1:]
+        parts.append(tube('horn', points, .19, lambda t: 1 - t * .86))
+    # What burns inside it: the throat between ram and jaw, and a pit under the root of either horn.
+    embers = [((0, -.98, .64), .62, (1.05, .72, .4))] + [(tuple(surface((side * .27, -1.7, 1.46))[0]), .1, (1.3, 1, .7)) for side in (-1, 1)]
+    for place, radius, scale in embers:
+        parts.append(blob('ember', place, radius, scale, (0, 0, 0), 4))
+    # The splits down to its hot core: the maw across the ram, a ragged one over each shoulder and
+    # down the back.
+    def ragged(anchors, jitter=.05):
+        path = taut(body, [surface(a)[0] for a in anchors], .001, sink=1)
+        return [surface(p + Vector((rng.uniform(-jitter, jitter), rng.uniform(-jitter, jitter), rng.uniform(-jitter, jitter))))[0] for p in path]
+    splits = [ragged([(side * .3, -.6, 2.1), (side * .62, -.35, 2.0), (side * .95, .0, 1.6), (side * 1.1, .4, 1.0)]) for side in (-1, 1)]
+    splits += [ragged([(.05, -.1, 2.2), (-.12, .4, 2.0), (.1, .95, 1.6), (-.05, 1.6, 1.0)]),
+               ragged([(-.6, 1.3, 1.3), (-.1, 1.3, 1.5), (.6, 1.4, 1.0)]),
+               ragged([(1.1, -1.0, 1.15), (1.3, -1.05, .7), (1.0, -1.5, .35)]), ragged([(-1.1, -1.0, 1.15), (-1.35, -.95, .7), (-1.05, -1.5, .35)])]
+    # Fibrin: strands wound right round the mass, crossing, tightest over the hump and limbs.
+    for index in range(26):
+        heading, tilt = rng.uniform(0, TAU), rng.uniform(.15, 1.25)
+        across = Vector((math.cos(heading), math.sin(heading), 0))
+        up = Vector((-math.sin(heading) * math.cos(tilt), math.cos(heading) * math.cos(tilt), math.sin(tilt)))
+        sweep, first = rng.uniform(1.8, 3.4), rng.uniform(0, TAU)
+        anchors = []
+        for step in range(8):
+            a = first + sweep * step / 7
+            ray = across * math.cos(a) + up * math.sin(a) + Vector((rng.uniform(-.1, .1), rng.uniform(-.1, .1), rng.uniform(-.1, .1)))
+            anchors.append(surface(centre + ray * 1.9)[0])
+        ropes.append((taut(body, anchors, .03), rng.uniform(.017, .034)))
+    # Webs drawn between the limbs and the belly, and torn ends trailing behind it.
+    for side in (-1, 1):
+        for _ in range(5):
+            low = surface((side * 1.1, rng.uniform(-1.2, -.5), rng.uniform(.15, .5)))[0]
+            high = surface((side * rng.uniform(.3, .9), rng.uniform(-.2, .6), rng.uniform(.3, 1.0)))[0]
+            ropes.append(([low.lerp(high, t / 6) - Vector((0, 0, .1 * math.sin(math.pi * t / 6))) for t in range(7)], rng.uniform(.014, .026)))
+        for index in range(4):
+            root = surface((side * rng.uniform(.1, .7), 1.6, rng.uniform(.5, 1.3)))[0]
+            ropes.append(([root + Vector((side * t * .05 + rng.uniform(-.02, .02), t * .06, -.025 * t * t)) for t in range(-1, 5)], rng.uniform(.018, .03)))
+    # Threads of it stretched down across the throat, the teeth of the thing.
+    for index in range(9):
+        x = -.48 + index * .12 + rng.uniform(-.03, .03)
+        above, below = surface((x, -1.5, .95))[0], surface((x + rng.uniform(-.06, .06), -1.5, .38))[0]
+        ropes.append(([above, above.lerp(below, .5) + Vector((0, -.04, 0)), below], rng.uniform(.018, .032)))
+    for points, radius in ropes:
+        parts.append(tube('rope', points, radius, lambda t: .55 + .45 * math.sin(math.pi * min(1, max(0, t))), 3))
+    obj = fuse(parts, 'thrombus', smooth=2, wrinkles=((.4, .035), (.12, .022), (.045, .007)), floor=.02)
+    co, normal = vertices(obj)
+    rope = np.max([near_path(co, points, radius * 2.1) for points, radius in ropes], axis=0)
+    split = np.max([near_path(co, points, .085) for points in splits], axis=0) * (1 - .9 * np.clip(rope * 2, 0, 1))
+    # Opened up: the skin is drawn in along each split.
+    co -= normal * (.13 * np.clip(split * 1.6, 0, 1) ** 1.5)[:, None]
+    obj.data.vertices.foreach_set('co', co.ravel())
+    obj.data.update()
+    heat = np.clip(split * 2.4 - 1.05, 0, 1)
+    for place, radius, scale in embers:
+        inside = np.linalg.norm((co - np.array(place, np.float32)) / (radius * np.array(scale, np.float32)), axis=1)
+        heat = np.maximum(heat, np.clip((1.12 - inside) * 9, 0, 1) * (1 - np.clip(rope * 2, 0, 1)))
+    paint(obj, {'r': near_points(co, discs, .2) * (1 - rope), 'g': near_points(co, plates, .33), 'b': rope, 'a': heat})
     zone_material(obj,
-                  base={'stops': [(.3, (.03, .004, .008)), (.55, (.14, .014, .018)), (.8, (.3, .04, .035))], 'scale': 6, 'rough': .32},
-                  zones=[('r', {'stops': [(.3, (.3, .02, .02)), (.7, (.62, .07, .05))], 'scale': 11, 'rough': .2}),
-                         ('g', {'stops': [(.25, (.42, .3, .16)), (.6, (.74, .62, .4)), (.85, (.88, .8, .62))], 'scale': 9, 'rough': .5, 'gain': 1.8}),
-                         ('b', {'stops': [(.3, (.6, .5, .42)), (.7, (.9, .84, .74))], 'scale': 20, 'rough': .55, 'gain': 2.2})],
-                  veins={'colour': (.02, .002, .005), 'scale': 7, 'width': .03, 'strength': .6})
+                  base={'stops': [(.3, (.012, .003, .006)), (.55, (.05, .006, .011)), (.8, (.12, .014, .018))], 'scale': 6, 'rough': .3},
+                  zones=[('r', {'stops': [(.28, (.05, .005, .009)), (.55, (.15, .012, .016)), (.8, (.27, .024, .022))], 'scale': 5, 'rough': .2, 'gain': 1.3}),
+                         ('g', {'stops': [(.25, (.022, .009, .013)), (.5, (.07, .03, .028)), (.78, (.27, .15, .095))], 'scale': 7, 'rough': .46, 'gain': 2.4}),
+                         ('b', {'stops': [(.3, (.42, .3, .2)), (.7, (.8, .67, .5))], 'scale': 20, 'rough': .42, 'gain': 2.4}),
+                         ('a', {'stops': [(.3, (.85, .09, .02)), (.7, (1, .36, .06))], 'scale': 9, 'rough': .25, 'gain': 1.6})],
+                  veins={'colour': (.01, .001, .003), 'scale': 9, 'width': .03, 'strength': .6})
     return sculpt.finish(obj)
 
 

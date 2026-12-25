@@ -175,10 +175,15 @@ def bake_from_master(master, low, img, kind, samples=1):
     bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
     out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output)
     emission = None
-    if kind in ('albedo', 'roughness'):
+    if kind in ('albedo', 'roughness', 'heat'):
         emission = nt.nodes.new('ShaderNodeEmission')
         source = bsdf.inputs['Base Color' if kind == 'albedo' else 'Roughness']
-        if source.links:
+        if kind == 'heat':
+            # A sculpted boss's splits down to its hot core: the fourth of its zone masks (sculpt.paint).
+            zones = nt.nodes.new('ShaderNodeVertexColor')
+            zones.layer_name = 'zones'
+            nt.links.new(zones.outputs['Alpha'], emission.inputs['Color'])
+        elif source.links:
             nt.links.new(source.links[0].from_socket, emission.inputs['Color'])
         else:
             value = source.default_value
@@ -480,7 +485,9 @@ def build(enemy):
     orm = np.ones_like(albedo)
     orm[..., 0] = ao[..., 0]
     orm[..., 1] = np.clip(roughness[..., 0] * settings['roughness_scale'], .08, 1)
-    orm[..., 2] = 0  # Organisms are not metallic; the scans' metal channel is noise.
+    # Organisms are not metallic (the scans' metal channel is noise), so a boss with splits down to a
+    # hot core keeps their mask there; the game lights them (dist/enemy-models.mjs addPathogenRim).
+    orm[..., 2] = bake_from_master(master, low, image(enemy + '_heat'), 'heat')[..., 0] if cfg.get('heat') else 0
     set_pixels(imgs['orm'], orm)
     work = os.path.join(WORK, enemy)
     os.makedirs(work, exist_ok=True)

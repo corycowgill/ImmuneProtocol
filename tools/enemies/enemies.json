@@ -292,6 +292,7 @@
   "boss-thrombus": {
     "builder": "build_bosses",
     "tris": 26000,
+    "heat": true,
     "voxel": 0.0085,
     "material": {
       "clearcoat": 0.75,
