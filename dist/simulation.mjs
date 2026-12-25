@@ -9,7 +9,7 @@ import { CRAWLER_SPEC, ROGUE_BOT_SPEC, startBotLaser, stepRogueBot } from './rog
 import { NANONAUT_SPEC, createSoldier, humanoidHit, stepNanonaut } from './nanonaut.mjs';
 import { GRIP_SPEC, advanceCling, grippedBy, releaseCling, startCling } from './grip-phage.mjs';
 import { maybeElite } from './elites.mjs';
-import { advanceNest, planFieldObjectives, stepFieldObjectives } from './field-objectives.mjs';
+import { advanceNest, dropCache, planFieldObjectives, stepFieldObjectives } from './field-objectives.mjs';
 import { LEVEL_BOSSES, spawnLevelBoss, stepBossArrival, stepLevelBoss } from './level-bosses.mjs';
 import { NANOBOT } from './nanobot-boss.mjs';
 import { createBrainBoss, stepBrainBoss, traceBrainBoss, hitBrainBoss } from './brain-boss.mjs';
@@ -269,6 +269,7 @@ const VIRUS_POUNCE = 0.22;
 const VIRUS_RECOVERY = 0.42;
 // Seconds between the Mega Virus's collapse and the Mega Nano Bot's arrival.
 const FINALE_DELAY = 4;
+const FINALE_CACHE = Object.freeze({ x: 0, z: -17, apart: 6 });
 const VIRUS_RANGE = 3.6;
 // Flying pathogens gain pace each wave, so the last wave is frantic.
 const WAVE_PACE = .3;
@@ -1085,11 +1086,15 @@ export class Simulation {
     }
   }
 
-  // The finale's second act: once the Mega Virus has collapsed, the Mega Nano Bot descends.
+  // The finale's second act: once the Mega Virus has collapsed, the Mega Nano Bot descends. What is
+  // left of the first boss is an antibody cache for each suit, under where it hung, so the second is
+  // not fought on whatever integrity the first one spared.
   stepFinale(dt) {
     if (this.area !== 'brain' || !this.boss) return;
     if (!this.finale && this.boss.state === 'defeated') {
       this.finale = { pending: FINALE_DELAY };
+      const suits = Math.max(1, this.activeSuits().length);
+      for (let i = 0; i < suits; i++) dropCache(this, FINALE_CACHE.x + (i - (suits - 1) / 2) * FINALE_CACHE.apart, FINALE_CACHE.z);
       this.events.push({ type: 'levelBoss', stage: 'incoming', boss: NANOBOT.id, name: NANOBOT.name, x: 0, y: NANOBOT.y, z: 0 });
     }
     if (!(this.finale?.pending > 0)) return;
@@ -2242,8 +2247,9 @@ export class Simulation {
     this.attackEvent(enemy, 'impact', 'tissue', enemy.attackAnchor ?? enemy);
     if (enemy.attackAnchor && !this.junctionGashOpened && !this.failedNode) {
       this.junctionGashOpened = true;
+      // The id is how a co-op client recognises it as what its suit is repairing.
       this.gash = {
-        ...anchor, branch: enemy.branch, node: enemy.node, nodeId: enemy.nodeId, drainPerSecond: JUNCTION_GASH_DRAIN,
+        id: 'gash', ...anchor, branch: enemy.branch, node: enemy.node, nodeId: enemy.nodeId, drainPerSecond: JUNCTION_GASH_DRAIN,
         sealRemaining: JUNCTION_GASH_SEAL_POINTS, sealRequired: JUNCTION_GASH_SEAL_POINTS,
       };
       this.events.push({ type: 'gash', stage: 'open', branch: enemy.branch, nodeId: enemy.nodeId, ...anchor });

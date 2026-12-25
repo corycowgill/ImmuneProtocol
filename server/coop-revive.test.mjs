@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CoopSimulation, REVIVE } from '../dist/coop-simulation.mjs';
+import { JUNCTION_GASH_SITES } from '../dist/simulation.mjs';
 
 const downNear = () => {
   const sim = new CoopSimulation([{ id: 'alpha' }, { id: 'bravo' }]);
@@ -53,4 +54,21 @@ test('the revive runs through the normal step with the repair input', () => {
   for (let tick = 0; tick < 30 * (REVIVE.seconds + .2); tick++) sim.step(1 / 30, { alpha: { repair: true } });
   assert.equal(bravo.downed, false);
   assert.equal(bravo.health, REVIVE.health);
+});
+
+test('a client is told that the gash is what its suit is sealing', () => {
+  const sim = new CoopSimulation([{ id: 'alpha' }, { id: 'bravo' }], 'junction');
+  sim.start();
+  // A rod on its site opens the gash the way a mission does.
+  const node = sim.nodes[0], site = JUNCTION_GASH_SITES.left;
+  const rod = { id: 900, type: 'bacillus', x: site.x, y: site.y, z: site.z, attackAnchor: site, branch: 'left',
+    node, nodeId: node.id, latched: true, action: 'bacillus-windup', attackCooldown: 0 };
+  sim.advanceBacillus(rod, 1 / 60, { period: 2, tissueDamage: 4, y: 1 }, 1);
+  assert.ok(sim.gash);
+  Object.assign(sim.players[0], { x: sim.gash.x, z: sim.gash.z });
+  sim.updateRepair(1 / 30, true, sim.suitsById.get('alpha'));
+  const snapshot = sim.snapshotFor('alpha');
+  assert.equal(snapshot.repairing, true);
+  assert.ok(snapshot.gash.id);
+  assert.equal(snapshot.repairTargetId, snapshot.gash.id);
 });

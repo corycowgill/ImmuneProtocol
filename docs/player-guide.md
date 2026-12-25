@@ -79,7 +79,7 @@ Pathogens think for themselves. They see and hear you, remember where you were, 
 
 **Brood nests.** Missions give you reasons to leave your node. From the second wave on (the first in two-wave missions), a brood nest takes root on the far side of the arena and hatches a fast larva every few seconds, up to eight; the last wave roots two. A wave is not clear until every nest is destroyed, and the player who destroys one scores 600.
 
-**Antibody caches.** Partway through each wave a cache drifts in for 45 seconds: the first suit to reach it gets 40 suit integrity, a full magazine and 250 score.
+**Antibody caches.** Partway through each wave a cache drifts in for 45 seconds: the first suit to reach it gets 40 suit integrity, a full magazine and 250 score. The Mega Virus leaves one for every suit where it falls.
 
 Nests and caches are marked on screen, with an arrow at the screen edge when they are out of view. The training breach, Heart Valve, Capillary Junction and the Mega Virus keep their own scripted objectives instead.
 
@@ -132,7 +132,7 @@ Acid surges flood the entire chamber, so get onto one of the rugae islands durin
 
 The Mega Virus is Neural Cortex's third wave. Its connected membranes protect three cores. Follow the pulse to the core about to open, then shoot the exposed tissue. When the shell closes, clear spawned viruses, reload, and repair. Neural overload blocks repairs at the highlighted node during exposure. In the final phase, Shellbacks and Splitters pressure opposite sides.
 
-**The Mega Nano Bot.** The Mega Virus is not the end. A few seconds after it collapses an alarm sounds and the **Mega Nano Bot** descends into the cortex: a hovering war machine the size of a house, with a human brain sealed in the glass dome on its back as its processor. It is untouchable while it descends, and the mission is won only when it falls.
+**The Mega Nano Bot.** The Mega Virus is not the end. It leaves an antibody cache for each suit under where it hung; a few seconds later an alarm sounds and the **Mega Nano Bot** descends into the cortex: a hovering war machine the size of a house, with a human brain sealed in the glass dome on its back as its processor. It is untouchable while it descends, and the mission is won only when it falls.
 
 - **Where to shoot.** Its health bar takes over from the Mega Virus's and always says what to do: *Shielded · shoot the 3 pylons*, then *Shield down · shoot the brain* with the seconds left. Markers sit on the pylons (cyan) and on the brain (pink) while each is the target, the shield flares when it turns a shot, and *Shielded · shoot the pylons* flashes under your crosshair if you are firing at the wrong thing.
 - **Shield.** A shield bubble over its glass dome guards the brain, fed by beams from three cyan **pylons** that stand outside it on the rim of the hull; the armoured hull turns every shot meanwhile. While shielded it slowly turns on the spot, so a pylon on its far side comes round to you; with only far-side pylons left it swings round faster. Shoot the pylons; when the last one breaks the shield drops for twelve seconds and the machine reels for the first three. Now shoot the **brain** in the dome: it is the weak point (brain hits count for 125%), while the armoured hull turns 90% of every hit. When the window closes, or the machine reaches a new phase, the shield reboots with fresh, tougher pylons.

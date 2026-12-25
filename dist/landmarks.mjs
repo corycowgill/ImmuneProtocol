@@ -700,7 +700,9 @@ function waveGlsl(wave, at, time) {
 
 // Rings of light rolling out across the whole floor (a sound wave, a heartbeat, a neural storm).
 function ripples(root, time, place, wave) {
-  const geometry = floorPatch(place, 0, 0, FLOOR_X * 1.02, FLOOR_Z * 1.02, 2);
+  // Every square of the floor's grid: with fewer, the floor's bumps rise through the sheet and cut
+  // dark, straight-edged holes in a passing ring.
+  const geometry = floorPatch(place, 0, 0, FLOOR_X * 1.02, FLOOR_Z * 1.02);
   const material = new THREE.ShaderMaterial({
     uniforms: { time },
     vertexShader: /* glsl */ `
@@ -796,30 +798,17 @@ function contact(x, z, radius, strength = .55) { shadows.push({ x, z, radius, st
 // A round piece of the arena floor to lay light or shade on, uv 0..1 across it. It is cut along the
 // floor mesh's own grid (arena-scene.mjs floorGeometry), so it lies in the floor and not over it:
 // a sheet hung even a few centimetres above would show as a pale band round the foot of everything
-// that stands in it. `step` takes every so many squares of that grid.
+// that stands in it.
 const GRID_X = (2 * ROOF_X + 8) / 190, GRID_Z = (2 * ROOF_Z + 8) / 240;
-const SHEET_EDGES = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]];
-function floorPatch(place, x, z, radiusX, radiusZ = radiusX, step = 1) {
-  const dx = GRID_X * step, dz = GRID_Z * step, half = 95 / step, deep = 120 / step;
-  const position = [], uv = [], index = [], seen = new Map(), heights = new Map();
-  const height = (i, j) => {
-    const key = i * 8192 + j * 2;
-    if (!heights.has(key)) heights.set(key, floorAt(place, (i - half) * dx, (j - deep) * dz));
-    return heights.get(key);
-  };
+function floorPatch(place, x, z, radiusX, radiusZ = radiusX) {
+  const dx = GRID_X, dz = GRID_Z, half = 95, deep = 120;
+  const position = [], uv = [], index = [], seen = new Map();
   const vertex = (i, j) => {
     const key = i * 4096 + j;
     if (!seen.has(key)) {
       const px = (i - half) * dx, pz = (j - deep) * dz;
       seen.set(key, position.length / 3);
-      // A coarser sheet spans hollows and cuts through swells; raised by as much as it would cut, it
-      // never dips under the floor (which would show as straight-edged gaps in the light on it).
-      let dip = 0;
-      if (step > 1) for (const [di, dj] of SHEET_EDGES) {
-        const between = height(i + di / 2, j + dj / 2);
-        dip = Math.max(dip, between - (height(i, j) + height(i + di, j + dj)) / 2);
-      }
-      position.push(px, height(i, j) + dip + .012, pz);
+      position.push(px, floorAt(place, px, pz) + .012, pz);
       uv.push((px - x) / radiusX * .5 + .5, (pz - z) / radiusZ * .5 + .5);
     }
     return seen.get(key);

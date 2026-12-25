@@ -9,7 +9,8 @@
 //   difficulty=medium  player=rover|anchor  mortal (let the mission be lost)  quality=high
 //   endless            draw=20  third (third-person camera)   hud=0 (skip the interface)
 //   prepared           go through the loading screen's work first, so first-use costs that the game
-//                      pays there do not show up as slow steps in play (adds a few minutes without a GPU)
+//                      pays there do not show up as slow steps in play (adds a few minutes without a GPU);
+//                      from then on every shader is accounted for: each new one is a freeze in play
 import { World } from './world.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { Simulation } from './simulation.mjs';
@@ -31,6 +32,38 @@ const problem = (kind, detail) => {
   entry.count++;
 };
 addEventListener('error', event => problem('page error: ' + event.message, event.filename + ':' + event.lineno));
+// Shaders the graphics card has been given so far. After the loading screen's work, every couple of
+// seconds everything in both scenes, shown or not, is asked for its shader, as drawing it would.
+const built = new Set();
+function shaders(world, inPlay) {
+  const { renderer, post } = world, target = renderer.getRenderTarget(), hdr = post && world.quality !== 'low';
+  for (const [scene, camera, kind] of [[world.scene, world.camera, 'sceneTarget'], [world.weaponScene, world.weaponCamera, 'weaponTarget']]) {
+    renderer.setRenderTarget(hdr ? post[kind] : null);
+    renderer.compile(scene, camera);
+  }
+  renderer.setRenderTarget(target);
+  // Pictures sent to the graphics card since the last look (only drawing sends them, so `draw`).
+  for (const scene of [world.scene, world.weaponScene]) scene.traverse(object => {
+    for (const material of object.material ? [object.material].flat() : []) for (const [slot, texture] of Object.entries(material)) {
+      if (!texture?.isTexture || built.has(texture) || !renderer.properties.get(texture).__webglInit) continue;
+      built.add(texture);
+      const width = texture.image?.width ?? 0;
+      if (inPlay && width >= 256) problem(`picture sent in play: ${path(object)} ${slot}`, `${width} x ${texture.image.height}, ${texture.name}`);
+    }
+  });
+  for (const program of renderer.info.programs) {
+    if (built.has(program)) continue;
+    built.add(program);
+    if (!inPlay) continue;
+    let user = '';
+    for (const scene of [world.scene, world.weaponScene]) scene.traverse(object => {
+      for (const material of object.material && !user ? [object.material].flat() : []) {
+        if ([...renderer.properties.get(material).programs?.values() ?? []].includes(program)) user = `${path(object)} (${material.type})${object.visible ? '' : ', hidden'}`;
+      }
+    });
+    problem('shader built in play: ' + (user || program.name), `${session.sim.enemies.map(enemy => enemy.boss ?? enemy.type).filter((type, i, all) => all.indexOf(type) === i).join()}`);
+  }
+}
 const finite = values => { for (let i = 0; i < values.length; i++) if (!Number.isFinite(values[i])) return false; return true; };
 const path = object => { const names = []; for (let o = object; o && names.length < 5; o = o.parent) names.unshift(o.name || o.type); return names.join('/'); };
 const percentile = (sorted, p) => sorted.length ? +sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))].toFixed(2) : null;
@@ -82,7 +115,9 @@ try {
   $('app').inert = false; $('menu').hidden = true; $('startup-load').hidden = true; $('game').hidden = false; $('game').dataset.area = area;
   setObstacles(sim.obstacles);
   const memory = { misses: 0, blocked: new Map() }, rover = query.get('player') !== 'anchor';
-  const dt = 1 / 30, times = { sim: [], view: [], hud: [] }, history = [], slow = [];
+  const dt = 1 / 30, times = { sim: [], view: [], hud: [] }, history = [], slow = [], met = report.met = {};
+  const prepared = query.has('prepared');
+  if (prepared) { world.render(sim, 0, { moveX: 0, moveZ: 0, lookX: 0, lookY: 0 }, false, false, false); shaders(world, false); }
   const began = performance.now();
   let deployed = false, last = { x: sim.player.x, z: sim.player.z, at: 0 }, step = 0, foughtAt = 0;
   while (['combat', 'intermission'].includes(sim.phase) && sim.clock < seconds && performance.now() - began < budget) {
@@ -128,12 +163,16 @@ try {
       times.hud.push(took.hud = performance.now() - t);
     }
     const ms = took.sim + took.view + (took.hud ?? 0);
-    if (ms > 25) slow.push({ at: +sim.clock.toFixed(1), ms: Math.round(ms), ...Object.fromEntries(Object.entries(took).map(([part, cost]) => [part, Math.round(cost)])), enemies: sim.enemies.length, events: [...new Set(sim.events.map(event => event.type))].join() });
+    // Pathogens seen for the first time: what a first one costs is what preparation is for.
+    let first = '';
+    for (const enemy of sim.enemies) { const kind = enemy.boss ?? enemy.type; if (!(kind in met)) { met[kind] = Math.round(ms); first += ' ' + kind; } }
+    if (ms > 25) slow.push({ at: +sim.clock.toFixed(1), ms: Math.round(ms), ...Object.fromEntries(Object.entries(took).map(([part, cost]) => [part, Math.round(cost)])), enemies: sim.enemies.length, ...(first && { first: first.trim() }), events: [...new Set(sim.events.map(event => event.type))].join() });
     if (!mortal) { sim.player.health = Math.max(sim.player.health, 55); for (const node of sim.nodes) node.health = Math.max(node.health, 35); }
     if (step % 15 === 0) {
       const count = inspect(world, sim);
       if (step % 900 === 0) history.push({ at: Math.round(sim.clock), wave: sim.wave, enemies: sim.enemies.length, ...count, ...world.renderer.info.memory, programs: world.renderer.info.programs?.length, heapMB: Math.round((performance.memory?.usedJSHeapSize ?? 0) / 1e6) });
     }
+    if (prepared && step % 60 === 30) shaders(world, true);
     if (++step % 60 === 0) await new Promise(resolve => setTimeout(resolve, 0));
   }
   const cost = list => { const sorted = [...list].sort((a, b) => a - b); return { mean: +(list.reduce((a, b) => a + b, 0) / list.length).toFixed(2), p50: percentile(sorted, .5), p95: percentile(sorted, .95), p99: percentile(sorted, .99), max: percentile(sorted, 1) }; };

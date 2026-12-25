@@ -514,7 +514,8 @@ function drawPrompt() {
   else if (blockedPort && sim.canRepair) prompt = repairing ?
     'REOPENING ' + blockedPort.name.toUpperCase() : repairKey + ' TO REOPEN ' + blockedPort.name.toUpperCase();
   else if (restoringHere) [prompt, tone] = [nearby.name.toUpperCase() + ' RESTORED · 100%', 'good'];
-  else if (repairing) prompt = 'REPAIRING ' + repairingNode.name.toUpperCase();
+  // For one step after a gash closes, the suit is still repairing something that is gone.
+  else if (repairing && repairingNode?.name) prompt = 'REPAIRING ' + repairingNode.name.toUpperCase();
   else if (sim.canRepair && nearby) prompt = repairKey + ' TO REPAIR ' + nearby.name.toUpperCase();
   else if (gastric?.stage === 'intake' && nearValve === gastric.drain) [prompt, tone] = ['CLOSE THE INTAKE FIRST', 'warn'];
   else if (sim.organ?.repairBlocked && nearby?.id === sim.organ.nodeId && nearby.health < 100) {

@@ -98,6 +98,32 @@ test('an antibody cache patches up and credits the suit that reaches it, then ex
   assert.deepEqual(solo.pickups, []);
 });
 
+test('the Mega Virus leaves a cache for each suit, under where it hung, before the second boss comes', () => {
+  for (const names of [['a'], ['a', 'b', 'c']]) {
+    const sim = new CoopSimulation(names.map(id => ({ id, name: id })), 'brain');
+    sim.start();
+    sim.wave = sim.waves - 1;
+    sim.beginWave();
+    sim.enemies = [];
+    sim.boss.state = 'defeated';
+    sim.boss.remaining = 0;
+    sim.step(STEP, {});
+    assert.equal(sim.pickups.length, names.length);
+    // The boss's arrival is the news: its warning comes last, so it is the one on screen.
+    const told = sim.events.filter(event => event.type === 'cache' || event.type === 'levelBoss').map(event => event.stage);
+    assert.deepEqual(told, [...names.map(() => 'spawn'), 'incoming']);
+    for (const cache of sim.pickups) {
+      assert.ok(sim.obstacles.every(([x, z, radius]) => Math.hypot(cache.x - x, cache.z - z) > radius + CACHE.radius), 'on open ground');
+      for (const other of sim.pickups) assert.ok(other === cache || Math.hypot(cache.x - other.x, cache.z - other.z) > 2 * CACHE.radius, 'one each');
+    }
+    const [{ player }] = sim.suits, [cache] = sim.pickups;
+    Object.assign(player, { x: cache.x, z: cache.z, health: 20 });
+    sim.step(STEP, {});
+    assert.equal(player.health, 20 + CACHE.heal);
+    assert.equal(sim.pickups.length, names.length - 1);
+  }
+});
+
 test('pathogens spread out and only reconsider tissue they have sensed', () => {
   const sim = new Simulation('artery');
   sim.start();

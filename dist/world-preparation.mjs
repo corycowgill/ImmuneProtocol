@@ -10,7 +10,8 @@ import { DEFAULT_WEAPON_LOADOUT, WEAPON_ORDER, WEAPON_SLOTS, loadoutWithWeapon }
 import { Simulation, JUNCTION_GASH_SITES, SPECIES } from './simulation.mjs';
 import { ENEMY_MODELS } from './enemy-models.mjs';
 import { NEST } from './field-objectives.mjs';
-import { LEVEL_BOSSES } from './level-bosses.mjs';
+import { LEVEL_BOSSES, spawnLevelBoss } from './level-bosses.mjs';
+import { NANOBOT } from './nanobot-boss.mjs';
 import { droneModelReady } from './drone.mjs';
 import { floorHeight } from './arena-scene.mjs';
 import { LOW_MEMORY } from './asset-loading.mjs';
@@ -194,12 +195,14 @@ export async function prepareScenes(world, areas, onProgress) {
   }
 }
 
-// The brain's finale: the boss exposed, its lamps lit.
+// The brain's finale: the Mega Virus exposed, its lamps lit, and the Mega Nano Bot that follows it,
+// with its shield up.
 function brainFinale(options = {}) {
   const finale = new Simulation('brain', { ...options, bossPractice: true });
   finale.start();
   finale.boss.state = 'exposed';
   finale.boss.openness = 1;
+  Object.assign(spawnLevelBoss(finale, NANOBOT), { x: finale.player.x - 4, z: finale.player.z - 18 });
   return finale;
 }
 
@@ -344,9 +347,9 @@ export async function prepareMission(world, sim, onProgress = () => {}) {
   try {
     onProgress(20, 'Preparing pathogens, props, hazards and explosions');
     await nextTask();
-    // Startup prepares only the insertion site, so a brain deployment also rehearses the Mega
-    // Virus opened up for its finale: its lamps join the light set and its shaders are ready.
-    const fixtures = sim.area === 'brain' && !sim.boss
+    // Startup prepares only the insertion site, so a brain deployment also rehearses its finale:
+    // the lamps of the opened Mega Virus join the light set, and both bosses' shaders are ready.
+    const fixtures = sim.area === 'brain'
       ? [makeFixture, () => brainFinale({ weaponLoadout: sim.weaponLoadout })] : makeFixture;
     await world.prepareArea(fixtures, world.warmTextures);
     onProgress(65, 'Checking primary and secondary weapons');

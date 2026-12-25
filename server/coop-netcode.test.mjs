@@ -277,6 +277,44 @@ test('the room clock ticks at its rate on a fixed step, not however late its tim
   assert.ok(ticks >= COOP_TICK_RATE - 2 && ticks <= COOP_TICK_RATE + 2, `${ticks} ticks in a second`);
 });
 
+test('a client that falls behind skips snapshots, keeps every event, and is let go only if it stays behind', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  let sim;
+  const rooms = new CoopRooms({ simulation: players => (sim = new CoopSimulation(players)) });
+  t.after(() => rooms.close());
+  const seats = ['quick', 'slow'].map(name => {
+    const handlers = {}, seat = { got: [], waiting: [], cut: 0, stuck: false };
+    const client = { readyState: WebSocket.OPEN, bufferedAmount: 0, on: (type, handler) => { handlers[type] = handler; }, close() {}, terminate() { seat.cut++; },
+      send(data, sent) { seat.got.push(JSON.parse(data)); if (seat.stuck) seat.waiting.push(sent); else sent?.(); } };
+    rooms.connect(client);
+    seat.say = message => handlers.message(Buffer.from(JSON.stringify(message)), false);
+    seat.name = name;
+    return seat;
+  });
+  const [quick, slow] = seats;
+  quick.say({ type: 'create' });
+  slow.say({ type: 'join', code: quick.got[0].code });
+  for (const seat of seats) seat.say({ type: 'ready', ready: true });
+  const room = [...rooms.rooms.values()][0], states = seat => seat.got.filter(message => message.type === 'state');
+  const tick = () => { t.mock.timers.tick(1000 / COOP_TICK_RATE); rooms.advance(room, Date.now()); };
+  slow.stuck = true;
+  quick.say({ type: 'input', seq: 1, input: { melee: true } });
+  for (let i = 0; i < 60; i++) tick();
+  assert.ok(states(quick).length > 60);
+  assert.ok(states(slow).length <= 10, `${states(slow).length} snapshots queued for a client that takes none`);
+  assert.equal(slow.cut, 0, 'two seconds behind is a hiccup');
+  slow.stuck = false;
+  for (const sent of slow.waiting.splice(0)) sent();
+  tick();
+  const sequences = seat => states(seat).flatMap(message => message.events.map(event => event.sequence));
+  assert.deepEqual(sequences(slow), sequences(quick), 'both saw the same events, in order');
+  assert.ok(states(slow).some(message => message.events.some(event => event.type === 'melee' && event.stage === 'swing')));
+  slow.stuck = true;
+  for (let i = 0; i < 7 * COOP_TICK_RATE; i++) tick();
+  assert.ok(slow.cut > 0, 'a line that stays dead is dropped');
+  assert.equal(quick.cut, 0);
+});
+
 test('a correction from the server blends in over a few frames, and a big jump is taken at once', () => {
   const { sim } = crossing();
   const { coop } = client();

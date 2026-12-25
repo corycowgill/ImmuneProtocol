@@ -2,7 +2,8 @@ Difficulty curve, measured with the balance bot (npm run balance) on 2026-12-25.
 Wins per runs for the anchor and rover strategies, then the average of each run's lowest tissue
 node integrity. Missions in campaign order. Runs are not seeded, so a cell moves by a win or two
 between recordings.
-Losses to the suit failing: 8 of 160 runs on Medium, 0 of 80 on Easy, 29 of 104 on Hard.
+Losses to the suit failing: 8 of 160 runs on Medium, 0 of 80 on Easy, 29 of 104 on Hard, counted
+before the brain rows were recorded again (see the end).
 
 Medium, 8 runs per strategy
 artery            6/8   15%       8/8   76%
@@ -14,7 +15,7 @@ intestines        3/8    7%       8/8   34%
 colon             3/8    6%       5/8   12%
 lymph             8/8   21%       6/8   25%
 ear               8/8   25%       6/8   20%
-brain             4/8   13%       4/8   67%
+brain             7/8   25%       6/8   68%
 
 Easy, 4 runs per strategy
 artery            4/4   80%       4/4   96%
@@ -26,7 +27,7 @@ intestines        4/4   45%       4/4   62%
 colon             4/4   28%       3/4   31%
 lymph             4/4   72%       3/4   54%
 ear               3/4   61%       4/4   86%
-brain             4/4   89%       4/4   89%
+brain             4/4   88%       4/4   96%
 
 Hard, 4 runs per strategy (8 in Arterial Core, Intestinal Bend and Inner Ear)
 artery            5/8    4%       4/8   61%
@@ -38,9 +39,13 @@ intestines        1/8    3%       1/8   31%
 colon             0/4    2%       1/4    7%
 lymph             1/4   22%       3/4   13%
 ear               2/8   10%       1/8   10%
-brain             0/4   10%       2/4   61%
+brain             2/4    9%       1/4   41%
 
 The recording before this one (after the 2026-11-26 tuning) had 131/160 on Medium. Scenery that stops
 shots, pathogens that lunge and a suit that accelerates came after it, and the same bot then won
 20/60 on Medium, 27 of its losses to the suit, mostly to soldiers' rifles. Since then soldiers take
 turns and warn first, and the bot hides from the Screamer's pulse, which it did not do before.
+
+Neural Cortex was recorded again the same day, after its finale: 14/50 on Medium with the suit
+arriving at the Mega Nano Bot as the waves had left it, 13/16 with the antibody cache the Mega Virus
+now leaves. The other nine arenas, five runs per strategy on the merged code: 64/90 on Medium.
