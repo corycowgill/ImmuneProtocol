@@ -2,7 +2,8 @@ Difficulty curve, measured with the balance bot (npm run balance) on 2026-12-25.
 Wins per runs for the anchor and rover strategies, then the average of each run's lowest tissue
 node integrity. Missions in campaign order. Runs are not seeded, so a cell moves by a win or two
 between recordings.
-Losses to the suit failing: 8 of 160 runs on Medium, 0 of 80 on Easy, 29 of 104 on Hard.
+Losses to the suit failing: 8 of 160 runs on Medium, 0 of 80 on Easy, 29 of 104 on Hard, counted
+before the brain rows were recorded again (see the end).
 
 Medium, 8 runs per strategy
 artery            6/8   15%       8/8   76%
