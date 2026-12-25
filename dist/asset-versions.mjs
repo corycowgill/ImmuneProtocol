@@ -7,7 +7,7 @@ export const ASSET_VERSIONS = Object.freeze({
   nanonaut: 'meshy-2',
   // The weapon bodies and their weathering atlases (tools/weapons/build_weapons.py), rebaked with
   // the grime channel the weathering shader reads (weapon-skins.mjs).
-  weapons: 'grime-1',
+  weapons: 'chamfer-1',
 });
 
 // '?v=<version>' for an enemy type's model or portrait, or '' when it has never been rebuilt.
