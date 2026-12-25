@@ -366,7 +366,7 @@ const COLONY_ROOT = .945 * 1.4 - .1;
 const ROOM = Object.freeze({ eye: .3, suit: .2, rate: 16, limit: 10, pace: 32, settle: 5, grip: 12 });
 // A soldier stands on its origin, and its rest pose holds its arms out.
 const SOLDIER = Object.freeze({ x: .4, y: .95, z: .4, middle: .92 });
-const bodies = new WeakMap(), bodyBox = new THREE.Box3(), bodyPoint = new THREE.Vector3(), toModel = new THREE.Matrix4();
+const footing = { x: 0, z: 0 }, bodies = new WeakMap(), bodyBox = new THREE.Box3(), bodyPoint = new THREE.Vector3(), toModel = new THREE.Matrix4();
 // The ellipsoid about a model's middle that holds its body (all but a hundredth of it, the tips of
 // its hairs), at the model's own unit size.
 export function bodyShape(view) {
@@ -398,8 +398,10 @@ export function bodyShape(view) {
   return shape;
 }
 
-// Draws one body clear of one point (the eye, or a drawn suit at the body's own height).
-function keepClear(view, slot, x, y, z, margin, dt, held) {
+// Draws one body clear of one point (the eye, or a drawn suit at the body's own height). It goes out
+// along the line to where it stands, not to where a lunge, a recoil or a shudder has it this frame:
+// from a hand's breadth off, those cross from one side of the eye to the other.
+function keepClear(view, slot, x, y, z, margin, dt, held, stands) {
   const { position, rotation, scale } = view.model, shape = bodyShape(view);
   const dx = position.x - x, dz = position.z - z, d = Math.hypot(dx, dz);
   const X = shape.x * scale.x + margin, Y = shape.y * scale.y + margin, Z = shape.z * scale.z + margin;
@@ -408,18 +410,21 @@ function keepClear(view, slot, x, y, z, margin, dt, held) {
   const high = (y - position.y - shape.middle * scale.y) / Y, slice = held ? 0 : Math.sqrt(Math.max(0, 1 - high * high));
   const need = bearing => slice / Math.hypot(Math.sin(bearing - rotation.y) / X, Math.cos(bearing - rotation.y) / Z);
   // From right on top of the point it goes out the way it faces away from it.
-  const bearing = d > .02 ? Math.atan2(dx, dz) : hold?.bearing ?? rotation.y + Math.PI;
+  const drawn = d > .02 ? Math.atan2(dx, dz) : hold?.bearing ?? rotation.y + Math.PI;
   if (!hold) {
-    const reach = need(bearing);
+    const reach = need(drawn);
     if (d >= reach) return;
-    hold = view.room[slot] = { bearing, reach };
+    hold = view.room[slot] = { bearing: drawn, reach };
   }
-  const most = Math.min(ROOM.limit, ROOM.pace / hold.reach) * dt;
-  hold.bearing += clamp(shortest(bearing - hold.bearing) * (1 - Math.exp(-ROOM.rate * dt)), -most, most);
+  // Well clear again it is drawn where it is at once, or it would trail its place for as long as it circles.
+  const free = clamp((d / hold.reach - 1) * 2, 0, 1), tx = lerp(stands.x, position.x, free) - x, tz = lerp(stands.z, position.z, free) - z;
+  const turn = Math.hypot(tx, tz) > .02 ? shortest(Math.atan2(tx, tz) - hold.bearing) : 0;
+  const most = Math.min(ROOM.limit, ROOM.pace / Math.max(d, hold.reach)) * dt;
+  hold.bearing += clamp(turn * (1 - Math.exp(-ROOM.rate * dt) * (1 - free)), -most, most);
   const reach = need(hold.bearing);
   // Out at once, back in gently, so a body that breathes or turns does not pump to and fro.
   hold.reach = reach > hold.reach ? reach : damp(hold.reach, reach, held ? ROOM.grip : ROOM.settle, dt);
-  if (d >= hold.reach && Math.abs(shortest(bearing - hold.bearing)) < .02) { view.room[slot] = null; return; }
+  if (d >= hold.reach && Math.abs(shortest(drawn - hold.bearing)) < .02) { view.room[slot] = null; return; }
   const out = Math.max(d, hold.reach);
   position.x = x + Math.sin(hold.bearing) * out;
   position.z = z + Math.cos(hold.bearing) * out;
@@ -434,14 +439,19 @@ export function keepArmsLength(world, enemy, view, dt) {
   const near = 9 + (enemy.scale ?? 1), x = position.x, z = position.z;
   view.room ??= [];
   const held = enemy.action === 'cling' && !view.dying;
+  // Where it stands, moved with each push. A dying body is thrown about: that is where it is.
+  const stands = view.dying ? position : footing;
+  footing.x = enemy.x; footing.z = enemy.z;
   let slot = 1;
   if (!held) for (const suit of world.drawnSuits ?? []) {
     const index = slot++;
     if (Math.abs(suit.x - x) > near || Math.abs(suit.z - z) > near) { view.room[index] = null; continue; }
-    keepClear(view, index, suit.x, clamp(position.y, suit.y - 1.5, suit.y + .1), suit.z, ROOM.suit, dt, false);
+    const wasX = position.x, wasZ = position.z;
+    keepClear(view, index, suit.x, clamp(position.y, suit.y - 1.5, suit.y + .1), suit.z, ROOM.suit, dt, false, stands);
+    footing.x += position.x - wasX; footing.z += position.z - wasZ;
   }
   if (Math.abs(eye.x - x) > near || Math.abs(eye.z - z) > near) view.room[0] = null;
-  else keepClear(view, 0, eye.x, eye.y, eye.z, ROOM.eye, dt, held);
+  else keepClear(view, 0, eye.x, eye.y, eye.z, ROOM.eye, dt, held, stands);
   const mx = position.x - x, mz = position.z - z;
   if (!mx && !mz) return;
   // Over the floor's swells as it would have stood there.

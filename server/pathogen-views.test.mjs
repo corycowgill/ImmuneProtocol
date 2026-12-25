@@ -252,6 +252,41 @@ test('a body at the eye stays in line with where it is, so a shot at it goes thr
   assert.ok(last.distanceTo(new THREE.Vector3(body.x, last.y, body.z)) < .1);
 });
 
+test('a body that bites, shakes or reels a hand\'s breadth from the eye keeps its side of it', () => {
+  for (const type of ['bacillus', 'filovirus', 'virus', 'amoeba', 'guard']) for (const [x, z] of [[.2, 0], [0, .25], [-.15, .1], [.03, -.02]]) {
+    // Beside a wound that lies straight ahead: each lunge carries the body past the eye.
+    const world = stage([type]), body = enemy(type, { x, y: 1.5, z, node: { x: 0, y: 1, z: 4 } });
+    world.camera.position.set(0, 1.7, 0);
+    for (let i = 0; i < 60; i++) step(world, [body]);
+    const view = world.enemyViews.get(body.id), last = view.model.position.clone();
+    for (let i = 0; i < 90; i++) {
+      if (i === 5 || i === 50) view.strike = STRIKE_TIME;
+      if (i === 30) (view.knock ??= new THREE.Vector3()).set(.2, 0, .2);
+      body.stunRemaining = i > 70 ? 1 : 0;
+      step(world, [body]);
+      const { position } = view.model, moved = Math.hypot(position.x - last.x, position.z - last.z);
+      assert.ok(moved < .1, `${type} slid ${moved.toFixed(2)} m at frame ${i}`);
+      assert.ok(!inside(view, 0, 1.7, 0), `${type} is over the eye at frame ${i}`);
+      last.copy(position);
+    }
+  }
+});
+
+test('a body that has touched the eye is drawn where it is once clear, though it goes on circling', () => {
+  for (const speed of [3, 6, 9]) {
+    const world = stage(['virus']), body = enemy('virus', { x: .8, y: 1.5 });
+    world.camera.position.set(0, 1.7, 0);
+    let bearing = 0, away = .8;
+    for (let i = 0; i < 300; i++) {
+      away = Math.min(4.5, away + 2 / 60);
+      bearing += speed / away / 60;
+      Object.assign(body, { x: Math.cos(bearing) * away, z: Math.sin(bearing) * away, heading: bearing });
+      step(world, [body]);
+      if (away > 2.4) assert.ok(strayed(world, body) < .03, `${strayed(world, body).toFixed(2)} m off at ${away.toFixed(1)} m, ${speed} m/s`);
+    }
+  }
+});
+
 test('suits on screen keep bodies out of theirs, and one that holds on is let in', () => {
   const world = stage(['amoeba', 'latcher']), suit = { x: 0, y: 1.7, z: 0 };
   world.drawnSuits = [suit];
