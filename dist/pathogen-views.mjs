@@ -116,7 +116,13 @@ function updateCrawlerView(world, enemy, view, dt, reduceMotion, charge) {
 const FRONT = { bacillus: .9 - .8, filovirus: .93 - .85, flagellate: -.55 };
 // Round bodies have no front: they roll slowly as they drift.
 const ROUND = new Set(['virus', 'splitter', 'spore', 'blister']);
-const TURN = { rate: 6, limit: 4.5, attackRate: 14, attackLimit: 14, grabLimit: 9 };
+const TURN = { rate: 6, limit: 4.5, attackRate: 14, attackLimit: 14, grabLimit: 9, shellRate: 30 };
+
+// Swings a Shellback's plates round to its heading, within eight frames of any turn.
+function turnShell(view, heading, dt) {
+  view.shell ??= heading;
+  view.shell = shortest(view.shell + clamp(shortest(heading - view.shell) * (1 - Math.exp(-TURN.shellRate * dt)), -TURN.attackLimit * dt, TURN.attackLimit * dt));
+}
 
 // Turns a body toward where it is going (or toward what it is attacking) at a rate a body of its
 // size could turn, and leans it into its travel and its turns. `dt` runs slow while it is stunned.
@@ -497,7 +503,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
         view.model.visible = view.shadow.visible = true;
         view.hit = view.strike = view.clench = 0;
         view.bossMotion = null;
-        view.lastPosition = view.facing = view.body = view.reel = null;
+        view.lastPosition = view.facing = view.body = view.reel = view.shell = null;
         view.block = view.heat = view.bank = 0;
         view.room = view.hold = null;
         view.model.scale.setScalar(1);
@@ -624,8 +630,12 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     view.hit = Math.max(0, view.hit - frameDt * 7);
     const pulse = 1 + (reduceMotion ? 0 : Math.sin(angle * 3) * .045 + view.hit * .13);
     view.model.scale.set(pulse, pulse - view.hit * .18, pulse);
-    // The Shellback's plates must face exactly where the simulation blocks shots from.
-    if (view.guard) view.model.rotation.set(reduceMotion ? 0 : Math.sin(angle * 3) * .042, enemy.heading, 0);
+    // The Shellback's plates face where the simulation blocks shots from: exactly, but for the few frames
+    // they take to swing round when its route turns it about in one step.
+    if (view.guard) {
+      turnShell(view, enemy.heading ?? 0, frameDt);
+      view.model.rotation.set(reduceMotion ? 0 : Math.sin(angle * 3) * .042, view.shell, 0);
+    }
     world.poseEnemyAttack(enemy, view, reduceMotion, dt);
     // A hit flashes the membrane white-hot for an instant.
     if (view.hit > 0 && view.attackMembrane) {
@@ -944,7 +954,7 @@ export function updateTethers(world, enemy, view, angle, reduceMotion, dt = 1 / 
   hold.yaw += clamp(shortest(Math.atan2(x, z) - hold.yaw) * (1 - Math.exp(-TURN.attackRate * dt)), -TURN.grabLimit * dt, TURN.grabLimit * dt);
   // Leaning in toward what it holds, about its own right axis (the order is yaw first).
   view.facing = shortest(hold.yaw);
-  if (view.guard) view.model.rotation.set(hold.lean, enemy.heading, 0);
+  if (view.guard) view.model.rotation.set(hold.lean, view.shell ?? enemy.heading, 0);
   else orient(view.model, hold.yaw, hold.lean, 0, FRONT[enemy.type]);
   view.model.position.x -= x * hold.draw;
   view.model.position.z -= z * hold.draw;

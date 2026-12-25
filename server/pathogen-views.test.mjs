@@ -205,6 +205,26 @@ test('a strike, a grab and a machine taking aim are seen on the way there, not o
   }
 });
 
+test('a Shellback turned about in one step swings its plates round in a few frames, holding a wound or not', () => {
+  for (const latched of [false, true]) {
+    const world = stage(['guard']), guard = enemy('guard', { latched, node: { x: 0, y: 1, z: 9 } }), plates = () => world.enemyViews.get(guard.id).model.rotation.y;
+    Object.assign(world, { tetherStart: new THREE.Vector3(), tetherEnd: new THREE.Vector3(), tetherDirection: new THREE.Vector3(), tetherGeometry: new THREE.BufferGeometry(), tetherMaterial: new THREE.MeshBasicMaterial() });
+    const off = () => Math.abs(Math.atan2(Math.sin(guard.heading - plates()), Math.cos(guard.heading - plates()))) * 57.3;
+    // On its way it turns with its route, which the plates keep up with.
+    for (let i = 0; i < 40; i++) { guard.heading += .01; step(world, [guard]); }
+    assert.ok(off() < 2, `${off().toFixed(1)} degrees behind a slow turn`);
+    guard.heading += 1.8;
+    let last = plates(), most = 0;
+    for (let i = 0; i < 9; i++) {
+      step(world, [guard]);
+      most = Math.max(most, Math.abs(Math.atan2(Math.sin(plates() - last), Math.cos(plates() - last))) * 57.3);
+      last = plates();
+    }
+    assert.ok(most < 15, `it turned ${most.toFixed(0)} degrees in a frame`);
+    assert.ok(off() < 10, `still ${off().toFixed(0)} degrees off after nine frames`);
+  }
+});
+
 // A body is drawn where it is unless that puts the eye, or a suit on screen, inside it.
 const inside = (view, x, y, z) => {
   const shape = bodyShape(view), { position, rotation, scale } = view.model;
