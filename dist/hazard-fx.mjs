@@ -241,7 +241,8 @@ function pressureCrest(root, uniforms, along, fragmentBody) {
       float height, unused;
       vec3 here = roll(l, height);
       vec3 beside = roll(l + vec2(.004, 0.), unused) - here, over = roll(l + vec2(0., .03), unused) - here;
-      vNormal = normalize(cross(over, beside));
+      // (Which way round the two lie depends on the axis the roll lies along and the way it travels.)
+      vNormal = normalize(cross(over, beside)) * ${along === 'x' ? 'travel' : '-travel'};
       if (vNormal.y < 0. && height < .2) vNormal = -vNormal;
       vRoll = vec3(l.y, l.x * ${along === 'x' ? 'halfSize.x' : 'halfSize.y'}, height);
       here.y += groundH(here.xz) - .03;
