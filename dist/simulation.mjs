@@ -23,7 +23,7 @@ import {
   otherSlot, weaponStats,
 } from './weapon-mods.mjs';
 import {
-  GASTRIC_REPAIR_RADIUS, advanceGastric, createGastric, gastricValve, pendingGastricEnemies, repairGastricValve, shapeGastricHazard, startGastric,
+  GASTRIC_REPAIR_RADIUS, GASTRIC_SOLIDS, advanceGastric, createGastric, gastricValve, pendingGastricEnemies, repairGastricValve, shapeGastricHazard, startGastric,
 } from './gastric.mjs';
 import {
   HEART_ENTRY, HEART_NODES, HEART_OBSTACLES, HEART_PATROL_ENTRIES, HEART_VALVES, VALVE_CENTER_Y, VALVE_CLOSED_TIME, VALVE_LEAFLET_TIME,
@@ -81,6 +81,18 @@ export const TISSUE_BLOCK_RADIUS = 1.15;
 // How close a suit's centre can come to a tissue node's: the node's body (about 1.4 m across its
 // lobes and shell at waist height) plus the suit itself. The low roots around it stay walkable.
 export const TISSUE_SOLID_RADIUS = 1.85;
+
+// Puts whatever is inside a circle at the nearest place on its edge.
+function keepOff(actor, x, z, radius) {
+  const dx = actor.x - x;
+  const dz = actor.z - z;
+  const distance = Math.hypot(dx, dz);
+  if (distance >= radius) return;
+  // Dead centre has no direction to push along; back out the way the suit faces.
+  const [nx, nz] = distance > 1e-6 ? [dx / distance, dz / distance] : [Math.sin(actor.yaw ?? 0), Math.cos(actor.yaw ?? 0)];
+  actor.x = x + nx * radius;
+  actor.z = z + nz * radius;
+}
 
 export const RULES = Object.freeze({
   health: 100,
@@ -1573,16 +1585,11 @@ export class Simulation {
     if (this.airway) return;
     for (let i = 0; i < this.nodes.length; i++) {
       if (this.tutorial && i > 0) break;
-      const node = this.nodes[i];
-      const dx = actor.x - node.x;
-      const dz = actor.z - node.z;
-      const distance = Math.hypot(dx, dz);
-      if (distance >= TISSUE_SOLID_RADIUS) continue;
-      // Dead centre has no direction to push along; back out the way the suit faces.
-      const [nx, nz] = distance > 1e-6 ? [dx / distance, dz / distance] : [Math.sin(actor.yaw ?? 0), Math.cos(actor.yaw ?? 0)];
-      actor.x = node.x + nx * TISSUE_SOLID_RADIUS;
-      actor.z = node.z + nz * TISSUE_SOLID_RADIUS;
+      keepOff(actor, this.nodes[i].x, this.nodes[i].z, TISSUE_SOLID_RADIUS);
     }
+    // So are the stomach's valves and its lower passage.
+    if (this.area !== 'stomach') return;
+    for (let i = 0; i < GASTRIC_SOLIDS.length; i++) keepOff(actor, ...GASTRIC_SOLIDS[i]);
   }
 
   updateRepair(dt, held, suit = this) {

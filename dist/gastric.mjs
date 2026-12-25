@@ -6,6 +6,13 @@ export const GASTRIC_VALVES = Object.freeze([
 ]);
 export const GASTRIC_PASSAGE = Object.freeze({ x: 0, y: 1.5, z: grow(36) });
 export const GASTRIC_REPAIR_RADIUS = 2.7;
+// How close a suit's centre can come to the valves, which it works from a step away, and to the
+// passage, a tunnel 5 m long: circles [x, z, radius].
+export const GASTRIC_SOLIDS = Object.freeze([
+  ...GASTRIC_VALVES.map(({ x, z }) => Object.freeze([x, z, 2.1])),
+  Object.freeze([-1.45, GASTRIC_PASSAGE.z + 1, 2.1]), Object.freeze([1.45, GASTRIC_PASSAGE.z + 1, 2.1]),
+  Object.freeze([0, GASTRIC_PASSAGE.z + 3.4, 3.2]),
+]);
 
 const DRAIN_TIME = 2.4;
 const CHANNEL_LEVEL = .68;
