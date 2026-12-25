@@ -138,8 +138,9 @@ export function addPathogenRim(material, boss = material?.userData.bossRim) {
         float rimMost = max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, .03));
         vec3 rimOwn = max(diffuseColor.rgb, vec3(.012)) * max(diffuseColor.rgb, vec3(.012)) / (rimMost * (.45 + rimMost));
         totalEmissiveRadiance += rimOwn * backColor * rimFacing * rimFacing * (.12 + .7 * rimLit) * mix(1., .5, step(rimBody.x, .5));
-        // A shell too dark to have a colour of its own out there takes its kin's.
+        // A shell too dark to have a colour of its own out there takes its kin's; a hole in it stays dark.
         rimOwn = mix(rimOwn, max(rimOwn, rimKin * .3), rimFar * (1. - smoothstep(.02, .3, rimMost)));
+        rimOwn *= 1. - .85 * max(rawFlesh, tornLip * .8);
         totalEmissiveRadiance += rimOwn * mix(${lift[0].toFixed(2)}, ${lift[1].toFixed(2)}, rimFar) * (.6 + .4 * rimAbove) * (.35 + .65 * rimOpen);
         totalEmissiveRadiance += attackHeat * (.06 + rimFacing * rimFacing);
         #if defined(USE_ROUGHNESSMAP) && defined(USE_METALNESSMAP)
