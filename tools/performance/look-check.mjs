@@ -8,6 +8,9 @@
 //   __look.spawn(['virus', ...])        put pathogens in front of the suit
 //   __look.frame()                      render one finished frame and the HUD
 // Query: ?area=artery&scenario=boss|brain|nanobot|airway|gastric|hazard|none
+//   &quality=low|medium|high|ultra
+//   &fast   skip the loading screen's rehearsal (every pathogen, hazard, weapon and suit drawn once).
+//           The picture is the same; the first frame that shows something new compiles its shader then.
 import { World } from './world.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { Simulation } from './simulation.mjs';
@@ -27,7 +30,11 @@ addEventListener('error', event => look.errors.push(event.message));
 try {
   const sim = new Simulation(area, { ai: { seed: 31 }, encounterSeed: 31 });
   const world = new World($('world')); world.setQuality(query.get('quality') ?? 'high');
-  await world.prepareAll([area]); await world.prepareMission(sim);
+  if (query.has('fast')) {
+    const { weaponModelsReady } = await import('./arsenal-models.mjs');
+    await Promise.all([world.textureReady, world.enemyModelsReady, weaponModelsReady, world.droneModelReady]);
+    world.setArea(area); world.setWeaponLoadout(sim.weaponLoadout); world.resize(true);
+  } else { await world.prepareAll([area]); await world.prepareMission(sim); }
   sim.start(); sim.tutorial = null;
   Object.assign(session, { sim, world, running: true, ready: true, paused: false, options: {}, audio: { play() {}, update() {} } });
   if (scenario === 'boss') spawnLevelBoss(sim);
@@ -55,7 +62,7 @@ try {
       }
     },
     run(seconds, input = {}, freezeEnemies = false) {
-      // Only the last few steps are drawn: effects spawned then are what the photograph shows.
+      // Only the last few steps reach the world: effects spawned then are what the photograph shows.
       const dt = 1 / 30, steps = Math.max(1, Math.round(seconds / dt));
       for (let i = 0; i < steps; i++) {
         last = { ...blank, ...input };
@@ -63,8 +70,9 @@ try {
         sim.step(dt, last);
         for (const { e, x, z } of saved) { e.x = x; e.z = z; }
         sim.player.health = Math.max(sim.player.health, 60);
-        if (i >= steps - 4) world.render(sim, dt, last, false);
-        // Undrawn steps still advance the weapon pose (aim, recoil, reload) at full rate.
+        // Updated but not drawn: frame() draws the one that is photographed.
+        if (i >= steps - 4) world.render(sim, dt, last, false, true, false);
+        // Earlier steps still advance the weapon pose (aim, recoil, reload) at full rate.
         else world.updateWeapon(sim, dt, last, !!last.aim, false);
       }
     },
