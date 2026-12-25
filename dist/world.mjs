@@ -61,10 +61,11 @@ import { ENEMY_MODELS, animatePathogen, loadEnemyModels, pathogenMotion, setMach
 // The rim light per arena, on pathogens and on the weapon in hand: a colour neither the arena's lit
 // ground nor its shadow has, so both outlines stand clear of whatever is behind them. Ice in the
 // red and amber organs, lilac in the green colon, candlelight in the blue ones. The number is its
-// strength on pathogens.
+// strength on pathogens; the last, how much of the outline at range is their own colour, where the tissue
+// is as warm, or as cold, as half of them (setPathogenRim).
 const RIM_LIGHTS = {
-  artery: [0xc8e4ff, .72], junction: [0xc8e4ff, .72], heart: [0xc8e4ff, .65], lungs: [0xc8f0ff, .7], stomach: [0xa8e8ff, .75],
-  intestines: [0xa8e8ff, .75], colon: [0xd8c8ff, .75], lymph: [0xffd09c, .65], ear: [0xffd0a0, .75], brain: [0xffdca4, .75],
+  artery: [0xc8e4ff, .72], junction: [0xc8e4ff, .72], heart: [0xc8e4ff, .65], lungs: [0xc8f0ff, .7], stomach: [0xa8e8ff, .85, .2],
+  intestines: [0xa8e8ff, .95, .2], colon: [0xd8c8ff, .75], lymph: [0xffd09c, .85, .25], ear: [0xffd0a0, .9, .25], brain: [0xffdca4, .9, .25],
 };
 import { presets, qualityFor } from './graphics-presets.mjs';
 import { RenderScale } from './render-scale.mjs';
@@ -663,8 +664,8 @@ export class World {
     this.deaths?.clear();
     this.post?.setArea(this.area);
     this.renderScale?.newScene();
-    const [rimColor, rimStrength] = RIM_LIGHTS[this.area] ?? RIM_LIGHTS.artery;
-    setPathogenRim(rimColor, rimStrength, backlight);
+    const [rimColor, rimStrength, rimShare] = RIM_LIGHTS[this.area] ?? RIM_LIGHTS.artery;
+    setPathogenRim(rimColor, rimStrength, backlight, rimShare);
     this.weaponRim.color.setHex(rimColor);
     // Drone grime takes on the arena's own fluid: a darker, more saturated cut of its fog.
     { const fog = this.scene.fog.color, hsl = {}; fog.getHSL(hsl); setMachineGrime(new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 1.4 + .15), .1).getHex()); }

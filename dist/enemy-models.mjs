@@ -30,8 +30,8 @@ export const ENEMY_MODELS = Object.freeze({
   phage: { kin: 0xb48cff, size: .98, glow: 0x2c1648, flare: .4 },
   // The Grip Phage wears the phage's scan, stained a sickly green with longer, splayed fibres.
   latcher: { kin: 0xb4ff6c, size: .92, glow: 0x1e3a0c, file: 'phage', tint: 0x9fe07a, flare: .4 },
-  flagellate: { kin: 0xb27cff, size: 1, glow: 0x24103c, flare: .4 },
-  blister: { kin: 0xff8660, size: .92, glow: 0x461410, flare: .5 },
+  flagellate: { kin: 0xcfb0ff, size: 1, glow: 0x24103c, flare: .4 },
+  blister: { kin: 0xffcaa8, size: .92, glow: 0x461410, flare: .5 },
   filovirus: { kin: 0xff7440, size: 1.2, glow: 0x46100a },
   amoeba: { kin: 0xa79cff, size: 1.12, glow: 0x24204a, flare: .3, closed: true },
   rogue: { kin: 0xff6a5a, size: 1.15, glow: 0x46120e, flare: .5 },
@@ -70,13 +70,16 @@ export const ENEMY_MODELS = Object.freeze({
 //     colour tells it from the next species; the pale part keeps it lighter than the tissue, which is
 //     all that a player who cannot tell red from green has to go by.
 const RIM = {
-  pathogenRim: { value: new THREE.Color(0x9fd8ff) }, pathogenRimStrength: { value: .9 },
+  pathogenRim: { value: new THREE.Color(0x9fd8ff) }, pathogenRimStrength: { value: .9 }, rimShare: { value: .58 },
   backLight: { value: new THREE.Vector3(-.54, .45, -.72) }, backColor: { value: new THREE.Color(0xffbd9e) },
 };
 // A boss is several times their size: it fills as much of the view at 40 m as they do at 12, so it
 // needs far less of a rim, and too much of one turns it to glass.
-export const PATHOGEN_RIM = Object.freeze({ range: [4, 18], far: 3.3, lift: [.12, .74], machine: .55, boss: Object.freeze({ strength: .4, size: 3.2 }) });
-export function setPathogenRim(color, strength, back = null) {
+export const PATHOGEN_RIM = Object.freeze({ range: [4, 18], far: 3.3, lift: [.12, .74], machine: .85, boss: Object.freeze({ strength: .4, size: 3.2 }) });
+// `share`: how much of the outline at a distance is the species' own colour. Less where the tissue is
+// as warm, or as cold, as half of them.
+export function setPathogenRim(color, strength, back = null, share = .58) {
+  RIM.rimShare.value = share;
   RIM.pathogenRim.value.setHex(color);
   RIM.pathogenRimStrength.value = strength;
   if (!back) return;
@@ -112,7 +115,7 @@ export function addPathogenRim(material, boss = material?.userData.bossRim) {
       .replace('void main() {', WOUND_VERTEX + '\nvoid main() {')
       .replace('#include <skinning_vertex>', WOUND_DENT + '\n#include <skinning_vertex>');
     shader.fragmentShader = lean(shader.fragmentShader
-      .replace('void main() {', WOUND_FRAGMENT + (hide ? SKIN_FRAGMENT : '') + '\nuniform vec3 pathogenRim, rimKin, attackHeat, coreHeat, backLight, backColor;\nuniform vec2 rimBody;\nuniform float pathogenRimStrength;\nvoid main() {')
+      .replace('void main() {', WOUND_FRAGMENT + (hide ? SKIN_FRAGMENT : '') + '\nuniform vec3 pathogenRim, rimKin, attackHeat, coreHeat, backLight, backColor;\nuniform vec2 rimBody;\nuniform float pathogenRimStrength, rimShare;\nvoid main() {')
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + (hide ? SKIN_COLOR : '') + WOUND_COLOR)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (hide ? SKIN_ROUGHNESS : '') + WOUND_ROUGHNESS)
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + WOUND_METALNESS)
@@ -129,7 +132,7 @@ export function addPathogenRim(material, boss = material?.userData.bossRim) {
         #endif
         float rimAbove = dot(rimNormal, rimUp);
         float rimLit = smoothstep(-.3, .8, dot(rimNormal, (viewMatrix * vec4(backLight, 0.)).xyz) * .75 + rimAbove * .4) * rimOpen;
-        totalEmissiveRadiance += mix(pathogenRim, rimKin, rimFar * .58) * pathogenRimStrength * rimBody.x * mix(1., ${far.toFixed(2)}, rimFar) * mix(mix(.07, .5, rimFar), 1.6, rimLit) * rimFacing * rimFacing * rimFacing * (1. - .7 * rawFlesh);
+        totalEmissiveRadiance += mix(pathogenRim, rimKin, rimFar * rimShare) * pathogenRimStrength * rimBody.x * mix(1., ${far.toFixed(2)}, rimFar) * mix(mix(.07, .5, rimFar), 1.6, rimLit) * rimFacing * rimFacing * rimFacing * (1. - .7 * rawFlesh);
         // Its own colour, deepened by the way through it. Dark shells are raised further than bright
         // ones: an even share would leave the first black and make a lamp of the second.
         float rimMost = max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, .03));
