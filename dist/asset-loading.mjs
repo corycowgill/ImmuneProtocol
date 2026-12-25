@@ -162,9 +162,18 @@ export async function download(url, { waits = RETRY_AFTER } = {}) {
   }
 }
 
+// Two pathogens can wear one model: asked for at the same time, its file comes once. (Not for sounds:
+// decoding one empties the bytes it is given.)
+const underway = new Map();
+export function shareDownload(url, options) {
+  const key = absolute(url);
+  if (!underway.has(key)) underway.set(key, download(url, options).finally(() => underway.delete(key)));
+  return underway.get(key);
+}
+
 export function loadModel(url) {
   return scheduleAsset(async () => {
-    const bytes = await download(url);
+    const bytes = await shareDownload(url);
     // Unpacking takes tens of milliseconds, which must not land in the middle of a fight.
     await quiet();
     const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes, THREE.LoaderUtils.extractUrlBase(url));

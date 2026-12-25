@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
-import { LOW_MEMORY, MAX_TEXTURE_SIZE, constrainedDevice, createAssetQueue, download, limitTextures, onTransfer, scheduleAsset, textureSize, transferShare } from '../dist/asset-loading.mjs';
+import { LOW_MEMORY, MAX_TEXTURE_SIZE, constrainedDevice, createAssetQueue, download, limitTextures, onTransfer, scheduleAsset, shareDownload, textureSize, transferShare } from '../dist/asset-loading.mjs';
 
 test('mobile memory policy is selected before asset loading, including iPad desktop user agents', () => {
   assert.equal(constrainedDevice({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' }), true);
@@ -142,8 +142,9 @@ test('a file is asked for again after a lost or cut connection, and reported mis
   const url = 'https://a.test/boss.glb', waits = [1, 1];
   let server = served({ [url]: { pieces: [400, 400], answers: ['refused', 'cut'] } });
   try {
-    assert.equal((await download(url, { waits })).byteLength, 800, 'no half file');
-    assert.equal(server.asked.length, 3);
+    const both = await Promise.all([shareDownload(url, { waits }), shareDownload(url, { waits })]);
+    assert.equal(both[0].byteLength, 800, 'no half file');
+    assert.equal(server.asked.length, 3, 'two that need the same file at once share it');
   } finally { server.restore(); }
   server = served({ [url]: { pieces: [400], answers: ['refused', 'refused', 'refused'] } });
   try {
