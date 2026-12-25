@@ -34,12 +34,12 @@ const CHAMBER = [Math.round(51 * ARENA_GROWTH), Math.round(71 * ARENA_GROWTH)];
 // Each arena's ground palette: vein and stain colours and the second material's tint are
 // multipliers on the floor's own colour; wet is how much of the floor is glossy; inner is the light
 // that comes through the walls and the canopy where they are thin (innerRoof: the canopy's own,
-// where the roof is to stay darker than the walls). shadow, where given, is what is
-// left of the floor's colour outside the pools of light round the nodes.
+// where the roof is to stay darker than the walls), and beat how far a heartbeat swells it; shadow,
+// where given, is what is left of the floor's colour outside the pools of light round the nodes.
 export const GROUND = Object.freeze({
   artery: { shadow: [.5, .4, .62], inner: [.44, .038, .032], innerRoof: [.3, .03, .035], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.56, .23, .28], surface: 'leukocyte', wet: .5, veins: 80 },
   junction: { shadow: [.42, .36, .6], inner: [.42, .04, .06], innerRoof: [.2, .025, .05], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.5, .22, .3], surface: 'leukocyte', wet: .45, veins: 70 },
-  heart: { shadow: [.44, .34, .54], inner: [.36, .026, .05], innerRoof: [.2, .018, .035], vein: [.46, .14, .16], stain: [.5, .22, .25], second: [.42, .16, .2], surface: 'leukocyte', wet: .5, veins: 60 },
+  heart: { shadow: [.44, .34, .54], inner: [.36, .026, .05], innerRoof: [.2, .018, .035], beat: .45, vein: [.46, .14, .16], stain: [.5, .22, .25], second: [.42, .16, .2], surface: 'leukocyte', wet: .5, veins: 60 },
   lungs: { inner: [.3, .12, .14], vein: [.72, .3, .42], stain: [.92, .78, .84], second: [1.06, .88, .92], surface: 'neural', wet: .15, veins: 90 },
   stomach: { inner: [.3, .13, .03], vein: [.6, .3, .2], stain: [.86, .72, .42], second: [1.1, 1, .7], surface: 'biofilm', wet: .65, veins: 50 },
   intestines: { inner: [.34, .15, .04], vein: [.5, .17, .3], stain: [.72, .5, .6], second: [.78, .58, .7], surface: 'leukocyte', wet: .55, veins: 70 },
@@ -649,12 +649,12 @@ const SHELL_NORMAL = /* glsl */ `
 
 // Lit from within: behind the chamber lies more living tissue, and where the wall is thin its light
 // comes through, deep and saturated, with the fibres and the vessels in the wall dark against it.
-// It swells a little with each heartbeat. Without it the far side of the chamber is a black hole.
-const SHELL_LIGHT = /* glsl */ `
+// It swells a little with each heartbeat (in the heart itself, a lot: GROUND's beat). Without it the far side of the chamber is a black hole.
+const SHELL_LIGHT = beat => /* glsl */ `
   #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
     shellThin *= vColor.r; // Dark in the creases between the wall's muscle columns.
   #endif
-  totalEmissiveRadiance += shellInner * shellThin * (.35 + 1.3 * shellHeight) * (1. - .8 * min(1., shellVesselMask)) * (.86 + .22 * shellBeat);`;
+  totalEmissiveRadiance += shellInner * shellThin * (.35 + 1.3 * shellHeight) * (1. - .8 * min(1., shellVesselMask)) * (.86 + ${beat.toFixed(2)} * shellBeat);`;
 // The walls stand behind everything, so a little less of the haze is laid over them: the chamber's
 // shape still reads from its far end.
 const SHELL_FOG = /* glsl */ `
@@ -696,7 +696,7 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
       .replace('#include <clearcoat_normal_fragment_begin>', COAT('shellWet'))
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${palette.glow ? 'totalEmissiveRadiance += shellGlow * min(1., shellVesselMask);' : ''}
-        ${SHELL_LIGHT}`)
+        ${SHELL_LIGHT(palette.beat ?? .22)}`)
       .replace('#include <fog_fragment>', SHELL_FOG)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         ${CREVICE('shellCrevice')}

@@ -10,7 +10,7 @@ test('every arena has a ground palette and the ground covers the floor plane', (
     assert.ok(palette.wet >= 0 && palette.wet <= 1);
     assert.ok([...palette.vein, ...palette.stain, ...palette.second].every(v => v > 0 && v < 1.3), area + ' colours are multipliers');
     // The light through the walls is a deep glow: seen from every side, never bright enough to bloom.
-    assert.ok(palette.inner.length === 3 && Math.max(...palette.inner) > .1 && Math.max(...palette.inner) * 1.65 * 1.1 < .8, area + ' walls are lit from within');
+    assert.ok(palette.inner.length === 3 && Math.max(...palette.inner) > .1 && Math.max(...palette.inner) * 1.65 * (.86 + (palette.beat ?? .24)) < .8, area + ' walls are lit from within');
   }
   assert.ok(GROUND_EXTENT[0] > 60 && GROUND_EXTENT[1] > 85);
   // Painting needs a canvas; headless it declines instead of throwing.
