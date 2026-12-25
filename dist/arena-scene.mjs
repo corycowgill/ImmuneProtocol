@@ -573,7 +573,8 @@ function makeHeartChamber(scene, skin, glow, random) {
   // Papillary muscles: thick fleshy pillars (solid in the simulation) with chordae to the roof.
   const chordae = [], intoRoof = (x, z) => new THREE.Vector3(x, roofHeight(x, z, roofScale('heart')) + .1 + random() * .4, z);
   for (const [x, z, radius] of HEART_OBSTACLES.slice(HEART_VALVES.length * 4, HEART_VALVES.length * 4 + 4)) {
-    addMesh(chamber, lobe, papillary, new THREE.Vector3(x, 1.6, z), [radius * 1.05, 3.4, radius * 1.05]);
+    // (Its widest bulge stays inside what stops a suit, or the eye could get in behind its skin.)
+    addMesh(chamber, lobe, papillary, new THREE.Vector3(x, 1.6, z), [radius * .94, 3.4, radius * .94]);
     addMesh(chamber, lobe, papillary, new THREE.Vector3(x * .99, 4.4, z * .99), [radius * .78, 2.3, radius * .78])
       .rotation.set(.1, random() * TAU, .08);
     addMesh(chamber, lobe, muscle, new THREE.Vector3(x, .2, z), [radius * 1.5, .9, radius * 1.5]);

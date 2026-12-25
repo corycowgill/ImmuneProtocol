@@ -101,6 +101,15 @@ test('the great vessels pass clear of the overhead river and of the crystals at 
   }
 });
 
+test('the heart\'s river runs out of one wall and into the other', () => {
+  const props = createLevelProps('heart', { glow: null, floorHeight: () => 0, nodes: [], obstacles: arenaObstacles('heart') });
+  const { path, radius } = props.root.getObjectByName('river-sheath').geometry.parameters;
+  for (const t of [0, 1]) {
+    const { x, y, z } = path.getPointAt(t);
+    assert.ok(-wallMargin(x, y, z) * 60 > radius, `end ${t} is lost in the wall`);
+  }
+});
+
 test('a suit cannot walk into the feet of the artery\'s great valve', () => {
   const sim = new Simulation('artery', { ai: { seed: 2 } });
   sim.start(); sim.tutorial = null; sim.phase = 'combat'; sim.enemies = []; sim.spawnCountdown = 1e9;
