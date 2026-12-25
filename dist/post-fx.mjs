@@ -83,13 +83,13 @@ export const LOOKS = Object.freeze({
   junction: { ...BASE, exposure: 1.12, saturation: 1.02, contrast: 1.22, tint: [.98, .99, 1], lift: [.002, .0017, .004], mist: [.52, .24, .25], mistDensity: 0.016, shadowTone: [0, .0016, .004] },
   heart: { ...BASE, exposure: 1.05, bloom: .62, saturation: 1, contrast: 1.24, tint: [1, .99, 1], lift: [.005, .001, .001], gain: [1.04, .95, .94], mist: [.6, .18, .2], mistDensity: 0.019 },
   // Airy rose with cool breath in it: a pale floor under a warm lamp, and blue air in the depths.
-  lungs: { ...BASE, exposure: 1.05, bloom: .55, saturation: .98, contrast: 1.55, tint: [1.02, .99, 1], lift: [0, 0, .002], gain: [.985, .97, .99], shade: [.35, .42, .9, .5], mist: [.22, .33, .5], mistDensity: .013, mistHeight: 1.7, mistReach: 36, lampHaze: .22, shadowTone: [0, .001, .003], highlightTone: [.02, .01, -.004] },
+  lungs: { ...BASE, exposure: 1.05, bloom: .55, saturation: .98, contrast: 1.66, tint: [1.02, .99, 1], lift: [0, 0, .002], gain: [.967, .953, .972], shade: [.35, .42, .9, .5], mist: [.22, .33, .5], mistDensity: .01, mistHeight: 1.7, mistReach: 36, lampHaze: .22, shadowTone: [0, .001, .003], highlightTone: [.02, .01, -.004] },
   // Bile: a golden floor under amber light, red walls, and olive dark behind them.
-  stomach: { ...BASE, exposure: 1.02, saturation: .92, contrast: 1.45, tint: [1, 1.02, .9], lift: [.001, .001, 0], gain: [.985, .985, .93], shade: [.45, .5, .1, .5], mist: [.3, .28, .08], mistDensity: .018, lampHaze: .25, shadowTone: [.0002, .0014, 0] },
+  stomach: { ...BASE, exposure: 1.02, saturation: .92, contrast: 1.6, tint: [1, 1.02, .9], lift: [.001, .001, 0], gain: [.967, .967, .913], shade: [.45, .5, .1, .5], mist: [.3, .28, .08], mistDensity: .013, lampHaze: .25, shadowTone: [.0002, .0014, 0] },
   // Coral in the light, plum between the villi.
-  intestines: { ...BASE, exposure: 1.04, saturation: .9, contrast: 1.5, tint: [1, 1.03, 1], lift: [.001, .0005, .001], gain: [.985, .97, .98], shade: [.5, .15, .75, .5], mist: [.34, .16, .42], mistDensity: .015, lampHaze: .22, shadowTone: [0, .0008, .002] },
+  intestines: { ...BASE, exposure: 1.04, saturation: .9, contrast: 1.62, tint: [1, 1.03, 1], lift: [.001, .0005, .001], gain: [.967, .953, .962], shade: [.5, .15, .75, .5], mist: [.34, .16, .42], mistDensity: .011, lampHaze: .22, shadowTone: [0, .0008, .002] },
   // Copper ground, murky olive behind it, and mint lights.
-  colon: { ...BASE, exposure: 1.05, saturation: .96, contrast: 1.48, tint: [1, 1.02, .93], lift: [.001, .001, 0], gain: [.98, .98, .93], shade: [.3, .5, .25, .5], mist: [.2, .25, .09], mistDensity: .017, lampHaze: .25, shadowTone: [.0002, .0012, .0004] },
+  colon: { ...BASE, exposure: 1.05, saturation: .96, contrast: 1.62, tint: [1, 1.02, .93], lift: [.001, .001, 0], gain: [.962, .962, .913], shade: [.3, .5, .25, .5], mist: [.2, .25, .09], mistDensity: .012, lampHaze: .25, shadowTone: [.0002, .0012, .0004] },
   // Clear cool blue around ivory, against brain's violet and ear's teal.
   lymph: { ...BASE, exposure: .9, saturation: 1.02, contrast: 1.42, tint: [.9, .99, 1.13], lift: [0, .001, .0045], gain: [.98, 1, 1.06], mist: [.5, .56, .7], mistDensity: 0.016, mistHeight: 1.6, shadowTone: [0, .001, .0055] },
   // Cold teal and slate.
