@@ -374,11 +374,15 @@ export function addShot(world, event, flashStrength, reduceMotion) {
   const end = Number.isFinite(event.x) && Number.isFinite(event.y) && Number.isFinite(event.z)
     ? new THREE.Vector3(event.x, event.y, event.z)
     : new THREE.Vector3(0, 0, -36).applyQuaternion(world.camera.quaternion).add(world.camera.position);
+  // Through a scope the weapon itself is out of sight, and whatever leaves its muzzle is magnified
+  // with the view: a thin streak from a little way out, without the muzzle's smoke and grains.
+  const scoped = !world.thirdPerson && world.weaponPose.aim > .86 && !world.carbine.model.visible;
   if (event.rocket) world.explosions.launch(start, end, event.travel, reduceMotion);
   else if (!event.blast) {
-    const [life, width, tail] = event.weapon === 'sniper' ? [.2, .06, 40] : event.pellet ? [.08, .022, 3.5] : [.09, .05, 9];
+    const [life, width, tail] = scoped ? [.2, .018, 40] : event.weapon === 'sniper' ? [.2, .06, 40] : event.pellet ? [.08, .022, 3.5] : [.09, .05, 9];
+    const reach = start.distanceTo(end), from = scoped ? start.clone().lerp(end, Math.min(.3, 5 / Math.max(.01, reach))) : start;
     // Across a short gap it is over at once; at full length it hung in front of a near target like a rod.
-    world.addTracer(start, end, world.shotMaterial, life * THREE.MathUtils.clamp(start.distanceTo(end) / 22, .4, 1), width, tail);
+    world.addTracer(from, end, world.shotMaterial, life * THREE.MathUtils.clamp(reach / 22, .4, 1), width, tail);
   }
   if (!event.pellet) {
     // Enough to flicker the tissue around the suit without bleaching a large pathogen up close.
@@ -386,7 +390,7 @@ export function addShot(world, event, flashStrength, reduceMotion) {
     world.shotLight.position.copy(start);
     // Low quality and reduced motion leave out the spent case and the smoke.
     if (!event.blast && !reduceMotion && world.quality !== 'low') {
-      if (!event.rocket) {
+      if (!event.rocket && !scoped) {
         const aim = world.thirdPerson ? 0 : world.weaponPose.aim;
         world.muzzleHeat.shot(world.explosions, event.weapon, start, world.tempPosition.subVectors(end, start).normalize(), aim, world.spark);
       }

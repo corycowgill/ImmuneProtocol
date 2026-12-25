@@ -344,6 +344,7 @@ export class RibbonBatch {
     this.side = new THREE.Vector3();
     this.view = new THREE.Vector3();
     this.last = new THREE.Vector3();
+    this.tailSide = new THREE.Vector3();
     const geometry = new THREE.BufferGeometry(), index = new Uint16Array(size * 6);
     for (let i = 0; i < size; i++) index.set([0, 2, 1, 2, 3, 1].map(k => i * 4 + k), i * 6);
     const attribute = (name, width) => {
@@ -390,9 +391,18 @@ export class RibbonBatch {
     }
   }
 
+  // Always slimmer than it looks long: flying straight away from the eye, a streak of one width
+  // showed its flat end as a paper wedge.
   streak(tail, head, width, r, g, b) {
-    const edge = this.edge(head, this.last.subVectors(head, tail), width);
-    this.quad(tail, edge, head, edge, 0, 1, r, g, b);
+    const { side, view, tailSide } = this, near = this.last.subVectors(tail, this.eye).length() || 1;
+    this.last.subVectors(head, tail);
+    side.crossVectors(this.last, view.subVectors(head, this.eye));
+    const far = view.length() || 1, across = side.length();
+    if (across < 1e-9) return;
+    side.divideScalar(across);
+    tailSide.copy(side).multiplyScalar(Math.min(width, across / far * .4));
+    side.multiplyScalar(Math.min(width, across / near * .4));
+    this.quad(tail, tailSide, head, side, 0, 1, r, g, b);
   }
 
   end() {

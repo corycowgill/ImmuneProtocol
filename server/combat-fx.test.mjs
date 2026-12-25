@@ -111,6 +111,20 @@ test('a barrel smokes after a long burst, not after a single shot, and thinly en
   assert.ok(puffs[0].opacity < hip.opacity * .5, 'fainter still over the sights');
 });
 
+test('a streak flying away from the eye never shows a flat end wider than it looks long', () => {
+  const pool = new TracerPool(new THREE.Scene(), 1, 1), { batch } = pool, p = batch.position;
+  const eye = { position: new THREE.Vector3() }, point = i => new THREE.Vector3().fromBufferAttribute(p, i);
+  const size = (a, b) => point(a).angleTo(point(b));
+  // Nearly along the line of sight, then across it.
+  for (const [x, slim] of [[.02, true], [8, false]]) {
+    batch.begin(eye);
+    batch.streak(new THREE.Vector3(x, 0, -1), new THREE.Vector3(0, 0, -4), .06, 1, 1, 1);
+    const long = point(0).lerp(point(1), .5).angleTo(point(2).lerp(point(3), .5));
+    assert.ok(size(2, 3) <= long * .85 && size(0, 1) <= long * .85);
+    assert.equal(point(2).distanceTo(point(3)) < .1199, slim, 'the full width when seen from the side');
+  }
+});
+
 test('the muzzle flash lies along the barrel, differs per weapon and dims after its first frame', () => {
   const flash = createMuzzleFlash(), [petals, front] = flash.children;
   const reach = weapon => {
