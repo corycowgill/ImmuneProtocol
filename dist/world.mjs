@@ -40,7 +40,7 @@ const BLOOD = {
   },
 };
 import { terrainFor, terrainFootprints } from './terrain.mjs';
-import { climbable, suitSolids, surfaceUnder } from './solids.mjs';
+import { cameraSolids, climbable, suitSolids, surfaceUnder } from './solids.mjs';
 import { groundLevel } from './arena-scene.mjs';
 import { AbilityFX } from './ability-fx.mjs';
 import { createTurret } from './turret.mjs';
@@ -880,7 +880,7 @@ export class World {
       pivot.set(damp(pivot.x, target.x, rate, dt), damp(pivot.y, target.y, rate * .7, dt), damp(pivot.z, target.z, rate, dt));
     }
     this.thirdFollowing = true;
-    const pose = thirdPersonPose({ ...player, x: pivot.x, y: pivot.y, z: pivot.z }, this.thirdAim, sim.solids, floorHeight);
+    const pose = thirdPersonPose({ ...player, x: pivot.x, y: pivot.y, z: pivot.z }, this.thirdAim, cameraSolids(sim.solids, sim.area), floorHeight);
     const previous = this.thirdReach ?? pose.reach;
     this.thirdReach = pose.reach < previous || reduceMotion ? pose.reach : damp(previous, pose.reach, 5, dt);
     const scale = pose.reach > 1e-3 ? this.thirdReach / pose.reach : 1;

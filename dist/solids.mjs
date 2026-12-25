@@ -107,6 +107,19 @@ export function suitSolids(area, obstacles) {
   return Object.freeze(solids.map(Object.freeze));
 }
 
+// The same for the third-person camera (third-person.mjs): the cells and fibrin of a clot stand out
+// over the dome a suit climbs, and one of them between the camera and the suit would hide it whole.
+const CLOT_CELLS = { out: 1.32, up: .29 };
+const cameraScenery = new WeakMap();
+export function cameraSolids(solids, area) {
+  if (area !== 'artery') return solids;
+  if (!cameraScenery.has(solids)) {
+    cameraScenery.set(solids, [...solids, ...solids.filter(solid => solid.kind === 'dome')
+      .map(({ x, z, r, c, half }) => Object.freeze({ x, z, r: r * CLOT_CELLS.out, c, half: half + r * CLOT_CELLS.up, kind: 'dome' }))]);
+  }
+  return cameraScenery.get(solids);
+}
+
 // The span [bottom, top] of a solid's body over the highest point of a suit-sized footprint at
 // (x, z), or null where the footprint misses it.
 export function solidSpan(solid, x, z, footprint = SUIT_RADIUS) {
