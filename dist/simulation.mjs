@@ -2247,8 +2247,9 @@ export class Simulation {
     this.attackEvent(enemy, 'impact', 'tissue', enemy.attackAnchor ?? enemy);
     if (enemy.attackAnchor && !this.junctionGashOpened && !this.failedNode) {
       this.junctionGashOpened = true;
+      // The id is how a co-op client recognises it as what its suit is repairing.
       this.gash = {
-        ...anchor, branch: enemy.branch, node: enemy.node, nodeId: enemy.nodeId, drainPerSecond: JUNCTION_GASH_DRAIN,
+        id: 'gash', ...anchor, branch: enemy.branch, node: enemy.node, nodeId: enemy.nodeId, drainPerSecond: JUNCTION_GASH_DRAIN,
         sealRemaining: JUNCTION_GASH_SEAL_POINTS, sealRequired: JUNCTION_GASH_SEAL_POINTS,
       };
       this.events.push({ type: 'gash', stage: 'open', branch: enemy.branch, nodeId: enemy.nodeId, ...anchor });
