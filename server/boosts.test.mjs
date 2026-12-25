@@ -228,20 +228,21 @@ test('antibody arc: every third hit jumps on, and waits charged for company', ()
   for (let i = 0; i < 2; i++) sim.hitEnemy(target, 20, false, target, 'player', sim);
   assert.equal(near.health, 500);
   sim.hitEnemy(target, 20, false, target, 'player', sim);
-  assert.equal(near.health, 480);
+  const arc = 20 * BOOST_POWER.arc[0].share;
+  assert.equal(near.health, 500 - arc);
   assert.equal(far.health, 500);
   assert.equal(shown(sim, 'arc').length, 1);
   sim.enemies = [target];
   for (let i = 0; i < 6; i++) sim.hitEnemy(target, 20, false, target, 'player', sim);
   sim.enemies = [target, near];
   sim.hitEnemy(target, 20, false, target, 'player', sim);
-  assert.equal(near.health, 460, 'the next hit with company arcs at once');
+  assert.equal(near.health, 500 - arc * 2, 'the next hit with company arcs at once');
   sim.hitEnemy(target, 20, false, target, 'turret');
   assert.equal(sim.arcHits, 0, "a turret's hits are not the suit's");
 });
 
 test('phagocyte: close kills mend the suit, distant ones do not', () => {
-  const sim = field(['phagocyte'], [0, -5], [0, -30]);
+  const sim = field(['phagocyte'], [0, -3], [0, -8]);
   const [close, far] = sim.enemies;
   sim.player.health = 50;
   sim.hitEnemy(far, 1e4, false, far, 'player', sim);
