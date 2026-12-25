@@ -16,7 +16,7 @@ const TAU = Math.PI * 2;
 const VERTEX_HEAD = SHEET_GLSL + /* glsl */ `
   attribute vec2 root;
   #ifdef USE_MORPHTARGETS
-    attribute vec2 rootNext;
+    attribute vec4 rootNext;
   #endif
   varying vec2 vRoot;
   varying vec4 vRootTone;
@@ -29,7 +29,13 @@ const vertexBody = (sway, drape) => /* glsl */ `
     // Nearly small enough on screen for its next, coarser mesh: it is drawn on the way to that shape.
     if (morphTargetInfluences[0] > 0.) {
       transformed += getMorph(gl_VertexID, 0, 0).xyz * morphTargetInfluences[0];
-      vRoot = mix(root, rootNext, morphTargetInfluences[0]);
+      vRoot = mix(root, rootNext.xy, morphTargetInfluences[0]);
+      #ifdef USE_MAP
+        vMapUv = (mapTransform * vec3(mix(uv, rootNext.zw, morphTargetInfluences[0]), 1.)).xy;
+      #endif
+      #ifdef USE_NORMALMAP
+        vNormalMapUv = (normalMapTransform * vec3(mix(uv, rootNext.zw, morphTargetInfluences[0]), 1.)).xy;
+      #endif
     }
   #endif
   #ifdef USE_INSTANCING
@@ -129,13 +135,15 @@ export function morphing(levels) {
   levels.forEach(([geometry], level) => {
     const { spots } = LAYOUTS.get(geometry), next = levels[level + 1]?.[0], { find } = LAYOUTS.get(next ?? geometry);
     const { position, normal, root } = geometry.attributes, count = position.count;
-    const moved = new Float32Array(count * 3), leaned = new Float32Array(count * 3), foot = root && Float32Array.from(root.array);
+    const moved = new Float32Array(count * 3), leaned = new Float32Array(count * 3);
+    // [foot, shade, u, v] there: what a rooted() material asks of a corner.
+    const grain = geometry.attributes.uv, foot = root && Float32Array.from({ length: count * 4 }, (_, i) => (i % 4 < 2 ? root : grain).array[(i >> 2) * 2 + i % 2]);
     if (next) for (let i = 0; i < count; i++) {
-      const at = [0, 0, 0], up = [0, 0, 0], ground = [0, 0], corners = find(spots[i]);
+      const at = [0, 0, 0], up = [0, 0, 0], ground = [0, 0, 0, 0], corners = find(spots[i]);
       // What the next level leaves out sinks into the floor.
       if (!corners) {
         moved[i * 3 + 1] = Math.min(0, -.05 - position.array[i * 3 + 1]);
-        foot[i * 2] = 1;
+        foot[i * 4] = 1;
         continue;
       }
       for (const [corner, weight] of corners) {
@@ -143,16 +151,16 @@ export function morphing(levels) {
           at[k] += next.attributes.position.array[corner * 3 + k] * weight;
           up[k] += next.attributes.normal.array[corner * 3 + k] * weight;
         }
-        if (foot) for (let k = 0; k < 2; k++) ground[k] += next.attributes.root.array[corner * 2 + k] * weight;
+        if (foot) for (let k = 0; k < 4; k++) ground[k] += next.attributes[k < 2 ? 'root' : 'uv'].array[corner * 2 + k % 2] * weight;
       }
       const length = Math.hypot(...up) || 1;
       for (let k = 0; k < 3; k++) {
         moved[i * 3 + k] = at[k] - position.array[i * 3 + k];
         leaned[i * 3 + k] = up[k] / length - normal.array[i * 3 + k];
       }
-      foot?.set(ground, i * 2);
+      foot?.set(ground, i * 4);
     }
-    if (foot) geometry.setAttribute('rootNext', new THREE.BufferAttribute(foot, 2));
+    if (foot) geometry.setAttribute('rootNext', new THREE.BufferAttribute(foot, 4));
     geometry.morphAttributes = { position: [new THREE.BufferAttribute(moved, 3)], normal: [new THREE.BufferAttribute(leaned, 3)] };
     geometry.morphTargetsRelative = true;
   });

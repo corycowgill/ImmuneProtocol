@@ -994,7 +994,7 @@ function minutiae(root, random, place, area, time) {
   hair.onBeforeCompile = shader => {
     shader.uniforms.pictureRows = PICTURE_ROWS;
     shader.vertexShader = 'attribute float hair;\nuniform float pictureRows;\nvarying float vHair;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      float hairLeast = 1.5 * distance((modelMatrix * vec4(position, 1.)).xyz, cameraPosition) / (projectionMatrix[1][1] * pictureRows);
+      float hairLeast = 2. * distance((modelMatrix * vec4(position, 1.)).xyz, cameraPosition) / (projectionMatrix[1][1] * pictureRows);
       vHair = min(1., hair / hairLeast);
       transformed += normal * max(0., hairLeast - hair);`);
     shader.fragmentShader = 'varying float vHair;\n' + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vHair;');
