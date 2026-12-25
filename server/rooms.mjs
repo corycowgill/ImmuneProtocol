@@ -20,9 +20,10 @@ const MAX_ROOMS = 24;
 const MAX_LOOK = 1200;
 // A client this many snapshots behind (its line is slow, or this host is short of CPU to pack them)
 // is sent no more until it catches up. The events it missed ride along with the next one it gets.
-// Behind for as long as the limit, its line is taken for dead.
+// After that many skipped in a row (six seconds of play) its line is taken for dead. Counted in
+// ticks, not by the clock, so a host that stood still for a while does not blame the players.
 const MAX_UNSENT = 8;
-const STALL_LIMIT_MS = 6000;
+const MAX_SKIPPED = 6 * TICK_RATE;
 const MAX_HELD_EVENTS = 800;
 const EMPTY_INPUT = Object.freeze({});
 // One-frame presses a slow tick must not drop.
@@ -168,7 +169,7 @@ export class CoopRooms {
   }
 
   connect(client) {
-    const connection = { client, room: null, player: null, rateStarted: 0, messages: 0, unsent: 0, behindSince: 0, held: [] };
+    const connection = { client, room: null, player: null, rateStarted: 0, messages: 0, unsent: 0, skipped: 0, held: [] };
     client.alive = true;
     client.on('pong', () => { client.alive = true; });
     client.on('message', (data, isBinary) => {
@@ -522,11 +523,10 @@ export class CoopRooms {
     if (connection.unsent >= MAX_UNSENT && room.phase === 'playing') {
       connection.held.push(...events);
       if (connection.held.length > MAX_HELD_EVENTS) connection.held.splice(0, connection.held.length - MAX_HELD_EVENTS);
-      connection.behindSince ||= Date.now();
-      if (Date.now() - connection.behindSince > STALL_LIMIT_MS) connection.client.terminate();
+      if (++connection.skipped > MAX_SKIPPED) connection.client.terminate();
       return;
     }
-    connection.behindSince = 0;
+    connection.skipped = 0;
     const state = room.simulation.snapshotFor(player.id);
     // Someone who joined at the checkpoint has no suit in the match that just ended.
     if (!state) return;
