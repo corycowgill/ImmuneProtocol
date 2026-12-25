@@ -322,7 +322,7 @@ function greatVessel(vessel) {
   const across = Math.max(ARTERY_VESSEL_SCALE[0], ARTERY_VESSEL_SCALE[2]);
   const path = points.map(point => new THREE.Vector3(...point));
   const length = path.reduce((sum, point, i) => sum + (i ? point.distanceTo(path[i - 1]) : 0), 0);
-  const geometry = tubeGeometry(path, radius, (along, total) => vesselRadius(vessel, along, total) / radius, THREE.MathUtils.clamp(Math.ceil(length / (radius * 1.2)), 28, 110), radius > .5 ? 16 : 12);
+  const geometry = tubeGeometry(path, radius, (along, total) => vesselRadius(vessel, along, total) / radius, THREE.MathUtils.clamp(Math.ceil(length / (radius * (vessel.sunk ? .55 : 1.2))), 28, 160), radius > .5 ? 16 : 12);
   const uv = geometry.attributes.uv;
   const around = Math.max(1, Math.round(TAU * radius * across / 5.2));
   for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * around);
