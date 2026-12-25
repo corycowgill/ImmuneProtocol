@@ -45,7 +45,7 @@ import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, q
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
 import { hudFeed } from './hud-feed.mjs';
 import { game, touchTurret, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
-import { announce, applyEvents, clearAnnouncement } from './field-events.mjs';
+import { announce, applyEvents, clearAnnouncement, nextAnnouncement } from './field-events.mjs';
 import {
   canvas, clearControls, commands, controllerFrame, controls, input, keys, pauseDialog, releaseMouse, requestMouse,
   configureController, rumblePad, syncControllerAudioHint, touch, touchControls, companionReady,
@@ -1444,7 +1444,7 @@ function playFrame(now) {
     session.damageTimer = Math.max(0, session.damageTimer - dt);
     if (session.announcementTimer > 0) {
       session.announcementTimer -= dt;
-      if (session.announcementTimer <= 0) clearAnnouncement();
+      if (session.announcementTimer <= 0) nextAnnouncement();
     }
     if (dt > 0) {
       const phase = session.sim.phase;

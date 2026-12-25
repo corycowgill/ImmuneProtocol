@@ -275,11 +275,16 @@ function shieldedHint() {
   return kind === 'brain' ? 'Armoured · shoot the brain' : 'Shielded';
 }
 
+// Whether the Mega Virus's successor in the finale has had the bar.
+let succeeded = false;
 function bossPanel() {
   // In the finale the Mega Virus stays as sim.boss once it is down; the Mega Nano Bot that
-  // follows it takes over the bar.
-  const levelBoss = levelBossStatus(session.sim);
-  const boss = session.sim.boss && !(levelBoss && session.sim.boss.state === 'defeated') ? session.sim.boss : null;
+  // follows it takes over the bar, and gives it back to nobody.
+  const levelBoss = levelBossStatus(session.sim), virusDown = session.sim.boss?.state === 'defeated';
+  if (!virusDown) succeeded = false;
+  else if (levelBoss) succeeded = true;
+  else if (succeeded) return null;
+  const boss = session.sim.boss && !(levelBoss && virusDown) ? session.sim.boss : null;
   if (levelBoss && !boss) {
     // The same bar serves every level boss: its name and health. What it is doing shows only in
     // the boss itself, except for a boss with weak points, which says where to shoot.
@@ -359,6 +364,8 @@ function gastricPanel() {
 
 // Clears what the HUD remembers between frames, for a fresh mission.
 export function resetHud() {
+  succeeded = false;
+  hudFeed.bannersNext.length = 0;
   Object.assign(hudFeed, { score: null, banner: null, outro: null, prompt: null, special: null, training: null, hint: null, forecast: null });
   hudFeed.hits.length = 0;
   outroSecond = 0;

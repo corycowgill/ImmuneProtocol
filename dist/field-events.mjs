@@ -17,8 +17,22 @@ export function announce(title, detail = '', duration = 2.45, tone = '') {
   hudFeed.banner = { title, detail, tone, duration };
   session.announcementTimer = duration;
 }
+// The finale's news comes a step apart, so each piece waits until the one before it has been read.
+// `sound` plays when it shows.
+function announceNext(title, detail, duration, tone, sound) {
+  hudFeed.bannersNext.push({ title, detail, tone, duration, sound });
+  if (!hudFeed.banner) nextAnnouncement();
+}
+// The announcement on screen has run its time.
+export function nextAnnouncement() {
+  const next = hudFeed.bannersNext.shift();
+  if (!next) return clearAnnouncement();
+  announce(next.title, next.detail, next.duration, next.tone);
+  if (next.sound) session.audio.play(next.sound);
+}
 export function clearAnnouncement() {
   hudFeed.banner = null;
+  hudFeed.bannersNext.length = 0;
   session.announcementTimer = 0;
 }
 
@@ -129,8 +143,7 @@ export function applyEvents() {
     if (event.type === 'levelBoss') {
       // The finale's second act: the Mega Virus is down, and something worse is on its way.
       if (event.stage === 'incoming') {
-        session.audio.play({ type: 'boss', stage: 'warning', x: event.x, z: event.z });
-        announce('WARNING · ' + event.name.toUpperCase() + ' INBOUND', 'THE BRAIN WAS ONLY ITS PROCESSOR', 3.6, 'danger');
+        announceNext('WARNING · ' + event.name.toUpperCase() + ' INBOUND', 'THE BRAIN WAS ONLY ITS PROCESSOR', 3.6, 'danger', { type: 'boss', stage: 'warning', x: event.x, z: event.z });
       }
       // The Mega Nano Bot has its own sound set (audio.mjs NANOBOT_CUES); the generic boss cues stay out of its way.
       const ownSounds = event.boss === 'nanobot';
@@ -140,7 +153,7 @@ export function applyEvents() {
       if (event.stage === 'ability' && event.ability === 'emp') announce('EMP', 'TURRETS AND DRONES OFFLINE', 2, 'danger');
       if (event.stage === 'arrive') {
         if (!ownSounds) session.audio.play({ type: 'boss', stage: 'phase', x: event.x, z: event.z });
-        announce(event.name.toUpperCase(), event.hint, 4.2, 'danger');
+        (event.boss === 'nanobot' ? announceNext : announce)(event.name.toUpperCase(), event.hint, 4.2, 'danger');
       }
       if (event.stage === 'defeated') {
         if (!ownSounds) session.audio.play({ type: 'boss', stage: 'defeated', x: event.x, z: event.z });
@@ -164,7 +177,8 @@ export function applyEvents() {
       if (event.stage === 'destroyed') announce('BROOD NEST DESTROYED', '+600 SCORE', 2, 'good');
     }
     if (event.type === 'cache') {
-      if (event.stage === 'spawn') announce('ANTIBODY CACHE INBOUND', 'REACH IT FOR SUIT REPAIR AND A FULL MAGAZINE', 3);
+      // The caches that drop as the finale begins leave the Mega Virus's end on screen.
+      if (event.stage === 'spawn' && session.sim.boss?.state !== 'defeated') announce('ANTIBODY CACHE INBOUND', 'REACH IT FOR SUIT REPAIR AND A FULL MAGAZINE', 3);
       if (event.stage === 'collect') {
         session.audio.play({ type: 'repair', complete: true });
         const collector = session.onlineRun ? session.sim.players?.find(player => player.id === event.playerId) : null;
