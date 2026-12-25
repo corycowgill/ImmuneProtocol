@@ -543,7 +543,7 @@ function makeHeartChamber(scene, skin, glow, random) {
   const papillary = living(skin, { color: 0xd08e94, roughness: .5, clearcoat: .66, sheen: .4, sheenColor: 0xf09a92 });
   const tendon = skin({ color: 0xe6b0a8, roughness: .44, clearcoat: .72 });
   const clot = living(skin, { color: 0xa04650, roughness: .38, clearcoat: .82, clearcoatRoughness: .2 });
-  const lobe = texturedLobe(1, 31, 19, .20);
+  const lobe = texturedLobe(1, 56, 34, .20);
   const valveAngles = HEART_VALVES.map(valve => Math.atan2(valve.z / CHAMBER_DEPTH, valve.x / CHAMBER_WIDTH));
   const nearValve = (angle, reach = .2) => valveAngles.some(a => Math.abs(Math.atan2(Math.sin(angle - a), Math.cos(angle - a))) < reach);
 
@@ -571,7 +571,7 @@ function makeHeartChamber(scene, skin, glow, random) {
   addMesh(chamber, joinTubes(ridges), muscle);
 
   // Papillary muscles: thick fleshy pillars (solid in the simulation) with chordae to the roof.
-  const chordae = [];
+  const chordae = [], intoRoof = (x, z) => new THREE.Vector3(x, roofHeight(x, z, roofScale('heart')) + .1 + random() * .4, z);
   for (const [x, z, radius] of HEART_OBSTACLES.slice(HEART_VALVES.length * 4, HEART_VALVES.length * 4 + 4)) {
     addMesh(chamber, lobe, papillary, new THREE.Vector3(x, 1.6, z), [radius * 1.05, 3.4, radius * 1.05]);
     addMesh(chamber, lobe, papillary, new THREE.Vector3(x * .99, 4.4, z * .99), [radius * .78, 2.3, radius * .78])
@@ -581,7 +581,7 @@ function makeHeartChamber(scene, skin, glow, random) {
     for (let i = 0; i < fans; i++) {
       const angle = i / fans * TAU + random() * .4;
       const spread = 4 + random() * 5;
-      const top = new THREE.Vector3(x + Math.cos(angle) * spread, 11.5 + random() * 1.2, z + Math.sin(angle) * spread);
+      const top = intoRoof(x + Math.cos(angle) * spread, z + Math.sin(angle) * spread);
       const start = new THREE.Vector3(x + Math.cos(angle) * .5, 5.6, z + Math.sin(angle) * .5);
       const mid = start.clone().lerp(top, .5);
       mid.y -= .6;
@@ -592,8 +592,8 @@ function makeHeartChamber(scene, skin, glow, random) {
   for (let i = 0; i < 10; i++) {
     const angle = random() * TAU;
     const reach = 18 + random() * 18;
-    const a = new THREE.Vector3(Math.cos(angle) * reach, 11 + random(), Math.sin(angle) * reach * 1.3);
-    const b = new THREE.Vector3(-a.x * (.4 + random() * .4), 11.5 + random(), -a.z * (.4 + random() * .4));
+    const a = intoRoof(Math.cos(angle) * reach, Math.sin(angle) * reach * 1.3);
+    const b = intoRoof(-a.x * (.4 + random() * .4), -a.z * (.4 + random() * .4));
     const mid = a.clone().lerp(b, .5);
     mid.y -= 2 + random() * 2.5;
     chordae.push(tubeGeometry([a, mid, b], .09 + random() * .08, .7, 30, 6));

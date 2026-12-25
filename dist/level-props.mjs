@@ -1550,8 +1550,9 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
     } else if (area === 'junction') {
       rivers.push(river(spread([[-48, 9, -40], [-24, 12, -30], [0, 13, -36], [24, 12, -30], [48, 9, -40]]), 3.2, 13, .5, 2));
     } else {
-      // The heart's roof is low: its river runs just under it, corner to corner between the valves.
-      rivers.push(river([[-44, 9.5, 46], [-20, 10.8, 22], [0, 11.2, 0], [20, 10.8, -22], [44, 9.5, -46]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), 3, 16, .5, 2));
+      // The heart's roof is low: its river runs just under it, corner to corner between the valves,
+      // out of one wall and into the other.
+      rivers.push(river([[-54, 8.6, 56.5], [-44, 9.5, 46], [-20, 10.8, 22], [0, 11.2, 0], [20, 10.8, -22], [44, 9.5, -46], [54, 8.6, -56.5]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), 3, 16, .5, 2));
     }
     for (const flow of rivers) vesselSheath(root, flow, 0xffc2bc);
     // Ground-level torrents race along both walls just outside the playable floor. The heart's
