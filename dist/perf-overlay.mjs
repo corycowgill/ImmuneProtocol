@@ -203,7 +203,9 @@ export class PerfOverlay {
     if (renderer && world) {
       const gl = this.gl, ratio = renderer.getPixelRatio() / (globalThis.devicePixelRatio || 1);
       const dynamic = world.fixedScale == null && world.renderScale?.enabled !== false;
-      gpu += `  ${gl.drawingBufferWidth}×${gl.drawingBufferHeight} ${Math.round(ratio * 100)}% ${dynamic ? 'dynamic' : 'fixed'} ${world.quality[0].toUpperCase() + world.quality.slice(1)}`;
+      // After the quality, the steps of detail the governor has taken from it.
+      const lean = world.renderScale?.step ? ' -' + world.renderScale.step : '';
+      gpu += `  ${gl.drawingBufferWidth}×${gl.drawingBufferHeight} ${Math.round(ratio * 100)}% ${dynamic ? 'dynamic' : 'fixed'} ${world.quality[0].toUpperCase() + world.quality.slice(1)}${lean}`;
       lines.push(gpu, `${count(this.calls ?? 0)} draws  ${count(this.triangles ?? 0)} tris  ${info.programs?.length ?? 0} shaders`);
       const heap = globalThis.performance?.memory?.usedJSHeapSize;
       lines.push(`${info.memory.textures} textures  ${info.memory.geometries} geometries${heap ? `  ${Math.round(heap / 1048576)} MB heap` : ''}`);

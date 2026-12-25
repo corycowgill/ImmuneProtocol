@@ -374,5 +374,7 @@ export async function prepareMission(world, sim, onProgress = () => {}) {
   world.drawFrame(false);
   // Wait for the pre-rendered frame and uploads to actually finish on the GPU.
   await gpuIdle(world.renderer, nextTask);
+  // At display size, once: what the card can hold here (World.measureSpeed; safe to leave out).
+  await world.measureSpeed?.();
   onProgress(100, 'Insertion site ready');
 }

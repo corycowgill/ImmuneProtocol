@@ -602,7 +602,7 @@ const SHELL_MAP = /* glsl */ `
     vec4 secondTex = shellDetail > .5 ? textureNoTile(shellSecondMap, mat2(.8, -.6, .6, .8) * vMapUv * .7 + vec2(.2, .53)) : baseTex;
     float baseHeight = dot(baseTex.rgb, vec3(.333)), secondHeight = dot(secondTex.rgb, vec3(.333));
     // Low detail keeps to the first tissue, without working out where the second would lie.
-    if (shellDetail >= .5) shellBlend = smoothstep(.0, .22, shellFbm(sw * .045) + (secondHeight - baseHeight) * .9 - .42);
+    if (shellDetail >= .5) shellBlend = smoothstep(.0, .22, shellFbm(sw * .045) + (secondHeight - baseHeight) * .9 - .42) * min(1., shellDetail * 2. - 1.); // (eased out by World.fadeDetail)
     vec3 albedo = mix(baseTex.rgb, secondTex.rgb * shellSecond, shellBlend);
     // Broad blotches of lighter and darker tissue; the lighter ones are thin, and let light through.
     float broad = shellFbm(sw * .028 + 3.);

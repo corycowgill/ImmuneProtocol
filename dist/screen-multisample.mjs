@@ -1,10 +1,11 @@
 // Multisampling for whatever draws straight to the screen, without a multisampled canvas.
 //
-// Desktop post-processing owns its own targets. Low draws directly to the
-// canvas. High on constrained devices uses this separate multisampled buffer.
+// Desktop post-processing owns its own targets and Low there draws directly to the canvas.
+// Phones and tablets use this separate multisampled buffer.
 // three.js decides tone mapping and colour output by whether it draws to the screen, so it still
 // believes it does: while this draws, binding the screen (framebuffer null) binds this one.
 const SAMPLES = 4;
+const DEPTH = [0x8d00], COLOR = [0x8ce0]; // DEPTH_ATTACHMENT, COLOR_ATTACHMENT0
 
 export class ScreenMultisample {
   // Above `maxPixels` (a large tablet's screen on a tight memory budget) it draws directly.
@@ -20,6 +21,13 @@ export class ScreenMultisample {
     this.failed = this.samples < 2;
     const bind = this.bind = gl.bindFramebuffer.bind(gl);
     gl.bindFramebuffer = (target, framebuffer) => bind(target, framebuffer === null && this.active ? this.framebuffer : framebuffer);
+    // A phone out of graphics memory takes the context away. The buffers went with it, and asking
+    // for them again would ask for the same trouble.
+    renderer.domElement?.addEventListener?.('webglcontextlost', () => {
+      this.framebuffer = this.color = this.depth = null;
+      this.width = this.height = 0;
+      this.failed = true;
+    });
   }
 
   // Runs `draw` (which renders to the screen) into the multisampled framebuffer, then resolves it
@@ -43,9 +51,13 @@ export class ScreenMultisample {
       const { width, height } = this;
       // The first resolve is checked: clear anything already pending first.
       if (!this.checked) gl.getError();
-      this.bind(gl.READ_FRAMEBUFFER, this.framebuffer);
+      // Nothing reads the depth again, nor the samples once they are resolved: told so in time, a
+      // phone's card, which draws tile by tile, never writes them out to memory.
+      this.bind(gl.FRAMEBUFFER, this.framebuffer);
+      gl.invalidateFramebuffer(gl.FRAMEBUFFER, DEPTH);
       this.bind(gl.DRAW_FRAMEBUFFER, null);
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, COLOR);
       // three.js's record says the screen is bound; now it truly is.
       this.bind(gl.FRAMEBUFFER, null);
       if (!this.checked) {
@@ -64,6 +76,7 @@ export class ScreenMultisample {
     if (this.framebuffer && width === this.width && height === this.height) return true;
     const { gl } = this;
     this.release();
+    while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost()); // Whatever was pending is not ours.
     const color = gl.createRenderbuffer(), depth = gl.createRenderbuffer(), framebuffer = gl.createFramebuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, color);
     // The resolve needs the canvas's own format: no alpha channel when the canvas has none.
@@ -74,7 +87,8 @@ export class ScreenMultisample {
     this.bind(gl.FRAMEBUFFER, framebuffer);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
-    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    // Asked outright: a phone short of memory may refuse the storage yet call the buffer complete.
+    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE && gl.getError() === gl.NO_ERROR;
     // Back to what three.js last bound (its record of the screen).
     this.bind(gl.FRAMEBUFFER, null);
     Object.assign(this, { framebuffer, color, depth, width, height });
@@ -85,7 +99,7 @@ export class ScreenMultisample {
     return complete;
   }
 
-  // High quality has no use for it; it is made again the next time the screen is drawn directly.
+  // Made again the next time it is drawn into.
   release() {
     const { gl } = this;
     if (this.framebuffer) gl.deleteFramebuffer(this.framebuffer);

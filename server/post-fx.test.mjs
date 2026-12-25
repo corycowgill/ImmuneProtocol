@@ -288,3 +288,35 @@ test('every arena keeps detail in its shadows and room in its highlights', () =>
     assert.ok(Math.max(...look.lift, ...look.shadowTone) <= .008, area + ' shadows are not washed with colour');
   }
 });
+
+test('a stretched picture is sharpened, a picture at the screen\'s own size is not', () => {
+  const renderer = fakeRenderer(), fx = new PostFX(renderer);
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), { crisp } = fx.finish.uniforms;
+  const at = stretch => { fx.stretch = stretch; fx.render(scene, camera, scene, camera, 0, false); return crisp.value; };
+  assert.equal(at(1), 0);
+  assert.equal(at(.8), 0); // A canvas finer than the screen.
+  assert.ok(at(1.25) > .2 && at(1.25) < .4);
+  // All of it at 60 % resolution, and no more below that.
+  assert.ok(Math.abs(at(1 / .6) - .6) < 1e-9);
+  assert.equal(at(4), .6);
+  fx.dispose();
+});
+
+test('a slow card\'s detail fades to exactly what the leaner pipeline draws', () => {
+  const renderer = fakeRenderer(), fx = new PostFX(renderer);
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const seen = () => { fx.render(scene, camera, scene, camera, 0, false); return [fx.combine.uniforms.reflections.value ? fx.reflection.uniforms.reflectStrength.value : 0, fx.finish.uniforms.dofSize.value, fx.air.uniforms.aoStrength.value]; };
+  const [reflect, dof, contact] = seen();
+  assert.ok(reflect > 0 && dof > 0 && contact > 0);
+  fx.finery = .5;
+  const half = seen();
+  assert.ok(half[0] < reflect && half[0] > 0 && half[2] === contact);
+  fx.finery = 0;
+  const bare = seen();
+  fx.setQuality('medium');
+  assert.deepEqual(seen(), bare);
+  assert.deepEqual(bare.slice(0, 2), [0, 0]);
+  fx.contact = 0;
+  assert.equal(seen()[2], 0);
+  fx.dispose();
+});
