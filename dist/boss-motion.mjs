@@ -45,10 +45,27 @@ const ACTS = {
   'pulse-warning': 1.2, split: .8, smash: .6, volley: .35, seed: .6, latch: .5,
 };
 
+// The simulation points a boss where it is going, or at what it is about to strike, from one step to
+// the next. What is drawn swings its weight round to that: it gathers speed and settles, briskly
+// enough (half a turn in about .7 s) to be on its mark well before any wind-up runs out.
+const TURN = Object.freeze({ spring: 10, limit: 7 });
+const FULL_TURN = Math.PI * 2;
+// A blow throws the body from reared back to flung forward: hard, but over two or three frames that
+// show it on the way (radians, and lengths of its own size, a second), not between one and the next.
+const SNAP = Object.freeze({ tilt: 12, size: 7 });
+const toward = (from, to, most) => from + clamp(to - from, -most, most);
+function turnToward(motion, heading, dt) {
+  motion.yaw ??= heading;
+  const off = heading - motion.yaw, turn = off - FULL_TURN * Math.round(off / FULL_TURN), { spring, limit } = TURN;
+  motion.turning = clamp((motion.turning + spring * spring * turn * dt) / (1 + 2 * spring * dt + spring * spring * dt * dt), -limit, limit);
+  return motion.yaw += motion.turning * dt;
+}
+
 function motionOf(view) {
   return view.bossMotion ??= {
     lean: 0, roll: 0, speed: 0, gait: 0, last: null, act: null, actTime: 0, tell: null, emerge: 0,
-    hidden: false, shudder: new THREE.Vector3(), tip: new THREE.Vector2(), state: null, pump: 0,
+    hidden: false, yaw: null, turning: 0, shudder: new THREE.Vector3(), tip: new THREE.Vector2(), state: null, pump: 0,
+    tilt: new THREE.Vector2(), size: new THREE.Vector3(1, 1, 1), breath: 0, beat: 0,
   };
 }
 
@@ -84,7 +101,9 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
 
   // Travel: speed along and across its heading, from how far it moved this frame.
   let forward = 0, side = 0;
-  const heading = enemy.heading || 0;
+  // Out of sight in its burrow it can turn as it likes.
+  if (enemy.hidden) motion.yaw = null, motion.turning = 0;
+  const heading = turnToward(motion, enemy.heading || 0, dt);
   if (motion.last && dt > 0) {
     const dx = enemy.x - motion.last.x, dz = enemy.z - motion.last.z;
     // A jump of several metres is a teleport (a burrow and resurface), not travel.
@@ -142,7 +161,9 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
       sy -= settle; sx += settle * .5; sz += settle * .5;
     }
     // Breathing scale throb (faster through a warning).
-    const breathe = Math.sin(clock * (2 + windup * 7) + phase) * (.014 + windup * .02);
+    // (Its rate changes, so its phase is run up: the clock times a changing rate would strobe.)
+    motion.breath += dt * (2 + windup * 7);
+    const breathe = Math.sin(motion.breath + phase) * (.014 + windup * .02);
     sx += breathe; sz += breathe; sy -= breathe;
 
     // Anticipation: rear back, rise and coil; a shudder that builds to the release.
@@ -153,8 +174,9 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
       sy += (.05 + .06 * held) * k; sx -= (.03 + .05 * held) * k; sz -= (.03 + .05 * held) * k;
       const amount = .014 * scale * windup ** 2;
       motion.shudder.set((Math.random() - .5) * amount, (Math.random() - .5) * amount * .5, (Math.random() - .5) * amount);
-      glow += windup * 1.1 * (.65 + .35 * Math.sin(clock * (8 + windup * 22)));
-    } else motion.shudder.set(0, 0, 0);
+      motion.beat += dt * (8 + windup * 22);
+      glow += windup * 1.1 * (.65 + .35 * Math.sin(motion.beat));
+    } else motion.beat = 0, motion.shudder.set(0, 0, 0);
 
     // A charge: low, long and forward; a stun: slumped and wobbling.
     pitch += charging * .22;
@@ -284,8 +306,11 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
 
   const height = enemy.boss === 'tapeworm' || enemy.segmentOf ? Math.min(enemy.y, WORM * scale) : enemy.y;
   view.model.position.set(enemy.x, height + (floats ? 0 : floorHeight(enemy.x, enemy.z)) + lift, enemy.z).add(motion.shudder);
-  view.model.rotation.set(pitch, heading, roll);
-  view.model.scale.set(sx, sy, sz).multiplyScalar(scale);
+  const { tilt, size } = motion, most = enemy.hidden || reduceMotion ? Infinity : dt;
+  tilt.set(toward(tilt.x, pitch, SNAP.tilt * most), toward(tilt.y, roll, SNAP.tilt * most));
+  size.set(toward(size.x, sx, SNAP.size * most), toward(size.y, sy, SNAP.size * most), toward(size.z, sz, SNAP.size * most));
+  view.model.rotation.set(tilt.x, heading, tilt.y);
+  view.model.scale.copy(size).multiplyScalar(scale);
 
   // The membrane: hotter through a warning, white on a hit, red as it roars, pulsing when exposed.
   const membrane = view.attackMembrane;

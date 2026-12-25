@@ -125,6 +125,22 @@ test('the missile salvo hits the marked circles and nowhere else', () => {
   assert.equal(clear.sim.player.health, safe);
 });
 
+test('it swings its cannon onto the sweep through the warning, its parts with it, and is on it when it fires', () => {
+  const { sim, boss } = arena();
+  settle(sim, boss);
+  boss.cooldown = 0; boss.attackIndex = 1;
+  let last = boss.heading, most = 0, off = 9;
+  run(sim, NANOBOT_RULES.sweep.warning + 2, () => {
+    sim.player.health = 100;
+    const turn = boss.heading - last;
+    most = Math.max(most, Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))));
+    last = boss.heading;
+    if (boss.laser?.stage === 'warn') off = Math.abs(Math.atan2(Math.sin(boss.heading - boss.sweep.from), Math.cos(boss.heading - boss.sweep.from)));
+  });
+  assert.ok(most <= NANOBOT_RULES.sweepRate * DT + .01, `it turned ${(most * 57.3).toFixed(0)} degrees in a step`);
+  assert.ok(off < .02, 'on its mark as the warning ends');
+});
+
 test('the laser sweep hits a suit standing in it, not one jumping it or behind scenery', () => {
   const sweep = () => {
     const { sim, boss } = arena();

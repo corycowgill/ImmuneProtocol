@@ -8,6 +8,9 @@ import * as THREE from './vendor/three.module.js';
 import { baseFloorHeight, floorHeight } from './arena-scene.mjs';
 import { FLOOR_GLSL } from './ground-ring.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
+import { CLENCH_LIMIT } from './boss-motion.mjs';
+import { setClench } from './enemy-models.mjs';
+import { keepArmsLength } from './pathogen-views.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
 import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
 
@@ -340,7 +343,7 @@ export class DeathFX {
   // A torn piece of the pathogen itself: its own skin outside, raw tissue in its colour inside.
   // Flies glowing with the death flash and cools as it falls. Without a skin (a placeholder
   // model), a wet chunk stands in.
-  fragment(origin, skin, gore, { size = .4, speed = 4, up = 4, life = 2.6, heat = 0xffffff, out = null } = {}) {
+  fragment(origin, skin, gore, { size = .4, speed = 4, up = 4, life = 2.6, heat = 0xffffff, from = null } = {}) {
     if (!skin) return this.chunk(origin, gore, { size: size * .7, speed, up, life });
     const item = this.fragmentPool.pop();
     if (!item) return this.chunk(origin, gore, { size: size * .7, speed, up, life });
@@ -364,8 +367,9 @@ export class DeathFX {
     spin.set((this.random() - .5) * 9, (this.random() - .5) * 9, (this.random() - .5) * 9);
     item.size.set(s, s, s);
     mesh.scale.copy(item.size);
-    const offset = out ?? { x: dx, y: .2, z: dz };
-    mesh.position.set(origin.x + offset.x * size * .6, origin.y + offset.y * size * .6, origin.z + offset.z * size * .6);
+    // `from`: metres from the middle it tears off at, anywhere over the body.
+    const rise = from == null ? .2 : this.random() * 1.5 - .6, level = from == null ? size * .6 : from * Math.sqrt(1 - Math.min(1, rise * rise));
+    mesh.position.set(origin.x + dx * level, origin.y + rise * (from ?? size * .6), origin.z + dz * level);
     // Skin side facing out of the body it was torn from.
     this.restEuler.set(0, 0, this.random() * TAU);
     mesh.quaternion.setFromEuler(this.restEuler);
@@ -413,10 +417,11 @@ export class DeathFX {
 
   // With reduced motion it is a dim swell of the colour, with no white in it: a boss's death alone
   // sets off a dozen, one after another.
-  flash(point, color, size, life = .2) {
+  // `wide`: how wide it starts, in sizes.
+  flash(point, color, size, life = .2, wide = 1.2) {
     const calm = this.reduceMotion;
-    this.fx?.sprite(this.fx.glow, point, { size: size * 1.2, grow: size * (calm ? 3 : 9), life: calm ? life * 2 : life, color, opacity: calm ? .3 : 1, fadeIn: calm ? .08 : 0 });
-    if (!calm) this.fx?.sprite(this.fx.flare, point, { size: size * .8, grow: size * 5, life: life * .7, color: 0xffffff, opacity: .9 });
+    this.fx?.sprite(this.fx.glow, point, { size: size * wide, grow: size * (calm ? 3 : 9), life: calm ? life * 2 : life, color, opacity: calm ? .3 : 1, fadeIn: calm ? .08 : 0 });
+    if (!calm) this.fx?.sprite(this.fx.flare, point, { size: size * wide * .67, grow: size * 5, life: life * .7, color: 0xffffff, opacity: .9 });
   }
 
   mist(point, color, size, count, { rise = .5, life = 1.2, opacity = .5 } = {}) {
@@ -609,7 +614,7 @@ export class DeathFX {
     }
     if (view.motion && !reduceMotion) {
       view.motion.mixer.update(dt * 2.4);
-      if (view.motion.clench !== undefined) view.motion.influences[view.motion.clench] = Math.max(-1, Math.min(1, clench));
+      setClench(view.motion, clench * (CLENCH_LIMIT[corpse.enemy.boss] ?? 1));
     }
     const shadow = view.shadow;
     if (lying) {
@@ -622,6 +627,8 @@ export class DeathFX {
     }
     shadow.position.set(model.position.x, this.ground(model.position.x, model.position.z, model.position.y) + .1, model.position.z);
     shadow.scale.setScalar(Math.max(.01, corpse.radius * 1.4 * (model.scale.x / Math.max(.001, size.x))) * (corpse.scale > 1 ? 1.3 : 1));
+    // One shot at arm's length swells to twice its size, white-hot: it is thrown back as it does.
+    if (recipe.style !== 'engulf') keepArmsLength(this.world, corpse.enemy, view, dt);
     return true;
   }
 
@@ -676,7 +683,10 @@ export class DeathFX {
       const jolt = reduceMotion ? 0 : Math.sin(since * 41) * .05 * spasm;
       const melt = Math.max(0, Math.min(1, (corpse.t - (corpse.duration - .85)) / .85));
       const ease = melt * melt * (3 - 2 * melt);
-      sx *= (1 + jolt + .45 * ease); sz *= (1 - jolt + .45 * ease); sy *= (1 - jolt - .85 * ease);
+      // It flattens along whichever of its own axes stands up now, not along its height in life: one
+      // lying on its side was drawn up into a spike instead.
+      const [ux, uy, uz] = this.upright(model.rotation);
+      sx *= 1 + jolt + ease * (.45 - 1.3 * ux); sz *= 1 - jolt + ease * (.45 - 1.3 * uz); sy *= 1 - jolt + ease * (.45 - 1.3 * uy);
       model.position.y -= corpse.radius * .55 * ease;
       this.darken(view.attackMembrane, view, .2 + .8 * ease);
       if (!reduceMotion && melt > 0 && (corpse.tick -= dt) <= 0) {
@@ -686,8 +696,15 @@ export class DeathFX {
           { size: .14, grow: .9, life: .45, color: recipe.gore, opacity: .55, vx: 0, vy: .5, vz: 0 });
       }
     } else this.glow(view.attackMembrane, view, recipe.flash, 1.4 * (1 - fall));
-    model.scale.set(sx, Math.max(.02, sy), sz);
+    model.scale.set(Math.max(.02, sx), Math.max(.02, sy), Math.max(.02, sz));
     return clench;
+  }
+
+  // How much each of a turned body's own axes stands upright, 0 to 1.
+  upright(rotation) {
+    TMP.copy(Y_AXIS).applyQuaternion(ROLL.setFromEuler(rotation).invert());
+    const { smoothstep } = THREE.MathUtils;
+    return [smoothstep(Math.abs(TMP.x), .1, .7), smoothstep(Math.abs(TMP.y), .1, .7), smoothstep(Math.abs(TMP.z), .1, .7)];
   }
 
   // A drone that loses power: it sparks, smokes and tumbles, then blows apart on the floor.
@@ -908,11 +925,12 @@ export class DeathFX {
     const reduce = this.reduceMotion;
     switch (recipe.style) {
       case 'rupture': {
-        this.flash(point, recipe.flash, size, .2);
+        // The flash takes over at the width the body had swollen to, and its skin flies from where it was.
+        this.flash(point, recipe.flash, size, .2, 3.6);
         this.world.burst(point.x, point.y, point.z, recipe.gore, reduce ? 14 : 48, 4 * Math.sqrt(size));
         this.world.burst(point.x, point.y, point.z, recipe.flash, reduce ? 6 : 16, 2.4 * Math.sqrt(size));
         // Mostly torn body wall, with wet lumps from inside.
-        this.tear(point, corpse, Math.ceil(recipe.chunks * .8), { size: .42 * size, speed: (recipe.splash ? 5 : 4) * Math.sqrt(size), up: 4.4 * Math.sqrt(size) });
+        this.tear(point, corpse, Math.ceil(recipe.chunks * .8), { from: size * 1.05, size: .42 * size, speed: (recipe.splash ? 5 : 4) * Math.sqrt(size), up: 4.4 * Math.sqrt(size) });
         this.gore(point, recipe, size, Math.ceil(recipe.chunks * .5), { speed: recipe.splash ? 5 : 4 });
         this.mist(point, recipe.gore, size * 1.8, reduce ? 2 : this.low ? 3 : 6, { rise: .35, life: 1.1, opacity: .55 });
         this.splat(point.x, point.z, recipe.gore, recipe.splat * size, { from: point.y });

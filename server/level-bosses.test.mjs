@@ -153,6 +153,35 @@ test('Tapeworm: the head is shielded until every segment is destroyed', () => {
   assert.ok(boss.damageScale > 1);
 });
 
+test('Tapeworm: its body bends along the path of its head, and closes a gap without a jump', () => {
+  const { sim, boss } = summon('intestines');
+  const segments = () => sim.enemies.filter(enemy => enemy.segmentOf === boss.id);
+  let turned = 0, moved = 0;
+  const run = seconds => {
+    for (let i = 0; i < seconds * 60; i++) {
+      const before = new Map(segments().map(s => [s, { x: s.x, z: s.z, heading: s.heading }]));
+      sim.step(1 / 60, {});
+      sim.player.health = 100;
+      for (const node of sim.nodes) node.health = 100;
+      for (const [s, was] of before) {
+        const turn = s.heading - was.heading;
+        turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))));
+        moved = Math.max(moved, Math.hypot(s.x - was.x, s.z - was.z));
+      }
+    }
+  };
+  fight(sim, 5);
+  run(10);
+  assert.ok(turned < .12, `a segment turned ${(turned * 57.3).toFixed(0)} degrees in a frame`);
+  assert.ok(moved < .25, `a segment moved ${moved.toFixed(2)} m in a frame`);
+  sim.hitEnemy(segments()[2], 1e5, false, segments()[2], 'player', sim);
+  run(3);
+  assert.ok(moved < .35, `closing the gap a segment moved ${moved.toFixed(2)} m in a frame`);
+  const chain = [boss, ...segments()], gaps = chain.slice(1).map((s, i) => Math.hypot(s.x - chain[i].x, s.z - chain[i].z));
+  assert.equal(gaps.length, 6);
+  assert.ok(gaps.every(gap => gap > 2 && gap < 3.8), 'and it is closed: ' + gaps.map(gap => gap.toFixed(1)));
+});
+
 test('Biofilm Colossus and Rogue Macrophage: regrowth, splits, the pull and its break', () => {
   const colon = summon('colon');
   Object.assign(colon.sim.player, { x: colon.boss.x + 40, z: colon.boss.z });

@@ -45,12 +45,33 @@ export const BOSS_MODELS = Object.freeze([...new Set([...Object.values(LEVEL_BOS
 // middle while it is whole, then from side to side. Each is open floor, clear of every pillar.
 export const SCREAMER_SPOTS = Object.freeze([[0, .05], [.3, .25], [-.3, .25]]);
 const SEGMENTS = 7;
-const SEGMENT = Object.freeze({ health: 360, radius: 1.25, y: 1.3, scale: 2.3, score: 150, spacing: 3.4 });
+// `spacing` metres apart along the head's path, `reach` of it either side of the middle setting how a
+// segment lies, and closing a gap ahead of it at `closing` metres a second over the head's own pace.
+const SEGMENT = Object.freeze({ health: 360, radius: 1.25, y: 1.3, scale: 2.3, score: 150, spacing: 3.4, reach: 1.1, closing: 5 });
+
+// How far back along the head's path each segment is.
+const lengthsBack = new WeakMap();
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const livingSuits = sim => sim.activeSuits().filter(({ player }) => player.health > 0);
 
 const nearestSuit = bossSuit;
+
+// Points a given distance along a path from its start, for distances asked for in rising order.
+function alongPath(path) {
+  let i = 1, passed = 0;
+  return target => {
+    for (; i < path.length; i++) {
+      const step = distance(path[i - 1], path[i]);
+      if (passed + step >= target && step > 0) {
+        const t = (target - passed) / step;
+        return { x: path[i - 1].x + (path[i].x - path[i - 1].x) * t, z: path[i - 1].z + (path[i].z - path[i - 1].z) * t };
+      }
+      passed += step;
+    }
+    return path[path.length - 1];
+  };
+}
 
 const weakestNode = sim => [...sim.nodes].filter(n => n.health > 0).sort((a, b) => a.health - b.health)[0] ?? sim.objective;
 
@@ -506,22 +527,19 @@ const BEHAVIOURS = {
     const trail = sim.bossTrail ??= [{ x: boss.x, z: boss.z }];
     if (distance(trail[0], boss) > .35) trail.unshift({ x: boss.x, z: boss.z });
     trail.length = Math.min(trail.length, 220);
-    // Each surviving segment sits a fixed distance back along the head's path, closing up gaps.
+    // Each surviving segment follows a fixed distance back along the head's path. One whose
+    // neighbour was shot away hurries up the path to close the gap.
+    const at = alongPath([boss, ...trail]);
     segments.sort((a, b) => a.order - b.order).forEach((segment, index) => {
-      let remaining = (index + 1) * SEGMENT.spacing;
-      let at = trail[trail.length - 1];
-      for (let i = 1; i < trail.length; i++) {
-        const step = distance(trail[i - 1], trail[i]);
-        if (step >= remaining) {
-          const t = remaining / step;
-          at = { x: trail[i - 1].x + (trail[i].x - trail[i - 1].x) * t, z: trail[i - 1].z + (trail[i].z - trail[i - 1].z) * t };
-          break;
-        }
-        remaining -= step;
-      }
-      segment.heading = Math.atan2(segment.x - at.x || 1e-6, segment.z - at.z) + Math.PI;
-      segment.x = at.x;
-      segment.z = at.z;
+      const place = (index + 1) * SEGMENT.spacing;
+      const back = Math.max(place, (lengthsBack.get(segment) ?? place) - SEGMENT.closing * dt);
+      lengthsBack.set(segment, back);
+      // It lies along the piece of path it covers, so it bends with the turns instead of facing
+      // whichever way one step of the path ran.
+      const front = at(back - SEGMENT.reach), middle = at(back), rear = at(back + SEGMENT.reach);
+      if (distance(front, rear) > .1) segment.heading = Math.atan2(front.x - rear.x, front.z - rear.z);
+      segment.x = middle.x;
+      segment.z = middle.z;
       segment.node = boss.node;
       segment.nodeId = boss.nodeId;
     });

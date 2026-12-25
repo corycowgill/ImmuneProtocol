@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { CACHE, NEST } from '../dist/field-objectives.mjs';
-import { ARENA, Simulation } from '../dist/simulation.mjs';
+import { ARENA, Simulation, movementStandIn } from '../dist/simulation.mjs';
 
 const STEP = 1 / 30;
 const idle = {};
@@ -50,6 +50,22 @@ test('brood nests appear far from the nodes, hatch larvae and hold the wave open
   const cleared = playUntil(sim, (_, events) => events.some(event => event.type === 'wave' && event.stage === 'clear'), idle, 20);
   assert.ok(cleared.some(event => event.type === 'wave' && event.stage === 'clear'));
   assert.deepEqual(sim.pickups, []);
+});
+
+test('a nest is solid: a suit that walks at one ends up beside it, and prediction agrees', () => {
+  const sim = new Simulation('artery');
+  sim.start();
+  playUntil(sim, state => state.wave === 2 && state.enemies.some(enemy => enemy.nest));
+  const nest = sim.enemies.find(enemy => enemy.nest), away = Math.hypot(nest.x, nest.z), { player } = sim;
+  sim.enemies = [nest];
+  Object.assign(player, { x: nest.x * (1 - 5 / away) + .1, z: nest.z * (1 - 5 / away), yaw: Math.atan2(-nest.x, -nest.z) });
+  const ghost = movementStandIn(sim);
+  for (let i = 0; i < 60; i++) {
+    for (const mover of [sim, ghost]) Simulation.prototype.movePlayer.call(mover, STEP, { moveX: 0, moveZ: 1, lookX: 0, lookY: 0 });
+    assert.ok(Math.hypot(player.x - nest.x, player.z - nest.z) > NEST.solid - .05);
+  }
+  assert.ok(Math.hypot(player.x - nest.x, player.z - nest.z) < NEST.solid + 1.5, 'it did walk up to it');
+  assert.ok(Math.hypot(ghost.player.x - player.x, ghost.player.z - player.z) < .01);
 });
 
 test('the last wave roots two nests and scripted encounters have none', () => {

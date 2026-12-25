@@ -138,6 +138,53 @@ test('a boss rears back through its warning and slams forward as it lands', () =
   assert.ok(view.model.scale.y < enemy.scale, 'and squashed');
 });
 
+test('a boss is drawn swinging round to a new heading, and is on it well before a wind-up ends', () => {
+  const world = fakeWorld(), view = bossView(), enemy = boss({ boss: 'thrombus' });
+  const frame = () => { world.clock += 1 / 60; poseBoss(world, enemy, view, 1 / 60, false); return view.model.rotation.y; };
+  const off = yaw => Math.abs(Math.atan2(Math.sin(yaw - enemy.heading), Math.cos(yaw - enemy.heading)));
+  assert.equal(frame(), 0, 'it starts on its heading');
+  // The simulation turns it right round in a step, and onto its next charge again before it is there.
+  for (const heading of [Math.PI * .98, -2, 6]) {
+    enemy.heading = heading;
+    let last = view.model.rotation.y;
+    for (let i = 0; i < 55; i++) {
+      const yaw = frame();
+      assert.ok(Math.abs(yaw - last) < .13, `turned ${((yaw - last) * 57.3).toFixed(0)} degrees in a frame`);
+      last = yaw;
+    }
+    assert.ok(off(last) < .05, `${(off(last) * 57.3).toFixed(0)} degrees off after .9 s`);
+  }
+  // Under the floor it turns unseen.
+  enemy.hidden = true; frame(); enemy.heading += 2; frame(); enemy.hidden = false;
+  assert.ok(off(frame()) < .01);
+});
+
+test('a blow swings a boss through the frames between, at any hour of a mission', () => {
+  const world = fakeWorld(), view = bossView(), enemy = boss({ boss: 'thrombus' });
+  const tell = { kind: 'slam', x: 0, z: 0, radius: 9, duration: 1.2, remaining: 1.2 };
+  world.clock = 600;
+  let last = null, turned = 0, sized = 0, lit = 0, flips = 0, rose = 0;
+  for (let i = 0; i < 240; i++) {
+    const left = 1.2 - i / 60;
+    enemy.telegraph = left > 0 ? tell : null;
+    tell.remaining = left;
+    enemy.warning = enemy.telegraph ? 'SLAM' : '';
+    world.clock += 1 / 60;
+    poseBoss(world, enemy, view, 1 / 60, false);
+    const { rotation, scale } = view.model, glow = view.attackMembrane.emissiveIntensity;
+    if (last) {
+      turned = Math.max(turned, Math.abs(rotation.x - last.x));
+      sized = Math.max(sized, Math.abs(scale.y - last.y) / enemy.scale);
+      if (left > 0) { const rise = Math.sign(glow - last.glow); flips += rise !== rose; rose = rise; lit = Math.max(lit, Math.abs(glow - last.glow)); }
+    }
+    last = { x: rotation.x, y: scale.y, glow };
+  }
+  assert.ok(turned > .1 && turned < .21, `pitched ${turned.toFixed(2)} in a frame`);
+  assert.ok(sized < .13, `squashed ${sized.toFixed(2)} in a frame`);
+  // A pulse that quickens, not a strobe.
+  assert.ok(flips < 16 && lit < .5, `the glow turned ${flips} times, ${lit.toFixed(2)} in a frame`);
+});
+
 test('hits flash a boss white and events drive its acts', () => {
   const world = fakeWorld();
   const view = bossView();

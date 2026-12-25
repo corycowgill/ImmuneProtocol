@@ -46,8 +46,9 @@ const ATTACKS = Object.freeze([
 export const NANOBOT_RULES = Object.freeze({
   enter: 3.6, enterHeight: 16,
   // While shielded it turns on the spot (radians a second), faster when its pylons are all
-  // on the far side, so no pylon stays out of reach; turnRate caps how fast it swings round.
-  spin: .45, fastSpin: 1.2, turnRate: 2.4,
+  // on the far side, so no pylon stays out of reach; turnRate caps how fast it swings round, and
+  // sweepRate how fast it brings its cannon to bear, which is well inside a sweep's warning.
+  spin: .45, fastSpin: 1.2, turnRate: 2.4, sweepRate: 4.4,
   // The shield stays down this long once its pylons fall, the first part of it reeling.
   exposed: 12, reel: 3,
   // A pylon's and the brain's hit spheres, in metres.
@@ -211,10 +212,14 @@ function turn(sim, boss, suit, dt) {
     boss.spin = ((boss.spin ?? 0) + dt * (hidden ? fastSpin : spin)) % (Math.PI * 2);
   }
   const target = facing + (boss.shielded ? boss.spin ?? 0 : 0);
+  swing(boss, target, turnRate * dt);
+}
+
+function swing(boss, target, most) {
   // Kept apart from heading, which drifting toward its anchor also sets.
   const current = boss.turned ?? boss.heading ?? target;
   const delta = Math.atan2(Math.sin(target - current), Math.cos(target - current));
-  boss.turned = boss.heading = current + Math.max(-turnRate * dt, Math.min(turnRate * dt, delta));
+  boss.turned = boss.heading = current + Math.max(-most, Math.min(most, delta));
 }
 
 function startAttack(sim, boss, attack, suit, phase, helpers) {
@@ -241,7 +246,6 @@ function startAttack(sim, boss, attack, suit, phase, helpers) {
     const half = phase.sweep / 2, side = boss.attackIndex % 2 ? 1 : -1;
     boss.sweep = { from: toSuit - half * side, to: toSuit + half * side, elapsed: 0, duration: 2.1 + phase.sweep * .25, tick: 0 };
     boss.timer = rules.sweep.warning;
-    boss.heading = boss.sweep.from;
     helpers.warn(boss, 'LASER SWEEP · JUMP IT OR TAKE COVER');
     helpers.telegraph(boss, 'sweep', rules.sweep.warning, rules.sweep.length, { from: boss.sweep.from, to: boss.sweep.to });
     helpers.emit(sim, boss, 'ability', { ability: 'sweep' });
@@ -309,7 +313,11 @@ function clip(obstacles, from, to) {
 function stepSweep(sim, boss, dt, helpers) {
   const { sweep } = NANOBOT_RULES;
   const state = boss.sweep;
-  if (boss.timer > 0) { aimBeam(sim, boss, state.from, 'warn'); return; }
+  if (boss.timer > 0) {
+    swing(boss, state.from, NANOBOT_RULES.sweepRate * dt);
+    aimBeam(sim, boss, state.from, 'warn');
+    return;
+  }
   if (!state.elapsed) helpers.emit(sim, boss, 'ability', { ability: 'sweep-fire', duration: state.duration });
   state.elapsed += dt;
   const t = Math.min(1, state.elapsed / state.duration);

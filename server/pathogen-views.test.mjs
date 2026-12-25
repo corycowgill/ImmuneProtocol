@@ -5,7 +5,7 @@ import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { World } from '../dist/world.mjs';
 import { addPathogenRim, createGuardCarapace } from '../dist/enemy-models.mjs';
-import { STRIKE_TIME, aimGlint, attackHeat, blockShot } from '../dist/pathogen-views.mjs';
+import { STRIKE_TIME, aimGlint, attackHeat, blockShot, bodyShape, skinPoint } from '../dist/pathogen-views.mjs';
 
 const SPECIES = ['virus', 'bacillus', 'spore', 'phage', 'flagellate', 'splitter', 'blister', 'filovirus', 'amoeba', 'rogue', 'guard'];
 
@@ -18,8 +18,11 @@ function stage(types = SPECIES) {
     if (type === 'guard') { const plates = new THREE.Group(); plates.name = 'guard-carapace'; model.add(plates); }
     return [type, model];
   }));
+  // Well off, so nothing is drawn clear of the eye (keepArmsLength) unless a test means it to be.
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 1, 80);
   return Object.assign(Object.create(World.prototype), {
-    scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), enemyModels: models, enemyViews: new Map(), enemyPool: new Map(),
+    scene: new THREE.Scene(), camera, enemyModels: models, enemyViews: new Map(), enemyPool: new Map(),
     shadowGeometry: new THREE.PlaneGeometry(2, 2), shadowMaterial: new THREE.MeshBasicMaterial(), random: () => .5, clock: 0,
   });
 }
@@ -163,4 +166,101 @@ test('the Shellback\'s plates cover the front that turns shots, and no more', ()
   // guardFaces (simulation.mjs) turns shots from within acos(.55) of its heading, on the level.
   assert.ok(Math.abs(across - Math.acos(.55)) < .16, `on the level it reaches ${(across * 57.3).toFixed(0)} degrees`);
   assert.ok(widest < Math.acos(.55) + .16);
+});
+
+// The largest turn, shift and change of shape between one frame and the next while `play` runs.
+function smoothest(world, body, frames, play) {
+  const most = { turn: 0, move: 0, size: 0 };
+  let last = null;
+  for (let i = 0; i < frames; i++) {
+    play(i / 60, i);
+    step(world, [body]);
+    const { quaternion, position, scale } = world.enemyViews.get(body.id).model;
+    if (last) {
+      most.turn = Math.max(most.turn, quaternion.angleTo(last.quaternion) * 57.3);
+      most.move = Math.max(most.move, position.distanceTo(last.position));
+      most.size = Math.max(most.size, Math.abs(scale.x - last.scale.x), Math.abs(scale.y - last.scale.y), Math.abs(scale.z - last.scale.z));
+    }
+    last = { quaternion: quaternion.clone(), position: position.clone(), scale: scale.clone() };
+  }
+  return most;
+}
+
+test('a strike, a grab and a machine taking aim are seen on the way there, not only before and after', () => {
+  const world = stage([...SPECIES, 'rogue-bot', 'crawler']);
+  const act = (body, action, from, length) => time => { if (time >= from && time < from + length) body.action = action, body.actionProgress = (time - from) / length; };
+  const strike = enemy('virus', { heading: 1 }), coil = act(strike, 'virus-windup', .2, 1), leap = act(strike, 'virus-pounce', 1.2, .4), rest = act(strike, 'virus-recover', 1.6, .5);
+  const pounce = smoothest(world, strike, 126, time => { coil(time); leap(time); rest(time); });
+  assert.ok(pounce.turn < 26 && pounce.size < .2, JSON.stringify(pounce));
+  // Swimming one way, it takes hold of tissue that lies the other.
+  const node = { x: 0, y: 1, z: 9 }, worm = enemy('filovirus', { heading: Math.PI, node }), pull = act(worm, 'bacillus-windup', .8, .5), tear = act(worm, 'bacillus-tear', 1.3, .4);
+  Object.assign(world, { tetherStart: new THREE.Vector3(), tetherEnd: new THREE.Vector3(), tetherDirection: new THREE.Vector3(), tetherGeometry: new THREE.BufferGeometry(), tetherMaterial: new THREE.MeshBasicMaterial() });
+  const grab = smoothest(world, worm, 100, time => { worm.latched = time > .3; worm.heading = worm.latched ? 0 : Math.PI; pull(time); tear(time); });
+  assert.ok(grab.turn < 18 && grab.move < .12, JSON.stringify(grab));
+  assert.ok(Math.abs(world.enemyViews.get(worm.id).facing) < .1, 'and it faces what it holds');
+  for (const type of ['rogue-bot', 'crawler']) {
+    const machine = enemy(type), lock = act(machine, 'laser-windup', .5, 1), { turn } = smoothest(world, machine, 90, time => { machine.heading = time < .5 ? 0 : 3; lock(time); });
+    assert.ok(turn < 15, `${type} turned ${turn.toFixed(0)} degrees in a frame`);
+    assert.ok(Math.abs(world.enemyViews.get(machine.id).facing - 3) < .03, `${type} is on its aim as it fires`);
+  }
+});
+
+// A body is drawn where it is unless that puts the eye, or a suit on screen, inside it.
+const inside = (view, x, y, z) => {
+  const shape = bodyShape(view), { position, rotation, scale } = view.model;
+  const dx = x - position.x, dz = z - position.z, s = Math.sin(rotation.y), c = Math.cos(rotation.y);
+  return Math.hypot((dx * c - dz * s) / (shape.x * scale.x), (y - position.y - shape.middle * scale.y) / (shape.y * scale.y), (dx * s + dz * c) / (shape.z * scale.z)) < 1;
+};
+
+test('a body that crosses the eye is drawn round it, never over it, and without a jump', () => {
+  for (const type of SPECIES) for (const aside of [0, .05, .4]) {
+    const world = stage([type]), body = enemy(type, { x: -6, y: 1.5, heading: Math.PI / 2 });
+    world.camera.position.set(0, 1.7, aside);
+    step(world, [body]);
+    const view = world.enemyViews.get(body.id), last = view.model.position.clone();
+    let nearest = 9;
+    for (let i = 0; i < 240; i++) {
+      body.x = Math.min(6, body.x + 7 / 60);
+      step(world, [body]);
+      const { position } = view.model;
+      assert.ok(!inside(view, 0, 1.7, aside), `${type} is over the eye at ${body.x.toFixed(2)}`);
+      const moved = Math.hypot(position.x - last.x, position.z - last.z);
+      assert.ok(moved < .55, `${type} jumped ${moved.toFixed(2)} m at ${body.x.toFixed(2)}`);
+      last.copy(position);
+      nearest = Math.min(nearest, Math.hypot(position.x, position.z - aside));
+    }
+    assert.ok(nearest > .9 && nearest < 2.6, `${type} passed at ${nearest.toFixed(2)} m`);
+    assert.ok(strayed(world, body) < .02, `${type} is drawn where it is once past`);
+  }
+});
+
+test('a body at the eye stays in line with where it is, so a shot at it goes through both', () => {
+  const world = stage(['virus']), body = enemy('virus', { x: .5, y: 1.6, z: -.3 });
+  world.camera.position.set(0, 1.7, 0);
+  for (let i = 0; i < 30; i++) step(world, [body]);
+  const view = world.enemyViews.get(body.id), { position } = view.model;
+  assert.ok(!inside(view, 0, 1.7, 0));
+  assert.ok(Math.abs(Math.atan2(position.x, position.z) - Math.atan2(body.x, body.z)) < .1);
+  assert.ok(Math.abs(view.shadow.position.x - position.x) < .3 && Math.abs(view.shadow.position.z - position.z) < .3, 'its shadow under it');
+  // The shot starts inside the simulated body, so it is reported at the eye; what shows is on the skin.
+  const at = skinPoint(view, { x: 0, y: 1.7, z: 0 }, world.camera.position, new THREE.Vector3());
+  assert.ok(at.distanceTo(world.camera.position) > .3 && at.dot(position) > 0);
+  // And back, unhurried, when the eye leaves.
+  world.camera.position.set(0, 1.7, 30);
+  let last = position.clone();
+  for (let i = 0; i < 60; i++) { step(world, [body]); last = position.clone(); }
+  assert.ok(last.distanceTo(new THREE.Vector3(body.x, last.y, body.z)) < .1);
+});
+
+test('suits on screen keep bodies out of theirs, and one that holds on is let in', () => {
+  const world = stage(['amoeba', 'latcher']), suit = { x: 0, y: 1.7, z: 0 };
+  world.drawnSuits = [suit];
+  const body = enemy('amoeba', { x: .2, y: 1.4 }), holder = enemy('latcher', { x: 0, y: 1.7, z: -.5, action: 'cling' });
+  for (let i = 0; i < 20; i++) step(world, [body, holder]);
+  assert.ok(!inside(world.enemyViews.get(body.id), 0, 1.4, 0));
+  assert.ok(strayed(world, holder) < .3);
+  // What is rooted to the spot is never slid along the floor.
+  const nest = enemy('amoeba', { nest: true, scale: 3.4, x: .4 });
+  step(world, [nest]);
+  assert.ok(strayed(world, nest) < 1e-9);
 });

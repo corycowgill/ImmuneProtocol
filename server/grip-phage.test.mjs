@@ -177,3 +177,50 @@ test('a swarmer closing on a suit coils, then lunges in to pouncing range', () =
   assert.ok(windups >= 2, 'the coil and the pounce both warn the suit');
   assert.ok(Math.hypot(virus.x - sim.player.x, virus.z - sim.player.z) < 3.7, 'it reached pouncing range');
 });
+
+test('a virus that pounces on a suit strikes it, stops at arm\'s length and bounces back out', () => {
+  const sim = field(), { player } = sim;
+  const virus = sim.createEnemy('virus', 0, 14 - 6.5, sim.nodes[0]);
+  virus.y = sim.player.y;
+  virus.lungeCooldown = 0;
+  virus.heading = 0; // facing the suit
+  sim.enemies.push(virus);
+  const actions = new Set();
+  let windups = 0;
+  for (let i = 0; i < 240 && !actions.has('virus-windup'); i++) {
+    sim.events = [];
+    // It keeps the suit in sight.
+    sim.ai.controllers.get(virus.id)?.memory.observe('player:solo', sim.player, sim.clock, { visible: true });
+    sim.step(DT, { moveX: 0, moveZ: 0, lookX: 0, lookY: 0 });
+    actions.add(virus.action);
+    windups += sim.events.filter(event => event.type === 'enemyAttack' && event.stage === 'windup').length;
+  }
+  assert.ok(actions.has('virus-coil'), 'it coils first');
+  assert.ok(actions.has('virus-dash'), 'then darts in');
+  assert.ok(actions.has('virus-windup'), 'and the usual pounce follows');
+  assert.ok(windups >= 2, 'the coil and the pounce both warn the suit');
+  assert.ok(Math.hypot(virus.x - sim.player.x, virus.z - sim.player.z) < 3.7, 'it reached pouncing range');
+});
+
+test('a virus that pounces on a suit strikes it, stops at arm\'s length and bounces back out', () => {
+  const sim = new Simulation('artery', { terrain: false });
+  sim.start();
+  sim.enemies = [];
+  sim.obstacles = [];
+  const { player } = sim;
+  Object.assign(player, { x: 0, z: 14, yaw: 0, health: 100 });
+  const virus = sim.createEnemy('virus', 0, 11, sim.nodes[0]);
+  virus.y = player.y;
+  sim.enemies.push(virus);
+  sim.startEnemyAttack(virus, player, 'player');
+  let nearest = 9, struck = false;
+  for (let i = 0; i < 60 * 4 && virus.action !== 'idle'; i++) {
+    sim.enemies = [virus];
+    sim.step(DT, {});
+    nearest = Math.min(nearest, Math.hypot(virus.x - player.x, virus.z - player.z));
+    struck ||= player.health < 100;
+  }
+  assert.ok(struck, 'the blow lands');
+  assert.ok(nearest > virus.radius + .5 && nearest < virus.radius + 1, `its middle came to ${nearest.toFixed(2)} m`);
+  assert.ok(Math.hypot(virus.x - player.x, virus.z - player.z) > virus.radius + 1.3, 'and it is clear of the suit again');
+});
