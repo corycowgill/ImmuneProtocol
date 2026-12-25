@@ -1,4 +1,5 @@
 import { arteryClotHeight } from './solids.mjs';
+import { ARTERY_VALVE } from './artery-vessels.mjs';
 import * as THREE from './vendor/three.module.js';
 import { chunkInstances, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
 import { floorLayout } from './floor-layout.mjs';
@@ -581,6 +582,7 @@ function vesselSheath(root, flow, color) {
   };
   material.customProgramCacheKey = () => 'vessel-sheath';
   const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 160, flow.radius * 1.35, 18, flow.path.closed), material);
+  mesh.name = 'river-sheath';
   mesh.renderOrder = 2;
   root.add(mesh);
   return mesh;

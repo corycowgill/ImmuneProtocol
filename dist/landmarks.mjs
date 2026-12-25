@@ -20,7 +20,9 @@
 // matrices a frame. Low quality hides the costliest pieces.
 import * as THREE from './vendor/three.module.js';
 import { ARENA_GROWTH, grow } from './arena-scale.mjs';
+import { arteryVesselFeet, arteryVesselFootprints } from './artery-vessels.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
+import { JUNCTION_INLETS } from './simulation.mjs';
 import { bioMaterial, lumpySphere, mergeGeometries, strand, seeded, SplineCurve } from './level-props.mjs';
 import { particles } from './level-details.mjs';
 
@@ -1047,11 +1049,16 @@ function bloodstream(root, random, time, place, area) {
   root.add(network);
   // Cholesterol crystals erupting from fatty plaques at the walls (the heart's walls hold its valves).
   if (!heart) {
-    const avoid = area === 'artery' ? [[0, grow(-57), 18]] : [];
+    // They keep clear of the great valve and of every vessel low enough to meet one in the artery, of
+    // the two tunnels and the feet of the veins over them in the junction.
+    const avoid = area === 'artery' ? [[0, grow(-57), 18], ...arteryVesselFootprints(7, 4.6)]
+      : Object.values(JUNCTION_INLETS).flatMap(({ x, z }) => [[4, -1, 10.5], [14, -11, 10], [11, 26.6, 6]].map(([dx, dz, r]) => [x + Math.sign(x) * dx, z + dz, r]));
     const spots = wallSpots(random, area, 7, { min: .97, max: 1.02, avoid });
     for (const spot of spots) spot.y = floorAt(place, spot.x, spot.z);
     cholesterolPlaques(root, random, spots, time);
   }
+  // The great vessels stand in their own shade where they come up out of the floor.
+  if (area === 'artery') for (const [x, z, r] of arteryVesselFeet()) contact(x, z, r * 2.1, .85);
   if (area === 'junction') for (const z of [-grow(17), grow(17)]) stentArch(root, time, z, place);
   if (heart) {
     // The pacemaker: a knot of wound fibres at the top of the roof that lights up with every beat,

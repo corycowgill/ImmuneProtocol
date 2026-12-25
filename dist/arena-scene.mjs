@@ -5,7 +5,7 @@ import * as THREE from './vendor/three.module.js';
 import { JUNCTION_GASH_SITES, JUNCTION_INLETS, TISSUE_NODES } from './simulation.mjs';
 import { HEART_OBSTACLES, HEART_VALVES } from './heart-chamber.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
-import { ARTERY_VESSELS, ARTERY_VESSEL_SCALE, VESSEL_TIP } from './artery-vessels.mjs';
+import { ARTERY_VESSELS, ARTERY_VESSEL_SCALE, vesselRadius } from './artery-vessels.mjs';
 import { membraneMaps } from './arena-textures.mjs';
 import { floorTerrainHeight, groundHeight, terrainFor } from './terrain.mjs';
 import { PLAQUE_TINTS } from './terrain-view.mjs';
@@ -196,7 +196,7 @@ function tubeGeometry(points, radius, tip = .24, lengthSegments = 28, radialSegm
   for (let ring = 0; ring <= lengthSegments; ring++) {
     const along = ring / lengthSegments;
     const center = path.getPointAt(along);
-    const taper = 1 - Math.pow(along, 1.6) * (1 - tip);
+    const taper = typeof tip === 'function' ? tip(along, path.getLength()) : 1 - Math.pow(along, 1.6) * (1 - tip);
     for (let index = 0; index <= radialSegments; index++) {
       const i = ring * (radialSegments + 1) + index;
       const angle = TAU * index / radialSegments;
@@ -262,11 +262,12 @@ export function addMesh(group, geometry, material, position, scale) {
 // One great vessel (artery-vessels.mjs), before the group's stretch. Cut finely enough for its
 // size that a bend runs smoothly and the section reads round, with the tissue laid round it at
 // the floor's own scale.
-function greatVessel({ points, radius }) {
+function greatVessel(vessel) {
+  const { points, radius } = vessel;
   const across = Math.max(ARTERY_VESSEL_SCALE[0], ARTERY_VESSEL_SCALE[2]);
   const path = points.map(point => new THREE.Vector3(...point));
   const length = path.reduce((sum, point, i) => sum + (i ? point.distanceTo(path[i - 1]) : 0), 0);
-  const geometry = tubeGeometry(path, radius, VESSEL_TIP, THREE.MathUtils.clamp(Math.ceil(length / (radius * 1.2)), 28, 110), radius > .5 ? 16 : 12);
+  const geometry = tubeGeometry(path, radius, (along, total) => vesselRadius(vessel, along, total) / radius, THREE.MathUtils.clamp(Math.ceil(length / (radius * 1.2)), 28, 110), radius > .5 ? 16 : 12);
   const uv = geometry.attributes.uv;
   const around = Math.max(1, Math.round(TAU * radius * across / 5.2));
   for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * around);
