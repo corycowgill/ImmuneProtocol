@@ -1198,7 +1198,7 @@ function macrophage(root, glow, time) {
   const light = new THREE.PointLight(0xbff7e2, 0, 18, 2);
   light.position.y = 2;
   cell.group.add(light);
-  let x = 0, z = -26;
+  let x = 0, z = -26, reach = .8, grip = .2, shine = 20, glowing = .07;
   return (dt, organ, floorHeight) => {
     if (organ) {
       x = THREE.MathUtils.damp(x, organ.x, organ.phase === 'recovery' ? .5 : 1.8, dt);
@@ -1208,10 +1208,16 @@ function macrophage(root, glow, time) {
     const warning = organ?.phase === 'warning';
     cell.group.position.set(x, floorHeight(x, z) + 4.4, z);
     arms.rotation.y += dt * (active ? .9 : .2);
-    arms.scale.setScalar(active ? 1.12 + Math.sin(time.value * 4) * .05 : warning ? 1 : .8);
-    cell.reach.value.set(Math.sin(time.value * .7), -.4, Math.cos(time.value * .7), active ? .5 : .2);
-    light.intensity = active ? 160 : warning ? 60 + Math.sin(time.value * 9) * 40 : 20;
-    cell.aura.material.opacity = active ? .22 : .07;
+    // It reaches out, tightens and lights up over half a second, never from one frame to the next.
+    const ease = (from, to) => THREE.MathUtils.damp(from, to, 5, dt);
+    reach = ease(reach, active ? 1.12 + Math.sin(time.value * 4) * .05 : warning ? 1 : .8);
+    grip = ease(grip, active ? .5 : .2);
+    shine = ease(shine, active ? 160 : warning ? 60 + Math.sin(time.value * 9) * 56 : 20);
+    glowing = ease(glowing, active ? .22 : .07);
+    arms.scale.setScalar(reach);
+    cell.reach.value.set(Math.sin(time.value * .7), -.4, Math.cos(time.value * .7), grip);
+    light.intensity = shine;
+    cell.aura.material.opacity = glowing;
   };
 }
 
