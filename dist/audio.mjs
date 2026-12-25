@@ -1,5 +1,6 @@
 import { download } from './asset-loading.mjs';
 import { rest } from './background-work.mjs';
+import { offThread } from './off-thread.mjs';
 
 const MUSIC_CUES = [
   { mode: 'drift', file: 'arterial-drift.mp3', volume: 0.36 },
@@ -261,10 +262,10 @@ const SYNTHESIZED = {
     (.6 + .4 * Math.sin(t * 2 * Math.PI * 1.7)) * Math.min(1, t / .2) * Math.min(1, (1.4 - t) / .5)],
 };
 
-function synthesize(context, duration, voice) {
-  const length = Math.round(duration * SYNTH_RATE);
-  const buffer = context.createBuffer(1, length, SYNTH_RATE);
-  const data = buffer.getChannelData(0);
+// One cue's samples, worked out one by one: up to a tenth of a second for a long one.
+export function samplesOf(name) {
+  const [duration, voice] = SYNTHESIZED[name];
+  const length = Math.round(duration * SYNTH_RATE), data = new Float32Array(length);
   // One-pole low-passed noise whose cutoff each cue chooses.
   let state = 0;
   let seed = 22695477;
@@ -275,7 +276,7 @@ function synthesize(context, duration, voice) {
     return state * 3;
   };
   for (let i = 0; i < length; i++) data[i] = Math.max(-1, Math.min(1, voice(i / SYNTH_RATE, noise)));
-  return buffer;
+  return data;
 }
 
 export class GameAudio {
@@ -361,17 +362,16 @@ export class GameAudio {
         return null;
       }
     };
-    // Worked out sample by sample here, about half a second in all: one at a time.
-    const cues = (async () => {
-      for (const [name, [duration, voice]] of Object.entries(SYNTHESIZED)) {
-        await rest();
-        try {
-          this.samples.set(name, synthesize(decoder, duration, voice));
-        } catch {
-          // Missing cues fall back to silence.
-        }
+    const cues = Promise.all(Object.keys(SYNTHESIZED).filter(name => !this.samples.has(name)).map(async name => {
+      try {
+        const data = await offThread('cue', name).catch(() => rest().then(() => samplesOf(name)));
+        const buffer = decoder.createBuffer(1, data.length, SYNTH_RATE);
+        buffer.getChannelData(0).set(data);
+        this.samples.set(name, buffer);
+      } catch {
+        // Missing cues fall back to silence.
       }
-    })();
+    }));
     const effects = Promise.all(EFFECTS.filter(name => !Object.hasOwn(SYNTHESIZED, name) && !this.samples.has(name)).map(async name => {
       const buffer = await decode(`./assets/sfx/${name}.wav`);
       if (buffer) this.samples.set(name, buffer);

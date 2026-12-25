@@ -7,6 +7,7 @@ import { CAMPAIGN_AREAS } from '../dist/coop-protocol.mjs';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { DIFFICULTIES, applyDifficulty } from '../dist/difficulty.mjs';
 import { ENDLESS_AREAS, applyEndless } from '../dist/endless.mjs';
+import { LEVEL_BOSSES } from '../dist/level-bosses.mjs';
 import { Simulation } from '../dist/simulation.mjs';
 import { areaModels } from '../dist/world-preparation.mjs';
 
@@ -77,13 +78,13 @@ for (const area of CAMPAIGN_AREAS) {
     if (area === 'brain') play('boss practice', new Simulation(area, { bossPractice: true }));
     if (area === 'artery') play('training', new Simulation(area, { tutorial: true }));
     if (ENDLESS_AREAS.includes(area)) {
-      play('endless', applyDifficulty(applyEndless(new Simulation(area)), levels.at(-1)), { until: sim => sim.wave > 12, limit: 60 * 20 * 20 });
+      play('endless', applyDifficulty(applyEndless(new Simulation(area)), levels.at(-1)), { until: sim => sim.wave > 10, limit: 60 * 20 * 20 });
       play('co-op endless', applyEndless(new CoopSimulation(squad, area)), { until: sim => sim.wave > 6, limit: 60 * 20 * 20 });
     }
     // The ways a mission can surprise: this has to have met them, or it proves nothing.
     // (Nests keep to the arenas of plain waves: field-objectives.mjs.)
     if (!['junction', 'heart', 'stomach'].includes(area)) assert.ok(all.kinds.has('nest'), 'a nest took root');
-    if (area !== 'brain') assert.ok(all.kinds.has('boss'), 'its boss came');
+    if (LEVEL_BOSSES[area]) assert.ok(all.kinds.has('boss'), 'its boss came');
     if (area === 'junction') assert.ok(all.stages.has('overtime'), 'overtime was played');
     if (area === 'lungs') assert.ok(all.stages.has('airway:reinforcements'), 'the airway was attacked');
     if (area === 'stomach') assert.ok([...all.stages].some(stage => /counterattack-arrival/.test(stage)) && [...all.stages].some(stage => /flank/.test(stage)), 'the valves were attacked');

@@ -13,6 +13,10 @@ const TASKS = {
     const made = paintTissue(name);
     return { made, give: [made.albedo.buffer, made.normal.buffer] };
   },
+  async cue(name) {
+    const made = (await import('./audio.mjs')).samplesOf(name);
+    return { made, give: [made.buffer] };
+  },
 };
 
 addEventListener('message', async ({ data: { id, task, given } }) => {

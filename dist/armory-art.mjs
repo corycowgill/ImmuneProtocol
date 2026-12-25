@@ -339,24 +339,34 @@ export async function prepareArmoryArt(world, turn = rest) {
     orbitCamera.lookAt(focus);
     return orbitCamera;
   }
-  // Photographs a weapon's part cards one at a time, leaving out those there are.
+  // The armory may be open and turning something on the same bench: it is lent for one piece of work.
+  function lend(work) {
+    const shownProps = Object.values(props).map(({ view }) => view.model.visible);
+    carbine.model.visible = true;
+    for (const { view } of Object.values(props)) view.model.visible = false;
+    // Part cards are framed with the weapon square at the origin.
+    turntable.position.set(0, 0, 0);
+    turntable.rotation.set(0, 0, 0);
+    carbine.model.position.set(0, 0, 0);
+    try {
+      return work();
+    } finally {
+      carbine.model.visible = !shownProps.some(Boolean);
+      Object.values(props).forEach(({ view }, index) => { view.model.visible = shownProps[index]; });
+    }
+  }
+  // Photographs a weapon's part cards one at a time, leaving out those there are. (null: a pause.)
   function* photographCards(weapon, done) {
     const base = loadoutWithWeapon(DEFAULT_WEAPON_LOADOUT, 'primary', weapon);
     for (const [slot, { options }] of Object.entries(WEAPON_SLOTS)) {
       let parts = null;
       for (const option of Object.keys(options)) {
         if (done[slot]?.[option]) continue;
-        // The armory may be open and turning a weapon on the same bench: it is lent for one picture.
-        const shownProps = Object.values(props).map(({ view }) => view.model.visible);
-        carbine.model.visible = true;
-        for (const { view } of Object.values(props)) view.model.visible = false;
-        // Part cards are framed with the weapon square at the origin.
-        turntable.position.set(0, 0, 0);
-        turntable.rotation.set(0, 0, 0);
-        carbine.model.position.set(0, 0, 0);
-        let picture;
-        try {
-          parts ??= slotParts({ ...base, weapon }, slot);
+        if (!parts) {
+          parts = lend(() => slotParts({ ...base, weapon }, slot));
+          yield null;
+        }
+        const picture = lend(() => {
           carbine.setLoadout({ ...base, weapon, [slot]: option });
           if (weapon === 'carbine') {
             const view = CARD_VIEWS[slot];
@@ -372,11 +382,8 @@ export async function prepareArmoryArt(world, turn = rest) {
           }
           cardCamera.updateProjectionMatrix();
           frameOnPart(cardCamera, parts[option]);
-          picture = photographCard(cardCapture, cardMaskCapture, cardCamera, parts[option]);
-        } finally {
-          carbine.model.visible = !shownProps.some(Boolean);
-          Object.values(props).forEach(({ view }, index) => { view.model.visible = shownProps[index]; });
-        }
+          return photographCard(cardCapture, cardMaskCapture, cardCamera, parts[option]);
+        });
         // The capture canvas is reused: the caller encodes it before asking for the next card.
         yield [slot, option, picture];
       }
@@ -387,9 +394,12 @@ export async function prepareArmoryArt(world, turn = rest) {
     wanted() {},
     async prepareThumbnails(weapon, turn = rest) {
       const cards = weaponThumbnails[weapon] ??= {};
-      for (const [slot, option, canvas] of photographCards(weapon, cards)) {
-        (cards[slot] ??= {})[option] = await cardImage(canvas);
-        await gpuIdle(renderer, nextTask);
+      for (const card of photographCards(weapon, cards)) {
+        if (card) {
+          const [slot, option, canvas] = card;
+          (cards[slot] ??= {})[option] = await cardImage(canvas);
+          await gpuIdle(renderer, nextTask);
+        }
         await turn();
       }
       cards.complete = true;

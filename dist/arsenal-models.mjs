@@ -3,7 +3,7 @@
 // skins, side decals, receiver stickers and hanging charms. The carbine's slot parts and the
 // gloves come from carbine.mjs.
 import * as THREE from './vendor/three.module.js';
-import { ACCENT_GLOW, accentPalette, createCarbine, finishPalette, finishTexture, joinParts, kitMaterials, kitSurfaceSteps, scopeLens, scopeParts, sightFrame, sightPane } from './carbine.mjs';
+import { ACCENT_GLOW, accentPalette, carbineSteps, finishPalette, finishTexture, joinParts, kitMaterials, kitSurfaceSteps, scopeLens, scopeParts, sightFrame, sightPane } from './carbine.mjs';
 import { createHoloReticle } from './shot-fx.mjs';
 import {
   DEFAULT_WEAPON_LOADOUT, WEAPON_CHARMS, WEAPON_DECALS, WEAPON_STICKERS, WEAPON_SKINS, normalizeWeaponLoadout,
@@ -994,7 +994,7 @@ export function* arsenalSteps({ showHands = true, later = false } = {}) {
   yield* kitSurfaceSteps();
   grimeTexture();
   yield;
-  const carbine = createCarbine({ showHands });
+  const carbine = yield* carbineSteps({ showHands });
   const { model } = carbine;
   const bodies = {};
   for (const [kind, build] of Object.entries(BUILDERS)) {

@@ -109,6 +109,37 @@ export async function compileOnto(world, scene, camera, target, pause = rest) {
 // of shaders (tone mapped, sRGB output) for every material on High quality.
 const drawFor = (world, scene, camera, kind) => into(world, kind, () => world.renderer.render(scene, camera));
 
+// A mesh's vertices go to the graphics card the first time it is drawn, so an arena's first picture
+// would send thousands at once: they are drawn a few at a time first, picked out by a layer of their own.
+const FEW = 24, LAYER = 30;
+async function sendShapes(world, scene, camera, kind) {
+  if (!world.sentTextures || !camera) return;
+  const sent = world.sentShapes ??= new WeakSet(), waiting = [], lights = [];
+  // Only what this camera sees: another set of lights would mean another set of programs.
+  scene.traverseVisible(object => {
+    if (!object.layers.test(camera.layers)) return;
+    if (object.isLight) lights.push(object);
+    else if (object.geometry && !sent.has(object.geometry)) { sent.add(object.geometry); waiting.push(object); }
+  });
+  const { mask } = camera.layers, { shadowMap } = world.renderer, { autoUpdate } = shadowMap;
+  for (let i = 0; i < waiting.length; i += FEW) {
+    const few = waiting.slice(i, i + FEW), culled = few.map(object => object.frustumCulled);
+    try {
+      for (const light of lights) light.layers.enable(LAYER);
+      for (const object of few) { object.layers.enable(LAYER); object.frustumCulled = false; }
+      camera.layers.set(LAYER);
+      shadowMap.autoUpdate = false;
+      into(world, kind, () => world.renderer.render(scene, camera));
+    } finally {
+      shadowMap.autoUpdate = autoUpdate;
+      camera.layers.mask = mask;
+      for (const light of lights) light.layers.disable(LAYER);
+      few.forEach((object, index) => { object.layers.disable(LAYER); object.frustumCulled = culled[index]; });
+    }
+    await turn();
+  }
+}
+
 // Updates a frame without drawing it, compiles its programs, then draws it. Drawing first would make
 // the renderer compile and link every new program at once.
 async function rehearse(world, sim, dt, extras = []) {
@@ -125,6 +156,8 @@ async function rehearse(world, sim, dt, extras = []) {
     // Compiled only: drawn, they would end up in the arena's reflection capture.
     for (const object of extras) object.visible = false;
   }
+  await sendShapes(world, world.scene, world.camera, 'scene');
+  await sendShapes(world, world.weaponScene, world.weaponCamera, 'weapon');
   await breathe(world);
   if (world.captureReflections) await bitByBit(world.captureReflections(), rest);
   world.drawFrame(false);

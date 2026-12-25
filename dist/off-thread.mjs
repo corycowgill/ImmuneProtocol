@@ -1,4 +1,4 @@
-// Pure number work (simplifying a model, painting a tissue texture) handed to a worker, so that the
+// Pure number work (simplifying a model, painting a tissue texture, a synthesised sound) handed to a worker, so that the
 // page does not wait for it. offThread() rejects where there is no such worker; every caller can
 // do the same work here instead, in pieces.
 const IDLE_MS = 15000;

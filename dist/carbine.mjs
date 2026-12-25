@@ -287,7 +287,8 @@ export function* kitSurfaceSteps() {
   }
 }
 
-export function createCarbine({ showHands = true } = {}) {
+// (In pieces: background-work.mjs.)
+export function* carbineSteps({ showHands = true } = {}) {
   const model = new THREE.Group();
   const molded = finishTexture('polymer');
   const woven = finishTexture('fabric');
@@ -407,6 +408,7 @@ export function createCarbine({ showHands = true } = {}) {
   // .25 m behind it, so everything here is as slim as the part it depicts allows, and the window
   // stands high enough (SIGHT_Y) that the receiver starts well below the middle of the view.
   const SIGHT_Y = .170;
+  yield;
   const factorySight = attachment('optic', 'standard');
   panel(.052,.013,.076,.003,dark,0,.0955,-.128,factorySight);
   panel(.030,.030,.046,.003,metal,0,.1145,-.128,factorySight);
@@ -437,6 +439,7 @@ export function createCarbine({ showHands = true } = {}) {
     return rim;
   }
 
+  yield;
   const heavyBarrel = attachment('barrel', 'heavy-barrel');
   tube(.031,.269,metal,0,.025,-.662,heavyBarrel);
   tube(.043,.049,dark,0,.025,-.608,heavyBarrel);
@@ -455,6 +458,7 @@ export function createCarbine({ showHands = true } = {}) {
   tube(.031,.053,dark,0,.025,-.577,shortBarrel);
   for (const z of [-.559,-.575,-.591]) tube(.032,.004,edge,0,.025,z,shortBarrel);
 
+  yield;
   const compensator = attachment('muzzle', 'compensator', muzzleMount);
   tube(.032,.038,metal,0,.025,.006,compensator);
   panel(.097,.068,.089,.009,metal,0,.026,-.029,compensator);
@@ -484,6 +488,7 @@ export function createCarbine({ showHands = true } = {}) {
 
   // Each optic's own sight height (the aim point), used by sightFor below.
   const sightHeights = { standard: SIGHT_Y, 'marksman-optic': .167, 'reflex-sight': .160 };
+  yield;
   const marksmanOptic = attachment('optic', 'marksman-optic');
   const opticY = sightHeights['marksman-optic'];
   panel(.060,.012,.150,.003,dark,0,.095,-.135,marksmanOptic);
@@ -494,6 +499,7 @@ export function createCarbine({ showHands = true } = {}) {
     for (const x of [-.0325,.0325]) mesh(new THREE.CylinderGeometry(.0034,.0034,.006,10),edge,x,opticY,z,marksmanOptic).rotation.z = Math.PI/2;
   }
 
+  yield;
   const reflexSight = attachment('optic', 'reflex-sight');
   const reflexY = sightHeights['reflex-sight'];
   panel(.050,.013,.060,.003,dark,0,.0955,-.126,reflexSight);
@@ -509,6 +515,7 @@ export function createCarbine({ showHands = true } = {}) {
   // What changes as each optic comes up to the eye (arsenal-models.mjs aimSight).
   const aimParts = { standard: { reticle: factoryReticle }, 'marksman-optic': scope, 'reflex-sight': { reticle: reflexReticle } };
 
+  yield;
   const rapidReceiver = attachment('receiver', 'rapid-receiver');
   panel(.166,.032,.189,.007,dark,0,.061,-.033,rapidReceiver);
   for (const side of [-1,1]) {
@@ -535,6 +542,7 @@ export function createCarbine({ showHands = true } = {}) {
     panel(.006,.008,.028,.0018,green,side*.102,.016,-.016,precisionReceiver);
   }
 
+  yield;
   const magazine = new THREE.Group();
   magazine.position.set(0,-.085,-.235);
   model.add(magazine);
@@ -564,6 +572,7 @@ export function createCarbine({ showHands = true } = {}) {
     panel(.009,.014,.014,.003,rubber,x,-.099,-.033,quickMagazine).rotation.x = .22;
   }
   panel(.088,.011,.012,.003,rubber,0,-.108,-.035,quickMagazine);
+  yield;
   model.updateMatrixWorld(true);
   const magazineGrips = {};
   for (const [id, group] of Object.entries(slotParts.magazine)) {
@@ -574,7 +583,10 @@ export function createCarbine({ showHands = true } = {}) {
     magazineGrips[id] = grip;
   }
   const magazineGrip = magazineGrips.standard.clone();
-  for (const variants of Object.values(slotParts)) for (const part of Object.values(variants)) joinParts(part);
+  for (const variants of Object.values(slotParts)) for (const part of Object.values(variants)) {
+    yield;
+    joinParts(part);
+  }
 
   // Everything added so far belongs to the carbine; the gloves, sleeves and muzzle follow.
   const bodyParts = [...model.children];
@@ -646,6 +658,7 @@ export function createCarbine({ showHands = true } = {}) {
     return update;
   }
 
+  yield;
   const supportHand = new THREE.Group();
   supportHand.visible = showHands;
   supportHand.position.copy(SUPPORT_REST);
@@ -666,6 +679,7 @@ export function createCarbine({ showHands = true } = {}) {
   glovePad(supportHand,[-.05,.006,-.006],[.009,.012,.05],armor);
   const updateSupportSleeve = sleeve([-.29,-.35,.23],supportHand,[-.022,-.046,.090]);
 
+  yield;
   const gripHand = new THREE.Group();
   gripHand.visible = showHands;
   gripHand.position.copy(GRIP_REST);
