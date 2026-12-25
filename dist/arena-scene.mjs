@@ -9,7 +9,8 @@ import { ARTERY_VESSELS, ARTERY_VESSEL_SCALE, VESSEL_TIP } from './artery-vessel
 import { chunkInstances } from './decor-chunks.mjs';
 import { membraneMaps } from './arena-textures.mjs';
 import { floorTerrainHeight, groundHeight, terrainFor } from './terrain.mjs';
-import { TERRAIN_LOOKS } from './terrain-view.mjs';
+import { PLAQUE_TINTS } from './terrain-view.mjs';
+import { LOW_MEMORY } from './asset-loading.mjs';
 import { GroundShadowMaterial, groundRing, layRing, shadowGrid } from './ground-ring.mjs';
 
 // A full turn, and the world's up axis.
@@ -32,10 +33,10 @@ export function baseFloorHeight(x, z) {
 
 // The arena whose raised ground (terrain.mjs) the floor currently carries.
 let activeTerrain = [];
-let activeLook = TERRAIN_LOOKS.artery;
+let plaqueTint = PLAQUE_TINTS.artery;
 export function setTerrainArea(area) {
   activeTerrain = terrainFor(area);
-  activeLook = TERRAIN_LOOKS[area] ?? TERRAIN_LOOKS.artery;
+  plaqueTint = PLAQUE_TINTS[area] ?? PLAQUE_TINTS.artery;
 }
 
 // The visible floor: the undulation plus the current arena's plaque mounds.
@@ -56,10 +57,17 @@ export function wallMargin(x, y, z) {
   return Math.hypot(reach.x / CHAMBER_WIDTH, reach.z / CHAMBER_DEPTH) - Math.hypot(x / CHAMBER_WIDTH, z / CHAMBER_DEPTH);
 }
 
+// The wall's muscle columns: rounded bulges some ten metres across that lean into the chamber,
+// parted by creases (0 in a crease, 1 on a crest).
+function wallColumn(angle, height) {
+  return Math.abs(Math.sin(angle * 26 + 1.1 * Math.sin(height * .21 + angle * 5) + .5 * Math.sin(angle * 11)));
+}
+
 function wallPosition(angle, height) {
   const ripple = 1 + Math.sin(angle * 7 + height * .23) * .044
     + Math.cos(angle * 13 - height * .28) * .018
-    + Math.sin(angle * 3 + height * .18) * .023;
+    + Math.sin(angle * 3 + height * .18) * .023
+    - wallColumn(angle, height) * .013;
   const arch = 1 - .22 * (height / 20) ** 3 - .03 * Math.cos(height * 1.12 + angle * 5);
   return new THREE.Vector3(Math.cos(angle) * CHAMBER_WIDTH * ripple * arch, height,
     Math.sin(angle) * CHAMBER_DEPTH * ripple * arch);
@@ -99,33 +107,51 @@ export function shapeFloor(geometry) {
   vertices.needsUpdate = true;
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
-  colorGeometry(geometry, (color, x, y, z) => {
-    const p = Math.sin(x * .35 + z * .5) * .5 + Math.cos(z * .26 - x * .61) * .5;
-    const rim = Math.max(0, Math.hypot(x / CHAMBER_WIDTH, z / CHAMBER_DEPTH) - .45);
-    color.setRGB(.92 + p * .12 - rim * .23, .74 + p * .12 - rim * .2, .69 + p * .12 - rim * .13);
-    const plaque = activeTerrain.length ? Math.min(1, floorTerrainHeight(activeTerrain, x, z) / .9) : 0;
-    if (plaque > 0) color.lerp(PLAQUE.setRGB(...activeLook[0]).multiplyScalar(1.45 + p * .08), plaque * .55);
-  });
+  colorGeometry(geometry, (color, x, y, z) => floorTint(color, x, z));
 }
 const PLAQUE = new THREE.Color();
 
-function wallGeometry() {
-  const geometry = new THREE.PlaneGeometry(1, 1, 220, 52);
+// The floor's vertex colour at a point; the raised ground (terrain-view.mjs) starts from it too,
+// taking on the plaque's colour by how far it is `raised`.
+export function floorTint(color, x, z, raised = 0) {
+  const p = Math.sin(x * .35 + z * .5) * .5 + Math.cos(z * .26 - x * .61) * .5;
+  const rim = Math.max(0, Math.hypot(x / CHAMBER_WIDTH, z / CHAMBER_DEPTH) - .45);
+  color.setRGB(.92 + p * .12 - rim * .23, .74 + p * .12 - rim * .2, .69 + p * .12 - rim * .13);
+  const plaque = activeTerrain.length ? Math.min(1, Math.max(raised, floorTerrainHeight(activeTerrain, x, z) / .9)) : 0;
+  return plaque > 0 ? color.lerp(PLAQUE.setRGB(...plaqueTint).multiplyScalar(1.45 + p * .08), plaque * .55) : color;
+}
+
+export function wallGeometry() {
+  const geometry = new THREE.PlaneGeometry(1, 1, LOW_MEMORY ? 220 : 364, LOW_MEMORY ? 32 : 40);
   const vertices = geometry.attributes.position;
   const uv = geometry.attributes.uv;
+  const colors = new Float32Array(vertices.count * 3);
+  // The tissue tile goes round a whole number of times, at the floor's own scale.
+  const tiles = Math.round(Math.PI * (CHAMBER_WIDTH + CHAMBER_DEPTH) / 4.6);
   for (let i = 0; i < vertices.count; i++) {
-    const angle = uv.getX(i) * TAU;
+    const turn = uv.getX(i), angle = turn * TAU;
     const height = uv.getY(i) * WALL_HEIGHT - .5;
-    const point = wallPosition(angle, height);
-    vertices.setXYZ(i, point.x, point.y, point.z);
-    uv.setXY(i, angle * 7.5, height / 3.3 + Math.sin(angle * 8) * .16);
+    const { x, y, z } = wallPosition(angle, height);
+    vertices.setXYZ(i, x, y, z);
+    uv.setXY(i, turn * tiles, height / 4.6);
+    // Light reaches the crests and dies in the creases between the columns, which gives the far
+    // wall its depth without a light or a shadow map: pale crests, deep red creases.
+    const crest = wallColumn(angle, height), depth = .3 + .7 * Math.min(1, crest * 1.5);
+    const mottling = Math.sin(x * .47 + z * .26 - y * .9) * .1 + Math.cos(z * .71 + x * .12 + y * .62) * .08;
+    colors[i * 3] = (.9 + mottling) * (.55 + .45 * depth) + .12 * crest;
+    colors[i * 3 + 1] = (.7 + mottling) * depth + .1 * crest;
+    colors[i * 3 + 2] = (.66 + mottling * .7) * depth + .08 * crest;
   }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  colorGeometry(geometry, (color, x, y, z) => {
-    const mottling = Math.sin(x * .47 + z * .26 - y * .9) * .14
-      + Math.cos(z * .71 + x * .12 + y * .62) * .12;
-    color.setRGB(.78 + mottling, .64 + mottling, .6 + mottling * .7);
-  });
+  // The first and last columns are the same place: one normal, or a line would stand up the wall.
+  const normal = geometry.attributes.normal, columns = geometry.parameters.widthSegments + 1;
+  for (let row = 0; row < normal.count / columns; row++) {
+    const a = row * columns, b = a + columns - 1;
+    const x = normal.getX(a) + normal.getX(b), y = normal.getY(a) + normal.getY(b), z = normal.getZ(a) + normal.getZ(b);
+    const length = Math.hypot(x, y, z);
+    for (const i of [a, b]) normal.setXYZ(i, x / length, y / length, z / length);
+  }
   return geometry;
 }
 
@@ -457,24 +483,9 @@ export function makeRoom(scene, tile, normal, glow, random) {
   roof.computeVertexNormals();
   const canopy = addMesh(scene, roof, skin({ color: 0x9e6768, side: THREE.DoubleSide, roughness: .66 }));
 
-  const lobeMaterial = skin({ color: 0xeca5a3, roughness: .41, clearcoat: .55 });
   const vesselMaterial = addVesselRim(skin({ color: 0xdb7f82, roughness: .4, clearcoat: .78, clearcoatRoughness: .45 }));
   const tinyVesselMaterial = addVesselRim(skin({ color: 0xdf9193, roughness: .32, clearcoat: .68 }));
-  const lobe = texturedLobe(1, 32, 20, .24);
   const transform = new THREE.Object3D();
-  const folds = instanceMesh(scene, lobe, lobeMaterial, 96);
-
-  for (let i = 0; i < folds.count; i++) {
-    const angle = i / folds.count * TAU + random() * .055;
-    const height = 1.1 + random() * 13;
-    const center = wallPosition(angle, height);
-    center.x *= .995;
-    center.z *= .995;
-    const width = 1.5 + random() * 2.9;
-    transform.rotation.set(random() * .53 - .28, -angle, .2 + random() * .55);
-    setInstance(folds, i, transform, center, [1.5 + random() * 2, 2.3 + random() * 4.7, width]);
-    folds.setColorAt(i, new THREE.Color().setRGB(.66 + random() * .33, .55 + random() * .29, .54 + random() * .24));
-  }
 
   // The great vessels (artery-vessels.mjs, shared with the simulation, which makes the stretches
   // that come down to the floor solid).
@@ -547,7 +558,7 @@ export function makeRoom(scene, tile, normal, glow, random) {
   const junctionDetails = makeJunction(scene, skin, glow);
   const heartDetails = makeHeartChamber(scene, skin, glow, random);
   return { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy,
-    folds: chunkInstances(folds, { pad: 0 }), tinyVessels: tinyVesselMesh,
+    tinyVessels: tinyVesselMesh,
     growths: chunkInstances(growths, { pad: 0 }), cilia: chunkInstances(cilia, { pad: 0 }) };
 }
 
@@ -705,6 +716,7 @@ function woundGeometry() {
 // each heartbeat, so they separate from the fog behind them instead of reading as flat tubes.
 // world.mjs sets the colour per arena (setVesselRim) and the beat each frame (setVesselBeat).
 const VESSEL_RIM = { vesselRim: { value: new THREE.Color(0xffbd9e) }, vesselRimStrength: { value: .42 }, vesselBeat: { value: 0 } };
+export const VESSEL_BEAT = VESSEL_RIM.vesselBeat;
 export function setVesselRim(color, strength = .42) {
   VESSEL_RIM.vesselRim.value.copy(color);
   VESSEL_RIM.vesselRimStrength.value = strength;

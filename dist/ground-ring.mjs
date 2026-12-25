@@ -39,7 +39,7 @@ export function layRing(geometry, x, z, radius, lift, floorHeight) {
 }
 
 // The floor's own undulation (arena-scene.mjs baseFloorHeight) for a vertex shader.
-const FLOOR_GLSL = /* glsl */ `
+export const FLOOR_GLSL = /* glsl */ `
   float layFloor(vec2 p) {
     return .115 * sin(p.x * .67 + p.y * .16) * cos(p.y * .46) + .075 * cos(p.y * .98 - p.x * .24) + .035 * sin(p.x * 2.8 + p.y * 1.7);
   }

@@ -9,6 +9,8 @@ test('every arena has a ground palette and the ground covers the floor plane', (
     assert.ok(palette, area);
     assert.ok(palette.wet >= 0 && palette.wet <= 1);
     assert.ok([...palette.vein, ...palette.stain, ...palette.second].every(v => v > 0 && v < 1.3), area + ' colours are multipliers');
+    // The light through the walls is a deep glow: seen from every side, never bright enough to bloom.
+    assert.ok(palette.inner.length === 3 && Math.max(...palette.inner) > .1 && Math.max(...palette.inner) * 1.65 * 1.1 < .8, area + ' walls are lit from within');
   }
   assert.ok(GROUND_EXTENT[0] > 60 && GROUND_EXTENT[1] > 85);
   // Painting needs a canvas; headless it declines instead of throwing.
@@ -25,13 +27,17 @@ test('the ground patch rewrites map sampling, roughness, normals, emissive and c
   const fragment = shader.fragmentShader;
   for (const [what, pattern] of [
     ['anti-tiled albedo', /vec4 baseTex = textureNoTileAt\(map, vMapUv, noTileMapIndex\)/],
-    ['wet roughness', /roughnessFactor = mix\(roughnessFactor, \.1, groundWet\)/],
+    // Wetness is a film with a shore now (fluid in the hollows of level ground), not one gloss over
+    // everything: the film, not the raw wetness, sets the darkness, the roughness and the coat.
+    ['fluid fills the hollows and runs off slopes', /groundFilm = smoothstep\(0\., \.2, groundWet - \.42 \+ \(\.5 - normalSharp\.a\) \* \.7\) \* smoothstep\(\.62, \.92, dot\(normal, viewMatrix\[1\]\.xyz\)\)/],
+    ['wet roughness', /roughnessFactor = mix\(roughnessFactor, \.24, groundFilm\)/],
+    ['the coat follows the relief until it pools', /clearcoatNormal = normalize\(mix\(clearcoatNormal, normal, mix\(\.7, \.06, groundFilm\)\)\)/],
     ['anti-tiled, band-limited normals with close detail', /textureNoTileWide\(normalMap, vNormalMapUv, normalIndex, normalSharp, normalWide\);\s*vec3 mapN = normalSharp\.xyz[\s\S]*detailFade/],
     ['crevice specular occlusion', /groundCrevice = normalSpread\(normalWide\)[\s\S]*material\.specularColor \*= 1\. - groundCrevice/],
     ['caustics', /causticTint \* web/],
-    ['wet clear coat', /material\.clearcoat = mix\(material\.clearcoat, 1\., groundWet\)/],
+    ['wet clear coat', /material\.clearcoat = mix\(material\.clearcoat, 1\., groundFilm\)/],
   ]) assert.match(fragment, pattern, what);
-  for (const chunk of ['map_fragment', 'normal_fragment_maps', 'roughnessmap_fragment', 'emissivemap_fragment', 'lights_physical_fragment']) {
+  for (const chunk of ['map_fragment', 'normal_fragment_maps', 'clearcoat_normal_fragment_begin', 'roughnessmap_fragment', 'emissivemap_fragment', 'lights_physical_fragment', 'fog_fragment']) {
     assert.ok(THREE.ShaderLib.physical.fragmentShader.includes(`#include <${chunk}>`), chunk + ' still exists in three.js');
   }
   assert.match(shader.vertexShader, /vGroundWorld = \(modelMatrix/);
@@ -47,11 +53,13 @@ test('walls and canopy get anti-tiled tissue, vessels, wet streaks, contact shad
     const fragment = shader.fragmentShader;
     for (const [what, pattern] of [
       ['anti-tiled albedo', /vec4 baseTex = textureNoTileAt\(map, vMapUv, noTileMapIndex\)/],
-      ['anti-tiled normals and crevices', /textureNoTileWide\(normalMap, vNormalMapUv, normalIndex, normalSharp, normalWide\)[\s\S]*shellCrevice = normalSpread\(normalWide\)/],
+      ['anti-tiled normals and crevices', /textureNoTileWide\(normalMap, vNormalMapUv, shellIndex, normalSharp, normalWide\)[\s\S]*shellCrevice = normalSpread\(normalWide\)/],
       ['vessels', /shellVesselMask = shellVessels\(vesselSpace\)/],
       ['wet streaks and the wall-foot shadow', /smoothstep\(-\.3, 3\.2, sw\.y\)/],
       ['wet gloss', /roughnessFactor = mix\(roughnessFactor, \.12, shellWet\)/],
       ['glowing vessels', /totalEmissiveRadiance \+= shellGlow/],
+      ['light from within, behind the vessels', /totalEmissiveRadiance \+= shellInner \* shellThin [\s\S]*1\. - \.8 \* min\(1\., shellVesselMask\)/],
+      ['no seam where the wall closes: the tiling index is read by place', /float shellIndex = shellNoise\(vShellWorld \* \.08\) \* 8\.;[\s\S]*float noTileMapIndex = shellIndex/],
       ['rim glow', /sheenTint \* pow\(1\.0 - facing, 2\.6\)/],
     ]) assert.match(fragment, pattern, kind + ': ' + what);
     assert.equal(shader.uniforms.shellWall.value, kind === 'wall' ? 1 : 0);

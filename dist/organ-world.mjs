@@ -25,7 +25,7 @@ const PROFILES = {
   intestines: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
     seed: 15387, tissue: [209, 158, 142], floor: 0xf2cfc4, wall: 0xf6989c, ceiling: 0xe98786,
-    background: 0x241119, fog: 0x573136, density: .034, back: 0xff9a8f, key: 0xffc391,
+    background: 0x241119, fog: 0x4c3444, density: .034, back: 0xff9a8f, key: 0xffc391,
     low: 0x783039, accent: 0xec9e8b, atmosphere: 0xf3ad9b, hazard: 0xffba79,
   },
   colon: {
@@ -49,7 +49,7 @@ const PROFILES = {
   brain: {
     surfaces: ['neural', 'neural', 'neural'],
     seed: 90119, tissue: [180, 155, 178], floor: 0xb99bab, wall: 0xbaa2bd, ceiling: 0xa287b8,
-    background: 0x1e142c, fog: 0x47354d, density: .025, back: 0xc7a5fa, key: 0x8ac5ef,
+    background: 0x1e142c, fog: 0x343a58, density: .025, back: 0xc7a5fa, key: 0x8ac5ef,
     low: 0x5d3c73, accent: 0xd3b2d1, atmosphere: 0xb69fef, hazard: 0xdcadff,
   },
 };

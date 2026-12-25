@@ -50,7 +50,7 @@ import { chunkInstances, cullDecor, isDecorPatch } from './decor-chunks.mjs';
 import { updateShownMatrices } from './shown-matrices.mjs';
 import { ScreenMultisample } from './screen-multisample.mjs';
 import { randomSource, configureTile, glowTexture, contactShadowTexture, fallbackTissue, normalFromImage, replaceTexture, membraneMaps, reflectionTexture } from './arena-textures.mjs';
-import { TAU, UP, floorHeight, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
+import { TAU, UP, floorHeight, baseFloorHeight, floorTint, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
 import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareArea as prepareAreaOf, prepareMission as prepareMissionOf } from './world-preparation.mjs';
 import { BossFX } from './boss-fx.mjs';
 import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
@@ -501,12 +501,12 @@ export class World {
       setTerrainArea(this.area);
       shapeFloor(this.room.floor.geometry);
     }
-    const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, folds, tinyVessels, growths, cilia } = this.room;
+    const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels, growths, cilia } = this.room;
     arteryDetails.visible = this.area === 'artery';
     junctionDetails.visible = junction;
     heartDetails.visible = heart;
-    // The bloodstream's own wall lobes, vessels and floor growths; every organ dresses itself.
-    folds.visible = tinyVessels.visible = growths.visible = cilia.visible = !profile;
+    // The bloodstream's own wall vessels and floor growths; every organ dresses itself.
+    tinyVessels.visible = growths.visible = cilia.visible = !profile;
     if (heart && !this.heart) this.heart = this.makeHeart();
     if (this.heart) this.heart.group.visible = heart;
     if (profile && !this.organEnvironments.has(area)) {
@@ -566,14 +566,14 @@ export class World {
     // Shelves and ridges wear this arena's floor, so they are built once its material is chosen.
     this.terrainView?.removeFromParent();
     this.terrainView = this.terrainViews.get(this.area) ??
-      createTerrainView(terrainFor(this.area), baseFloorHeight, this.area, floor.material);
+      createTerrainView(terrainFor(this.area), baseFloorHeight, this.area, floor.material, floorTint);
     this.terrainViews.set(this.area, this.terrainView);
     this.scene.add(this.terrainView);
     canopy.scale.y = roofScale(this.area);
     // Flesh scatters light: every soft surface of this arena gets the subsurface terms.
-    for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, folds, tinyVessels, growths, cilia, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
+    for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, tinyVessels, growths, cilia, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
     this.scene.background.setHex(profile?.background ?? (heart ? 0x26181f : junction ? 0x1d1115 : 0x230f11));
-    this.scene.fog.color.setHex(profile?.fog ?? (heart ? 0x3c2228 : junction ? 0x332528 : 0x3a2228));
+    this.scene.fog.color.setHex(profile?.fog ?? (heart ? 0x44222c : junction ? 0x3a2630 : 0x48262c));
     // Larger arenas need thinner haze so the far side of the chamber still reads.
     this.scene.fog.density = (profile?.density ?? (heart ? .024 : junction ? .029 : .030)) * .64;
 
@@ -698,7 +698,7 @@ export class World {
 
   // Gives an arena's floor its unique painted ground, blended tissue, wetness and caustics.
   dressGround(material, area) {
-    const maps = paintGround(area, { nodes: TISSUE_NODES[area] ?? [], obstacles: arenaObstacles(area), size: LOW_MEMORY ? 1024 : 2048 });
+    const maps = paintGround(area, { nodes: TISSUE_NODES[area] ?? [], obstacles: arenaObstacles(area), pieces: terrainFor(area), size: LOW_MEMORY ? 1024 : 2048 });
     if (maps) for (const texture of [maps.macro, maps.mask]) texture.anisotropy = Math.min(TISSUE_ANISOTROPY, this.renderer.capabilities.getMaxAnisotropy());
     return patchGround(material, { time: this.surfaceTime, area, maps, detail: this.groundDetail });
   }
