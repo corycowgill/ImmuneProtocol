@@ -14,8 +14,11 @@ export const CAUSTICS = Object.freeze({
 export const CAUSTIC_GLSL = /* glsl */ `
   uniform float causticTime, causticStrength;
   uniform vec3 causticTint;
-  // A tileable water-caustic web: a few iterations of folded sine flow.
+  // A water-caustic web: a few iterations of folded sine flow. It only draws filaments far from
+  // the pattern's own origin (nearer, every term overflows and the web is one flat white sheet),
+  // so the whole arena reads it from 250 units out.
   float causticWeb(vec2 p, float t) {
+    p -= 250.0;
     vec2 i = p;
     float c = 1.0;
     for (int n = 0; n < 4; n++) {
@@ -34,22 +37,22 @@ export function causticTerm(world) {
   return /* glsl */ `
   {
     float t = causticTime * 0.35;
-    vec2 p = ${world}.xz * 0.15;
+    vec2 p = ${world}.xz * 0.24;
     // Warp the web so it never reads as a tiled grid.
     p += vec2(sin(p.y * 0.73 + t * 0.4) + sin(p.y * 1.9 - t * 0.3) * 0.4, cos(p.x * 0.61 - t * 0.35) + cos(p.x * 1.7 + t * 0.25) * 0.4) * 0.9;
     // Filaments finer than a pixel shimmer into moire, so the web fades out as its on-screen
     // frequency rises (distance and grazing angles) instead of aliasing.
     float footprint = length(fwidth(p));
-    float filaments = 1.0 - smoothstep(0.035, 0.11, footprint);
+    float filaments = 1.0 - smoothstep(0.05, 0.16, footprint);
     float fade = 1.0 - smoothstep(25.0, 60.0, length(${world}.xz - cameraPosition.xz));
     // Far away, or where every filament is finer than a pixel, the web adds exactly nothing, so
     // it is not traced there at all (nor its finer second layer once that has faded out).
     if (fade > 0.0 && filaments > 0.0) {
-      float fine = 1.0 - smoothstep(0.02, 0.06, footprint);
+      float fine = 1.0 - smoothstep(0.03, 0.09, footprint);
       float web = causticWeb(p, t) * 0.75;
       if (fine > 0.0) web += causticWeb(p * 1.6 + 4.0, t * 1.2) * 0.25 * fine;
-      // Only the focused filaments add light; the rest of the floor keeps its own colour.
-      web = smoothstep(0.25, 1.4, web) * filaments;
+      // Light gathered into filaments, with a little left in between.
+      web = (0.35 + 2.6 * smoothstep(0.1, 0.6, web)) * filaments;
       totalEmissiveRadiance += diffuseColor.rgb * causticTint * web * causticStrength * fade;
     }
   }`;
