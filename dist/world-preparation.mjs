@@ -111,7 +111,7 @@ const drawFor = (world, scene, camera, kind) => into(world, kind, () => world.re
 
 // A mesh's vertices go to the graphics card the first time it is drawn, so an arena's first picture
 // would send thousands at once: they are drawn a few at a time first, picked out by a layer of their own.
-const FEW = 24, LAYER = 30;
+const FEW = 12, LAYER = 30;
 async function sendShapes(world, scene, camera, kind) {
   if (!world.sentTextures || !camera) return;
   const sent = world.sentShapes ??= new WeakSet(), waiting = [], lights = [];

@@ -21,7 +21,7 @@
 //   - a fine detail normal that fades in only within a few metres of the camera;
 //   - the floor caustics (surface-fx.mjs) and, in the brain and inner ear, faintly glowing veins.
 import * as THREE from './vendor/three.module.js';
-import { allAtOnce } from './background-work.mjs';
+import { allAtOnce, rest } from './background-work.mjs';
 import { CAUSTIC_GLSL, causticTerm, causticUniforms } from './surface-fx.mjs';
 import { floorHeight, baseFloorHeight, VESSEL_BEAT } from './arena-scene.mjs';
 import { edgeDistance, terrainFootprints } from './terrain.mjs';
@@ -110,6 +110,8 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
     const shade = .66 + random() * .66;
     const hue = [shade * (1 + (random() - .5) * .1), shade * (1 + (random() - .5) * .1), shade * (1 + (random() - .5) * .1)];
     blob(color, size, x, z, 3 + random() * 14, hue, .45);
+    // The canvas only paints what it was told once the task ends: a real rest, not just a place for one.
+    if (i % 40 === 39) yield rest();
   }
   // Stains and bruises: clusters of the stain colour.
   for (let i = 0; i < 46; i++) {
@@ -117,6 +119,7 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
     for (let k = 0; k < 6; k++) {
       blob(color, size, x + (random() - .5) * 5, z + (random() - .5) * 5, 1 + random() * 3.5, palette.stain, .55);
     }
+    if (i % 16 === 15) yield rest();
   }
   // Worn tracks from the wall toward every node, where the pathogens come in.
   color.lineCap = color.lineJoin = 'round';
@@ -199,7 +202,7 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
   for (let i = 0; i < palette.veins; i++) {
     const [x, z] = inFloor();
     vein(x, z, random() * TAU, .12 + random() * .2, 4 + random() * 8, 3);
-    if (i % 20 === 19) yield;
+    if (i % 20 === 19) yield rest();
   }
   yield;
   // Healed scars along the wall base.
@@ -228,6 +231,7 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
       const a = spread() * TAU, r = Math.sqrt(spread()) * .9;
       blob(pool, width, Math.cos(a) * CHAMBER[0] * r, Math.sin(a) * CHAMBER[1] * r, 9 + spread() * 12, `rgba(255,255,255,${.45 + spread() * .4})`);
     }
+    yield rest();
     color.globalCompositeOperation = 'multiply';
     color.drawImage(poolCanvas, 0, 0, size, size);
   }

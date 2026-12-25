@@ -13,6 +13,10 @@ const TASKS = {
     const made = paintTissue(name);
     return { made, give: [made.albedo.buffer, made.normal.buffer] };
   },
+  async skin(id) {
+    const made = (await import('./weapon-skins.mjs')).skinPixels(id);
+    return { made, give: made ? [made.buffer] : [] };
+  },
   async cue(name) {
     const made = (await import('./audio.mjs')).samplesOf(name);
     return { made, give: [made.buffer] };

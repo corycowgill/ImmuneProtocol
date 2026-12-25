@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Dropped, URGENT, WorkLane, allAtOnce, bitByBit, playIs, quiet, rest } from '../dist/background-work.mjs';
+import { WEAPON_SKINS } from '../dist/weapon-mods.mjs';
+import { drawSkin, skinPixels } from '../dist/weapon-skins.mjs';
 
 const moment = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -79,5 +81,16 @@ test('nothing is worked on while a mission is played', async () => {
     assert.equal(went, true);
   } finally {
     playIs(() => false);
+  }
+});
+
+test('the worker\'s finishes are the ones the page would paint, and the quick ones are left to it', () => {
+  const made = Object.keys(WEAPON_SKINS).map(id => [id, skinPixels(id, 32)]);
+  assert.ok(made.filter(([, pixels]) => pixels).length >= 8, 'most are worked out pixel by pixel');
+  for (const [id, pixels] of made) if (pixels) {
+    let here = null;
+    drawSkin({ createImageData: () => ({ data: new Uint8ClampedArray(32 * 32 * 4) }), putImageData: image => { here = image.data; } }, 32, id);
+    assert.deepEqual(pixels, here, id);
+    assert.ok(new Set(pixels).size > 4, id + ' is a picture');
   }
 });

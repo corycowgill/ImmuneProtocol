@@ -12,7 +12,7 @@ import { loadModel, loadTexture } from './asset-loading.mjs';
 import { allAtOnce, bitByBit } from './background-work.mjs';
 import { versionQuery } from './asset-versions.mjs';
 import {
-  skinTexture, decalTexture, dressShell, ensureWeathering, grimeTexture, makeSkinnable, makeWeathered, setWeatheringAtlas,
+  skinTexture, workOutSkin, decalTexture, dressShell, ensureWeathering, grimeTexture, makeSkinnable, makeWeathered, setWeatheringAtlas,
 } from './weapon-skins.mjs';
 
 // Weapon bodies are Blender models (tools/weapons/build_weapons.py), added once loaded; the
@@ -73,7 +73,11 @@ if (typeof document !== 'undefined') loadWeaponModels().catch(error => console.w
 // Paints every skin, decal and sticker ahead of the armory's asking, one at a time.
 export function* prepareWeaponCosmetics(renderer) {
   for (const [ids, texture] of [[WEAPON_SKINS, skinTexture], [WEAPON_DECALS, decalTexture], [WEAPON_STICKERS, stickerTexture]]) {
-    for (const id of Object.keys(ids)) { renderer.initTexture(texture(id)); yield; }
+    for (const id of Object.keys(ids)) {
+      if (texture === skinTexture) yield workOutSkin(id);
+      renderer.initTexture(texture(id));
+      yield;
+    }
   }
 }
 
