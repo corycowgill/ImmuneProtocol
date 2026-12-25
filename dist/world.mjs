@@ -1168,7 +1168,7 @@ export class World {
       delete picture.trying;
       writeSetting(pictureKey, JSON.stringify(picture));
     }
-    this.renderScale.configure({ plan, start: picture ? share(picture.pixels) : start, step: picture?.step, lid: picture?.lid ? share(picture.lid) : 1 });
+    this.renderScale.configure({ plan, start: picture ? share(picture.pixels) : start, step: picture?.step, lid: picture?.lid ? share(Math.max(picture.lid, picture.proven ?? 0)) : 1 });
   }
 
   // Saves what the device is holding. trying: a phone has just been given a larger canvas than
@@ -1838,15 +1838,18 @@ export class World {
   async measureSpeed() {
     const { renderScale, renderer } = this, gl = renderer.getContext();
     if (!renderScale.enabled || document.hidden || !gl.fenceSync) return;
+    // Behind a briefing the canvas may be small: that time would say nothing about the arena.
+    const [width, height] = this.viewSize();
+    if (this.canvas.width < width * this.fullRatio(width, height) * renderScale.scale - 2) return;
     try {
       const frame = () => new Promise(resolve => { requestAnimationFrame(resolve); setTimeout(resolve, 500, 0); });
       // A battery saver may have come on since; anything else about the screen stays.
       if (!(renderScale.screen > 58)) {
         const gaps = [];
-        for (let last = await frame(), i = 0; i < 9 && last; i++) {
-          const now = await frame();
-          if (now) gaps.push(now - last);
-          last = now;
+        for (let last = await frame(), now; last && gaps.length < 9; last = now) {
+          now = await frame();
+          if (!now || now - last > 250) break; // Too busy to tell.
+          gaps.push(now - last);
         }
         renderScale.setScreen(screenRate(gaps));
       }
@@ -1855,7 +1858,7 @@ export class World {
       let least, most;
       for (let tries = 0; tries < 4 && performance.now() < giveUp; tries++) {
         // An idle card clocks down and takes a while to wake, so it is only called slow after half
-        // a second of trying, and by its best frame.
+        // a second of trying, and by its best frame. One that needs a second for it is slow.
         least = most = Infinity;
         const { atBest } = renderScale;
         for (let begun = performance.now(), frames = 0; performance.now() - begun < (least <= room ? 200 : 500);) {
@@ -1864,14 +1867,14 @@ export class World {
           const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
           gl.flush();
           const sent = performance.now();
-          while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED && performance.now() - sent < 4000) await next();
+          while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED && performance.now() - start < 1000) await next();
           gl.deleteSync(fence);
           if (gl.isContextLost()) return;
           const total = performance.now() - start, after = performance.now() - sent;
           // Done as soon as it was told: the processor was the slower of the two.
           least = Math.min(least, after < total * .15 ? after : (total + after) / 2);
           most = Math.min(most, total);
-          if (++frames >= 8 || atBest && least <= room) break;
+          if (++frames >= 8 || atBest && least <= room || total >= 1000) break;
         }
         if (!renderScale.fit(least, most, tries === 0)) break;
         this.fadeDetail();
