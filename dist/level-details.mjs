@@ -876,9 +876,9 @@ function groundCover(root, random, place, area) {
       if ((x / FLOOR_X) ** 2 + (z / FLOOR_Z) ** 2 > .94 || !place.clear(x, z, .2)) continue;
       const beds = growth(x, z, 1.3), meadows = growth(x, z, 4.4);
       // On a path only the odd small one is left standing.
-      const off = THREE.MathUtils.smoothstep(pathDistance(x, z), .9, 2.3);
+      const off = THREE.MathUtils.smoothstep(pathDistance(x, z), .5, 1.7);
       const roll = random();
-      if (roll < (.12 + .5 * beds) * (.15 + .85 * off)) {
+      if (roll < (.12 + .5 * beds) * (.3 + .7 * off)) {
         // A knot of nodules: one larger, its smaller neighbours budding off it.
         const big = (.14 + Math.pow(random(), 1.6) * (.24 + .28 * beds)) * (.4 + .6 * off);
         if (!covered(x, z, big)) {
@@ -887,7 +887,7 @@ function groundCover(root, random, place, area) {
             nodule(x + Math.cos(a) * r, z + Math.sin(a) * r, s);
           }
         }
-      } else if (roll > .97 - .3 * meadows * off) {
+      } else if (roll > .95 - .34 * meadows * off) {
         // Papilla tufts, two or three together where they grow thickest.
         if (!covered(x, z, .1)) for (let i = 0, n = 1 + Math.floor(random() * (1 + 2 * meadows)); i < n; i++) {
           const a = random() * TAU, r = i ? .35 + random() * .4 : 0;
@@ -905,7 +905,7 @@ function groundCover(root, random, place, area) {
   const [texture] = (DECALS[area] ?? DECALS.artery).debris;
   const skin = { color: look.nodule, roughness: .36, clearcoat: .5, clearcoatRoughness: .2 };
   // Large and small forms are two shapes in one skin.
-  const formSkin = rooted(bioMaterial(texture, [1, 1], { ...skin, roughness: .34, clearcoat: .6, normalScale: new THREE.Vector2(.45, .45) }), { own: .24, lift: 1.5, shade: .84, drape: true });
+  const formSkin = rooted(bioMaterial(texture, [1, 1], { ...skin, roughness: .34, clearcoat: .6, normalScale: new THREE.Vector2(.45, .45) }), { own: .2, lift: 1.62, shade: .86, drape: true });
   const [large, small] = FORMS[area] ?? FORMS.artery;
   const form = big => sites.filter(site => site.big === big).map(site => ({ x: site.x, y: place.floorHeight(site.x, site.z), z: site.z, ry: site.turn,
     sx: site.r * 1.08, sy: site.height, sz: site.r * (.86 + random() * .22), color: tint(random, 1.1, .3) }));
@@ -916,7 +916,7 @@ function groundCover(root, random, place, area) {
   ];
   // These static pieces only shrink toward their origin in the vertex shader.
   // The larger patches for sub-decimetre granules and fluid save draw calls.
-  const noduleMesh = instanced(root, swells({ seed: 3.1 }), rooted(bioMaterial(texture, [1, 1], skin), { own: .32, lift: 1.5, shade: .72 }),
+  const noduleMesh = instanced(root, swells({ seed: 3.1 }), rooted(bioMaterial(texture, [1, 1], skin), { own: .24, lift: 1.7, shade: .8 }),
     nodules, { name: 'ground-nodules', pad: 0, cell: 24 });
   const tuftMesh = instanced(root, [[papillae({ count: 8, rows: 6 }), 44], [papillae({ count: 7, sides: 4, rows: 4, mound: 2 }), 16], [papillae({ count: 6, sides: 3, rows: 2, mound: 0, thick: 1.2 }), 0]],
     rooted(new THREE.MeshPhysicalMaterial({ color: look.tuft, roughness: .36, clearcoat: .5, clearcoatRoughness: .22 }), { own: .42, lift: 1.4, sway: .16, time: place.time }),

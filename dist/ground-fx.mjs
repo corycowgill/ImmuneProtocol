@@ -383,7 +383,7 @@ const MAP_FRAGMENT = /* glsl */ `
     albedo *= macroValue.rgb * 2.;
     groundWet = groundMaskValue.b;
     groundShade = groundMaskValue.r;
-    albedo *= .3 + .7 * groundShade;
+    albedo *= .4 + .6 * groundShade;
     diffuseColor *= vec4(albedo, baseTex.a);
   #endif
 `;
@@ -424,7 +424,8 @@ const NORMAL_FRAGMENT = /* glsl */ `
     #include <normal_fragment_maps>
     groundFilm = smoothstep(.36, .6, groundWet);
   #endif
-  diffuseColor.rgb *= mix(vec3(1.), vec3(.62, .52, .52), groundFilm);
+  // (A film in a bruise in the shade would be black: it darkens less what is dark already.)
+  diffuseColor.rgb *= mix(vec3(1.), vec3(.62, .52, .52), groundFilm * groundShade * smoothstep(.0, .12, dot(diffuseColor.rgb, vec3(.6, .3, .1))));
   roughnessFactor = mix(roughnessFactor, .24, groundFilm);
 `;
 

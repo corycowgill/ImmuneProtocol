@@ -569,7 +569,8 @@ function river(points, radius, speed, cell, share, closed = false) {
 function vesselSheath(root, flow, color) {
   const curve = new SplineCurve(flow.path.positions, flow.path.closed);
   const material = bioMaterial('red-cell', [8, 1], {
-    color, transparent: true, opacity: .26, roughness: .2, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false,
+    // (No wet coat: its glint would run the length of the tube as one white streak at eye level.)
+    color, transparent: true, opacity: .26, roughness: .6, clearcoat: 0, side: THREE.DoubleSide, depthWrite: false,
     emissive: 0x5a0a10, emissiveIntensity: .3,
   });
   // It thins to nothing where it turns edge-on: a constant film ends in a ruled line across the sky.

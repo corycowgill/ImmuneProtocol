@@ -14,6 +14,8 @@ const FLOOR = [42 * ARENA_GROWTH, 59 * ARENA_GROWTH];
 // taken for something that stops a suit.
 export const NODE_CLEAR = 4.6, PATH_CLEAR = 1.5, FORM_HEIGHT = .3;
 
+const OPENING = [[5.2, 3.1, 1.35], [3.4, 1.9, .55], [8.2, 4.6, 1.6], [7, 1.9, .7], [10.5, 2.2, 1.2], [12.5, 6.4, 1.8], [15, 3.4, 1.5]];
+
 const cache = new Map();
 
 export function floorLayout(area, { nodes = [], obstacles = [], keepOff = [] } = {}) {
@@ -84,6 +86,20 @@ function compose(area, nodes, obstacles, keepOff) {
       add(site.x + Math.cos(a) * reach, site.z + Math.sin(a) * reach, r, false);
     }
   };
+  // The first thing a player sees is the ground ahead of the start: large and medium forms frame it on
+  // both sides, near to far, in the gaps between the paths. [metres ahead, metres aside, radius]
+  const far = Math.hypot(...entry) || 1, ahead = [-entry[0] / far, -entry[1] / far];
+  for (const [forward, aside, r] of OPENING) {
+    for (const mirror of [-1, 1]) {
+      for (let i = 0; i < 24; i++) {
+        const stray = i * .09, f = forward + (random() - .5) * stray * 2, a = mirror * (aside + (random() - .3) * stray), size = r * (1 - i * .016);
+        const site = add(entry[0] + ahead[0] * f - ahead[1] * a, entry[1] + ahead[1] * f + ahead[0] * a, size, r > 1, .5);
+        if (!site) continue;
+        if (site.big) bud(site);
+        break;
+      }
+    }
+  }
   // Along the paths, a large one to the left, the next to the right: they frame the way.
   for (const points of paths) {
     let side = random() < .5 ? -1 : 1, walked = 0, next = 3.5;
