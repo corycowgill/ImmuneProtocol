@@ -25,6 +25,7 @@ const CHAMBER_DEPTH = Math.round(71 * ARENA_GROWTH);
 // Horizontal stretch applied to anatomy that was laid out for the original, smaller arenas.
 const LAYOUT_SCALE = 1.45 * ARENA_GROWTH;
 const WALL_HEIGHT = 22;
+const WALL_COLUMNS = LOW_MEMORY ? 220 : 364, WALL_ROWS = LOW_MEMORY ? 32 : 40;
 
 // The gentle undulation of the tissue floor itself.
 function floorSwell(x, z) {
@@ -92,6 +93,28 @@ function wallPosition(angle, height) {
     Math.sin(angle) * CHAMBER_DEPTH * ripple * arch);
 }
 
+// Normals for a shape made as a grid of vertices, `columns` quads to a row, whose first and last
+// columns (and, `ring`, rows) are the same places stored twice. Each copy sees only the faces on
+// its own side, so left as they come the light breaks along the join in a ruled line.
+export function closedNormals(geometry, columns, ring = false) {
+  geometry.computeVertexNormals();
+  const { position, normal } = geometry.attributes, width = columns + 1, rows = position.count / width;
+  const share = (count, at) => {
+    let x = 0, y = 0, z = 0;
+    for (let i = 0; i < count; i++) { x += normal.getX(at(i)); y += normal.getY(at(i)); z += normal.getZ(at(i)); }
+    const length = Math.hypot(x, y, z) || 1;
+    for (let i = 0; i < count; i++) normal.setXYZ(at(i), x / length, y / length, z / length);
+  };
+  for (let row = 0; row < rows; row++) share(2, i => row * width + i * columns);
+  if (ring) for (let column = 0; column < width; column++) share(2, i => i * (rows - 1) * width + column);
+  // A row drawn together to a point (a ball's pole) is one place too.
+  else for (const row of [0, rows - 1]) {
+    const a = row * width, b = a + (columns >> 1);
+    if (Math.hypot(position.getX(a) - position.getX(b), position.getY(a) - position.getY(b), position.getZ(a) - position.getZ(b)) < 1e-4) share(width, i => a + i);
+  }
+  return geometry;
+}
+
 function colorGeometry(geometry, paint) {
   const vertices = geometry.attributes.position;
   const colors = new Float32Array(vertices.count * 3);
@@ -141,7 +164,7 @@ export function floorTint(color, x, z, raised = 0) {
 }
 
 export function wallGeometry() {
-  const geometry = new THREE.PlaneGeometry(1, 1, LOW_MEMORY ? 220 : 364, LOW_MEMORY ? 32 : 40);
+  const geometry = new THREE.PlaneGeometry(1, 1, WALL_COLUMNS, WALL_ROWS);
   const vertices = geometry.attributes.position;
   const uv = geometry.attributes.uv;
   const colors = new Float32Array(vertices.count * 3);
@@ -162,16 +185,7 @@ export function wallGeometry() {
     colors[i * 3 + 2] = (.66 + mottling * .7) * depth + .08 * crest;
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geometry.computeVertexNormals();
-  // The first and last columns are the same place: one normal, or a line would stand up the wall.
-  const normal = geometry.attributes.normal, columns = geometry.parameters.widthSegments + 1;
-  for (let row = 0; row < normal.count / columns; row++) {
-    const a = row * columns, b = a + columns - 1;
-    const x = normal.getX(a) + normal.getX(b), y = normal.getY(a) + normal.getY(b), z = normal.getZ(a) + normal.getZ(b);
-    const length = Math.hypot(x, y, z);
-    for (const i of [a, b]) normal.setXYZ(i, x / length, y / length, z / length);
-  }
-  return geometry;
+  return closedNormals(geometry, WALL_COLUMNS);
 }
 
 export function texturedLobe(radius, segments = 24, rings = 16, strength = .16) {
@@ -185,10 +199,10 @@ export function texturedLobe(radius, segments = 24, rings = 16, strength = .16) 
       + .33 * Math.cos(y * 12 - z * 4) + .2 * Math.sin(x * 17 + z * 4));
     positions.setXYZ(i, x * radius * density, y * radius * density, z * radius * density);
   }
-  geometry.computeVertexNormals();
-  return geometry;
+  return closedNormals(geometry, segments);
 }
 
+// `tip`: the fraction of its radius left at the far end, or a function of (how far along, length).
 function tubeGeometry(points, radius, tip = .24, lengthSegments = 28, radialSegments = 8) {
   const path = new THREE.CatmullRomCurve3(points);
   const geometry = new THREE.TubeGeometry(path, lengthSegments, radius, radialSegments, false);
@@ -209,8 +223,7 @@ function tubeGeometry(points, radius, tip = .24, lengthSegments = 28, radialSegm
       uv.setXY(i, uv.getX(i) * Math.max(1, path.getLength() / 2.2), uv.getY(i));
     }
   }
-  geometry.computeVertexNormals();
-  return geometry;
+  return closedNormals(geometry, radialSegments);
 }
 
 export function redCellGeometry() {
