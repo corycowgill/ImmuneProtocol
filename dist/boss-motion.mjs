@@ -17,11 +17,16 @@ import { floorHeight } from './arena-scene.mjs';
 import { BOSS_FLOATS } from './level-bosses.mjs';
 
 const HIT_FLASH = new THREE.Color(0xfff0e0);
-const ROAR = new THREE.Color(0xff3a1c);
+const ROAR = new THREE.Color(0xff3a1c), WINDUP = new THREE.Color(0xffb060);
 const { clamp, damp } = THREE.MathUtils;
 
 // The warnings whose end is a blow landing on the floor in front of (or under) the boss.
 export const SMASHES = new Set(['crush', 'slam', 'eruption', 'bite', 'latch', 'swipe']);
+
+// How far each scan's coil (its Clench target) may be driven. The target draws every limb into the
+// body, and the White Cell's long pseudopods turn inside out on the way there: dark hoops open round
+// each of them past a third. The rest of its wind-up is carried by its stance and its glow.
+export const CLENCH_LIMIT = Object.freeze({ macrophage: .3 });
 
 // What a boss event does to the body, and for how long (seconds).
 const ACTS = {
@@ -96,7 +101,8 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
   motion.tell = tell;
   motion.tellLeft = tell ? tell.remaining : 0;
   const windup = tell ? clamp(1 - tell.remaining / (tell.duration || 1), 0, 1) : enemy.warning ? .5 : 0;
-  view.clench = damp(view.clench, enemy.warning ? 1 : 0, 6, dt);
+  const limit = CLENCH_LIMIT[enemy.boss] ?? 1, held = 1 - limit;
+  view.clench = damp(view.clench, enemy.warning ? limit : 0, 6, dt);
 
   // States.
   if (enemy.state !== motion.state) {
@@ -131,9 +137,9 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     // Anticipation: rear back, rise and coil; a shudder that builds to the release.
     if (head && windup > 0) {
       const k = windup ** 1.4;
-      pitch -= .17 * k;
+      pitch -= (.17 + .1 * held) * k;
       lift += .05 * scale * k;
-      sy += .05 * k; sx -= .03 * k; sz -= .03 * k;
+      sy += (.05 + .06 * held) * k; sx -= (.03 + .05 * held) * k; sz -= (.03 + .05 * held) * k;
       const amount = .014 * scale * windup ** 2;
       motion.shudder.set((Math.random() - .5) * amount, (Math.random() - .5) * amount * .5, (Math.random() - .5) * amount);
       glow += windup * 1.1 * (.65 + .35 * Math.sin(clock * (8 + windup * 22)));
@@ -276,7 +282,9 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     if (view.membraneGlow) membrane.emissive.copy(view.membraneGlow);
     if (roar > 0) membrane.emissive.lerp(ROAR, Math.min(.85, roar * .8));
     if (view.hit > 0) membrane.emissive.lerp(HIT_FLASH, view.hit * .55);
-    membrane.emissiveIntensity = (view.membraneIntensity ?? 1) + view.clench * .9 + exposed + glow + view.hit * 1.4 + roar * 1.2;
+    membrane.emissiveIntensity = (view.membraneIntensity ?? 1) + view.clench / limit * .9 + exposed + glow + view.hit * 1.4 + roar * 1.2;
+    // Its outline burns as the blow nears, as the smaller pathogens' does (pathogen-views.mjs).
+    membrane.attackHeat?.value.copy(WINDUP).multiplyScalar(head ? 1.6 * windup ** 3 : 0);
   }
 }
 
