@@ -623,6 +623,7 @@ export class World {
     warm.intensity = profile ? 93 : heart ? 47 : junction ? 42 : 72;
     side.visible = !junction && !heart;
     side.color.setHex(profile?.key ?? 0xff7561);
+    side.intensity = 53;
     const { cells, motes } = this.atmosphere;
     cells.visible = !profile;
     motes.material.color.setHex(profile?.atmosphere ?? 0xffffff);
