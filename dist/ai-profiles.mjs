@@ -64,5 +64,5 @@ export const SPECIES_AI = Object.freeze({
 export const AI_DIFFICULTY = Object.freeze({
   easy: Object.freeze({ reaction: 1.5, decision: 1.25, pressure: 4, teamwork: .6, accuracy: .8, evasion: .4, behind: 1, rifles: 1, lull: .9 }),
   medium: Object.freeze({ reaction: 1, decision: 1, pressure: 6, teamwork: .85, accuracy: 1, evasion: .6, behind: 1, rifles: 2, lull: .5 }),
-  hard: Object.freeze({ reaction: .8, decision: .85, pressure: 7, teamwork: 1, accuracy: 1.05, evasion: 1, behind: 2, rifles: 3, lull: .25 }),
+  hard: Object.freeze({ reaction: .8, decision: .85, pressure: 7, teamwork: 1, accuracy: 1.05, evasion: 1, behind: 2, rifles: 3, lull: .45 }),
 });

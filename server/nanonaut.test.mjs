@@ -223,8 +223,11 @@ function squad(count, { yaw = 0, seconds = 20, difficulty = 'medium' } = {}) {
     other.heading = other.soldier.aimYaw = 0;
     f.sim.enemies.push(other);
   }
-  const bursts = new Map(), log = [];
-  let most = 0;
+  const bursts = new Map(), log = [], waits = [], { director } = f.sim.ai, { takeAim, release } = director;
+  let most = 0, ended = -Infinity;
+  // How long after the last burst ended each turn to fire was given.
+  director.takeAim = (...args) => { const given = takeAim.apply(director, args); if (given) waits.push(f.sim.clock - ended); return given; };
+  director.release = id => { if (director.pressure.get(id)?.rifle) ended = f.sim.clock; release.call(director, id); };
   run(f, seconds, clock => {
     f.suit.x = 0; f.suit.z = 14; f.suit.health = 100;
     for (const e of rounds(f.sim)) {
@@ -238,7 +241,7 @@ function squad(count, { yaw = 0, seconds = 20, difficulty = 'medium' } = {}) {
     }
     most = Math.max(most, [...f.sim.ai.director.pressure.values()].filter(slot => slot.rifle).length);
   });
-  return { ...f, log, most };
+  return { ...f, log, most, waits };
 }
 
 test('a burst opens with a round that cracks past the visor, and the first one waits a beat', () => {
@@ -261,15 +264,11 @@ test('a burst opens with a round that cracks past the visor, and the first one w
 });
 
 test('soldiers take turns: only so many fire on a suit at once, with a pause after each burst', () => {
-  for (const [difficulty, rifles, lull] of [['easy', 1, .9], ['medium', 2, .5], ['hard', 3, .25]]) {
-    const { log, most } = squad(5, { difficulty });
+  for (const [difficulty, rifles, lull] of [['easy', 1, .9], ['medium', 2, .5], ['hard', 3, .45]]) {
+    const { log, most, waits } = squad(5, { difficulty });
     assert.ok(most <= rifles, `${difficulty}: ${most} at once`);
     assert.ok(log.length > 6);
-    for (const burst of log) {
-      const ended = log.filter(other => other !== burst && other.until < burst.at).map(other => other.until);
-      if (ended.length && burst.rounds.length) assert.ok(burst.at - Math.max(...ended) >= lull - .03 || log.some(other => other !== burst && other.at < burst.at && other.until >= burst.at - .02),
-        `${difficulty}: a burst began ${(burst.at - Math.max(...ended)).toFixed(2)} s after the last`);
-    }
+    assert.ok(Math.min(...waits) >= lull - 1e-6, `${difficulty}: a turn was given ${Math.min(...waits).toFixed(2)} s after the last burst`);
   }
 });
 
