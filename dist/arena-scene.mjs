@@ -10,7 +10,8 @@ import { membraneMaps } from './arena-textures.mjs';
 import { floorTerrainHeight, groundHeight, terrainFor } from './terrain.mjs';
 import { PLAQUE_TINTS } from './terrain-view.mjs';
 import { LOW_MEMORY } from './asset-loading.mjs';
-import { strand } from './level-props.mjs';
+import { seeded, strand, thinUpClose } from './level-props.mjs';
+import { roofHeight, roofScale } from './landmarks.mjs';
 import { FLOOR_PADS, GroundShadowMaterial, PAD_INNER, PAD_OUTER, groundRing, layRing, shadowGrid } from './ground-ring.mjs';
 
 // A full turn, and the world's up axis.
@@ -535,7 +536,7 @@ export function makeRoom(scene, tile, normal, glow, random) {
   const bulb = new THREE.PointLight(0xffb07c, 200, 34, 2);
   bulb.position.set(3.5, 3.8, -30.5);
   arteryDetails.add(bulb);
-  const backGlow = sprite(glow, 0xffae65, 18, .75);
+  const backGlow = thinUpClose(sprite(glow, 0xffae65, 18, .75), 9, 24);
   backGlow.position.set(3.4, 3.6, -32);
   arteryDetails.add(backGlow);
   const filament = sprite(glow, 0xffe5aa, 3.5, .82);

@@ -401,6 +401,18 @@ function glowSprite(map, color, scale, opacity) {
   return sprite;
 }
 
+// A glow many metres wide is one flat card: close to, it would cut through whatever stands about it
+// in a hard line. So it thins out as the eye comes near, from `far` metres to a trace at `near`.
+export function thinUpClose(glow, near, far) {
+  const at = new THREE.Vector3(), eye = new THREE.Vector3();
+  glow.userData.opacity = glow.material.opacity;
+  glow.onBeforeRender = (renderer, scene, camera) => {
+    const distance = at.setFromMatrixPosition(glow.matrixWorld).distanceTo(eye.setFromMatrixPosition(camera.matrixWorld));
+    glow.material.opacity = glow.userData.opacity * THREE.MathUtils.lerp(.08, 1, THREE.MathUtils.smoothstep(distance, near, far));
+  };
+  return glow;
+}
+
 // Many soft additive glows in one draw: camera-facing cards whose `halo` attribute is each one's
 // width in metres and its brightness.
 function haloBatch(map, places, colorOf) {
@@ -599,45 +611,38 @@ function valveGate(root, glow, position, radius, facing) {
     color: 0xf0b8b0, roughness: .36, clearcoat: .9, side: THREE.DoubleSide, transparent: true, opacity: .9,
     sheen: .8, sheenColor: 0xffe0d8, emissive: 0x4a0d10, emissiveIntensity: .2,
   });
-  const annulus = new THREE.Mesh(new THREE.TorusGeometry(radius, radius * .17, 20, 72), muscle);
-  gate.add(annulus);
-  const outer = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.22, radius * .26, 20, 72), muscle);
-  outer.position.z = -radius * .25;
-  gate.add(outer);
-  const leaflets = [];
-  for (let k = 0; k < 3; k++) {
-    const center = k * TAU / 3 + Math.PI / 2;
-    const pivot = new THREE.Group();
-    pivot.position.set(Math.cos(center) * radius, Math.sin(center) * radius, 0);
-    gate.add(pivot);
-    const rows = 14, columns = 18;
+  // The two rings it hangs in stand on the floor, where they are solid (solids.mjs).
+  for (const ring of ARTERY_VALVE.rings) gate.add(new THREE.Mesh(new THREE.TorusGeometry(ring.radius, ring.tube, 20, 72).translate(0, 0, ring.z), muscle));
+  // Three leaflets, held in the ring all along their rims: they fold back from there as the valve
+  // opens, least where one meets the next. (Swung whole, they came out through the ring's far side.)
+  const rows = 14, columns = 18, uvs = [], indices = [];
+  const pose = open => {
     const positions = [];
-    const uvs = [];
-    const indices = [];
-    for (let row = 0; row <= rows; row++) {
-      const u = row / rows;
-      for (let column = 0; column <= columns; column++) {
-        const v = column / columns;
-        const angle = center + (v - .5) * TAU / 3;
-        const rim = [Math.cos(angle) * radius, Math.sin(angle) * radius];
-        const belly = Math.sin(Math.PI * u) * Math.sin(Math.PI * v) * radius * .32;
-        positions.push(rim[0] * (1 - u) - pivot.position.x, rim[1] * (1 - u) - pivot.position.y, -belly);
-        uvs.push(v, u);
-        if (row && column) {
-          const a = row * (columns + 1) + column;
-          indices.push(a - columns - 2, a - columns - 1, a - 1, a - columns - 1, a, a - 1);
-        }
-      }
+    for (let k = 0; k < 3; k++) for (let row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++) {
+      const u = row / rows, v = column / columns, angle = (k + v - .5) * TAU / 3 + Math.PI / 2;
+      const fold = open * 1.35 * (.45 + .55 * Math.sin(Math.PI * v)) * u ** .3, inward = radius * (1 - u * Math.cos(fold));
+      const belly = Math.sin(Math.PI * u) * Math.sin(Math.PI * v) * radius * .32 * (1 - open * .6);
+      positions.push(Math.cos(angle) * inward, Math.sin(angle) * inward, -belly - u * radius * Math.sin(fold) * .8);
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
-    const leaflet = new THREE.Mesh(geometry, leafletSkin);
-    pivot.add(leaflet);
-    leaflets.push({ pivot, axis: new THREE.Vector3(-Math.sin(center), Math.cos(center), 0) });
+    return geometry;
+  };
+  for (let k = 0; k < 3; k++) for (let row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++) {
+    uvs.push(column / columns, row / rows);
+    if (row && column) {
+      const a = (k * (rows + 1) + row) * (columns + 1) + column;
+      indices.push(a - columns - 2, a - columns - 1, a - 1, a - columns - 1, a, a - 1);
+    }
   }
+  const closed = pose(0), open = pose(1).attributes;
+  closed.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  closed.morphAttributes = { position: [open.position], normal: [open.normal] };
+  const leaflets = new THREE.Mesh(closed, leafletSkin);
+  leaflets.name = 'valve-leaflets';
+  gate.add(leaflets);
   const chords = [];
   for (let i = 0; i < 12; i++) {
     const angle = i / 12 * TAU;
@@ -648,13 +653,13 @@ function valveGate(root, glow, position, radius, facing) {
   const light = new THREE.PointLight(0xff5a48, 0, radius * 6, 2);
   light.position.set(0, 0, -radius * .8);
   gate.add(light);
-  const haze = glowSprite(glow, 0xff6a50, radius * 3.4, 0);
+  const haze = thinUpClose(glowSprite(glow, 0xff6a50, radius * 3.4, 0), 9, 24);
   haze.position.z = -radius * .5;
   gate.add(haze);
   return openness => {
-    for (const { pivot, axis } of leaflets) pivot.quaternion.setFromAxisAngle(axis, -openness * 1.2);
+    leaflets.morphTargetInfluences[0] = openness;
     light.intensity = 40 + openness * 260;
-    haze.material.opacity = .08 + openness * .3;
+    haze.userData.opacity = .08 + openness * .3;
   };
 }
 
@@ -1558,7 +1563,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
     const total = 820;
     const cells = bloodRiver(root, rivers, total, time, random);
     const plasma = rivers.map(flow => plasmaHaze(root, flow, glow, 0xff9a8a, 90, random));
-    const gate = area === 'artery' ? valveGate(root, glow, spread([[0, 9, -57]])[0], 8.5, 0) : null;
+    const gate = area === 'artery' ? valveGate(root, glow, [ARTERY_VALVE.x, ARTERY_VALVE.y, ARTERY_VALVE.z], ARTERY_VALVE.radius, 0) : null;
     updates.push((dt, sim, reduced) => {
       const beat = reduced ? .3 : heartbeat();
       gate?.(beat);
