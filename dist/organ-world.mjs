@@ -39,9 +39,10 @@ const PROFILES = {
   },
   colon: {
     surfaces: ['biofilm', 'mucosa', 'mucosa'],
-    seed: 33719, floor: 0xc99472, wall: 0xd99a86, ceiling: 0xc98074,
-    background: 0x1f1810, fog: 0x4b3a22, density: .031, back: 0xffc58a, key: 0xb9e08b,
-    low: 0x5a3324, accent: 0xd8a06a, atmosphere: 0xd9c78f, hazard: 0xffa45c,
+    seed: 33719, floor: 0xe0b088, wall: 0xa09058, ceiling: 0x707048,
+    background: 0x10180c, fog: 0x2a3c1c, density: .032, back: 0xf0d0a8, key: 0x60e8a8,
+    low: 0x24341a, accent: 0xffa870, atmosphere: 0xd9c78f, hazard: 0xffa45c,
+    light: { sky: 0xa8c890, ambient: .9, backlight: 3, fill: 1.8, warm: 320, side: 260, anatomy: 0xcee7bc },
   },
   lymph: {
     surfaces: ['leukocyte', 'leukocyte', 'neural'],
@@ -572,7 +573,7 @@ function makeIntestines(root, skin, lobe, random, glow) {
   const near = centerGlow(root, glow, -16, 3.3, -9, 0xffb890, 200, 23);
   return time => {
     far(.22, Math.sin(time * .7));
-    near(.22, Math.sin(time * .7 - 1.6 * !!time));
+    near(.22, time && Math.sin(time * .7 - 1.6));
   };
 }
 
@@ -625,9 +626,11 @@ function makeColon(root, skin, lobe, random, glow) {
       scale: [size * 1.3, size * .6, size], angles: [0, random() * TAU, 0], brightness: .55 + random() * .4 };
   });
   residue.frustumCulled = false;
-  centerGlow(root, glow, -6, 4.5, -30, 0xffb56a, 220, 34);
-  centerGlow(root, glow, 14, 3.5, 6, 0xb6e07a, 150, 30);
+  const copper = centerGlow(root, glow, -6, 4.5, -30, 0xf0a860, 300, 34);
+  const mint = centerGlow(root, glow, 14, 3.5, 6, 0x60f0b0, 460, 30);
   return (time, active) => {
+    copper(.16, Math.sin(time * .6));
+    mint(.24, Math.sin(time * 1.1));
     const squeeze = active ? .07 : .02;
     pouches.scale.set(1 - Math.sin(time * 1.6) * squeeze, 1, 1);
   };
