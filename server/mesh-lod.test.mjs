@@ -76,6 +76,25 @@ test('the full-screen passes with branches name their mip level', () => {
   }
 });
 
+test('a model with a texture seam on every edge still has versions for far away', async () => {
+  await lodsReady;
+  // Every triangle its own island: no vertex is shared, so no edge can be moved without tearing.
+  const torn = new THREE.SphereGeometry(1, 80, 60).toNonIndexed(), count = torn.attributes.position.count;
+  torn.setIndex([...Array(count).keys()]);
+  buildLods(torn);
+  const { lods: made } = torn.userData;
+  assert.ok(made?.length > 1, 'it has a coarser version');
+  const far = made.at(-1);
+  assert.ok(far.count < count * .3 && far.error < .1);
+  assert.ok(made.slice(1).every(level => level.below <= 45), 'kept for where an island is a pixel or two');
+  // Its triangles are the model's own vertices, closed up: the corners still lie on the sphere.
+  const { position } = torn.attributes, corner = new THREE.Vector3();
+  for (let i = far.start; i < far.start + far.count; i++) {
+    corner.fromBufferAttribute(position, torn.index.getX(i));
+    assert.ok(Math.abs(corner.length() - 1) < 1e-3);
+  }
+});
+
 test('a model of many parts is fused into one mesh per material, standing where they stood', () => {
   const steel = new THREE.MeshStandardMaterial(), skin = new THREE.MeshStandardMaterial();
   const root = new THREE.Group(), arm = new THREE.Group();

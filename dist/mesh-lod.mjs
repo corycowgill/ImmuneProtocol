@@ -18,6 +18,14 @@ const LEVELS = [{ keep: .5, below: 90 }, { keep: .25, below: 45 }, { keep: .1, b
 const PIXEL_ERROR = 1;
 // Simple shapes are left alone, and a version that hardly helps is not kept.
 const WORTH_IT = 4000, HELPS = .8;
+// A scan whose texture is cut into thousands of islands has a seam on nearly every edge, and the
+// simplifier may not move a seam: it stalls near the full count. Small on screen (radius in pixels),
+// the texture on such a model is a pixel or two an island anyway, so there its surface is simplified
+// as if whole, and each corner takes whichever of the point's texture places suits its triangle best.
+// On the very heaviest (the Valve Colony's 110,000) that already pays at twice the size.
+const SEAMLESS_BELOW = 45, HUGE = 40000;
+// Triangles past which a model with no coarser version at all is worth a warning.
+const HEAVY = 12000;
 
 export const lodsReady = MeshoptSimplifier.supported
   ? MeshoptSimplifier.ready.then(() => true, () => false) : Promise.resolve(false);
@@ -37,20 +45,98 @@ export function buildLods(geometry) {
   // The simplifier measures error as a share of the model's size.
   const reach = MeshoptSimplifier.getScale(points, 3) / geometry.boundingSphere.radius;
   const lods = [{ start: 0, count: full.length, error: 0, below: Infinity }], versions = [full];
-  let total = full.length;
+  const seamless = geometry.attributes.uv ? (full.length > HUGE * 3 ? Infinity : SEAMLESS_BELOW) : 0;
+  let total = full.length, whole = null;
   for (const { keep, below } of LEVELS) {
-    const [version, error] = MeshoptSimplifier.simplify(full, points, 3, Math.floor(full.length * keep / 3) * 3, .06);
+    const target = Math.floor(full.length * keep / 3) * 3;
+    // Once it has stalled it would stall at every coarser level too, and a model with a seam on
+    // nearly every edge has half again as many vertices as triangles: then it is not even tried.
+    const stalls = whole || position.count * 3 > full.length * 1.5;
+    let [version, error] = stalls ? [full, 0] : MeshoptSimplifier.simplify(full, points, 3, target, .06);
+    if (version.length > target * 1.5 && below <= seamless) {
+      // It starts from the last level that worked, and each level from the one before: quicker, and out
+      // by the sum of what they are.
+      whole ??= { ...weld(versions.at(-1), points), off: lods.at(-1).error / reach };
+      const [faces, off] = MeshoptSimplifier.simplify(whole.faces, whole.points, 3, target, .06);
+      if (faces.length < version.length * HELPS) [version, error] = [texture(faces, whole.places, geometry.attributes.uv), whole.off + off];
+      whole.faces = faces;
+      whole.off += off;
+    }
     if (version.length > lods.at(-1).count * HELPS) continue;
     lods.push({ start: total, count: version.length, error: error * reach, below });
     versions.push(version);
     total += version.length;
   }
-  if (lods.length < 2) return;
+  if (lods.length < 2) {
+    if (full.length > HEAVY * 3) console.warn(`${geometry.name || 'A model'} of ${full.length / 3} triangles has no coarser version: it is drawn whole at any distance`);
+    return;
+  }
   const joined = new index.array.constructor(total);
   versions.reduce((offset, version) => { joined.set(version, offset); return offset + version.length; }, 0);
   geometry.setIndex(new THREE.BufferAttribute(joined, 1));
   geometry.setDrawRange(0, full.length);
   geometry.userData.lods = lods;
+}
+
+// The faces of a model with the vertices at one point made one. `places` has the model's vertices at
+// each point of it. (The simplifier counts every vertex it is given, so the points are listed anew.)
+function weld(index, points) {
+  const count = points.length / 3, places = [], kept = [], to = new Uint32Array(count);
+  // Vertices by the bits of their position, in an open-addressed table: a scan has up to 180,000.
+  const bits = new Uint32Array(points.buffer, points.byteOffset, points.length), mask = 2 ** Math.ceil(Math.log2(count * 2)) - 1;
+  const table = new Int32Array(mask + 1).fill(-1);
+  for (let i = 0; i < count; i++) {
+    const x = bits[i * 3], y = bits[i * 3 + 1], z = bits[i * 3 + 2];
+    let slot = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0;
+    slot = (slot ^ slot >>> 15) & mask;
+    while (table[slot] >= 0 && (bits[table[slot] * 3] !== x || bits[table[slot] * 3 + 1] !== y || bits[table[slot] * 3 + 2] !== z)) slot = slot + 1 & mask;
+    if (table[slot] < 0) {
+      table[slot] = i;
+      to[i] = places.length;
+      places.push([]);
+      kept.push(points[i * 3], points[i * 3 + 1], points[i * 3 + 2]);
+    } else to[i] = to[table[slot]];
+    places[to[i]].push(i);
+  }
+  const faces = [];
+  for (let i = 0; i < index.length; i += 3) {
+    const a = to[index[i]], b = to[index[i + 1]], c = to[index[i + 2]];
+    if (a !== b && b !== c && a !== c) faces.push(a, b, c);
+  }
+  return { faces: Uint32Array.from(faces), points: Float32Array.from(kept), places };
+}
+
+// Gives each corner of welded faces back a vertex of the model: of those at its point, the three
+// that lie closest together on the texture.
+const CLOSE = 1e-4; // (a hundredth of the texture) squared: on one island
+function texture(faces, places, uv) {
+  const out = new Uint32Array(faces.length), us = new Float32Array(uv.count), vs = new Float32Array(uv.count);
+  for (let i = 0; i < uv.count; i++) { us[i] = uv.getX(i); vs[i] = uv.getY(i); }
+  let least = 0;
+  const nearest = (vertex, others) => {
+    let best = others[0];
+    least = Infinity;
+    for (let i = 0; i < others.length; i++) {
+      const du = us[vertex] - us[others[i]], dv = vs[vertex] - vs[others[i]], away = du * du + dv * dv;
+      if (away < least) { least = away; best = others[i]; }
+    }
+    return best;
+  };
+  for (let i = 0; i < faces.length; i += 3) {
+    const at = [places[faces[i]], places[faces[i + 1]], places[faces[i + 2]]];
+    let closest = Infinity;
+    for (let k = 0; k < 3 && closest >= CLOSE; k++) {
+      const [here, next, last] = [at[k], at[(k + 1) % 3], at[(k + 2) % 3]];
+      for (let j = 0; j < here.length; j++) {
+        const b = nearest(here[j], next), toB = least, c = nearest(here[j], last);
+        if (toB + least >= closest) continue;
+        closest = toB + least;
+        out[i + k] = here[j]; out[i + (k + 1) % 3] = b; out[i + (k + 2) % 3] = c;
+        if (closest < CLOSE) break;
+      }
+    }
+  }
+  return out;
 }
 
 // Which version to draw for a model `radius` pixels across on screen (pure; tested).
