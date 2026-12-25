@@ -2,7 +2,7 @@
 
 ## 1. Reduce GPU work per frame
 
-Implemented in `dist/graphics-presets.mjs`, `world.mjs` and `post-fx.mjs`. Desktop defaults to High. Low-memory devices retain Low and High, both without HDR post-processing.
+Implemented in `dist/graphics-presets.mjs`, `world.mjs` and `post-fx.mjs`. Desktop defaults to Automatic: High, which gives up detail only on a card that cannot hold it. Low-memory devices retain Low and High, both without HDR post-processing. Their Low has a size of its own (`phone`: up to 1.6 canvas pixels per CSS pixel and 0.9 megapixels, 4× MSAA), of which the frame rate decides how much is used.
 
 | Desktop preset | Low | Medium | High | Ultra |
 |---|---:|---:|---:|---:|

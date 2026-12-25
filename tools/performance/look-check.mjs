@@ -30,7 +30,7 @@ const look = window.__look = { ready: new Promise(resolve => { resolveReady = re
 addEventListener('error', event => look.errors.push(event.message));
 try {
   const sim = new Simulation(area, { ai: { seed: 31 }, encounterSeed: 31, boosts: query.has('boosts') });
-  const world = new World($('world')); world.setQuality(query.get('quality') ?? 'high');
+  const world = new World($('world')); world.renderScale.enabled = false; world.setQuality(query.get('quality') ?? 'high');
   if (query.has('fast')) {
     const { weaponModelsReady } = await import('./arsenal-models.mjs');
     await Promise.all([world.textureReady, world.enemyModelsReady, weaponModelsReady, world.droneModelReady, world.armsReady]);

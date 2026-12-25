@@ -100,6 +100,8 @@ export const LOOKS = Object.freeze({
   brain: { ...BASE, exposure: 1.05, contrast: 1.45, bloom: .68, saturation: 1, tint: [.96, .98, 1.06], lift: [0, 0, .001], gain: [1.02, .98, 1.05], mist: [.14, .15, .4], mistDensity: .012, lampHaze: .25, shadowTone: [0, .0005, .004], highlightTone: [.02, .008, -.012] },
 });
 
+// How strongly a stretched picture is sharpened, at most. Past .7 grain and aliased specks stand out.
+const CRISP = .6;
 // The reflection march: Ultra takes finer steps.
 const REFLECTION_STEPS = {
   high: { STEPS: 13, REFINEMENTS: 3, STEP_RATIO: 1.4 },
@@ -163,6 +165,9 @@ export class PostFX {
     this.look = { ...LOOKS.artery };
     this.width = this.height = 0;
     this.options = {};
+    // Set by the World: how much of the reflections and lens blur, and of the contact shading, is
+    // shown while a slow card's detail fades, and by how much the canvas is stretched to the screen.
+    this.finery = this.contact = this.stretch = 1;
     this.makeMaterials();
     this.setQuality('high');
   }
@@ -517,6 +522,7 @@ export class PostFX {
       uniform sampler2D tInput, tBloom, tBlur;
       uniform vec2 resolution;
       uniform bool smoothEdges;
+      uniform float crisp;
       uniform float time, exposure, bloom, saturation, contrast, vignette, aberration, grain, rush, focus, dofSize;
       uniform vec3 tint, lift, gain, shadowTone, highlightTone;
       uniform vec4 shade;
@@ -551,7 +557,17 @@ export class PostFX {
         float n = shownAt(vUv + vec2(0., px.y)), s = shownAt(vUv - vec2(0., px.y));
         float e = shownAt(vUv + vec2(px.x, 0.)), w = shownAt(vUv - vec2(px.x, 0.));
         float high = max(m, max(max(n, s), max(e, w))), range = high - min(m, min(min(n, s), min(e, w)));
-        if (range < max(.06, high * .16)) return middle;
+        // A picture drawn smaller than the screen goes soft when it is stretched over it, so it is
+        // sharpened against the same four neighbours, by no more than their contrast has room for
+        // (after AMD's CAS). At one pixel to one there is nothing to win back.
+        float gain = 1.;
+        if (crisp > 0.) {
+          float low = high - range, room = min(low, 1. - high) / max(max(high, 1. - low), 1e-3);
+          float lobe = -crisp * min(.2, .22 * sqrt(max(0., room)));
+          float sharp = clamp((m + lobe * (n + s + e + w)) / (1. + 4. * lobe), 0., .995);
+          gain = clamp((sharp * sharp / (1. - sharp * sharp)) / max(m * m / (1. - m * m), 1e-4), .4, 2.5);
+        }
+        if (range < max(.06, high * .16)) return middle * gain;
         float ne = shownAt(vUv + px), sw = shownAt(vUv - px);
         float nw = shownAt(vUv + vec2(-px.x, px.y)), se = shownAt(vUv + vec2(px.x, -px.y));
         bool flat_ = abs(nw + sw - 2. * w) + 2. * abs(n + s - 2. * m) + abs(ne + se - 2. * e)
@@ -584,7 +600,9 @@ export class PostFX {
         shift = max(shift, speck * speck * .5);
         vec3 other = textureLod(tInput, vUv + across, 0.).rgb;
         float a = (1. - shift) / (1. + max(middle.r, max(middle.g, middle.b))), b = shift / (1. + max(other.r, max(other.g, other.b)));
-        return (middle * a + other * b) / (a + b);
+        vec3 smoothed = (middle * a + other * b) / (a + b);
+        // A stair step that has just been blended away is not cut back out of the picture.
+        return crisp > 0. ? smoothed * mix(gain, 1., min(1., shift * 2.)) : smoothed;
       }
       void main() {
         vec2 centered = vUv - .5;
@@ -642,7 +660,7 @@ export class PostFX {
     `, {
       tInput: { value: null }, tBloom: { value: null }, tBlur: { value: null }, resolution: { value: new THREE.Vector2() },
       time: { value: 0 }, exposure: { value: 1 }, bloom: { value: .5 }, saturation: { value: 1 }, contrast: { value: 1 },
-      smoothEdges: { value: true }, vignette: { value: .3 }, aberration: { value: 0 }, grain: { value: 0 }, rush: { value: 0 }, focus: { value: 0 }, dofSize: { value: 0 },
+      smoothEdges: { value: true }, crisp: { value: 0 }, vignette: { value: .3 }, aberration: { value: 0 }, grain: { value: 0 }, rush: { value: 0 }, focus: { value: 0 }, dofSize: { value: 0 },
       tint: { value: new THREE.Vector3(1, 1, 1) }, lift: { value: new THREE.Vector3() }, gain: { value: new THREE.Vector3(1, 1, 1) },
       shadowTone: { value: new THREE.Vector3() }, highlightTone: { value: new THREE.Vector3() }, shade: { value: new THREE.Vector4() },
     });
@@ -722,10 +740,10 @@ export class PostFX {
     air.mistReach.value = look.mistReach;
     air.projectionScale.value = camera.projectionMatrix.elements[5] * .5;
     air.aspect.value = camera.aspect;
-    air.aoStrength.value = options.ao === false ? 0 : look.ao;
+    air.aoStrength.value = options.ao === false ? 0 : look.ao * this.contact;
     this.pass(this.air, this.airTarget);
 
-    const reflect = this.quality === 'medium' || options.reflections === false ? 0 : look.reflect ?? 0;
+    const reflect = this.quality === 'medium' || options.reflections === false ? 0 : (look.reflect ?? 0) * this.finery;
     const combine = this.combine.uniforms;
     if (reflect > 0) {
       const mirror = this.reflection.uniforms;
@@ -747,7 +765,7 @@ export class PostFX {
     combine.coverage.value = this.coverage.visible;
     // Blur radius in pixels, scaled with the frame so it looks the same at any resolution.
     // Under a quarter of a pixel there is nothing to see (aiming takes the blur away altogether).
-    let dof = lensBlur ? (look.dof ?? 0) * this.height / 1080 * (1 - (this.sharpen ?? 0)) : 0;
+    let dof = lensBlur ? (look.dof ?? 0) * this.height / 1080 * (1 - (this.sharpen ?? 0)) * this.finery : 0;
     if (dof < .25) dof = 0;
     this.pass(this.combine, this.hdr);
 
@@ -774,6 +792,8 @@ export class PostFX {
     if (!lensBlur && finish.tBlur.value) this.blurTarget.dispose();
     finish.tBlur.value = lensBlur ? this.blurTarget.texture : null;
     finish.resolution.value.set(this.width, this.height);
+    // Nothing at one canvas pixel to one of the screen, all of it at 60 % resolution and below.
+    finish.crisp.value = CRISP * Math.min(1, Math.max(0, (1 - 1 / this.stretch) / .4));
     finish.time.value = reduceMotion ? 0 : time;
     finish.exposure.value = renderer.toneMappingExposure * look.exposure;
     finish.bloom.value = bloom;

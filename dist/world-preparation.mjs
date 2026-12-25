@@ -443,6 +443,8 @@ export async function firstFrame(world, sim) {
   world.drawFrame(false);
   // Wait for the pre-rendered frame and uploads to actually finish on the GPU.
   await gpuIdle(world.renderer, nextTask);
+  // At display size, once: what the card can hold here (World.measureSpeed; safe to leave out).
+  await world.measureSpeed?.();
 }
 
 // Both, for a mission whose models are in.

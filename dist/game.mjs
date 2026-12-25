@@ -1,4 +1,4 @@
-import { qualityFor } from './graphics-presets.mjs';
+import { presets } from './graphics-presets.mjs';
 import { FrameLimiter } from './render-scale.mjs';
 import { Simulation, JUNCTION_INLETS, RULES, TISSUE_NODES, TURN_SENSITIVITY, shotStandIn } from './simulation.mjs';
 import { versionQuery } from './asset-versions.mjs';
@@ -313,7 +313,9 @@ if (LOW_MEMORY) {
     if (option.value === 'medium' || option.value === 'ultra') option.remove();
   }
 }
-let graphicsQuality = qualityFor(readSetting(qualityKey), LOW_MEMORY);
+// 'auto' until the player picks one: the game then fits the picture to the machine (World.setQuality).
+const savedQuality = readSetting(qualityKey);
+let graphicsQuality = Object.hasOwn(presets, savedQuality) && [...qualityControl.options].some(option => option.value === savedQuality) ? savedQuality : 'auto';
 const savedLevel = key => {
   const value = Number.parseFloat(readSetting(key));
   return Number.isFinite(value) ? clamp(value, 0, 1) : 1;

@@ -70,8 +70,9 @@ const RIM_LIGHTS = {
   artery: [0xc8e4ff, .72], junction: [0xc8e4ff, .72], heart: [0xc8e4ff, .65], lungs: [0xc8f0ff, .7], stomach: [0xa8e8ff, .75],
   intestines: [0xa8e8ff, .75], colon: [0xd8c8ff, .75], lymph: [0xffd09c, .65], ear: [0xffd0a0, .75], brain: [0xffdca4, .75],
 };
-import { presets, qualityFor } from './graphics-presets.mjs';
-import { RenderScale } from './render-scale.mjs';
+import { PHONE_START, phone, plans, presets, qualityFor } from './graphics-presets.mjs';
+import { RenderScale, readPicture, screenRate } from './render-scale.mjs';
+import { pictureKey, readSetting, writeSetting } from './settings-store.mjs';
 import { LOW_MEMORY, loadTexture } from './asset-loading.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 import { NEST } from './field-objectives.mjs';
@@ -209,8 +210,9 @@ export class World {
   // `later`: the weapons' modelled bodies are fitted by loadWeaponModels(), in pieces of their own.
   * build(area, later) {
     const { canvas } = this, painted = later ? prepareBioTextures() : null;
-    // Low draws straight to the canvas. Other presets multisample offscreen
-    // where supported, so the canvas itself never needs MSAA.
+    // Low draws straight to the canvas on a desktop, and through ScreenMultisample on a phone, as
+    // High does there. Other presets multisample offscreen where supported, so the canvas itself
+    // never needs MSAA.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.screenSamples = LOW_MEMORY ? new ScreenMultisample(this.renderer, 1e6) : null;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -514,7 +516,8 @@ export class World {
     // A Nanonaut's carbine rounds: hot orange-red, so a suit can tell incoming fire from its own.
     this.enemyShotMaterial = 0xff7a3c;
     this.width = this.height = 0;
-    this.renderScale = new RenderScale();
+    this.renderScale = new RenderScale({ onSettle: () => this.keepPicture() });
+    this.lean = this.unwatched = 0;
     this.lastRender = 0;
     this.lightProxies = new Map();
     this.lightMembers = new Map();
@@ -522,6 +525,14 @@ export class World {
     yield painted;
     yield* this.layArea(area);
     this.setQuality(LOW_MEMORY ? 'low' : 'high');
+    if (LOW_MEMORY) {
+      // A page that is being left was not killed for want of memory (planPicture).
+      const leaving = () => { if (this.picture?.trying) this.keepPicture(); };
+      addEventListener('pagehide', leaving);
+      document.addEventListener('visibilitychange', leaving);
+      // Losing the card is the milder form of it.
+      canvas.addEventListener('webglcontextlost', () => { if (this.picture?.trying) this.planPicture(); });
+    }
   }
 
   // Has these pathogens' models ready to be placed (world-preparation.mjs areaModels lists an
@@ -682,7 +693,7 @@ export class World {
         glow: this.glow, floorHeight: drawnFloor(this.room.floor.geometry, floorHeight), nodes: TISSUE_NODES[this.area], obstacles: arenaObstacles(this.area),
         keepOff: terrainFootprints(terrainFor(this.area)),
       });
-      props.setQuality(this.quality !== 'low', presets[this.quality]?.detail);
+      props.setQuality(this.quality !== 'low', this.decorShare);
       this.levelProps.set(this.area, props);
     }
     yield;
@@ -1061,11 +1072,10 @@ export class World {
     this.renderer.toneMappingExposure = 1.14 * options.brightness;
     this.fieldOfView = options['field-of-view'];
     this.cameraView = options['camera-view'] ?? 'first';
-    const target = Number(options['frame-limit']) || 60;
-    if (target !== (this.renderScale.target ?? 60)) {
-      this.renderScale.setTarget(target);
-      this.resize(true);
-    }
+    const limit = Number(options['frame-limit']) || Infinity, target = limit < Infinity ? limit : 60;
+    const retarget = target !== (this.renderScale.target ?? 60);
+    this.renderScale.setTarget(target, limit);
+    if (retarget) this.resize(true);
     const fixed = options['resolution-scale'] === 'auto' ? null : Number(options['resolution-scale']);
     if (fixed !== this.fixedScale) {
       this.fixedScale = fixed;
@@ -1156,52 +1166,124 @@ export class World {
     return feel;
   }
 
+  // 'auto': High (Low on a phone), and the governor may trade detail for speed (fadeDetail). A
+  // quality chosen by hand is kept.
   setQuality(quality) {
-    const next = qualityFor(quality, LOW_MEMORY);
+    let next = qualityFor(quality, LOW_MEMORY);
+    this.auto = quality === 'auto' && !LOW_MEMORY;
+    // A card that the last visit found too slow for any of it begins this one on Low. Only this
+    // one: Low draws straight to the screen, with shaders of its own, so it must not come mid-visit.
+    this.tooSlow ??= !!readPicture(readSetting(pictureKey))?.low;
+    if (this.auto && this.tooSlow) next = 'low';
+    const automatic = this.auto && next === 'high';
+    if (next === this.quality && automatic === this.automatic) return;
     const low = next === 'low';
-    const preset = presets[next];
-    if (next === this.quality) return;
+    this.automatic = automatic;
     this.quality = next;
-    this.renderScale.reset();
-    this.post?.setQuality(next);
+    const preset = this.preset = LOW_MEMORY && low ? phone : presets[next];
+    this.planPicture();
     const shadow = this.weaponKey.shadow;
     if (!preset.shadow || shadow.mapSize.width !== preset.shadow) {
       shadow.map?.dispose();
       shadow.map = null;
       if (preset.shadow) shadow.mapSize.setScalar(preset.shadow);
     }
-    if (low || this.post) this.screenSamples?.release();
+    if (this.post) this.screenSamples?.release();
     this.explosions.low = low;
     this.renderer.shadowMap.enabled = !low;
-    if (this.groundDetail) this.groundDetail.value = low ? 0 : 1;
     this.weaponKey.castShadow = !low;
     this.weaponKey.shadow.needsUpdate = !low;
     const { cells, cellPath, motes } = this.atmosphere;
     this.cellBudget = low ? 35 : Math.round(cellPath.length * preset.particles);
     cells.count = this.cellBudget;
-    this.particleBudget = Math.round(MAX_PARTICLES * preset.particles);
-    const pool = this.particlePool ??= [];
-    while (this.particles.length > this.particleBudget) pool.push(this.particles.pop());
     motes.geometry.setDrawRange(0, low ? 280 : Math.round(motes.geometry.attributes.position.count * preset.particles));
-    for (const props of this.levelProps.values()) props.setQuality(!low, preset.detail);
+    this.lean = NaN;
+    this.fadeDetail();
     this.resize(true);
   }
 
+  // Moves the detail toward the governor's step (graphics-presets.mjs plans.automatic) over a
+  // second and a half each, so that no frame shows a switch: `lean` runs from 0 (all of the
+  // preset's detail) through 1 (Medium's pipeline) to 2 (no close-up tissue or contact shading,
+  // and the dressing thinned as on Low). Nothing here needs a shader that is not already built.
+  fadeDetail(dt = Infinity) {
+    const step = this.automatic ? this.renderScale.step : 0;
+    if (step === this.lean) return;
+    this.lean = dt < Infinity ? this.lean + THREE.MathUtils.clamp(step - this.lean, -dt / 1.5, dt / 1.5) : step;
+    const { lean, quality, preset, post } = this, low = quality === 'low', bare = Math.max(0, lean - 1);
+    if (post) {
+      post.setQuality(lean >= 1 ? 'medium' : quality);
+      post.finery = 1 - Math.min(1, lean);
+      post.contact = 1 - bare;
+    }
+    this.groundDetail.value = low ? 0 : 1 - bare;
+    this.particleBudget = Math.round(MAX_PARTICLES * (lean >= 1 ? presets.medium : preset).particles);
+    const pool = this.particlePool ??= [];
+    while (this.particles.length > this.particleBudget) pool.push(this.particles.pop());
+    // Thinned in small steps: each one is a walk over every patch.
+    const share = Math.round((preset.detail + (presets.low.detail - preset.detail) * bare) * 20) / 20;
+    if (share === this.decorShare && low === this.decorLow) return;
+    this.decorShare = share;
+    this.decorLow = low;
+    for (const props of this.levelProps.values()) props.setQuality(!low, share);
+  }
+
+  // The canvas's pixels per CSS pixel at full scale.
+  fullRatio(width, height) {
+    const { pixels, dpr } = this.preset;
+    return Math.min(window.devicePixelRatio || 1, dpr, Math.sqrt(pixels / (width * height)));
+  }
+
+  viewSize() {
+    return [Math.max(1, this.canvas.clientWidth || window.innerWidth), Math.max(1, this.canvas.clientHeight || window.innerHeight)];
+  }
+
   resize(force = false) {
-    const width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
-    const height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    const [width, height] = this.viewSize();
     if (!force && width === this.width && height === this.height) return;
     this.width = width;
     this.height = height;
-    const { pixels, dpr } = presets[this.quality];
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, dpr,
-      Math.sqrt(pixels / (width * height))) * (this.fixedScale ?? this.renderScale.scale);
+    const top = this.fullRatio(width, height);
+    // A phone's limits are pixels, whatever share of the screen they are once it is turned.
+    if (this.preset === phone) this.renderScale.plan = plans.phone(top);
+    const pixelRatio = top * (this.fixedScale ?? this.renderScale.scale);
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height, false);
+    // How far the canvas is stretched to fill the screen: the finish pass sharpens to match.
+    if (this.post) this.post.stretch = (window.devicePixelRatio || 1) / pixelRatio;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.weaponCamera.aspect = width / height;
     this.weaponCamera.updateProjectionMatrix();
+  }
+
+  // Tells the governor what it may do at this quality and, where the choice is its own, to begin
+  // at what this device was last found to hold.
+  planPicture() {
+    const { automatic, preset } = this, [width, height] = this.viewSize();
+    const own = automatic || preset === phone, top = this.fullRatio(width, height);
+    const plan = preset === phone ? plans.phone(top) : automatic ? plans.automatic : plans.chosen;
+    const picture = this.picture = own ? readPicture(readSetting(pictureKey)) : null;
+    const share = pixels => Math.min(1, Math.sqrt(pixels / (width * height)) / top);
+    const start = preset === phone ? PHONE_START : 1;
+    if (picture?.trying) {
+      // The page died while it was trying a larger canvas than it had ever carried: never again.
+      picture.lid = Math.max(picture.proven ?? 0, width * height * (top * start) ** 2);
+      delete picture.trying;
+      writeSetting(pictureKey, JSON.stringify(picture));
+    }
+    this.renderScale.configure({ plan, start: picture ? share(picture.pixels) : start, step: picture?.step, lid: picture?.lid ? share(Math.max(picture.lid, picture.proven ?? 0)) : 1 });
+  }
+
+  // Saves what the device is holding. trying: a phone has just been given a larger canvas than
+  // it is known to carry. Old ones close the page when memory runs out, without a word.
+  keepPicture(trying = false) {
+    if (!this.renderScale.enabled || !this.automatic && this.preset !== phone) return;
+    const pixels = this.canvas.width * this.canvas.height, { proven = 0, lid, low } = this.picture ?? {};
+    if (trying && pixels <= proven) return;
+    this.picture = trying ? { ...this.picture, pixels: this.picture?.pixels ?? pixels, trying } : { pixels, step: this.renderScale.step, lid, low };
+    if (this.preset === phone && !trying) this.picture.proven = Math.max(proven, pixels);
+    writeSetting(pictureKey, JSON.stringify(this.picture));
   }
 
   project(x, y, z) {
@@ -1612,9 +1694,13 @@ export class World {
   // compile the frame's shaders asynchronously (compileAsync) before the first draw links them.
   render(sim, dt, input, reduceMotion, resizeViewport = true, draw = true) {
     const now = performance.now();
-    const rescaled = resizeViewport && this.renderScale.sample((now - this.lastRender) / 1000);
+    const rescaled = resizeViewport && this.renderScale.sample((now - this.lastRender) / 1000, !sim.boss && !sim.enemies.some(enemy => enemy.health > 0));
     this.lastRender = now;
-    if (resizeViewport) this.resize(rescaled);
+    if (resizeViewport) {
+      this.resize(rescaled);
+      if (rescaled && this.preset === phone) this.keepPicture(true);
+      this.fadeDetail(dt);
+    }
     const { player } = sim;
     const feel = this.applyFeel(sim, dt, reduceMotion);
     // A downed co-op player watches a teammate from over their shoulder (spectate.mjs), with the
@@ -1753,6 +1839,7 @@ export class World {
     updateShownMatrices(this.scene, false, isDecorPatch);
     cullDecor(this.camera, this.scene.fog, this.canvas.height);
     if (draw) this.drawFrame(reduceMotion, true);
+    if (draw && resizeViewport) this.watchCard(this.drawStart);
     return this.weaponPose.aim > .94;
   }
 
@@ -1802,7 +1889,7 @@ export class World {
   // its own pass over them (thousands of objects).
   // drawTime: milliseconds this took on the main thread, for the performance overlay.
   drawFrame(reduceMotion = false, fresh = false) {
-    const start = performance.now();
+    const start = this.drawStart = performance.now();
     this.captureEnvironment();
     this.scene.matrixWorldAutoUpdate = !fresh;
     try {
@@ -1816,9 +1903,111 @@ export class World {
   renderScene(reduceMotion) {
     if (this.post && this.quality !== 'low') {
       this.post.render(this.scene, this.camera, this.weaponScene, this.weaponCamera, this.clock, reduceMotion);
-    } else if (this.screenSamples && this.quality !== 'low') {
-      this.screenSamples.draw(() => this.renderDirect());
-    } else this.renderDirect();
+      return;
+    }
+    // A phone too weak for smoothed edges goes without: the last step of its plan, or a small fixed scale.
+    const smooth = this.preset !== phone || (this.fixedScale == null ? this.renderScale.step === 0 : this.fixedScale > .6);
+    if (this.screenSamples && smooth) this.screenSamples.draw(this.drawDirect ??= () => this.renderDirect());
+    else {
+      this.screenSamples?.release();
+      this.renderDirect();
+    }
+  }
+
+  // A few times a second, asks whether the card was done with a frame well before the next was
+  // due, without waiting for it: a fence at the end of the frame, looked at from short timers. It
+  // tells the governor whether fewer pixels could help at all.
+  watchCard(start) {
+    const gl = this.renderer.getContext();
+    if (!this.renderScale.enabled || this.watching || ++this.unwatched < (this.renderScale.busy == null ? 3 : 8) || !gl.fenceSync) return;
+    const sent = performance.now(), fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!fence) return;
+    gl.flush();
+    this.unwatched = 0;
+    this.watching = true;
+    let atWork = 0;
+    const look = () => {
+      const state = gl.clientWaitSync(fence, 0, 0), now = performance.now();
+      if (state === gl.TIMEOUT_EXPIRED && (atWork = now - start) < 150) {
+        setTimeout(look, 1);
+        return;
+      }
+      gl.deleteSync(fence);
+      this.watching = false;
+      // A first look that came late, because the thread was held up, says nothing.
+      if (state !== gl.WAIT_FAILED && !gl.isContextLost() && (atWork || now - sent < 5)) this.renderScale.probe(atWork / 1000);
+    };
+    setTimeout(look, 0);
+  }
+
+  // Times the arena on the graphics card and chooses the resolution, and on Automatic the detail,
+  // that a fight in it should run at, so that nothing has to change in the first minute. Preparation
+  // calls it once, at display size with the arena's first frame drawn, while the loading screen
+  // still covers the canvas. Skipping it is safe: the governor then finds out in play.
+  async measureSpeed() {
+    const { renderScale, renderer } = this, gl = renderer.getContext();
+    if (!renderScale.enabled || document.hidden || !gl.fenceSync) return;
+    // Behind a briefing the canvas may be small: that time would say nothing about the arena.
+    const [width, height] = this.viewSize();
+    if (this.canvas.width < width * this.fullRatio(width, height) * renderScale.scale - 2) return;
+    try {
+      const frame = () => new Promise(resolve => { requestAnimationFrame(resolve); setTimeout(resolve, 500, 0); });
+      // A battery saver may have come on since; anything else about the screen stays.
+      if (!(renderScale.screen > 58)) {
+        const gaps = [];
+        for (let last = await frame(), now; last && gaps.length < 9; last = now) {
+          now = await frame();
+          if (!now || now - last > 250) break; // Too busy to tell.
+          gaps.push(now - last);
+        }
+        renderScale.setScreen(screenRate(gaps));
+      }
+      const { port1, port2 } = new MessageChannel(), next = () => new Promise(resolve => { port1.onmessage = resolve; port2.postMessage(0); });
+      const giveUp = performance.now() + 2500, room = 1000 / 60 * .75;
+      let least, most;
+      for (let tries = 0; tries < 4 && performance.now() < giveUp; tries++) {
+        // An idle card clocks down and takes a while to wake, so it is only called slow after half
+        // a second of trying, and by its best frame. One that needs a second for it is slow.
+        least = most = Infinity;
+        const { atBest } = renderScale;
+        for (let begun = performance.now(), frames = 0; performance.now() - begun < (least <= room ? 200 : 500);) {
+          const start = performance.now();
+          this.drawFrame(false, true);
+          const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          gl.flush();
+          const sent = performance.now();
+          while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED && performance.now() - start < 1000) await next();
+          gl.deleteSync(fence);
+          if (gl.isContextLost()) return;
+          const total = performance.now() - start, after = performance.now() - sent;
+          // Done as soon as it was told: the processor was the slower of the two.
+          least = Math.min(least, after < total * .15 ? after : (total + after) / 2);
+          most = Math.min(most, total);
+          if (++frames >= 8 || atBest && least <= room || total >= 1000) break;
+        }
+        if (!renderScale.fit(least, most, tries === 0)) break;
+        this.fadeDetail();
+        this.resize(true);
+        this.drawFrame(false, true);
+      }
+      port1.close();
+      this.keepPicture();
+      if (this.auto) this.judgeCard(least, most);
+    } catch (error) {
+      console.warn('The graphics card could not be timed', error);
+    }
+  }
+
+  // Automatic, after the arena was timed: whether the next visit should begin on Low, because the
+  // leanest plan leaves an empty arena at twice what it may take, or can leave it, because Low
+  // takes a small part of it.
+  judgeCard(least, most) {
+    const { renderScale } = this, room = 1000 / 60 * .75;
+    const low = this.quality === 'low' ? !(most < room * .3) : renderScale.step === renderScale.plan.length - 1 && renderScale.scale <= renderScale.floor && least > room * 2;
+    const picture = readPicture(readSetting(pictureKey));
+    if (!!picture?.low === low) return;
+    this.picture = { pixels: this.canvas.width * this.canvas.height, step: 0, ...picture, low };
+    writeSetting(pictureKey, JSON.stringify(this.picture));
   }
 
   // Low quality (and every quality on a phone): straight to the screen, with no post-processing.

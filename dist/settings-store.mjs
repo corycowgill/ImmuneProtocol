@@ -25,6 +25,8 @@ export const coopNameKey = 'immune-protocol.coop-name';
 export const megaVirusKey = 'immune-protocol.mega-virus-reached';
 export const musicVolumeKey = 'immune-protocol.music-volume';
 export const effectsVolumeKey = 'immune-protocol.effects-volume';
+// What this device's graphics card was found to hold (World.keepPicture); shared by every profile.
+export const pictureKey = 'immune-protocol.measured-picture';
 export const briefingsSeenKey = 'immune-protocol.briefings-seen';
 
 export function readSetting(key) {
