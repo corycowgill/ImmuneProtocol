@@ -91,8 +91,9 @@ function compose(area, nodes, obstacles, keepOff) {
   const far = Math.hypot(...entry) || 1, ahead = [-entry[0] / far, -entry[1] / far];
   for (const [forward, aside, r] of OPENING) {
     for (const mirror of [-1, 1]) {
-      for (let i = 0; i < 24; i++) {
-        const stray = i * .09, f = forward + (random() - .5) * stray * 2, a = mirror * (aside + (random() - .3) * stray), size = r * (1 - i * .016);
+      // Where a path has the place, look further out from it.
+      for (let i = 0; i < 28; i++) {
+        const f = forward + (random() - .5) * i * .16, a = mirror * (aside + (random() - .15) * i * .19), size = r * (1 - i * .012);
         const site = add(entry[0] + ahead[0] * f - ahead[1] * a, entry[1] + ahead[1] * f + ahead[0] * a, size, r > 1, .5);
         if (!site) continue;
         if (site.big) bud(site);
