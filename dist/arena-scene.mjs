@@ -188,6 +188,47 @@ export function wallGeometry() {
   return closedNormals(geometry, WALL_COLUMNS);
 }
 
+export function roofGeometry() {
+  const roof = new THREE.PlaneGeometry(CHAMBER_WIDTH * 2, CHAMBER_DEPTH * 2, 54, 76);
+  roof.rotateX(Math.PI / 2);
+  const vertices = roof.attributes.position, uv = roof.attributes.uv;
+  for (let i = 0; i < vertices.count; i++) {
+    const x = vertices.getX(i), z = vertices.getZ(i);
+    vertices.setY(i, roofHeight(x, z, 1));
+    uv.setXY(i, x / 3.7, z / 3.7);
+  }
+  roof.computeVertexNormals();
+  roof.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertices.count * 3).fill(1), 3));
+  return roof;
+}
+
+// The wall and the roof are two meshes of different tissue that cut into each other some 12 to 20 m
+// up, which drew a hard edge round the whole chamber. Both sink into the same shade along that line,
+// and turn their faces to meet in it, so it reads as the hollow where the one folds into the other.
+// Where it runs depends on how far the arena squashes its roof, so it is laid afresh for each.
+const ROOFLINE = { wall: 5, roof: 8, shade: .1 };
+export function shadeRoofline(wall, roof, scale) {
+  const point = new THREE.Vector3(), turned = new THREE.Vector3();
+  const lay = (geometry, reach, below) => {
+    const { position, normal, color } = geometry.attributes;
+    const own = geometry.userData.unshaded ??= { normal: normal.array.slice(), color: color.array.slice() };
+    for (let i = 0; i < position.count; i++) {
+      point.fromBufferAttribute(position, i);
+      const open = THREE.MathUtils.smoothstep(below(point), 0, reach), shade = THREE.MathUtils.lerp(ROOFLINE.shade, 1, open);
+      color.setXYZ(i, own.color[i * 3] * shade, own.color[i * 3 + 1] * shade, own.color[i * 3 + 2] * shade);
+      // Halfway between the wall's face and the roof's: in and down.
+      point.setY(0).normalize().multiplyScalar(-1).setY(-1.2).normalize();
+      turned.fromArray(own.normal, i * 3).multiplyScalar(open).addScaledVector(point, 1.02 - open).normalize().toArray(normal.array, i * 3);
+    }
+    normal.needsUpdate = color.needsUpdate = true;
+  };
+  lay(wall, ROOFLINE.wall, ({ x, y, z }) => roofHeight(x, z, scale) - y);
+  lay(roof, ROOFLINE.roof, ({ x, z }) => {
+    const angle = Math.atan2(z / CHAMBER_DEPTH, x / CHAMBER_WIDTH), reach = wallPosition(angle, roofHeight(x, z, scale));
+    return Math.hypot(reach.x, reach.z) - Math.hypot(x, z);
+  });
+}
+
 export function texturedLobe(radius, segments = 24, rings = 16, strength = .16) {
   const geometry = new THREE.SphereGeometry(radius, segments, rings);
   const positions = geometry.attributes.position;
@@ -509,22 +550,10 @@ export function makeRoom(scene, tile, normal, glow, random) {
   const floor = addMesh(scene, floorGeometry(), skin({ vertexColors: true, roughness: .56, clearcoatRoughness: .52 }));
   const wall = addMesh(scene, wallGeometry(), skin({ vertexColors: true, side: THREE.DoubleSide, roughness: .56 }));
 
-  const roof = new THREE.PlaneGeometry(CHAMBER_WIDTH * 2, CHAMBER_DEPTH * 2, 54, 76);
-  roof.rotateX(Math.PI / 2);
-  const roofVertices = roof.attributes.position;
-  const roofUv = roof.attributes.uv;
-  for (let i = 0; i < roofVertices.count; i++) {
-    const x = roofVertices.getX(i);
-    const z = roofVertices.getZ(i);
-    const edge = Math.min(1, Math.hypot(x / CHAMBER_WIDTH, z / CHAMBER_DEPTH));
-    roofVertices.setY(i, 18.5 + (1 - edge ** 2) * 6.5 + Math.cos(x * .41 + z * .25) * .9);
-    roofUv.setXY(i, x / 3.7, z / 3.7);
-  }
-  roof.computeVertexNormals();
-  const canopy = addMesh(scene, roof, skin({ color: 0x9e6768, side: THREE.DoubleSide, roughness: .66 }));
+  const canopy = addMesh(scene, roofGeometry(), skin({ color: 0x9e6768, vertexColors: true, side: THREE.DoubleSide, roughness: .66 }));
 
   const vesselMaterial = addVesselRim(skin({ color: 0xdb7f82, roughness: .4, clearcoat: .78, clearcoatRoughness: .45 }));
-  const tinyVesselMaterial = addVesselRim(skin({ color: 0xdf9193, roughness: .32, clearcoat: .68 }));
+  const tinyVesselMaterial = addVesselRim(skin({ color: 0xc8565c, emissive: 0x5c0c10, roughness: .32, clearcoat: .8, clearcoatRoughness: .22 }));
   // The great vessels (artery-vessels.mjs, shared with the simulation, which makes the stretches
   // that come down to the floor solid).
   addMesh(arteryDetails, joinTubes(ARTERY_VESSELS.map(greatVessel)), vesselMaterial);
