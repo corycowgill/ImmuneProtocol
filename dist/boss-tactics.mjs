@@ -36,6 +36,9 @@ export function bossDamageThreat(boss, player, damage, now) {
   else boss.threats.push({ id: key(player), damage: Math.min(600, damage), time: now });
 }
 
+// A boss's routes keep its whole body clear of the scenery.
+export const bossNavigation = (sim, radius) => new NavigationSystem(sim.obstacles, sim.area, sim.constructor.arena, radius);
+
 export function moveBoss(sim, boss, x, z, speed, dt, stop = .2) {
   const destination = { x, z }, d = gap(boss, destination);
   if (d <= stop + .02) return true;
@@ -44,7 +47,7 @@ export function moveBoss(sim, boss, x, z, speed, dt, stop = .2) {
   if (!flying) {
     let route = routes.get(boss);
     if (!route) {
-      route = { nav: new NavigationSystem(sim.obstacles, sim.area, sim.constructor.arena, boss.radius), nextAt: 0, goal: destination, path: [], index: 0 };
+      route = { nav: bossNavigation(sim, boss.radius), nextAt: 0, goal: destination, path: [], index: 0 };
       routes.set(boss, route);
     }
     const { nav } = route;

@@ -380,9 +380,12 @@ export class EnemyAIController {
     const clearance = enemy.radius * .5;
     if (nav.inside(proposed) && nav.clear(enemy, proposed, clearance)) { enemy.x = proposed.x; enemy.z = proposed.z; }
     else {
-      const projected = nav.project(enemy);
-      if (nav.inside(projected) && (distance(enemy, projected) < 2 || !nav.clear(enemy, enemy, clearance))) {
-        enemy.x = projected.x; enemy.z = projected.z;
+      // Shouldered against a solid or out over the rim: it backs off to open floor, at a hurry
+      // rather than in one jump.
+      const open = nav.project(enemy), off = distance(enemy, open);
+      if (off > 0 && nav.inside(open) && (off < 2 || !nav.clear(enemy, enemy, clearance))) {
+        const back = Math.min(1, speed * dt * 2 / off);
+        enemy.x += (open.x - enemy.x) * back; enemy.z += (open.z - enemy.z) * back;
       }
     }
     if (distance(this.lastMove, enemy) < speed * dt * .1) this.stuck += dt;
@@ -426,9 +429,13 @@ function perchedTarget(world, key) {
   return !!key?.startsWith('player:') && (world.players.find(player => playerKey(player) === key)?.feet ?? 0) > .3;
 }
 
+// The spatial hash behind AIWorld.nearby: 8 m floor cells, keyed by one whole number.
+const CELL = 8;
+const cellKey = (x, z) => (x + 512) * 1024 + z + 512;
+
 export class AIWorld {
-  // Crawlers walk the floor, so their routes also avoid raised ground. Built on first use: a
-  // chamber full of islands makes a large graph, and most missions have no crawlers.
+  // Crawlers walk the floor, so their routes also avoid raised ground. A chamber full of islands
+  // makes a large graph, so missions build it behind the loading screen (Simulation.prepareRoutes).
   get groundNavigation() {
     if (!this.groundRoutes) {
       const footprints = this.sim.terrainFootprints ?? [];
@@ -438,7 +445,7 @@ export class AIWorld {
   }
 
   // Floating pathogens fly over low scenery (clots, mounds: solids.mjs) to reach a suit up on it,
-  // so their routes avoid only the walls. Built on first use.
+  // so their routes avoid only the walls.
   get airNavigation() {
     if (!this.airRoutes) {
       const walls = this.sim.suitWalls;
@@ -451,7 +458,7 @@ export class AIWorld {
     this.sim = sim; this.config = { ...AI_CONFIG, ...options }; this.seed = options.seed ?? 0x1a11ce;
     this.navigation = new NavigationSystem(sim.obstacles, sim.area);
     this.groundRoutes = null;
-    this.controllers = new Map(); this.entities = new Map(); this.cells = new Map(); this.players = [];
+    this.controllers = new Map(); this.entities = new Map(); this.cells = new Map(); this.close = []; this.players = [];
     this.noises = []; this.noiseSequence = 0;
     this.director = new EncounterDirector(this); this.squads = new SquadCoordinator(this);
     this.telemetry = { samples: 0, averageMs: 0, peakMs: 0, lastMs: 0, rays: 0, paths: 0 };
@@ -472,11 +479,15 @@ export class AIWorld {
   }
   playerFor(key) { return this.players.find(p => playerKey(p) === key && p.health > 0) ?? null; }
   sight(a, b) { if (this.rayBudget <= 0) return false; this.rayBudget--; return clearSegment(this.sim.obstacles, a, b); }
-  nearby(entity, radius) {
-    const result = [], size = 8;
-    for (let x = Math.floor((entity.x - radius) / size); x <= Math.floor((entity.x + radius) / size); x++) {
-      for (let z = Math.floor((entity.z - radius) / size); z <= Math.floor((entity.z + radius) / size); z++) {
-        for (const other of this.cells.get(x + ':' + z) ?? []) if (distance(entity, other) <= radius) result.push(other);
+  // Everything within `radius` of a point. Crowds ask for each pathogen every step, so the list
+  // is one that is reused: read it before asking again, or pass your own.
+  nearby(entity, radius, result = this.close) {
+    result.length = 0;
+    const toX = Math.floor((entity.x + radius) / CELL), toZ = Math.floor((entity.z + radius) / CELL);
+    for (let x = Math.floor((entity.x - radius) / CELL); x <= toX; x++) {
+      for (let z = Math.floor((entity.z - radius) / CELL); z <= toZ; z++) {
+        const cell = this.cells.get(cellKey(x, z));
+        if (cell) for (let i = 0; i < cell.length; i++) if (distance(entity, cell[i]) <= radius) result.push(cell[i]);
       }
     }
     return result;
@@ -484,12 +495,12 @@ export class AIWorld {
   begin(dt) {
     this.startedAt = performance.now(); this.rayBudget = this.config.sightBudget; this.pathBudget = this.config.pathsPerStep;
     this.players = (this.sim.players ?? [this.sim.player]).filter(p => p.health > 0 && p.linked !== false);
-    this.entities.clear(); this.cells.clear();
+    this.entities.clear();
+    for (const cell of this.cells.values()) cell.length = 0;
     for (const enemy of this.sim.enemies) {
       this.entities.set(enemy.id, enemy);
-      const key = Math.floor(enemy.x / 8) + ':' + Math.floor(enemy.z / 8);
-      if (!this.cells.has(key)) this.cells.set(key, []);
-      this.cells.get(key).push(enemy);
+      const key = cellKey(Math.floor(enemy.x / CELL), Math.floor(enemy.z / CELL)), cell = this.cells.get(key);
+      if (cell) cell.push(enemy); else this.cells.set(key, [enemy]);
       if (ordinary(enemy) && !this.controllers.has(enemy.id)) {
         this.controllers.set(enemy.id, new EnemyAIController(this, enemy)); this.squads.next = 0;
       }
@@ -508,12 +519,12 @@ export class AIWorld {
     const c = this.controllers.get(id); if (c) c.dispose();
     this.controllers.delete(id); this.entities.delete(id); this.director.release(id); this.squads.reservations.delete(id);
     for (const other of this.controllers.values()) other.memory.allies = other.memory.allies.filter(ally => ally !== id);
-    for (const [key, entries] of this.cells) { const kept = entries.filter(e => e.id !== id); if (kept.length) this.cells.set(key, kept); else this.cells.delete(key); }
+    for (const cell of this.cells.values()) { const index = cell.findIndex(e => e.id === id); if (index >= 0) cell.splice(index, 1); }
     this.squads.next = 0;
   }
   dispose() {
     for (const c of this.controllers.values()) c.dispose();
-    this.controllers.clear(); this.entities.clear(); this.cells.clear(); this.players.length = 0;
+    this.controllers.clear(); this.entities.clear(); this.cells.clear(); this.close.length = 0; this.players.length = 0;
     this.noises.length = 0; this.director.pressure.clear(); this.squads.reservations.clear(); this.sim = null;
   }
 }

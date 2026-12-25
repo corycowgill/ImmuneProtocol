@@ -52,7 +52,7 @@ export function knockBack(sim, enemy, dt) {
   enemy.knockVZ *= keep;
   if (Math.hypot(enemy.knockVX, enemy.knockVZ) < .2) enemy.knockVX = enemy.knockVZ = 0;
   sim.skirtObstacles?.(enemy);
-  sim.confineToArena(enemy);
+  sim.confineToRim(enemy);
 }
 const REST_HEIGHT = .14;
 

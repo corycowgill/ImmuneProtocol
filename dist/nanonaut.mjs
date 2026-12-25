@@ -73,13 +73,22 @@ function coverFor(sim, enemy) {
   return sim.obstacles.filter(o => !sim.lowObstacles.has(o) || Math.hypot(enemy.x - o[0], enemy.z - o[1]) >= o[2]);
 }
 
+// The low scenery a line of fire can clip, worked out once per arena (asked several times a second).
+function lowCover(sim) {
+  const kept = sim.lowCover;
+  if (kept?.solids === sim.shotSolids && kept.obstacles === sim.obstacles) return kept.list;
+  const list = (sim.shotSolids ?? []).filter(solid => solid.kind === 'tube' ||
+    (solid.kind !== 'pillar' && sim.obstacles.includes(sim.obstacleOf?.get(solid))));
+  sim.lowCover = { solids: sim.shotSolids, obstacles: sim.obstacles, list };
+  return list;
+}
+
 // Whether a straight line of fire is open: the obstacle footprints, and in 3D the low scenery and
 // the artery's vessels (solids.mjs), as the drones' lasers check it.
 export function lineOfFire(sim, from, to) {
   if (!clearSegment(sim.obstacles, from, to, .05)) return false;
   const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z, length = Math.hypot(dx, dy, dz) || 1;
-  const solids = (sim.shotSolids ?? []).filter(solid => solid.kind === 'tube' ||
-    (solid.kind !== 'pillar' && sim.obstacles.includes(sim.obstacleOf?.get(solid))));
+  const solids = lowCover(sim);
   return !solids.length || raySolids(solids, from, { x: dx / length, y: dy / length, z: dz / length }, length) >= length - .05;
 }
 

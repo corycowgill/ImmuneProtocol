@@ -3,14 +3,14 @@ import { grow, growPoint } from './arena-scale.mjs';
 import { arteryVesselFootprints } from './artery-vessels.mjs';
 import { AIWorld } from './tactical-ai.mjs';
 import { clearSegment } from './ai-navigation.mjs';
-import { bossDamageThreat, telegraph } from './boss-tactics.mjs';
+import { bossDamageThreat, bossNavigation, telegraph } from './boss-tactics.mjs';
 import { planEncounters, stepEncounters, ENCOUNTER_RULES } from './encounters.mjs';
 import { CRAWLER_SPEC, ROGUE_BOT_SPEC, startBotLaser, stepRogueBot } from './rogue-bot.mjs';
 import { NANONAUT_SPEC, createSoldier, humanoidHit, stepNanonaut } from './nanonaut.mjs';
 import { GRIP_SPEC, advanceCling, grippedBy, releaseCling, startCling } from './grip-phage.mjs';
 import { maybeElite } from './elites.mjs';
 import { advanceNest, planFieldObjectives, stepFieldObjectives } from './field-objectives.mjs';
-import { spawnLevelBoss, stepBossArrival, stepLevelBoss } from './level-bosses.mjs';
+import { LEVEL_BOSSES, spawnLevelBoss, stepBossArrival, stepLevelBoss } from './level-bosses.mjs';
 import { NANOBOT } from './nanobot-boss.mjs';
 import { createBrainBoss, stepBrainBoss, traceBrainBoss, hitBrainBoss } from './brain-boss.mjs';
 import { FIELD_UPGRADES } from './loadouts.mjs';
@@ -689,6 +689,7 @@ export class Simulation {
     this.events = [];
     this.organCycle = 0;
     this.organNextDamage = 0;
+    this.nanonautCover = null;
     this.boss = null;
     this.finale = null;
     this.airway = null;
@@ -907,6 +908,15 @@ export class Simulation {
     this.phase = outcome;
     this.projectiles.length = 0;
     this.events.push({ type: 'mission', outcome, reason, nodeId: this.failedNode?.id });
+  }
+
+  // Builds the routes this arena's pathogens will ask for (tactical-ai.mjs, boss-tactics.mjs),
+  // which every later mission here reuses. The loading screen and the co-op server call it, so no
+  // fight stops to work them out.
+  prepareRoutes() {
+    const boss = LEVEL_BOSSES[this.area];
+    if (boss) bossNavigation(this, boss.radius);
+    return [this.ai.groundNavigation, this.ai.airNavigation];
   }
 
   activeSuits() {
@@ -1527,6 +1537,13 @@ export class Simulation {
     confineToChamber(actor, null);
   }
 
+  // Pathogens keep to the navigation rim, a metre inside the wall a suit can touch: whatever moves
+  // one outside its own steering (a bash, a split) leaves it where it can carry on from.
+  confineToRim(enemy) {
+    const radius = Math.hypot(enemy.x / (RULES.arenaX - 1), enemy.z / (RULES.arenaZ - 1));
+    if (radius > 1) { enemy.x /= radius; enemy.z /= radius; }
+  }
+
   // Tissue nodes are solid: a suit walks or dashes around one, not through it. Only the nodes the
   // arena is showing count (the world hides them during the airway objective, and all but the
   // first during training).
@@ -2049,7 +2066,7 @@ export class Simulation {
       fragment.fragment = true;
       if (enemy.encounterOrder) fragment.encounterOrder = { ...enemy.encounterOrder,
         approach: { ...enemy.encounterOrder.approach }, reached: true, fragment: true };
-      this.confineToArena(fragment);
+      this.confineToRim(fragment);
       this.enemies.push(fragment);
     }
   }
