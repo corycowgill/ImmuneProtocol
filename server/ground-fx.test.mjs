@@ -104,5 +104,7 @@ test('the ground and shell shaders share their anti-tiling work and skip terms t
 test('floor caustics are traced only where they can add light', () => {
   const ground = build(patchGround, { time: { value: 0 }, area: 'stomach', maps: null, detail: { value: 1 } });
   // fwidth stays outside the branch (derivatives need every pixel of the quad).
-  assert.match(ground, /float footprint = length\(fwidth\(p\)\);[\s\S]*if \(fade > 0\.0 && filaments > 0\.0\) {[\s\S]*if \(fine > 0\.0\) web \+= causticWeb[\s\S]*causticTint \* web \* causticStrength \* fade;\s*}/);
+  assert.match(ground, /float footprint = length\(fwidth\(p\)\);[\s\S]*if \(fade > 0\.0 && filaments > 0\.0\) {[\s\S]*if \(fine > 0\.0\) web \+= causticWeb[\s\S]*causticTint \* web \* causticStrength \* fade \* mix\(0\.35, 1\.0, up\);\s*}/);
+  // On a steep side they would be drawn out into stripes: the web is gone there before it is traced.
+  assert.match(ground, /filaments \*= smoothstep\(0\.6, 0\.9, up\);[\s\S]*if \(fade > 0\.0 && filaments > 0\.0\)/);
 });
