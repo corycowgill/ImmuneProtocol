@@ -32,7 +32,7 @@ try {
   const world = new World($('world')); world.setQuality(query.get('quality') ?? 'high');
   if (query.has('fast')) {
     const { weaponModelsReady } = await import('./arsenal-models.mjs');
-    await Promise.all([world.textureReady, world.enemyModelsReady, weaponModelsReady, world.droneModelReady]);
+    await Promise.all([world.textureReady, world.enemyModelsReady, weaponModelsReady, world.droneModelReady, world.armsReady]);
     world.setArea(area); world.setWeaponLoadout(sim.weaponLoadout); world.resize(true);
   } else { await world.prepareAll([area]); await world.prepareMission(sim); }
   sim.start(); sim.tutorial = null;

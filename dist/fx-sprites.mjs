@@ -113,10 +113,12 @@ const FRAGMENT = /* glsl */ `
   varying vec2 vUp;
   varying vec2 vAge;
   varying float vDepth;
-  // White-hot to dying ember, in the effect's own colour (orange fire, jade plasma).
+  // Dying ember, orange body, yellow crease, white heart, in the effect's own colour (orange fire,
+  // jade plasma). All but the last stay near 1: a whole fireball past that is one white blob once
+  // bloom has added its glow up, with no folds left in it.
   vec3 burn(float heat) {
-    return vEmber * vEmber * .5 * smoothstep(.0, .25, heat) + vEmber * 1.2 * smoothstep(.12, .55, heat)
-      + mix(vEmber, vec3(1.), .15) * 1.1 * smoothstep(.55, 1., heat) + mix(vEmber, vec3(1.), .7) * 4. * smoothstep(1., 1.4, heat);
+    return vEmber * vEmber * .3 * smoothstep(0., .2, heat) + vEmber * .5 * smoothstep(.1, .5, heat)
+      + sqrt(vEmber) * .55 * smoothstep(.45, .95, heat) + pow(vEmber, vec3(.22)) * 2.6 * smoothstep(1., 1.35, heat);
   }
   void main() {
     // Read outside any branch: how much noise one pixel spans, for the mip level named below.
@@ -144,14 +146,16 @@ const FRAGMENT = /* glsl */ `
       if (cover <= .003) discard;
       vec3 normal = normalize(vec3(vAt * 1.15 - (fold.gb - .5) * 1.7, .3 + sqrt(inside)));
       float crease = .4 + .6 * fold.r;
-      color = vTint.rgb * ambient * (.35 + .65 * (dot(normal.xy, vUp) * .5 + .5)) * crease;
+      float sky = dot(normal.xy, vUp) * .5 + .5;
+      color = vTint.rgb * ambient * (.22 + .78 * sky * sky) * crease * 1.25;
       float strength = length(vLit) + 1e-4;
       vec3 toward = vLit / strength;
       float facing = max(0., (dot(normal, toward) + .4) / 1.4), behind = max(0., -toward.z);
       color += (vTint.rgb * .7 + .1) * vEmber * strength * (facing * facing * crease + .5 * behind * behind * (1. - cover));
-      // Fire: hottest in the middle and down in the creases; the crests cool to soot first.
-      float fire = heat * 1.35 + (inside - .55) * .45 * heat - fold.r * .8;
-      float lit = smoothstep(0., .3, fire);
+      // Fire: hottest in the middle and down in the creases. The crests cool to soot first, in
+      // patches from the very start, so a fireball has dark folds rolling over it while it burns.
+      float fire = heat * (1.2 + (inside - .6) * .5) - fold.r - max(0., broad.a - .5) * .9;
+      float lit = smoothstep(0., .28, fire);
       color = mix(color, burn(fire), lit);
       solid = mix(1., .72, lit);
     }

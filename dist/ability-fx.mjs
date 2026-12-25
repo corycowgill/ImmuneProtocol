@@ -207,10 +207,6 @@ export class AbilityFX {
         this.spark(at.x, at.y, at.z, Math.cos(turn) * speed, 1 + this.random() * 5, Math.sin(turn) * speed, [.45, .8, 1], .25 + this.random() * .5, .012);
       }
     }
-    if (event.type === 'explosion' && event.kind === 'antibody') {
-      const ground = floorHeight(event.x, event.z) + .06;
-      this.ring(event.x, ground, event.z, JADE, event.radius, .6);
-    }
     if (event.type === 'melee' && event.hits) {
       for (const target of event.targets ?? []) {
         this.ring(target.x, target.y, target.z, 0xffc98a, .42, .18, false).facing = true;

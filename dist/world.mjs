@@ -250,7 +250,7 @@ export class World {
     // The off hand that throws grenades and stun charges in first person (throw-arm.mjs).
     this.throwArm = createThrowArm(this.weaponScene);
     // The first-person gloves and arms wear the operator's suit (Lifeline unless they picked one).
-    wearSuit();
+    this.armsReady = wearSuit();
     this.carbine.model.traverse(part => {
       if (part.isMesh && !part.material.transparent && !part.material.isMeshBasicMaterial) {
         part.castShadow = true;
@@ -969,6 +969,14 @@ export class World {
           feel.kickPV += .55 * kick;
           feel.kickYV += (Math.random() - .5) * .35 * kick;
         }
+        // A blast's pressure wave shoves the view away from it, less the further off it was.
+        if (event.type === 'explosion' && !reduceMotion && event.x != null) {
+          const dx = event.x - sim.player.x, dz = event.z - sim.player.z;
+          const push = (event.radius ?? 5) / 5 * (1 - THREE.MathUtils.smoothstep(Math.hypot(dx, dz), 3, 26));
+          const toward = Math.atan2(dx, dz) - sim.player.yaw;
+          feel.kickPV += -Math.cos(toward) * 1.1 * push;
+          feel.kickRV += -Math.sin(toward) * .9 * push;
+        }
         // A hit on the suit jolts the view away from where it came from.
         if (event.type === 'damage' && event.target === 'player' && !reduceMotion && event.x != null) {
           const toward = Math.atan2(event.x - sim.player.x, event.z - sim.player.z) - sim.player.yaw;
@@ -1370,7 +1378,7 @@ export class World {
           this.impacts.blast(new THREE.Vector3(event.x, event.y, event.z), event.radius);
           this.props?.react(event.x, event.y, event.z, event.radius ?? 5);
         }
-        if (['stun', 'explosion', 'melee', 'throw'].includes(event.type)) this.abilityFx.note(event, reduceMotion);
+        if (['stun', 'melee', 'throw'].includes(event.type)) this.abilityFx.note(event, reduceMotion);
         if (event.type === 'turret' && event.stage === 'fire') this.addTurretShot(event, reduceMotion);
         if (event.type === 'turret' && (event.stage === 'deployed' || event.stage === 'redeployed') && !reduceMotion) {
           this.burst(event.x, floorHeight(event.x, event.z) + .11, event.z, 0xb78079, 15, 1.2);
@@ -1527,7 +1535,7 @@ export class World {
     SHELL_TIME.value = this.surfaceTime.value;
     setVesselBeat(reduceMotion ? 0 : this.clock);
     this.groundClock = sim.clock ?? 0;
-    this.explosions.update(dt, reduceMotion ? null : this.camera);
+    this.explosions.update(dt, this.camera, !reduceMotion);
     this.camera.updateMatrixWorld();
     this.headlamp.position.copy(this.headlampOffset).applyMatrix4(this.camera.matrixWorld);
     this.headlamp.target.position.copy(this.headlampAim.set(0, -.08, -10)).applyMatrix4(this.camera.matrixWorld);

@@ -7,6 +7,8 @@ import { ABILITIES } from './abilities.mjs';
 import { reloadPose, scalePose } from './reload-motion.mjs';
 
 const ADS_DEPTH = -.25;
+// The light of the player's own muzzle flash on the weapon.
+const MUZZLE_LIGHT = 0xffc776;
 
 // How far through a weapon switch the one in hand is put away and the next taken out.
 export const SWAP_AT = .4;
@@ -218,7 +220,16 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   world.weaponScene.environmentRotation.setFromQuaternion(world.weaponLightRotation);
   // Aimed, the flash is a few centimetres beyond the sight: at full strength it bleaches the rim.
   world.weaponFlash.intensity = flash.visible ? 3.4 * flashStrength * (pose.flash / .037) * (1 - .8 * aim) : 0;
+  world.weaponFlash.color.setHex(MUZZLE_LIGHT);
   muzzle.getWorldPosition(world.weaponFlash.position);
+  // Between shots that light stands for the nearest blast: the gun and the hands on it catch the
+  // fire from its side of the view.
+  const blast = flash.visible ? null : world.explosions?.brightest(world.camera.position);
+  if (blast) {
+    world.weaponFlash.color.copy(blast.light.color);
+    world.weaponFlash.intensity = Math.min(3, blast.level * (reduceMotion ? .5 : 1));
+    world.camera.worldToLocal(world.weaponFlash.position.copy(blast.light.position)).setLength(.75).add(world.weaponKey.target.position);
+  }
 }
 
 export function updateRepairTool(world, sim, idle, walk, reduceMotion) {

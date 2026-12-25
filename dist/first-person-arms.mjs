@@ -289,7 +289,8 @@ export function armPartsFromRigged(template) {
 
 // Dresses every first-person arm in a suit (by default the active operator's saved suit). The arms
 // are cut from the rigged suit (on the High tier, its 4K copy); the jointed suit stands in where
-// the rigged one is unavailable (low-memory devices skip it).
+// the rigged one is unavailable (low-memory devices skip it). Resolves once the hands are on, which
+// the loading screen waits for: a mission must not open on the stand-in gloves and swap them in view.
 export async function wearSuit(id = savedSuit()) {
   const suit = normalizeSuit(id);
   const ticket = ++request;
@@ -313,9 +314,10 @@ export async function wearSuit(id = savedSuit()) {
   wornSuit = parts ? suit : null;
   wornParts = parts;
   wornTemplate = rigged ?? null;
-  for (const set of handSets) wornTemplate ? dressHands(set, wornTemplate) : set.useModelHands(false);
   for (const set of gloveSets) dressGloves(set);
   for (const arm of arms) arm.wear(parts);
+  if (!wornTemplate) for (const set of handSets) set.useModelHands(false);
+  else await Promise.all([...handSets].map(set => dressHands(set, wornTemplate)));
 }
 
 export const wornFirstPersonSuit = () => wornSuit;
