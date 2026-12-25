@@ -315,6 +315,41 @@ test('a client that falls behind skips snapshots, keeps every event, and is let 
   assert.equal(quick.cut, 0);
 });
 
+test('what happens while nothing is drawn is kept, dated and set apart from what to play now', () => {
+  const { sim } = crossing();
+  const { coop } = client();
+  const still = { lookX: 0, lookY: 0 }, names = steps => (steps ?? []).flatMap(step => step.events.map(event => event.n));
+  coop.receive(snapshot(sim, 0));
+  assert.equal(coop.frame(0, still, 1000).missed, null);
+  // Twenty seconds behind the pause menu (or in a hidden tab), one event a step.
+  const start = sim.clock;
+  for (let tick = 1; tick <= 600; tick++) { sim.clock = start + tick * TICK; coop.receive(snapshot(sim, tick, 0, [{ type: tick % 90 ? 'shot' : 'wave', n: tick }])); }
+  const back = coop.frame(0, still, 1000 + 600 * TICK_MS);
+  assert.ok(back.events.length <= 15, back.events.length + ' events in one frame');
+  assert.deepEqual([...names(back.missed), ...back.events.map(event => event.n)], Array.from({ length: 600 }, (_, i) => i + 1), 'all of them, once and in order');
+  for (const step of back.missed) assert.ok(Math.abs(step.clock - (start + step.events[0].n * TICK)) < 1e-6, 'each at its own time');
+  assert.equal(coop.frame(0, still, 1000 + 601 * TICK_MS).missed, null, 'and handed over once');
+
+  // The server held three seconds of events for a line that was stuck, and sends them with the next state.
+  sim.clock = start + 690 * TICK;
+  coop.receive(snapshot(sim, 690, 0, Array.from({ length: 180 }, (_, i) => ({ type: 'shot', n: i }))));
+  const held = coop.frame(0, still, 1000 + 690 * TICK_MS);
+  assert.ok(held.events.length > 0 && held.events.length <= 30, held.events.length + ' events in one frame');
+  assert.deepEqual([...names(held.missed), ...held.events.map(event => event.n)], Array.from({ length: 180 }, (_, i) => i));
+  assert.ok(Math.abs(held.missed[0].clock - (sim.clock - 3)) < .1, 'the oldest happened three seconds ago');
+
+  // A slow frame is no pause.
+  for (let tick = 691; tick <= 700; tick++) coop.receive(snapshot(sim, tick, 0, [{ type: 'shot', n: tick }]));
+  const slow = coop.frame(0, still, 1000 + 700 * TICK_MS);
+  assert.equal(slow.events.length, 10);
+  assert.equal(slow.missed, null);
+
+  // Back after a lost connection: the server keeps nothing for a player who is away, so this is news.
+  coop.receive({ type: 'session', code: 'ABCDEFGH', id: 'a', token: 't' });
+  coop.receive(snapshot(sim, 1200, 0, [{ type: 'suit', n: 1 }, { type: 'wave', n: 2 }]));
+  assert.equal(coop.frame(0, still, 1000 + 1200 * TICK_MS).events.length, 2);
+});
+
 test('a correction from the server blends in over a few frames, and a big jump is taken at once', () => {
   const { sim } = crossing();
   const { coop } = client();

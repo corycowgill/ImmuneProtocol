@@ -638,6 +638,7 @@ function getCoopClient() {
       finish();
     } else if (session.onlineRun && session.running && session.paused && ['won', 'lost'].includes(state.phase)) {
       session.sim = coopClient.frame(0, input, performance.now());
+      applyEvents();
       settingsDialog.close();
       armoryDialog.close();
       pauseDialog.close();
