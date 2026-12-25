@@ -1,6 +1,6 @@
 import { RULES, Simulation } from './simulation.mjs';
 import { magazineCapacity, normalizeWeaponLoadout, weaponStats } from './weapon-mods.mjs';
-import { restockThrowables, snapshotThrowables, throwItems, useMelee } from './abilities.mjs';
+import { restockThrowables, settleOnTerrain, snapshotThrowables, throwItems, useMelee } from './abilities.mjs';
 import { DIFFICULTIES } from './difficulty.mjs';
 import { groundHeight } from './terrain.mjs';
 import { companionOf, createDrone, snapshotDrone } from './companions.mjs';
@@ -75,9 +75,14 @@ class CoopSuit {
   resetPose(health) {
     Object.assign(this.player, this.spawn, { yaw: 0, pitch: 0, health, downed: false, aiming: false });
     this.clearActions();
+    // Not back up the ledge it was climbing, nor at the height it hung at.
+    if (this.ability) Object.assign(this.ability, { mantle: null, feet: 0, vy: 0, airborne: false });
   }
 
   clearActions() {
+    // A bash, throw, dash or slide cut short is over, and so is the run-up; none of it goes on after a revive.
+    if (this.ability) Object.assign(this.ability, { meleeStrike: 0, pendingThrow: null, dashTime: 0, slide: null, groundVX: 0, groundVZ: 0, wasAirborne: false });
+    this.player.dashing = this.player.sliding = false;
     this.organNextDamage = 0;
     this.repairProgress = 0;
     this.repairing = false;
@@ -276,7 +281,11 @@ export class CoopSimulation extends Simulation {
 
   moveSuits(dt, inputsById) {
     for (const suit of this.activeSuits()) {
-      if (suit.player.health <= 0) continue;
+      if (suit.player.health <= 0) {
+        // Down in the middle of a jump or a climb: it still comes to rest on the ground.
+        settleOnTerrain(this, suit, suit.player.x, suit.player.z, dt);
+        continue;
+      }
       this.movePlayer(dt, inputsById[suit.player.id] ?? {}, suit);
       if (this.organ?.phase === 'active') this.applyOrganHazard(dt, suit);
     }

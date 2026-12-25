@@ -7,7 +7,7 @@
 // at a lower strength while nothing is wrong and come up when a node or the suit is in danger. And
 // changes ease over a fifth of a second, or not at all with Settings > Reduce motion.
 import { translate, upper } from './i18n.mjs';
-import { clamp, fitLine, lines } from './ui-core.mjs';
+import { clamp, fitLine, lines, spacing } from './ui-core.mjs';
 import { LOW_SUIT, bannerEase, keycap } from './hud-feed.mjs';
 import { compactHud, edgePoint, placeLabels } from './hud-layout.mjs';
 import { DANGER, UI_THEME as T } from './ui-theme.mjs';
@@ -206,10 +206,14 @@ function layout(ui, model, view) {
       let half = Math.min(w / 2 - 8, compact ? 400 : 380);
       for (const r of blocked) if (r.y < midY + 70 && r.y + r.h > midY) half = Math.min(half, r.x > w / 2 ? r.x - w / 2 : r.x + r.w < w / 2 ? w / 2 - r.x - r.w : half);
       half = Math.max(half - 6, Math.min(150, w / 2 - 8));
-      const title = upper(say.title), titleSize = fitLine(title, half * 2 - 24, measure, compact ? portrait ? 30 : 26 : 40, 800, 16, 1);
-      // A wide phone has the height for one line of detail; elsewhere it may wrap to two.
-      const detail = upper(say.detail ?? ''), single = compact && !portrait;
-      const detailSize = single ? fitLine(detail, half * 2 - 30, measure, 12, 600, 9, .5) : compact ? 12 : 14, rows = detail ? single ? 1 : Math.min(2, lines(detail, half * 2 - 24, measure, detailSize, 600).length) : 0;
+      const title = upper(say.title), titleSize = fitLine(title, half * 2 - 24, measure, compact ? portrait ? 30 : 26 : 40, 800, 13, 1);
+      // A wide phone has the height for one line of detail; elsewhere it may wrap to two. It is measured
+      // as the renderer's banner() draws it: letter spacing, and a countdown's seconds at its end.
+      const detail = upper(say.detail ?? '') + (say.detail && outro?.seconds != null ? '  ' + outro.seconds : ''), single = compact && !portrait;
+      const spaced = (value, size, weight) => measure(value, size, weight) + spacing(value, .5), rowsAt = size => lines(detail, half * 2 - 24, spaced, size, 600).length;
+      let detailSize = single ? fitLine(detail, half * 2 - 30, measure, 12, 600, 9, .5) : compact ? 12 : 14;
+      while (!single && detail && detailSize > 10 && rowsAt(detailSize) > 2) detailSize -= .5;
+      const rows = detail ? single ? 1 : Math.min(2, rowsAt(detailSize)) : 0;
       const bannerH = titleSize * 1.12 + rows * detailSize * 1.4 + (outro ? 12 : 8) + 14;
       ui.add({ kind: 'banner', text: say.title, detail: say.detail, size: titleSize, detailSize, rows, seconds: outro?.seconds, color: TONES[say.tone] ?? TONES[''], danger: say.tone === 'danger',
         fraction: outro ? outro.fraction : clamp((d.announcement ?? 0) / say.duration, 0, 1), alpha: shown, lift: (1 - shown) * (compact ? 6 : 10) }, block({ x: w / 2 - half, y: midY, w: half * 2, h: bannerH }, 2));
@@ -229,7 +233,10 @@ function layout(ui, model, view) {
   const suit = block({ x, y: h - bottom - suitH, w: suitW, h: suitH });
   const suitColor = critical ? DANGER : health <= 50 ? '#ffd27a' : T.green, suitAlpha = presence('suit', health < 100);
   ui.add({ ...panel(suitColor, 'left'), alert: critical, alpha: suitAlpha }, suit);
-  if (!compact) ui.add({ ...text(critical ? 'SUIT CRITICAL' : 'SUIT INTEGRITY', 10, critical ? '#ffd8d0' : LABEL, { weight: 700, tracking: 1.6 }), alpha: suitAlpha }, { x: x + 12, y: suit.y + 10, w: suitW - 18, h: 16 });
+  if (!compact) {
+    const name = critical ? 'SUIT CRITICAL' : 'SUIT INTEGRITY';
+    ui.add({ ...text(name, fitLine(name, suitW - 18, measure, 10, 700, 8, 1.6), critical ? '#ffd8d0' : LABEL, { weight: 700, tracking: 1.6 }), alpha: suitAlpha }, { x: x + 12, y: suit.y + 10, w: suitW - 18, h: 16 });
+  }
   ui.add({ ...big(health + '%', compact ? 28 : 46, critical ? '#ffb3a4' : suitColor, { outline: true, pulse: critical }), alpha: suitAlpha }, { x: x + 12, y: h - bottom - (compact ? 40 : 68), w: suitW - 18, h: 48 });
   ui.add({ kind: 'meter', value: health, trail: trail(state, 'suit', health), color: suitColor, text: '', detail: '', segments: compact ? 10 : 20, thick: compact ? 3 : 5, alpha: suitAlpha }, { x: x + 12, y: h - bottom - (compact ? 10 : 14), w: suitW - 24, h: 11 });
   const stick = touch ? block({ x: x + 5, y: h - bottom - 141, w: 92, h: 92 }) : null;
@@ -251,8 +258,12 @@ function layout(ui, model, view) {
   // It takes the lowest row with room for it between the suit, the stick, the weapon and the controls.
   let promptY = h - bottom - (compact ? 40 : 88);
   if (d.prompt) {
-    const height = compact ? 32 : 38, room = area.w - (portrait ? 0 : 60), want = compact ? 13 : 15;
-    const sized = fitLine(d.prompt.text, room - 28, measure, want, 700, 9), width = Math.min(room, measure(d.prompt.text, sized, 700) + 32);
+    const room = area.w - (portrait ? 0 : 60), want = compact ? 13 : 15;
+    let sized = fitLine(d.prompt.text, room - 28, measure, want, 700, 10);
+    // A sentence too long for one line of a narrow phone takes two rather than losing its end.
+    const wraps = measure(d.prompt.text, sized, 700) > room - 28;
+    if (wraps) for (sized = 12; sized > 9 && lines(d.prompt.text, room - 28, measure, sized, 700).length > 2;) sized -= .5;
+    const height = wraps ? sized * 2.6 + 12 : compact ? 32 : 38, width = wraps ? room : Math.min(room, measure(d.prompt.text, sized, 700) + 32);
     const rect = { x: (w - width) / 2, y: promptY, w: width, h: height }, corners = [suit, stick, controls, ammo].filter(Boolean);
     for (const row of [promptY, ...corners.map(r => r.y - height - 8)].sort((a, b) => b - a)) {
       if (row > promptY) continue;
@@ -260,7 +271,7 @@ function layout(ui, model, view) {
       const from = Math.max(x, ...beside.filter(r => r.x < w / 2).map(r => r.x + r.w + 8)), to = Math.min(w - right, ...beside.filter(r => r.x >= w / 2).map(r => r.x - 8));
       if (to - from >= width) { rect.x = clamp(rect.x, from, to - width); promptY = rect.y = row; break; }
     }
-    ui.add({ kind: 'prompt', text: d.prompt.text, size: sized, value: d.prompt.progress, color: d.prompt.tone === 'good' ? T.green : d.prompt.tone === 'warn' ? WARN : '#f2f6ee' }, block(rect));
+    ui.add({ kind: 'prompt', text: d.prompt.text, size: sized, value: d.prompt.progress, wraps, color: d.prompt.tone === 'good' ? T.green : d.prompt.tone === 'warn' ? WARN : '#f2f6ee' }, block(rect));
   }
   const call = (words, tone, offset) => {
     const sized = fitLine(words, area.w - 40, measure, compact ? 12 : 14, 700, 9, .6), width = Math.min(area.w, measure(words, sized, 700) + words.length * .6 + 36), height = compact ? 28 : 34;
@@ -295,7 +306,10 @@ function centrePanel(ui, d, { compact, state, w, h, x, top }, { area, portrait, 
     if (says) {
       const secondsW = special.seconds ? 34 : 0, row = r.y + (compact ? 41 : 55);
       const color = special.state === 'exposed' ? T.green : special.state === 'warning' ? WARN : '#f1dbe6';
-      ui.add(text([special.status, special.detail].filter(Boolean).join(' · '), compact ? 10 : 12, color, { weight: 700 }), { x: r.x + pad, y: row, w: inner - secondsW, h: 17 });
+      // Where both do not fit, what to do says more than what it is doing.
+      const room = inner - secondsW, both = [special.status, special.detail].filter(Boolean).join(' · '), full = compact ? 10 : 12, small = full - 1.5;
+      const line = special.detail && measure(both, small, 700) > room ? special.detail : both;
+      ui.add(text(line, fitLine(line, room, measure, full, 700, small - .5), color, { weight: 700 }), { x: r.x + pad, y: row, w: room, h: 17 });
       if (secondsW) ui.add(big(special.seconds + 's', compact ? 15 : 19, color, { align: 'right' }), { x: r.x + width - pad - secondsW, y: row - (compact ? 2 : 3), w: secondsW, h: 20 });
     }
     return r;
@@ -343,7 +357,7 @@ function weaponPanel(ui, d, { compact }, r, alpha) {
   const loaded = !d.magazine?.hidden, color = d.ammoState ? '#ffc888' : '#eaf8d4', count = d.magazine?.count;
   const empty = loaded && count === 0 && d.magazine?.size > 0, pad = compact ? 10 : 14;
   ui.add({ ...panel(empty ? DANGER : d.ammoState ? '#ffc888' : '#c8f794', 'right'), alpha }, r);
-  ui.add({ ...text(d.weapon, compact ? 10 : 12, '#c5d7d4', { weight: 700, align: compact ? 'left' : 'right' }), alpha }, { x: r.x + pad, y: r.y + (compact ? 7 : 9), w: r.w - pad * 2, h: 17 });
+  ui.add({ ...text(d.weapon, fitLine(d.weapon, r.w - pad * 2, ui.measure, compact ? 10 : 12, 700, 8), '#c5d7d4', { weight: 700, align: compact ? 'left' : 'right' }), alpha }, { x: r.x + pad, y: r.y + (compact ? 7 : 9), w: r.w - pad * 2, h: 17 });
   if (loaded) {
     // The rounds left, with the magazine's size on the same baseline.
     const capacity = !compact && d.magazine?.size > 0 ? '/ ' + d.magazine.size : '', side = capacity ? ui.measure(capacity, 20, 800) + 8 : 0;
@@ -398,9 +412,12 @@ function supplyPanel(ui, d, { compact, w }, { portrait, area, y, end, block }) {
   }
   const name = upper(d.forecast?.name ?? ''), plan = d.forecast?.plan ?? '', nameSize = fitLine(name, slim ? inner * .52 : inner, measure, compact ? 19 : 25, 800, 12);
   ui.add(big(name, nameSize), { x, y: row, w: slim ? inner * .54 : inner, h: nameSize * 1.1 });
-  const planSize = slim ? fitLine(plan, inner * .44, measure, 11, 600, 8) : compact ? 11 : 13;
-  // A wide phone has one line for what is coming, so its two attacks sit beside its name.
-  if (slim) ui.add(text(plan, planSize, WARN, { align: 'right' }), { x: x + inner * .54, y: row + nameSize * .5 - planSize * .62, w: inner * .46, h: 16 });
+  const planSize = slim ? fitLine(plan, inner * .44, measure, 11, 600, 9) : compact ? 11 : 13;
+  // A wide phone has one line for what is coming, so its two attacks sit beside its name, in two small lines if need be.
+  if (slim) {
+    const rows = Math.min(2, lines(plan, inner * .46, measure, planSize, 600).length);
+    ui.add(text(plan, planSize, WARN, { align: 'right', maxLines: 2, lineHeight: 1.2 }), { x: x + inner * .54, y: row + nameSize * .5 - planSize * .6 * rows, w: inner * .46, h: rows * planSize * 1.2 + 2 });
+  }
   else { row += nameSize * 1.12; const rows = Math.min(2, lines(plan, inner, measure, planSize, 600).length); ui.add(text(plan, planSize, WARN, { maxLines: 2 }), { x, y: row, w: inner, h: rows * planSize * 1.4 + 1 }); row += rows * planSize * 1.4 - nameSize * 1.12; }
   row += nameSize * 1.12 + (compact ? 6 : 9);
   const gap = 6, cell = (inner - gap * (d.supply.length - 1)) / d.supply.length, height = compact ? 46 : 48;
@@ -423,7 +440,7 @@ function worldLabels(ui, d, { compact, state, start, px, w, h, x, top, bottom },
   const edgeBottom = h - bottom - (compact ? 170 : 150), viewBottom = compact ? h - bottom - 110 : h * .86;
   const seen = [];
   for (const marker of d.markers ?? []) {
-    const { name, note = '' } = marker, size = (marker.danger ? 12 : 11) + (compact ? -.5 : 1);
+    const { name, note = '' } = marker, title = upper(name), full = (marker.danger ? 12 : 11) + (compact ? -.5 : 1);
     let mx = marker.x * px, my = marker.y * px, angle;
     // A boss straight ahead with its head above the view is hard to miss: no tag across its body.
     if (marker.above && marker.forward > 0 && mx > 16 && mx < w - 16 && my <= top + 130) continue;
@@ -432,9 +449,9 @@ function worldLabels(ui, d, { compact, state, start, px, w, h, x, top, bottom },
     if (edge ? marker.tag === false : marker.pin === false) continue;
     // An inlet beside its own node needs no second label.
     if (marker.kind === 'inlet' && seen.some(other => Math.hypot(other.x - mx, other.y - my) < 64)) continue;
-    const lineSize = size - 1, inset = edge || marker.danger ? 14 : 4, limit = compact ? 150 : 210;
+    const lineSize = full - 1, inset = edge || marker.danger ? 14 : 4, limit = compact ? 150 : 210, size = fitLine(title, limit - inset - 2, measure, full, 700, full - 3, .3);
     const quiet = !!marker.quiet && !edge;
-    const wide = quiet ? 0 : Math.min(limit, Math.max(30, Math.max(measure(upper(name), size, 700) + name.length * .3, note ? measure(note, lineSize, 600) : 0) + inset + 2));
+    const wide = quiet ? 0 : Math.min(limit, Math.max(30, Math.max(measure(title, size, 700) + title.length * .3, note ? measure(note, lineSize, 600) : 0) + inset + 2));
     const high = quiet ? 0 : size * 1.25 + (note ? lineSize * 1.3 : 0) + 8;
     if (edge) {
       const across = wide / 2 + 20, target = { x: mx, y: my, side: marker.side, forward: marker.forward };

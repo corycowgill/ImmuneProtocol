@@ -2,6 +2,7 @@ import { uiFrame } from './ui-media.mjs';
 import { FIELD_UPGRADES } from './loadouts.mjs';
 import { hudFeed } from './hud-feed.mjs';
 import { session } from './session.mjs';
+import { translate, verbatim } from './i18n.mjs';
 
 const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 const hash = text => { let n = 2166136261; for (const c of text) n = Math.imul(n ^ c.charCodeAt(0), 16777619); return (n >>> 0).toString(36); };
@@ -21,6 +22,16 @@ export class BrowserUiBindings {
   }
   text(el) { return el ? clean(el.innerText || el.textContent) : ''; }
   value(id) { return this.text(this.get(id)); }
+  // A squad member's line in the lobby. The callsign stays as typed; the words round it are translated.
+  squadLine(row, suit = true) {
+    const parts = [suit && row.querySelector('em'), row.querySelector('span')].filter(Boolean).map(el => translate(clean(el.textContent)));
+    return verbatim([row.dataset.name + (row.dataset.you ? ' ' + translate('(you)') : ''), ...parts].join(' · '));
+  }
+  // The invite field, with the room's code beside its name.
+  invite() {
+    const field = this.control(this.get('coop-link'));
+    return field && { ...field, label: verbatim(translate('Invite link') + ' ' + this.value('coop-room-code')) };
+  }
   id(el) {
     const parent = el.parentElement?.closest('[id]')?.id ?? 'screen';
     const data = [...Object.entries(el.dataset)].filter(([k]) => !['uiAction', 'gamepadFocus'].includes(k)).map(([k, v]) => k + ':' + v).join('/');
@@ -97,7 +108,9 @@ export class BrowserUiBindings {
         const dt = child.querySelector('dt'), dd = child.querySelector('dd');
         // Armory rows carry their bar: the current fill, the previewed change and whether it is better.
         const bar = child.querySelector('.gs-bar-fill'), delta = child.querySelector('.gs-bar-delta');
-        if (dt && dd) stats.push({ kind: 'stat', text: this.text(dt), detail: this.text(dd),
+        // A name's small print (a mission's tissues, a player's kills) goes under the figure, not on the name's one line.
+        const small = dt?.querySelector('small.campaign-node-detail'), name = small && clean([...dt.childNodes].filter(node => node.nodeType === 3).map(node => node.textContent).join(' '));
+        if (dt && dd) stats.push({ kind: 'stat', text: name || this.text(dt), detail: this.text(dd), ...(name ? { note: this.text(small) } : {}),
           ...(bar ? { bar: parseFloat(bar.style.width) / 100 || 0, delta: parseFloat(delta?.style.width) / 100 || 0, change: child.dataset.change ?? 'none' } : {}) });
         else { const block = this.block(child, excluded); if (block) stats.push(block); }
       }
@@ -106,6 +119,7 @@ export class BrowserUiBindings {
       // Three short figures stay on one row, down to a phone's width.
       return grid(stats, stats.length === 3 && stats.every(stat => String(stat.detail ?? '').length < 9) ? 92 : 150, 3);
     }
+    if (el.dataset.state && el.closest('.coop-bay-roster')) return { kind: 'text', text: this.squadLine(el), size: 14 };
     if (['P', 'LI', 'SMALL', 'DT', 'DD', 'STRONG', 'EM'].includes(tag) && !el.querySelector('button,input,select,canvas,img,dl,ul,ol')) return !this.text(el) ? null : { kind: 'text', text: this.text(el), size: tag === 'SMALL' ? 12 : 14, color: tag === 'SMALL' ? '#c4b6ad' : undefined };
     const children = [...el.children].map(c => this.block(c, excluded)).filter(Boolean);
     if (!children.length) return !el.children.length && this.text(el) ? { kind: 'text', text: this.text(el), size: 14 } : null;
@@ -113,7 +127,7 @@ export class BrowserUiBindings {
     // Mode and difficulty fit a row; the six arenas take two columns so their names fit.
     if (el.classList.contains('coop-rule-options')) {
       const long = children.length > 3;
-      return grid(children.map(child => ({ ...child, height: child.detail ? 72 : long ? 64 : 44 })), long ? 150 : 100, long ? 2 : 3);
+      return grid(children.map(child => ({ ...child, ...(child.detail ? { least: 72 } : { height: long ? 64 : 44 }) })), long ? 150 : 100, long ? 2 : 3);
     }
     const group = !['rows', 'weapons'].includes(el.dataset.layout) && (el.getAttribute('role') === 'tablist' || el.getAttribute('role') === 'radiogroup' || /options|choice|mission-list|roster|loadout-row|threats|difficulty-picker/.test(el.className ?? ''));
     return group ? grid(children, el.getAttribute('role') === 'tablist' ? 110 : 175, 4) : { kind: 'stack', children };
@@ -211,10 +225,11 @@ export class BrowserUiBindings {
     } else if (id === 'mission-dialog') {
       model.defaultFocus = this.id(this.get('deploy-practice'));
       model.sidebar = this.controls('#mission-gallery button').map(item => {
-        const number = item.text.match(/\s(\d{2})$/), card = this.actions.get(item.action);
-        if (number) return { ...item, text: item.text.slice(0, -3), badge: number[1] };
-        // A locked operation says under its name how to open it.
-        return { ...item, text: this.text(card.querySelector('.mission-card-title')) || item.text, detail: item.disabled ? this.text(card.querySelector('.mission-brief')) : '' };
+        const card = this.actions.get(item.action), part = name => this.text(card.querySelector('.mission-' + name));
+        const number = part('index');
+        // A locked operation says under its name how to open it, an endless one the best run there.
+        return { ...item, text: part('card-title') || item.text, badge: /^\d+$/.test(number) ? number : undefined,
+          detail: item.disabled ? part('brief') : '', record: root.dataset.mode === 'endless' ? part('status') : '' };
       });
       model.selection = model.sidebar.find(b => b.selected)?.text;
       model.body = [this.block(this.get('deploy-hero-art')), heading(this.value('mission-preview-title')), { kind: 'text', text: this.value('mission-preview-detail'), size: 14 }, this.block(this.get('deploy-intel')), heading('Expected pathogens'), this.block(this.get('deploy-threats')), this.block(this.get('deploy-difficulty')), heading(this.value('deploy-upgrade-title')), this.block(this.get('deploy-upgrades')), this.block(this.get('deploy-loadout')), this.block(this.get('mission-error'))].filter(Boolean);
@@ -244,8 +259,8 @@ export class BrowserUiBindings {
     } else if (id === 'coop-dialog') {
       model.contextKey = 'room:' + this.value('coop-room-code');
       model.kicker = 'ROOM ' + this.value('coop-room-code');
-      model.left = [this.block(root.querySelector('.coop-bay canvas')), this.block(root.querySelector('.coop-bay-roster')), this.control(this.get('coop-link'))].filter(Boolean);
-      model.squadText = [...root.querySelectorAll('.coop-bay-roster li:not(.coop-bay-empty)')].map(row => this.text(row.querySelector('strong')) + ' / ' + this.text(row.querySelector('span'))).join(' · ');
+      model.left = [this.block(root.querySelector('.coop-bay canvas')), this.block(root.querySelector('.coop-bay-roster')), this.invite()].filter(Boolean);
+      model.squadText = [...root.querySelectorAll('.coop-bay-roster li:not(.coop-bay-empty)')].map(row => this.squadLine(row, false)).join('\n');
       model.body = [this.block(root.querySelector('.coop-rules')), this.block(root.querySelector('.coop-suits')), this.block(this.get('coop-status'))].filter(Boolean);
       const copy = this.control(this.get('coop-copy')); if (copy) model.footer.unshift(copy);
       // The squad lobby: the lab fills the screen, with a name plate under each seat.
@@ -256,7 +271,7 @@ export class BrowserUiBindings {
         rules: this.block(root.querySelector('.coop-rules')),
         suits: this.block(root.querySelector('.coop-suits')),
         status: this.value('coop-status'),
-        invite: this.control(this.get('coop-link')),
+        invite: this.invite(),
         ready: filled.filter(row => row.dataset.state === 'ready').length + ' / ' + filled.length,
         squad: rows.map(row => row.dataset.state
           ? { name: row.dataset.name, suit: row.dataset.suit, state: row.dataset.state, you: row.dataset.you === 'true', host: row.dataset.host === 'true', accent: row.style.getPropertyValue('--suit').trim() }

@@ -33,6 +33,8 @@ export const hudFeed = {
   threats: [],
   // The centre announcement: { title, detail, tone, duration }; session.announcementTimer runs it.
   banner: null,
+  // Announcements that wait for the one on screen to run out: [{ title, detail, tone, duration, sound }].
+  bannersNext: [],
   // The countdown after a wave: { title, detail, seconds, fraction, tone }.
   outro: null,
   // What to do right now, over the ammo: { text, progress, tone }; key names in it are keycaps.

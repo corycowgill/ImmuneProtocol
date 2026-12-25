@@ -1,5 +1,5 @@
 import { uiLineHeight, uiWeight } from './ui-theme.mjs';
-import { CJK, translate } from './i18n.mjs';
+import { CJK, isNonLatin, translate } from './i18n.mjs';
 // Renderer/host independent UI geometry and input. Coordinates are logical pixels.
 export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export const inside = (r, x, y) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
@@ -8,9 +8,11 @@ export function intersect(a, b) {
   return { x, y, w: Math.max(0, Math.min(a.x + a.w, b.x + b.w) - x), h: Math.max(0, Math.min(a.y + a.h, b.y + b.h) - y) };
 }
 // Splits a paragraph into the units a line may break between: words, and in Chinese single
-// characters (which carry no spaces), keeping any punctuation with the character before it.
+// characters (which carry no spaces), keeping any punctuation with the character before it. A key
+// name marked as a keycap (hud-feed.mjs) stays whole: "Left Shift" is one key. French sets a space
+// before a colon, which never starts a line.
 function breakUnits(paragraph) {
-  if (!CJK.test(paragraph)) return paragraph.split(/\s+/).filter(Boolean).map(word => ({ word, space: true }));
+  if (!CJK.test(paragraph)) return (paragraph.match(/(?:\u2063[^\u2063]*\u2063|\S)+(?:\s[:;!?»](?!\S))*/g) ?? []).map(word => ({ word, space: true }));
   const units = [];
   for (const piece of paragraph.split(/(\s+)/)) {
     if (!piece) continue;
@@ -54,10 +56,18 @@ export function fitSize(text, width, measure, size = 24, weight = 800, min = 15)
   return fitted;
 }
 
-// The largest size from `size` down to `min` at which the whole text fits `width` on one line.
+// What letter spacing adds to a line: a fixed number of pixels a letter, whatever the size. Hindi and
+// Chinese are drawn without it (ui-renderer.mjs).
+export const spacing = (words, tracking) => !tracking || isNonLatin(words) ? 0 : Math.max(0, words.length - 1) * tracking;
+
+// The largest size from `size` down to `min` at which the whole text fits `width` on one line. Only
+// the letters get smaller, so the spacing takes its share of the width first.
 export function fitLine(text, width, measure, size, weight = 600, min = 9, tracking = 0) {
-  const wide = measure(text, size, weight) + Math.max(0, String(text ?? '').length - 1) * tracking;
-  return wide <= width ? size : Math.max(min, Math.floor(size * width / wide * 2) / 2);
+  const words = String(translate(text ?? '') ?? ''), gaps = spacing(words, tracking), plain = measure(words, size, weight);
+  if (plain + gaps <= width) return size;
+  let fitted = Math.max(min, Math.floor(size * (width - gaps) / plain * 2) / 2);
+  while (fitted > min && measure(words, fitted, weight) + gaps > width) fitted = Math.max(min, fitted - .5);
+  return fitted;
 }
 
 export function rangeValue(item, x) {
@@ -122,14 +132,16 @@ export class UiLayout {
     if (node.kind === 'keyrow') return Math.max(44, 24 + Math.max(lines(node.text, width * .4, this.measure, 14).length * 19.6, lines(node.detail, width * .56, this.measure, 13).length * 18.2));
     if (node.kind === 'stat') {
       const size = fitSize(node.detail, width - 24, this.measure);
-      return Math.max(66, 30 + lines(node.detail, width - 24, this.measure, size, 800).length * (size + 1) + (node.note ? lines(node.note, width - 24, this.measure, 12).length * 16 + 4 : 0));
+      return Math.max(66, 30 + lines(node.detail, width - 24, this.measure, size, 800).length * (size + 1) + (node.note ? lines(node.note, width - 24, this.measure, 12).length * 16 + 10 : 0));
     }
-    const pad = node.kind === 'button' ? 12 : 0;
-    const size = node.size ?? (node.kind === 'heading' ? 21 : 14);
-    const inner = Math.max(20, width - pad * 2 - (node.src ? (node.thumbnail ?? 64) + 12 : 0) - (node.swatch ? 32 : 0) - (node.icon ? 32 : 0) - (node.badge ? 30 : 0) - (node.selected != null ? 18 : 0));
+    // `least`: no lower than this, but as tall as the words need. A phone's field upgrades sit tighter.
+    const pad = node.kind === 'button' ? node.least && node.variant === 'reward' ? 8 : 12 : 0;
+    let size = node.size ?? (node.kind === 'heading' ? 21 : 14);
+    const inner = Math.max(20, width - pad * 2 - (node.src ? (node.thumbnail ?? 64) + 12 : 0) - (node.swatch ? 32 : 0) - (node.icon ? 32 : 0) - (node.badge ? 30 : 0) - (node.selected != null ? 20 : 0));
+    if (node.kind === 'button' && node.detail) size = fitSize(node.text, inner, this.measure, size, 600, 11);
     const title = lines(node.text, inner, this.measure, size, uiWeight(node), node.face).length * size * uiLineHeight(node);
     const detail = node.detail ? lines(node.detail, inner, this.measure, 13).length * 18.2 + 5 : 0;
-    return Math.max(node.kind === 'button' ? 48 : 0, node.thumbHeight ? node.thumbHeight + 12 : 0, title + detail + pad * 2);
+    return Math.max(node.kind === 'button' ? 48 : 0, node.least ?? 0, node.thumbHeight ? node.thumbHeight + 12 : 0, title + detail + pad * 2);
   }
   columns(node, width) { return node.kind === 'row' ? Math.max(1, node.children.length) : Math.max(1, Math.min(node.children.length, node.maxColumns ?? 6, Math.floor((width + (node.gap ?? 10)) / (node.minColumn ?? 170)))); }
   flow(nodes, rect, clip = rect, pane, spacing = 12) {

@@ -98,6 +98,20 @@ test('the lungs airway, the drained stomach and junction overtime resume where t
   assert.equal(airway.wave, airway.waves);
   assert.equal(airway.airway.state, 'reopen');
 
+  // Played on, the restored objective ends the mission: the beaten wave's roster is not still to come.
+  for (let guard = 0; airway.phase === 'combat' && guard < 90 / STEP; guard++) {
+    for (const node of airway.nodes) {
+      airway.sealAirwayPort(node);
+      node.health = 100;
+    }
+    airway.enemies = [];
+    airway.projectiles = [];
+    airway.player.health = 100;
+    airway.step(STEP, {});
+  }
+  assert.equal(airway.remaining, 0);
+  assert.equal(airway.phase, 'won');
+
   const stomach = new Simulation('stomach');
   stomach.start();
   finishWave(stomach);

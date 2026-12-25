@@ -44,8 +44,9 @@ import { byId, isTouch, reducedMotion, pad, clamp, setText } from './dom.mjs';
 import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, qualityKey, checkpointKey, unlockedKey, practiceLoadoutKey, weaponLoadoutKey, weaponModKey, weaponFinishKey, coopNameKey, megaVirusKey, musicVolumeKey, effectsVolumeKey, readSetting, writeSetting, profiles } from './settings-store.mjs';
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
 import { hudFeed } from './hud-feed.mjs';
+import { translate } from './i18n.mjs';
 import { game, touchTurret, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
-import { announce, applyEvents, clearAnnouncement } from './field-events.mjs';
+import { announce, applyEvents, clearAnnouncement, nextAnnouncement } from './field-events.mjs';
 import {
   canvas, clearControls, commands, controllerFrame, controls, input, keys, pauseDialog, releaseMouse, requestMouse,
   configureController, rumblePad, syncControllerAudioHint, touch, touchControls, companionReady,
@@ -374,7 +375,7 @@ function syncMusic() {
 function displayBest() {
   const best = byId('high-score');
   best.hidden = bestScore === 0;
-  setText(byId('high-score-value'), bestScore.toLocaleString());
+  setText(byId('high-score-value'), Math.round(bestScore).toLocaleString());
 }
 
 function displayMissionAccess() {
@@ -638,6 +639,7 @@ function getCoopClient() {
       finish();
     } else if (session.onlineRun && session.running && session.paused && ['won', 'lost'].includes(state.phase)) {
       session.sim = coopClient.frame(0, input, performance.now());
+      applyEvents();
       settingsDialog.close();
       armoryDialog.close();
       pauseDialog.close();
@@ -876,7 +878,7 @@ function pause() {
   suspendCombat();
   setText(byId('pause-mission'), missionName(session.sim.area) + difficultyTag());
   setText(byId('pause-wave'), session.sim.endless ? 'Wave ' + session.sim.wave : Math.min(session.sim.wave, session.sim.waves) + ' / ' + session.sim.waves);
-  setText(byId('pause-score'), session.sim.score.toLocaleString());
+  setText(byId('pause-score'), Math.round(session.sim.score).toLocaleString());
   setText(byId('pause-tissue'), Math.round(session.sim.tissue) + '%');
   setText(byId('pause-objective'), practice?.bossPractice
     ? 'Follow the pulse to the core about to open and shoot the exposed tissue.' : session.sim.endless
@@ -1065,6 +1067,8 @@ function openFreeMode() {
 function selectPracticeMission(entry) {
   if (entry.button.disabled) return;
   selectedPracticeMission = entry;
+  // The mission picked before may have been one this mode does not offer.
+  practiceDeploy.disabled = entry.button.disabled;
   for (const choice of missionEntries) {
     choice.button.tabIndex = choice === entry ? 0 : -1;
     choice.button.setAttribute('aria-checked', String(choice === entry));
@@ -1155,7 +1159,7 @@ function drawCampaignReport(results) {
     tissue.textContent = Math.round(result.tissue) + '%';
     const breakdown = document.createElement('small');
     breakdown.className = 'campaign-node-detail';
-    breakdown.textContent = result.nodes.map(node => node.name + ' ' + Math.ceil(node.health) + '%').join(' · ');
+    breakdown.textContent = result.nodes.map(node => translate(node.name) + ' ' + Math.ceil(node.health) + '%').join(' · ');
     title.append(breakdown);
     row.append(title, tissue);
     return row;
@@ -1271,7 +1275,7 @@ function finish() {
     difficultyTag().toUpperCase();
   setText(returnMenu, session.onlineRun ? 'Leave room' : endless ? 'Endless' : practice ? 'Free Mode' : 'Main menu');
   let detail;
-  const allNodes = session.sim.nodes.length > 2 ? 'All three tissue nodes' : 'Both tissue nodes';
+  const count = session.sim.nodes.length, allNodes = count > 3 ? 'All four valves' : count > 2 ? 'All three tissue nodes' : 'Both tissue nodes';
   if (complete) detail = 'The Mega Virus is down. The infection is contained across all ' + campaignAreas.length + ' missions.';
   else if (won) {
     if (session.sim.overtimeBonus > 0) detail = 'Overtime cleared. +' + session.sim.overtimeBonus.toLocaleString() + ' score.';
@@ -1299,7 +1303,7 @@ function finish() {
   byId('result-detail').textContent = detail;
   const result = missionResult();
   const results = complete ? (session.onlineRun ? coopClient.room.results : [...campaign.results, result]) : [result];
-  byId('result-score').textContent = results.reduce((sum, result) => sum + result.score, 0).toLocaleString();
+  byId('result-score').textContent = Math.round(results.reduce((sum, result) => sum + result.score, 0)).toLocaleString();
   byId('result-kills').textContent = results.reduce((sum, result) => sum + result.kills, 0).toLocaleString();
   byId('result-tissue').textContent = Math.round(result.tissue) + '%';
   resultTissueStat.hidden = complete;
@@ -1442,7 +1446,7 @@ function playFrame(now) {
     session.damageTimer = Math.max(0, session.damageTimer - dt);
     if (session.announcementTimer > 0) {
       session.announcementTimer -= dt;
-      if (session.announcementTimer <= 0) clearAnnouncement();
+      if (session.announcementTimer <= 0) nextAnnouncement();
     }
     if (dt > 0) {
       const phase = session.sim.phase;

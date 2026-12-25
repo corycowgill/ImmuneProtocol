@@ -30,6 +30,9 @@ const TICK_MS = 1000 / COOP_TICK_RATE;
 // snapshots either side, so one late or lost packet does not make them stutter or snap.
 export const INTERPOLATION_DELAY_MS = 100;
 const SNAPSHOT_BUFFER = 12;
+// Events this many ticks (.4 s) behind the newest state when a frame takes them happened while nothing
+// was drawn: a pause menu, a hidden tab, a stalled connection.
+const MISSED_TICKS = 12;
 // How far a straight shot reaches (simulation.mjs RIFLE_RANGE), for a predicted tracer that meets nothing.
 const SHOT_RANGE = 68;
 const MAX_BUFFER = 64 * 1024;
@@ -166,7 +169,9 @@ export class CoopClient extends EventTarget {
     this.clockOffset = null;
     this.viewTick = null;
     this.view = null;
-    this.events = [];
+    // What happened since the last frame, step by step: { tick, clock, events }.
+    this.steps = [];
+    this.eventTick = null;
     this.weaponLoadout = null;
     this.seq = 0;
     this.pending = [];
@@ -262,6 +267,8 @@ export class CoopClient extends EventTarget {
       case 'session':
         this.session = { code: message.code, id: message.id, token: message.token };
         this.sessionConfirmed = true;
+        // Nothing is kept for a player who was away, so the next state brings only its own events.
+        this.eventTick = null;
         this.seq = 0;
         this.pending = [];
         this.clearPrediction();
@@ -300,8 +307,8 @@ export class CoopClient extends EventTarget {
         this.ack = message.ack;
         this.correct(before, this.predictedSuit(state));
         this.confirmShots(message.events ?? [], message.ack);
-        this.events.push(...(message.events ?? []));
-        if (!this.view) this.view = { ...state, events: [] };
+        this.keepEvents(message.events ?? [], message.tick, state.clock);
+        if (!this.view) this.view = { ...state, events: [], missed: null };
         this.announce('state', state);
         break;
       }
@@ -353,6 +360,26 @@ export class CoopClient extends EventTarget {
     const sample = tick * TICK_MS - now;
     if (this.clockOffset == null || Math.abs(sample - this.clockOffset) > 1000) this.clockOffset = sample;
     else this.clockOffset += (sample - this.clockOffset) * (sample > this.clockOffset ? .25 : .03);
+  }
+
+  // Files a message's events under the server step they happened in. A message that follows skipped
+  // ones brings their events too (rooms.mjs), undated, so those are spread over the steps between.
+  keepEvents(events, tick, clock) {
+    const steps = this.eventTick == null || !(tick > this.eventTick) ? 1 : tick - this.eventTick;
+    this.eventTick = tick;
+    events.forEach((event, index) => {
+      const ago = Math.floor((events.length - 1 - index) * steps / events.length), last = this.steps.at(-1);
+      if (last?.tick === tick - ago) last.events.push(event);
+      else this.steps.push({ tick: tick - ago, clock: clock - ago * INPUT_TICK, events: [event] });
+    });
+  }
+
+  // The events to play this frame, and the steps whose moment has passed. Playing those as well
+  // would crowd a whole pause menu's shots and hits into one frame (field-events.mjs applyMissed).
+  takeEvents() {
+    const steps = this.steps.splice(0), missed = [], events = [];
+    for (const step of steps) if (this.eventTick - step.tick > MISSED_TICKS) missed.push(step); else events.push(...step.events);
+    return { events, missed: missed.length ? missed : null };
   }
 
   // The server tick to draw other actors at, and the two snapshots either side of it.
@@ -505,7 +532,7 @@ export class CoopClient extends EventTarget {
     player.ammo = Math.max(0, player.ammo - this.predicted.length);
     const actors = key => bufferedActors(state[key], newer[key], older[key], ratio);
     const enemies = actors('enemies');
-    const events = this.events.splice(0);
+    const { events, missed } = this.takeEvents();
     if (this.queuedShots.length) events.push(...this.predictedShotEvents(state, player, enemies));
     Object.assign(this.view, state, {
       player,
@@ -515,6 +542,7 @@ export class CoopClient extends EventTarget {
       throwables: actors('throwables'),
       drones: actors('drones'),
       events,
+      missed,
     });
     return this.view;
   }

@@ -1,6 +1,6 @@
 import { padLabel } from './keybinds.mjs';
-import { upper, verbatim } from './i18n.mjs';
-import { UiLayout, lines } from './ui-core.mjs';
+import { translate, upper, verbatim } from './i18n.mjs';
+import { UiLayout, fitLine, lines } from './ui-core.mjs';
 import { buildCombat } from './ui-combat.mjs';
 import { UI_THEME as T } from './ui-theme.mjs';
 
@@ -129,7 +129,7 @@ function buildMenu(ui, model, area, full, size) {
     const cw = (sw - 24) / cells.length;
     cells.forEach(([label, value], i) => {
       ui.add({ ...text(label, 9, i ? T.muted : T.green), weight: 700, tracking: 1.2 }, { x: x + 14 + i * cw, y: stripY + (i || value ? 8 : 17), w: cw - 8, h: 14 });
-      if (value) ui.add({ ...text(value, 15, T.paper), weight: 700 }, { x: x + 14 + i * cw, y: stripY + 22, w: cw - 8, h: 20 });
+      if (value) ui.add({ ...text(value, fitLine(value, cw - 8, ui.measure, 15, 700, 10), T.paper), weight: 700 }, { x: x + 14 + i * cw, y: stripY + 22, w: cw - 8, h: 20 });
     });
   }
 }
@@ -149,10 +149,11 @@ function buildConfirmation(ui, model, area, full, size) {
 function buildDialog(ui, model, area, full, size, state, measure) {
   const { w, h } = size, { x, y: top } = area, short = h < 500, phone = w < 650;
   const titleWidth = area.w - (model.canBack === false ? 0 : 132), nominalSize = short ? 32 : phone ? 36 : 46;
-  const widestWord = Math.max(1, ...model.title.split(/\s+/).map(word => measure(word, nominalSize, 800)));
-  const titleSize = Math.max(24, Math.min(nominalSize, nominalSize * titleWidth / widestWord));
+  const widestWord = Math.max(1, ...upper(model.title).split(/\s+/).map(word => measure(word, nominalSize, 800)));
+  const titleSize = Math.max(18, Math.min(nominalSize, nominalSize * titleWidth / widestWord));
   const titleH = lines(model.title, titleWidth, measure, titleSize, 800).length * titleSize * 1.04;
-  ui.add({ ...text(upper(model.kicker || 'IMMUNE PROTOCOL / FIELD SYSTEMS'), 10, T.muted), tracking: 1.2 }, { x, y: top + 1, w: area.w - 112, h: 15 });
+  const kicker = upper(model.kicker || 'IMMUNE PROTOCOL / FIELD SYSTEMS');
+  ui.add({ ...text(kicker, fitLine(kicker, area.w - 112, measure, 10, 500, 7.5, 1.2), T.muted), tracking: 1.2 }, { x, y: top + 1, w: area.w - 112, h: 15 });
   ui.add({ ...heading(model.title, titleSize), color: model.tone === 'good' ? T.green : model.tone === 'bad' ? '#ff977d' : undefined }, { x, y: top + 22, w: titleWidth, h: titleH });
   if (model.canBack !== false) backButton(ui, area, 'Back', 'back');
   let y = Math.round(top + titleH + 38);
@@ -170,7 +171,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   if (model.tabs?.length) { const tabs = grid(model.tabs.map(b => ({ ...polish(b), variant: 'tab', detail: null, height: 44 })), 95, model.tabs.length); ui.flow([tabs], { x, y, w: area.w, h: 44 }, full); y += 56; }
   const bodyH = Math.max(40, h - (h - top - area.h) - footerH - y - 8), r = { x, y, w: area.w, h: bodyH };
   const compactOperators = node => ({ ...node, ...(short && node.variant === 'operator' ? { height: 74, compact: true } : {}), ...(node.children ? { children: node.children.map(compactOperators) } : {}) });
-  const body = model.body.map(polish).map(compactOperators), left = model.left?.map(polish), sidebar = model.sidebar?.map(b => ({ ...polish(b), src: model.id === 'guide-dialog' ? b.src : null, detail: b.disabled ? b.detail : null, size: 14, thumbnail: 40, height: b.disabled && b.detail ? undefined : model.id === 'guide-dialog' ? 56 : 48 }));
+  const body = model.body.map(polish).map(compactOperators), left = model.left?.map(polish), sidebar = model.sidebar?.map(b => ({ ...polish(b), src: model.id === 'guide-dialog' ? b.src : null, detail: b.disabled ? b.detail : null, size: 14, thumbnail: 40, height: b.disabled && b.detail ? undefined : b.record ? 64 : model.id === 'guide-dialog' ? 56 : 48 }));
   if (model.id === 'pause-dialog' && model.pauseActions) {
     if (phone) pane(ui, 'body', [...body, section('Mission controls'), ...model.pauseActions.map(polish)], r);
     else {
@@ -194,7 +195,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   } else if (model.report) {
     const art = !short && !phone && r.h > 460 && model.left?.[0]?.kind === 'image' ? [{ ...model.left[0], cover: true }] : [];
     const summary = [...art, ...model.report.summary.map(polish), button('@report-details', 'Full mission details', { height: 44 })];
-    const decision = model.report.options ? [section(model.report.label), grid(model.report.options.map(option => ({ ...polish(option), variant: 'reward', ...(short ? { height: 80 } : {}) })), 145, 2)] : model.report.forecast.map(polish);
+    const decision = model.report.options ? [section(model.report.label), grid(model.report.options.map(option => ({ ...polish(option), variant: 'reward', ...(short ? { least: 80 } : {}) })), 145, 2)] : model.report.forecast.map(polish);
     if (!phone) {
       const sw = Math.min(330, r.w * .34), side = { ...r, w: sw }, main = { ...r, x: x + sw + 24, w: r.w - sw - 24 };
       side.h = main.h = Math.max(paneHeight(ui, summary, side), paneHeight(ui, decision, main));
@@ -289,7 +290,11 @@ function buildSquadLobby(ui, model, area, full, size) {
   }
   ui.add({ ...text('SQUAD READY', 10, T.muted), tracking: 1.4 }, { x, y: fy + 2, w: 140, h: 14 });
   ui.add({ ...heading(lobby.ready, 36), color: T.green }, { x, y: fy + 18, w: 140, h: 40 });
-  ui.add({ ...text(lobby.status, 13, T.muted), maxLines: 3 }, { x: x + 150, y: fy + 6, w: Math.max(80, bx - x - 170), h: 54 });
+  // The whole sentence, made a little smaller where the room beside the buttons is narrow.
+  const statusW = Math.max(80, bx - x - 170), statusH = 58;
+  let statusSize = 13;
+  while (statusSize > 10 && lines(lobby.status, statusW, ui.measure, statusSize).length * statusSize * 1.4 > statusH) statusSize -= .5;
+  ui.add({ ...text(lobby.status, statusSize, T.muted), maxLines: 4 }, { x: x + 150, y: fy + 4, w: statusW, h: statusH });
 
   // Settings and suits in side columns; on narrower screens the suits join the settings column.
   const colTop = top + 92, colBottom = fy - 22, colH = colBottom - colTop;
@@ -333,19 +338,21 @@ function buildArmory(ui, model, area, state) {
   });
   const previewOnly = narrow && state.pages?.[model.id] === 'preview';
   if (!short) {
-    ui.add(heading(model.title, narrow ? 29 : 38), { x, y: narrow ? y + 6 : y, w: narrow ? w - 112 : 180, h: 44 });
+    // The title takes the width its word needs in this language; the hints follow it.
+    const titleW = narrow ? w - 112 : Math.max(156, Math.ceil(ui.measure(upper(model.title), 38, 800)) + 4);
+    ui.add(heading(model.title, narrow ? 29 : 38), { x, y: narrow ? y + 6 : y, w: titleW, h: 44 });
     backButton(ui, { ...area, y }, state.pad ? padLabel(1) + '  Back' : 'Back', state.pad ? null : 'back');
     if (!narrow) {
-      const horizontal = '← / →  ' + (model.parts.length ? 'Category' : 'Slot');
+      const horizontal = '← / →  ' + translate(model.parts.length ? 'Category' : 'Slot');
       const hints = state.pad ? [
-        padLabel(4) + ' / ' + padLabel(5) + '  Mode',
-        padLabel(6) + ' / ' + padLabel(7) + '  Slot',
+        padLabel(4) + ' / ' + padLabel(5) + ' Mode',
+        padLabel(6) + ' / ' + padLabel(7) + ' Slot',
         ...(model.parts.length && w >= 960 ? [horizontal] : []),
-        padLabel(0) + '  Select',
-        padLabel(2) + '  Stats',
-      ] : ['Q / E  Mode', horizontal, 'Enter  Select'];
+        padLabel(0) + ' Select',
+        padLabel(2) + '  ' + translate('Stats'),
+      ] : ['Q / E Mode', horizontal, 'Enter Select'];
       if (w > 960) hints.push('Saves automatically');
-      ui.add(text(model.notice?.text || hints.join('  •  '), 13, T.green), { x: x + 180, y: y + 13, w: w - 296, h: 30 });
+      ui.add(text(model.notice?.text || hints.map(translate).join('  •  '), 13, T.green), { x: x + titleW + 24, y: y + 13, w: w - titleW - 140, h: 30 });
     }
     y += 44 + gap;
   }
@@ -383,5 +390,8 @@ function buildArmory(ui, model, area, state) {
   const actions = [button('@armory-stats', state.pad ? padLabel(2) + '  Stats' : 'Stats'), ...model.footer.map(item =>
     item.id === 'dom:armory-reset' ? { ...item, text: 'Reset', variant: 'ghost' } : item)];
   if (narrow) actions.unshift(button(previewOnly ? '@view:build' : '@view:preview', previewOnly ? 'Edit' : 'View'));
-  row(actions.map(item => ({ ...item, align: 'center', size: narrow ? 13 : 15 })), 46, bottom);
+  // On a phone each button gets the share of the row its word needs ("ZURÜCKSETZEN" beside "WERTE").
+  const needs = actions.map(item => narrow ? ui.measure(upper(item.text), 12, 700) + 26 : 1), share = (w - gap * (actions.length - 1)) / needs.reduce((sum, need) => sum + need, 0);
+  let ax = x;
+  actions.forEach((item, i) => { ui.add({ ...item, align: 'center', size: narrow ? 13 : 15 }, { x: ax, y: bottom, w: needs[i] * share, h: 46 }); ax += needs[i] * share + gap; });
 }

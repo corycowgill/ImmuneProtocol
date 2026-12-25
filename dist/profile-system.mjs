@@ -54,7 +54,7 @@ export function profileCardData(profile) {
   return {
     name: profile.name, src: emblemSrc(profile.emblem), color: profileColor(profile), active: profile.id === profiles.active?.id,
     stats: [s.secured + '/' + s.missions + ' missions', s.achievements + '/' + s.totalAchievements + ' achievements', s.points + ' G'],
-    detail: (s.best ? 'Best ' + s.best.toLocaleString() + ' · ' : '') + lastPlayed(profile.lastPlayed),
+    detail: (s.best ? 'Best ' + Math.round(s.best).toLocaleString() + ' · ' : '') + lastPlayed(profile.lastPlayed),
   };
 }
 

@@ -7,6 +7,7 @@ import {
   loadoutWithBuild, loadoutWithCompanion, loadoutWithDrone, loadoutWithSealer, loadoutWithTurret, loadoutWithWeapon,
   magazineCapacity, turretStats, weaponStats,
 } from './weapon-mods.mjs';
+import { language, translate } from './i18n.mjs';
 
 const degrees = radians => radians * 180 / Math.PI;
 
@@ -213,7 +214,7 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
     for (const stat of statList_()) {
       const difference = Number((stat.value(next, capacity) - stat.value(current, capacity)).toFixed(stat.digits ?? 0));
       if (!difference) continue;
-      const text = (difference > 0 ? '+' : '−') + Math.abs(difference).toFixed(stat.digits ?? 0) + (stat.unit ?? '') + ' ' + stat.name.toLowerCase();
+      const text = (difference > 0 ? '+' : '−') + Math.abs(difference).toFixed(stat.digits ?? 0) + (stat.unit ?? '') + ' ' + (language() === 'en' ? stat.name.toLowerCase() : translate(stat.name));
       (difference * stat.better > 0 ? pros : cons).push(text);
     }
     return { pros, cons };
@@ -382,7 +383,7 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
       card.type = 'button';
       card.setAttribute('aria-pressed', String(equipped));
       const candidate = () => loadoutInSlot(loadoutWithWeapon(getLoadout(), state.editing, weapon), state.editing);
-      const tag = equipped ? 'Equipped' : loadout.arsenal[other] === weapon ? 'Carried as ' + other + ' · swaps' : '';
+      const tag = equipped ? 'Equipped' : loadout.arsenal[other] === weapon ? translate('Carried as ' + (language() === 'en' ? other : translate(other === 'primary' ? 'Primary' : 'Secondary').toLowerCase()) + ' · swaps') : '';
       card.append(element(document, 'span', 'gs-option-kind', type.role), element(document, 'strong', '', type.name),
         element(document, 'small', '', type.detail));
       if (tag) card.append(element(document, 'em', equipped ? 'gs-equipped' : '', tag));

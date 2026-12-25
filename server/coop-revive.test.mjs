@@ -72,3 +72,32 @@ test('a client is told that the gash is what its suit is sealing', () => {
   assert.ok(snapshot.gash.id);
   assert.equal(snapshot.repairTargetId, snapshot.gash.id);
 });
+
+test('a suit that goes down in the middle of a move does not finish it when it is back up', () => {
+  const step = 1 / 30;
+  const down = (input, ticks) => {
+    const sim = new CoopSimulation([{ id: 'alpha' }, { id: 'bravo' }]);
+    sim.start();
+    const [alpha, bravo] = sim.players, suit = sim.suitsById.get('bravo');
+    const run = (inputs, count = 1) => {
+      const events = [];
+      for (let tick = 0; tick < count; tick++) { sim.enemies.length = 0; sim.step(step, inputs); events.push(...sim.events.filter(event => event.playerId === 'bravo')); }
+      return events;
+    };
+    run({ bravo: input });
+    run({ bravo: { moveZ: input.moveZ, sprint: input.sprint } }, ticks);
+    bravo.health = 0;
+    sim.updateSuitStatus();
+    run({}, 45);
+    const lift = suit.ability.feet, { x, z } = bravo;
+    alpha.x = bravo.x + 1.2; alpha.z = bravo.z;
+    const events = run({ alpha: { repair: true } }, Math.ceil((REVIVE.seconds + .7) / step)).map(event => event.type);
+    assert.equal(bravo.downed, false);
+    return { lift, moved: Math.hypot(bravo.x - x, bravo.z - z), events };
+  };
+  assert.ok(!down({ melee: true }, 1).events.includes('melee'), 'no bash out of nowhere');
+  assert.ok(!down({ grenade: true }, 0).events.includes('throw'), 'no throw either');
+  assert.ok(down({ dash: true, moveZ: 1 }, 1).moved < .01, 'the rest of the dash is lost');
+  assert.ok(down({ sprint: true, moveZ: 1, crouch: true }, 2).moved < .01, 'and of the slide');
+  assert.ok(down({ jump: true }, 6).lift < .01, 'shot down in the air, it falls to the ground');
+});

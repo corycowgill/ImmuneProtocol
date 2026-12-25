@@ -48,6 +48,23 @@ test('exact text, capitals, templates, separators and sentences', () => {
   useLocale('en', null);
 });
 
+test('a part of a list is found with its separator on it, as the code adds it', () => {
+  useLocale('de', { strings: { 'SILVER': 'SILBER', 'Endless': 'Endlos' }, templates: { '· +{0} MORE': '· +{0} WEITERE', 'Best {0} ·': 'Rekord {0} ·' } });
+  assert.equal(translate('SILVER  ·  +3 MORE'), 'SILBER  ·  +3 WEITERE');
+  assert.equal(translate('Best 12 · Endless'), 'Rekord 12 · Endlos');
+  assert.equal(translate('SILVER · +3 LESS'), 'SILBER · +3 LESS');
+  useLocale('en', null);
+});
+
+test('a sentence round a known name is translated as a whole, not word by word', () => {
+  useLocale('de', { strings: { 'Enter': 'Eingabe', 'Gastric Chamber': 'Magenkammer', 'close intake valve': 'Zulaufventil schließen' }, templates: { 'Enter {0}': '{0} betreten', '{0} valve': '{0}-Ventil' } });
+  assert.equal(translate('Enter Gastric Chamber'), 'Magenkammer betreten');
+  assert.equal(translate('ENTER GASTRIC CHAMBER'), 'MAGENKAMMER BETRETEN');
+  assert.equal(translate('Enter'), 'Eingabe', 'the key on its own keeps its name');
+  assert.equal(translate('Now close intake valve'), 'Now Zulaufventil schließen', 'a loose template still gives way to a longer phrase');
+  useLocale('en', null);
+});
+
 test('Chinese wraps between characters; other scripts between words', () => {
   useLocale('zh', { strings: { 'Start campaign': '开始战役，从血液到大脑' }, templates: {} });
   const measure = text => [...text].length * 10;
@@ -124,5 +141,22 @@ test('a known phrase after a prefix built in code', () => {
 test('a template slot does not swallow a list of parts', () => {
   useLocale('de', { strings: { 'Armory opens in': 'Waffenkammer öffnet in' }, templates: { 'WAVE {0}': 'WELLE {0}', 'WAVE {0} CLEARED': 'WELLE {0} GESCHAFFT' } });
   assert.equal(translate('WAVE 01 CLEARED · 4 · Armory opens in'), 'WELLE 01 GESCHAFFT · 4 · Waffenkammer öffnet in');
+  useLocale('en', null);
+});
+
+test('a named value ("Reload: R") translates by its name', () => {
+  useLocale('fr', { strings: { 'Move forward': 'Avancer', 'press a key…': 'appuie sur une touche…' }, templates: {} });
+  assert.equal(translate('Move forward: W'), 'Avancer\u00a0: W');
+  assert.equal(translate('MOVE FORWARD: W'), 'AVANCER\u00a0: W');
+  assert.equal(translate('Move forward: press a key…'), 'Avancer\u00a0: appuie sur une touche…');
+  assert.equal(translate('Someone: W'), 'Someone: W');
+  useLocale('en', null);
+});
+
+test('a callsign keeps its spelling and only the remark after it is translated', () => {
+  useLocale('de', { strings: { '(you)': '(du)', Ready: 'Bereit' }, templates: {} });
+  assert.equal(translate('Bertram (you)'), 'Bertram (du)');
+  assert.equal(translate('Ready (you)'), 'Ready (du)');
+  assert.equal(translate('Bertram (away)'), 'Bertram (away)');
   useLocale('en', null);
 });

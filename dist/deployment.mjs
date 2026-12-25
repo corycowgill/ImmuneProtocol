@@ -56,7 +56,7 @@ export function drawIntel(list, threats, area, bossPractice, endless = null) {
   if (endless) {
     term(list, 'Waves', '∞', 'Each one bigger and tougher');
     const { record } = endless;
-    term(list, 'Best run', record ? 'Wave ' + record.waves : '—', record ? record.score.toLocaleString() + ' score' : 'No runs yet');
+    term(list, 'Best run', record ? 'Wave ' + record.waves : '—', record ? Math.round(record.score).toLocaleString() + ' score' : 'No runs yet');
   } else term(list, 'Waves', info.waves);
   term(list, 'Tissue nodes', String(info.nodes));
   if (info.hazard) term(list, 'Hazard', info.hazard.name, info.hazard.detail);
@@ -138,7 +138,7 @@ export function drawOperatorCard({ secured, areas, missionName, best, difficulty
     step.dataset.state = index < secured ? 'secured' : index === secured ? 'next' : 'locked';
     return step;
   }));
-  byId('operator-best').textContent = best ? best.toLocaleString() : '—';
+  byId('operator-best').textContent = best ? Math.round(best).toLocaleString() : '—';
   byId('operator-difficulty').textContent = difficulty;
   byId('operator-primary').textContent = WEAPON_TYPES[loadout.arsenal.primary]?.name ?? '';
   byId('operator-secondary').textContent = WEAPON_TYPES[loadout.arsenal.secondary]?.name ?? '';
