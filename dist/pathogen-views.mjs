@@ -429,8 +429,8 @@ function keepClear(view, slot, x, y, z, margin, dt, held) {
 // suits on screen (world.drawnSuits), and brings what is drawn with it along: its shadow, its glow, its glyph, its hold on the tissue.
 export function keepArmsLength(world, enemy, view, dt) {
   const { model } = view, { position } = model, eye = world.camera?.position;
-  // The Mega Nano Bot flies over every head, until it falls.
-  if ((enemy.boss === 'nanobot' && !view.dying) || !model.visible || !eye) { view.room = null; return; }
+  // The Mega Nano Bot flies over every head, until it falls; what is rooted to the spot stays there.
+  if ((enemy.boss === 'nanobot' && !view.dying) || enemy.nest || enemy.type === 'colony' || !model.visible || !eye) { view.room = null; return; }
   const near = 9 + (enemy.scale ?? 1), x = position.x, z = position.z;
   view.room ??= [];
   const held = enemy.action === 'cling' && !view.dying;

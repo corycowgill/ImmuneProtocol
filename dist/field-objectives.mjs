@@ -5,11 +5,12 @@
 // drift in for a limited time and patch up the suit of whoever reaches them first. Both pull
 // players off their node and across the full chamber.
 // The model spans two units across its roots and stands 0.7 tall; at this scale the mound is
-// about 4.4 m wide and 2.4 m high, resting on the floor with its centre at y.
+// about 4.4 m wide and 2.4 m high, resting on the floor with its centre at y. `solid`: how near its
+// middle a suit can walk.
 import { ABILITIES, abilityState } from './abilities.mjs';
 
 export const NEST = Object.freeze({
-  model: 'nest', health: 640, radius: 1.95, y: 1.2, scale: 3.4,
+  model: 'nest', health: 640, radius: 1.95, solid: 2.4, y: 1.2, scale: 3.4,
   firstHatch: 5, hatchEvery: 6.5, hatchLimit: 8, score: 600,
 });
 export const CACHE = Object.freeze({ radius: 2.6, lifetime: 45, heal: 40, score: 250, y: 1.3 });

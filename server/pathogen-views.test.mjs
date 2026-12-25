@@ -259,4 +259,8 @@ test('suits on screen keep bodies out of theirs, and one that holds on is let in
   for (let i = 0; i < 20; i++) step(world, [body, holder]);
   assert.ok(!inside(world.enemyViews.get(body.id), 0, 1.4, 0));
   assert.ok(strayed(world, holder) < .3);
+  // What is rooted to the spot is never slid along the floor.
+  const nest = enemy('amoeba', { nest: true, scale: 3.4, x: .4 });
+  step(world, [nest]);
+  assert.ok(strayed(world, nest) < 1e-9);
 });

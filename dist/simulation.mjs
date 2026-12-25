@@ -9,7 +9,7 @@ import { CRAWLER_SPEC, ROGUE_BOT_SPEC, startBotLaser, stepRogueBot } from './rog
 import { NANONAUT_SPEC, createSoldier, humanoidHit, stepNanonaut } from './nanonaut.mjs';
 import { GRIP_SPEC, advanceCling, grippedBy, releaseCling, startCling } from './grip-phage.mjs';
 import { maybeElite } from './elites.mjs';
-import { advanceNest, dropCache, planFieldObjectives, stepFieldObjectives } from './field-objectives.mjs';
+import { NEST, advanceNest, dropCache, planFieldObjectives, stepFieldObjectives } from './field-objectives.mjs';
 import { LEVEL_BOSSES, spawnLevelBoss, stepBossArrival, stepLevelBoss } from './level-bosses.mjs';
 import { NANOBOT } from './nanobot-boss.mjs';
 import { createBrainBoss, stepBrainBoss, traceBrainBoss, hitBrainBoss } from './brain-boss.mjs';
@@ -1586,6 +1586,15 @@ export class Simulation {
       const [nx, nz] = distance > 1e-6 ? [dx / distance, dz / distance] : [Math.sin(actor.yaw ?? 0), Math.cos(actor.yaw ?? 0)];
       actor.x = node.x + nx * TISSUE_SOLID_RADIUS;
       actor.z = node.z + nz * TISSUE_SOLID_RADIUS;
+    }
+    // A brood nest is a mound as wide as a node and taller than a suit: inside it there is only the
+    // back of its skin to see.
+    for (const nest of this.enemies ?? []) {
+      if (!nest.nest) continue;
+      const dx = actor.x - nest.x, dz = actor.z - nest.z, distance = Math.hypot(dx, dz);
+      if (distance >= NEST.solid || distance < 1e-6) continue;
+      actor.x = nest.x + dx / distance * NEST.solid;
+      actor.z = nest.z + dz / distance * NEST.solid;
     }
   }
 
