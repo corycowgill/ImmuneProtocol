@@ -3,7 +3,8 @@ import * as THREE from './vendor/three.module.js';
 import { publishUiFrame, uiViewport } from './ui-media.mjs';
 import { LOW_MEMORY, loadModel, loadTexture } from './asset-loading.mjs';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
-import { createTeammate } from './teammate.mjs';
+import { teammateSteps } from './teammate.mjs';
+import { allAtOnce, rest } from './background-work.mjs';
 import { COOP_SUITS } from './suits.mjs';
 import { COOP_MIN_PLAYERS } from './coop-protocol.mjs';
 
@@ -88,7 +89,9 @@ export function loadLab() {
   return labLoad;
 }
 
-export function createLobbyBay(canvas, softMask = radialMask()) {
+export const createLobbyBay = (canvas, softMask) => allAtOnce(lobbyBaySteps(canvas, softMask));
+// (In pieces: background-work.mjs.)
+export function* lobbyBaySteps(canvas, softMask = radialMask()) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !LOW_MEMORY, alpha: true, powerPreference: 'low-power' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -99,7 +102,9 @@ export function createLobbyBay(canvas, softMask = radialMask()) {
 
   // A studio reflection until the lab has loaded; then the suits reflect the lab itself.
   const pmrem = new THREE.PMREMGenerator(renderer);
+  yield rest();
   const studio = pmrem.fromScene(new RoomEnvironment(), .04).texture;
+  yield rest();
   const scene = new THREE.Scene();
   scene.environment = studio;
   scene.environmentIntensity = .8;
@@ -243,6 +248,9 @@ export function createLobbyBay(canvas, softMask = radialMask()) {
   new THREE.PointsMaterial({ color: 0x9ff7ff, size: .02, transparent: true, opacity: .45, depthWrite: false, blending: THREE.AdditiveBlending }));
   scene.add(motes);
 
+  yield;
+  const rigs = [];
+  while (rigs.length < SLOTS.length) rigs.push(yield* teammateSteps(softMask));
   const bays = SLOTS.map(({ x, z }, index) => {
     const pedestal = new THREE.Group();
     pedestal.position.set(x, PAD_TOP, z);
@@ -272,7 +280,7 @@ export function createLobbyBay(canvas, softMask = radialMask()) {
     }), [0, 1.3, 0], null, pedestal);
     const turntable = new THREE.Group();
     pedestal.add(turntable);
-    const rig = createTeammate(softMask);
+    const rig = rigs[index];
     rig.root.traverse(part => { if (part.isMesh) part.castShadow = true; });
     turntable.add(rig.root);
     const actor = {
@@ -385,7 +393,7 @@ export function createLobbyBay(canvas, softMask = radialMask()) {
   }
 
   // Renders a single suit to an image for the suit picker cards.
-  function portrait(suit, width = 180, height = 240) {
+  function* portraitSteps(suit, width = 180, height = 240) {
     const target = new THREE.WebGLRenderTarget(width, height, {
       colorSpace: THREE.SRGBColorSpace, samples: Math.min(4, renderer.capabilities.maxSamples),
     });
@@ -399,7 +407,7 @@ export function createLobbyBay(canvas, softMask = radialMask()) {
     const back = new THREE.DirectionalLight(0x7fe9ff, 2.6);
     back.position.set(3, 2.5, 3);
     booth.add(back);
-    const rig = createTeammate(softMask);
+    const rig = yield* teammateSteps(softMask);
     rig.root.rotation.y = .5;
     booth.add(rig.root);
     rig.update({ id: 'portrait-' + suit, x: 0, z: 0, yaw: .5, pitch: -.1, suit, connected: true, atEase: true }, 0, 0, true);
@@ -407,6 +415,7 @@ export function createLobbyBay(canvas, softMask = radialMask()) {
     lens.position.set(0, 1.15, -4.6);
     lens.lookAt(0, .95, 0);
     const bytes = new Uint8Array(width * height * 4);
+    yield rest();
     const previous = renderer.getRenderTarget();
     renderer.setRenderTarget(target);
     renderer.setClearColor(0x000000, 0);
@@ -430,7 +439,8 @@ export function createLobbyBay(canvas, softMask = radialMask()) {
 
   return {
     setPlayers,
-    portrait,
+    portrait: suit => allAtOnce(portraitSteps(suit)),
+    portraitSteps,
     async prepare() {
       await labReady;
       renderer.setSize(160, 90, false);

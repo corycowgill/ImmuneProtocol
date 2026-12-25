@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three.module.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { MeshoptDecoder } from './vendor/meshopt_decoder.mjs';
+import { quiet } from './background-work.mjs';
 
 // This budget is selected before the first model request, not after the menu loads.
 // The override is useful for checking the same path in a desktop browser.
@@ -75,9 +76,107 @@ export async function limitTextures(textures, maximum = MAX_TEXTURE_SIZE, resize
   }
 }
 
+// ----- Downloads -----
+// Every file a mission needs comes through download(), which counts the bytes as they arrive (the
+// loading bar moves with them), gives up on a connection that has gone silent, and tries again
+// before it reports the file as missing.
+const STALL_MS = 20000;
+const RETRY_AFTER = [600, 2500];
+// A file's size until the server has said: only for the loading bar's share.
+const USUAL_SIZE = [[/rigged\/hd/, 5e6], [/rigged/, 3e6], [/\/boss-|enemies/, 1e6], [/weapons|companions|lobby/, 5e5], [/music/, 1.5e6], [/sfx/, 8e4]];
+const usualSize = url => USUAL_SIZE.find(([pattern]) => pattern.test(url))?.[1] ?? 2e5;
+const transfers = new Map(); // url -> { received, total, done }
+const listeners = new Set();
+const moved = () => { for (const listener of listeners) listener(); };
+const absolute = url => new URL(url, globalThis.location?.href ?? import.meta.url).href;
+
+// A game file that could not be fetched. The loading screen offers to try again.
+export class MissingAsset extends Error {
+  constructor(url, cause) {
+    super('Could not load ' + url, { cause });
+    this.name = 'MissingAsset';
+    this.url = url;
+  }
+}
+
+// What share (0 to 1) of these files' bytes has arrived.
+export function transferShare(urls) {
+  let received = 0, total = 0;
+  for (const url of urls) {
+    const transfer = transfers.get(absolute(url));
+    const size = transfer?.total || usualSize(url);
+    total += size;
+    received += transfer?.done ? size : Math.min(size * .99, transfer?.received ?? 0);
+  }
+  return total ? received / total : 1;
+}
+export function onTransfer(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+function note(url, change) {
+  const transfer = transfers.get(absolute(url)) ?? { received: 0, total: 0, done: false };
+  transfers.set(absolute(url), Object.assign(transfer, change));
+  moved();
+  return transfer;
+}
+
+async function fetchOnce(url, transfer) {
+  const abort = new AbortController();
+  let stalled;
+  const alive = () => { clearTimeout(stalled); stalled = setTimeout(() => abort.abort(), STALL_MS); };
+  alive();
+  try {
+    const response = await fetch(url, { signal: abort.signal });
+    if (!response.ok) throw Object.assign(new Error(response.status + ' ' + url), { final: response.status >= 400 && response.status < 500 });
+    transfer.received = 0;
+    transfer.total = Number(response.headers.get('content-length')) || usualSize(url);
+    if (!response.body || typeof TransformStream !== 'function') return await response.arrayBuffer();
+    // The browser gathers the file itself; this only watches it go by, so no second copy is held.
+    const watched = response.body.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        alive();
+        transfer.received += chunk.byteLength;
+        moved();
+        controller.enqueue(chunk);
+      },
+    }));
+    return await new Response(watched).arrayBuffer();
+  } finally {
+    clearTimeout(stalled);
+  }
+}
+
+export async function download(url, { waits = RETRY_AFTER } = {}) {
+  const transfer = note(url, { received: 0, done: false });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const bytes = await fetchOnce(url, transfer);
+      note(url, { received: bytes.byteLength, total: bytes.byteLength, done: true });
+      return bytes;
+    } catch (error) {
+      note(url, { received: 0 });
+      if (error.final || attempt >= waits.length) throw new MissingAsset(url, error);
+      await new Promise(resolve => setTimeout(resolve, waits[attempt]));
+    }
+  }
+}
+
+// Two pathogens can wear one model: asked for at the same time, its file comes once. (Not for sounds:
+// decoding one empties the bytes it is given.)
+const underway = new Map();
+export function shareDownload(url, options) {
+  const key = absolute(url);
+  if (!underway.has(key)) underway.set(key, download(url, options).finally(() => underway.delete(key)));
+  return underway.get(key);
+}
+
 export function loadModel(url) {
   return scheduleAsset(async () => {
-    const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
+    const bytes = await shareDownload(url);
+    // Unpacking takes tens of milliseconds, which must not land in the middle of a fight.
+    await quiet();
+    const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes, THREE.LoaderUtils.extractUrlBase(url));
     if (LOW_MEMORY) {
       const textures = new Set();
       for (const scene of gltf.scenes) scene.traverse(object => {
@@ -91,10 +190,24 @@ export function loadModel(url) {
   });
 }
 
+async function fetchTexture(url) {
+  note(url, { done: false });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const texture = await new THREE.TextureLoader().loadAsync(url);
+      note(url, { done: true });
+      return texture;
+    } catch (error) {
+      if (attempt >= RETRY_AFTER.length) throw new MissingAsset(url, error);
+      await new Promise(resolve => setTimeout(resolve, RETRY_AFTER[attempt]));
+    }
+  }
+}
+
 export function loadTexture(url) {
-  if (!LOW_MEMORY) return new THREE.TextureLoader().loadAsync(url);
+  if (!LOW_MEMORY) return fetchTexture(url);
   return scheduleAsset(async () => {
-    const texture = await new THREE.TextureLoader().loadAsync(url);
+    const texture = await fetchTexture(url);
     await limitTextures([texture]);
     return texture;
   });

@@ -1,5 +1,6 @@
 // Weapon skins (patterned wraps over the polymer furniture) and decals (wide side prints).
 // Skins are drawn as seamless tiles and projected triplanar in the shader, so the pattern
+import { offThread } from './off-thread.mjs';
 // keeps one scale across every part, whatever that part's UVs.
 import * as THREE from './vendor/three.module.js';
 import { WEAPON_DECALS, WEAPON_SKINS } from './weapon-mods.mjs';
@@ -593,12 +594,29 @@ export function drawDecal(context, width, height, id) {
   context.restore();
 }
 
+// A finish worked out pixel by pixel takes up to a fifth of a second: loading-worker.mjs does it here,
+// where there is no canvas. Null for one that is drawn with a canvas's own tools, which is quick.
+export function skinPixels(id, size = 256) {
+  let pixels = null;
+  const paper = { createImageData: () => ({ data: new Uint8ClampedArray(size * size * 4) }), putImageData: image => { pixels = image.data; } };
+  try { drawSkin(paper, size, id); } catch { return null; }
+  return pixels;
+}
+const worked = new Map(); // id -> pixels made by the worker
+export async function workOutSkin(id) {
+  if (skinTextures[id] || worked.has(id)) return;
+  const pixels = await offThread('skin', id).catch(() => null);
+  if (pixels) worked.set(id, pixels);
+}
+
 const skinTextures = {};
 export function skinTexture(id) {
   if (skinTextures[id]) return skinTextures[id];
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 256;
-  drawSkin(canvas.getContext('2d'), 256, id);
+  if (worked.has(id)) canvas.getContext('2d').putImageData(new ImageData(worked.get(id), 256, 256), 0, 0);
+  else drawSkin(canvas.getContext('2d'), 256, id);
+  worked.delete(id);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
@@ -672,7 +690,7 @@ export function fractalNoise(seed, cells, octaves = 3) {
 // Tiling noise for grime patches and roughness breakup, sampled triplanar in object space:
 // R broad patches, G mid-scale smudges, B fine grain.
 let grimeNoise = null;
-function grimeTexture() {
+export function grimeTexture() {
   if (grimeNoise) return grimeNoise;
   const size = 256;
   const fields = [fractalNoise(811, 4, 3), fractalNoise(353, 8, 3), fractalNoise(97, 64, 2)];

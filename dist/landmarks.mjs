@@ -1072,7 +1072,7 @@ const STORM = { origin: [0, -20], period: 12, speed: 13, width: 3.2, reach: 110,
 // The heart's pacemaker hangs from the roof off to one side of the blood river that crosses it.
 const PACEMAKER = [16, 20];
 
-function bloodstream(root, random, time, place, area) {
+function* bloodstream(root, random, time, place, area) {
   const updates = [];
   // Capillary networks across the roof, carrying the heartbeat out from their hubs.
   const parts = [];
@@ -1085,6 +1085,7 @@ function bloodstream(root, random, time, place, area) {
       depth: 3, length: 7.5, radius: heart ? .22 : .3, taper: .68, shrink: .8, spread: .8, wander: .5, roots: heart && !i ? 6 : 3, extra: .35,
       along: heart ? 0 : random() * 30,
     }, parts);
+    yield;
   }
   const network = new THREE.Mesh(mergeGeometries(parts), pulsing(bioMaterial('neural', [1, 1], {
     color: heart ? 0xe8c8b8 : 0xd84048, emissive: heart ? 0x603018 : 0x701018, emissiveIntensity: 1, roughness: .38, clearcoat: .7,
@@ -1092,6 +1093,7 @@ function bloodstream(root, random, time, place, area) {
     ? { color: 0xfff0b0, speed: 26, spacing: 26 * 1.15, tail: 6, strength: 3.2 }
     : { color: 0xff6a3a, speed: 11, spacing: 13.5, tail: 6, strength: 3 }, heart ? 'purkinje' : 'capillary'));
   root.add(network);
+  yield;
   // Cholesterol crystals erupting from fatty plaques at the walls (the heart's walls hold its valves).
   if (!heart) {
     // They keep clear of the great valve and of every vessel low enough to meet one in the artery, of
@@ -1102,6 +1104,7 @@ function bloodstream(root, random, time, place, area) {
     const spots = wallSpots(random, area, 7, { min: .97, max: 1.02, avoid });
     cholesterolPlaques(root, random, spots, time, place);
   }
+  yield;
   // The great vessels stand in their own shade where they come up out of the floor.
   if (area === 'artery') for (const [x, z, r] of arteryVesselFeet()) contact(x, z, r * 2.1, .85);
   if (area === 'junction') for (const z of STENT_ARCHES) stentArch(root, time, z, place);
@@ -1854,7 +1857,7 @@ export function standsOf(area) {
 // Adds an arena's landmarks to `root`. Returns { update(time, sim, dt), setQuality(high) }.
 let sharedTime = { value: 0 };
 
-export function addLandmarks(area, root, { random, time, place, light = null }) {
+export function* landmarkSteps(area, root, { random, time, place, light = null }) {
   sharedTime = time;
   const group = new THREE.Group();
   group.name = 'landmarks-' + area;
@@ -1863,7 +1866,10 @@ export function addLandmarks(area, root, { random, time, place, light = null }) 
   pools.length = 0;
   shadows.length = 0;
   squash = roofScale(area);
-  const updates = AREAS[area]?.(group, random, time, place, area) ?? [];
+  const made = AREAS[area]?.(group, random, time, place, area) ?? [];
+  // (The larger ones are generators.)
+  const updates = made.next ? yield* made : made;
+  yield;
   group.userData.focus = focus.splice(0);
   // Where the light from the roof comes down, in arenas that have pools of light to add it to.
   for (const { x, z, radius, strength } of pools.length && light ? light.landings : []) {

@@ -27,6 +27,13 @@ function markStage(status) {
   timing.status = status;
   timing.since = now;
 }
+function turnQuotes() {
+  clearInterval(rotation);
+  const change = () => { byId('loading-quote').textContent = quotes[quote++ % quotes.length]; };
+  change();
+  rotation = setInterval(change, 6500);
+}
+
 export const loadingScreen = {
   begin(title = 'Small soldier. Big problems.', detail = 'Preparing your microscopic arsenal and the world inside the host.', mode = 'SYSTEM INITIALIZATION') {
     clearInterval(rotation);
@@ -43,9 +50,7 @@ export const loadingScreen = {
     percent = 0;
     timing = { mode, start: performance.now(), since: performance.now(), status: null, stages: [] };
     this.progress(0, 'Checking the injection manifest');
-    const changeQuote = () => { byId('loading-quote').textContent = quotes[quote++ % quotes.length]; };
-    changeQuote();
-    rotation = setInterval(changeQuote, 6500);
+    turnQuotes();
   },
   progress(value, status) {
     percent = Math.max(percent, Math.min(100, Math.round(value)));
@@ -73,12 +78,22 @@ export const loadingScreen = {
     byId('startup-load').setAttribute('aria-busy', 'false');
     byId('app').inert = false;
   },
-  fail(message) {
+  // `retry`: what the button does; by default the page starts over.
+  fail(message, retry = () => location.reload()) {
     clearInterval(rotation);
     byId('startup-status').textContent = message;
     byId('startup-load').setAttribute('aria-busy', 'false');
     byId('startup-retry').hidden = false;
-    byId('startup-retry').onclick = () => location.reload();
+    byId('startup-retry').onclick = retry;
     byId('startup-retry').focus();
+  },
+  // The same in place: resolves when the player asks to try again, with the bar where it was.
+  askRetry(message) {
+    return new Promise(resolve => this.fail(message, () => {
+      byId('startup-retry').hidden = true;
+      byId('startup-load').setAttribute('aria-busy', 'true');
+      turnQuotes();
+      resolve();
+    }));
   },
 };

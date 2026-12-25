@@ -1,6 +1,7 @@
 // Procedural textures for the arenas: the soft glow sprite, cloud and tissue tiles, normal maps
 // derived from a tile, membrane maps for organ tissue, and the reflection environment.
 import * as THREE from './vendor/three.module.js';
+import { allAtOnce } from './background-work.mjs';
 
 const TAU = Math.PI * 2;
 
@@ -107,7 +108,8 @@ export function fallbackTissue() {
 // A tangent-space normal map worked out from a picture's brightness, with the height it was
 // worked out from kept in alpha (the ground reads it as how deep in a crevice a point lies).
 // `size`: 1024 keeps the fibres of the photographed tissue; the generated tile needs only 512.
-export function normalFromImage(image, anisotropy, size = 512) {
+export const normalFromImage = (...args) => allAtOnce(normalSteps(...args));
+export function* normalSteps(image, anisotropy, size = 512) {
   const source = document.createElement('canvas');
   source.width = source.height = size;
   const context = source.getContext('2d', { willReadFrequently: true });
@@ -116,6 +118,7 @@ export function normalFromImage(image, anisotropy, size = 512) {
   context.scale(1, -1);
   context.drawImage(image, 0, 0, size, size);
   const data = context.getImageData(0, 0, size, size).data;
+  yield;
   const height = new Float32Array(size * size);
   let mean = 0;
   for (let i = 0; i < height.length; i++) {
@@ -128,6 +131,7 @@ export function normalFromImage(image, anisotropy, size = 512) {
   const wide = size / 256, near = Math.max(1, wide / 4), spread = 3.8 / 2, close = spread * wide / near;
   const pixels = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
+    if (y % 128 === 0) yield;
     const row = y * size, up = ((y + wide) & mask) * size, down = ((y - wide) & mask) * size;
     const nearUp = ((y + near) & mask) * size, nearDown = ((y - near) & mask) * size;
     for (let x = 0; x < size; x++) {

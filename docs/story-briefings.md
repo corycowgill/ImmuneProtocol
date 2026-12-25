@@ -10,7 +10,8 @@ The lead physician briefs the player from the lab in short videos (`dist/campaig
 - Mission briefings play once per campaign. Retries, wave checkpoints and a resumed
   campaign skip briefings already shown (`immune-protocol.briefings-seen`); starting a
   new campaign clears the list. Free mode, boss practice and co-op never play them.
-- Videos are drawn by the canvas UI (`intro` screen type) with a Skip briefing button;
+- The `<video>` shows itself under the canvas UI (`ui.css`), which draws only its Skip briefing
+  button, so making the mission ready behind the film costs it no frames.
   Escape or controller back also skips. Menu music is ducked, mute is respected, and a
   playback failure continues straight to the mission.
 - Files load only when played (`preload="none"`). Each `.webp` beside a video is its poster.

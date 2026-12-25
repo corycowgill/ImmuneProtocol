@@ -9,6 +9,7 @@
 // smoke. Smoke is shaded as a round, folded body, by the arena from above and by the nearest
 // blast from whatever side that is on, which is what lights a smoke column from inside.
 import * as THREE from './vendor/three.module.js';
+import { allAtOnce } from './background-work.mjs';
 
 // What a sprite is: a soft light, a small hard white-hot light, or a puff of fire or smoke.
 export const GLOW = 0, CORE = 1, PUFF = 2;
@@ -17,11 +18,16 @@ const SIZE = 256;
 
 // Tiling noise. Red: rounded billows with sharp creases between them (Worley noise in three
 // octaves); green and blue: the slope of those billows, for shading; alpha: soft cloudy noise.
-export function billowTexture(size = SIZE) {
+export const billowTexture = size => allAtOnce(billowSteps(size));
+let painted = null;
+// Paints it ahead of the first batch, in pieces.
+export function* prepareSprites() { painted ??= yield* billowSteps(); }
+function* billowSteps(size = SIZE) {
   let seed = 5153;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const height = new Float32Array(size * size), cloud = new Float32Array(size * size);
   for (const [cells, weight] of [[5, .56], [10, .29], [21, .15]]) {
+    yield;
     const points = Float32Array.from({ length: cells * cells * 2 }, random);
     for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
       const x = px / size * cells, y = py / size * cells, cx = Math.floor(x), cy = Math.floor(y);
@@ -35,6 +41,7 @@ export function billowTexture(size = SIZE) {
     }
   }
   for (const [cells, weight] of [[4, .5], [9, .3], [19, .2]]) {
+    yield;
     const lattice = Float32Array.from({ length: cells * cells }, random);
     const at = (i, j) => lattice[(j % cells) * cells + i % cells];
     for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
@@ -43,6 +50,7 @@ export function billowTexture(size = SIZE) {
       cloud[py * size + px] += ((at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v) * weight;
     }
   }
+  yield;
   const data = new Uint8Array(size * size * 4), wrap = (x, y) => height[((y + size) % size) * size + (x + size) % size];
   const byte = value => Math.max(0, Math.min(255, Math.round(value * 255)));
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
@@ -189,7 +197,7 @@ export class SpriteBatch {
     });
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1);
     geometry.instanceCount = 0;
-    this.uniforms = { noise: { value: billowTexture() }, ambient: { value: new THREE.Vector3(1, 1, 1) }, fogColor: { value: new THREE.Color(0) }, fogDensity: { value: 0 } };
+    this.uniforms = { noise: { value: painted ??= billowTexture() }, ambient: { value: new THREE.Vector3(1, 1, 1) }, fogColor: { value: new THREE.Color(0) }, fogDensity: { value: 0 } };
     this.mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
       uniforms: this.uniforms, vertexShader: VERTEX, fragmentShader: FRAGMENT,
       transparent: true, premultipliedAlpha: true, depthWrite: false,

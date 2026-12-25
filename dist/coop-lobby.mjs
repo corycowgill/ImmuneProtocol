@@ -1,7 +1,7 @@
 import { COOP_SUITS, SUITS, loadSuitModels, normalizeSuit, saveSuit, savedSuit, suitModelVersion } from './suits.mjs';
-import { createLobbyBay } from './coop-lobby-bay.mjs';
+import { createLobbyBay, lobbyBaySteps } from './coop-lobby-bay.mjs';
+import { bitByBit } from './background-work.mjs';
 import { COOP_MAX_PLAYERS, COOP_MIN_PLAYERS, COOP_MODES, DEFAULT_COOP_SETTINGS } from './coop-protocol.mjs';
-import { LOW_MEMORY } from './asset-loading.mjs';
 import { DIFFICULTIES } from './difficulty.mjs';
 import { ENDLESS_AREAS } from './endless.mjs';
 import { missionName } from './mission-text.mjs';
@@ -98,16 +98,29 @@ export function attachLobby(client) {
   let preparation = null;
   let selected = savedSuit();
 
+  let building = false;
   function ensureBay() {
     if (bay !== null) return bay;
+    if (building) return null;
     try {
       bay = createLobbyBay(canvas);
     } catch (error) {
-      console.warn('Could not start the co-op lobby preview', error);
-      bay = false;
-      bayFrame.classList.add('coop-bay-flat');
-      stockRoster.classList.remove('coop-roster-replaced');
+      noBay(error);
     }
+    return bay;
+  }
+  function noBay(error) {
+    console.warn('Could not start the co-op lobby preview', error);
+    bay = false;
+    bayFrame.classList.add('coop-bay-flat');
+    stockRoster.classList.remove('coop-roster-replaced');
+  }
+  // The same while the player reads that the lab is being prepared: in pieces.
+  async function buildBay() {
+    if (bay !== null) return bay;
+    building = true;
+    try { bay = await bitByBit(lobbyBaySteps(canvas)); } catch (error) { noBay(error); }
+    building = false;
     return bay;
   }
 
@@ -215,14 +228,18 @@ export function attachLobby(client) {
   watcher.observe(dialog, { attributes: true, attributeFilter: ['open'] });
   async function prepareResources() {
     await loadSuitModels();
-    if (!ensureBay()) throw new Error('Could not prepare the miniaturization lab renderer');
+    if (!await buildBay()) throw new Error('Could not prepare the miniaturization lab renderer');
     await bay.prepare();
-    drawPortraits();
+    modelsRequested = true;
+    for (const button of buttons) {
+      try { button.querySelector('img').src = await bitByBit(bay.portraitSteps(button.dataset.suit)); }
+      catch (error) { console.warn('Could not draw suit portrait', error); }
+    }
+    portraitVersion = suitModelVersion();
     await Promise.all(buttons.map(button => button.querySelector('img').decode()));
   }
   return {
     prepare() {
-      if (!LOW_MEMORY) return prepareResources();
       preparation ??= prepareResources().catch(error => { preparation = null; throw error; });
       return preparation;
     },

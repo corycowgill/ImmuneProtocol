@@ -1,15 +1,14 @@
 import { MANTLE } from './abilities.mjs';
 import * as THREE from './vendor/three.module.js';
-import { createArsenalView, weaponModelsReady, prepareWeaponCosmetics } from './arsenal-models.mjs';
-import { COOP_SUITS, loadSuitModels } from './suits.mjs';
+import { arsenalSteps, prepareWeaponCosmetics } from './arsenal-models.mjs';
 import { wearSuit } from './first-person-arms.mjs';
 import { ExplosionFX } from './explosions.mjs';
 import { DeathFX, DEATHS, BOSS_GORE } from './death-fx.mjs';
 import { PostFX } from './post-fx.mjs';
 import { ImpactFX } from './impact-fx.mjs';
-import { bakeShellNoise, paintGround, patchGround, patchShell, SHELL_TIME } from './ground-fx.mjs';
+import { bakeShellNoise, groundSteps, patchGround, patchShell, SHELL_TIME } from './ground-fx.mjs';
 import { createRepairTool } from './repair-tool.mjs';
-import { createDroneView, droneModelReady } from './drone.mjs';
+import { createDroneView, loadDroneModel } from './drone.mjs';
 import { createHeartValve } from './heart-valve.mjs';
 import { HEART_VALVES } from './heart-chamber.mjs';
 import { createTerrainView } from './terrain-view.mjs';
@@ -46,17 +45,22 @@ import { AbilityFX } from './ability-fx.mjs';
 import { createTurret } from './turret.mjs';
 import { createOrganEnvironment, organProfile } from './organ-world.mjs';
 import { createMegaVirus } from './mega-virus.mjs';
-import { bioSurface, createLevelProps } from './level-props.mjs';
+import { bioSurface, levelPropSteps } from './level-props.mjs';
+import { prepareBioTextures } from './bio-textures.mjs';
+import { prepareSprites } from './fx-sprites.mjs';
+import { prepareDebris } from './death-debris.mjs';
 import { TISSUE_ANISOTROPY } from './bio-textures.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { createSquadView } from './squad-view.mjs';
-import { createTeammate } from './teammate.mjs';
+import { teammateSteps } from './teammate.mjs';
+import { allAtOnce, bitByBit, rest } from './background-work.mjs';
+import { prepareSoldierCarbine } from './nanonaut-view.mjs';
 import { thirdPersonPose } from './third-person.mjs';
 import { savedSuit } from './suits.mjs';
 import { COOP_MAX_PLAYERS } from './coop-protocol.mjs';
 import { DEFAULT_WEAPON_LOADOUT, WEAPON_ORDER, WEAPON_SLOTS, loadoutWithWeapon } from './weapon-mods.mjs';
 import { Simulation, arenaObstacles, JUNCTION_GASH_SITES, JUNCTION_INLETS, OBJECTIVE, SPECIES, TISSUE_NODES } from './simulation.mjs';
-import { ENEMY_MODELS, animatePathogen, loadEnemyModels, pathogenMotion, setMachineGrime, setPathogenRim } from './enemy-models.mjs';
+import { ENEMY_MODELS, animatePathogen, needEnemyModel, pathogenMotion, setMachineGrime, setPathogenRim } from './enemy-models.mjs';
 
 // The rim light per arena, on pathogens and on the weapon in hand: a colour neither the arena's lit
 // ground nor its shadow has, so both outlines stand clear of whatever is behind them. Ice in the
@@ -76,9 +80,9 @@ import { chunkInstances, cullDecor, isDecorPatch } from './decor-chunks.mjs';
 import { drawnFloor, layGround } from './ground-sheet.mjs';
 import { updateShownMatrices } from './shown-matrices.mjs';
 import { ScreenMultisample } from './screen-multisample.mjs';
-import { randomSource, configureTile, glowTexture, contactShadowTexture, fallbackTissue, normalFromImage, replaceTexture, membraneMaps, reflectionTexture } from './arena-textures.mjs';
-import { TAU, UP, floorHeight, baseFloorHeight, floorTint, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat, shadeRoofline } from './arena-scene.mjs';
-import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareArea as prepareAreaOf, prepareMission as prepareMissionOf } from './world-preparation.mjs';
+import { randomSource, configureTile, glowTexture, contactShadowTexture, fallbackTissue, normalFromImage, normalSteps, replaceTexture, membraneMaps, reflectionTexture } from './arena-textures.mjs';
+import { TAU, UP, floorHeight, baseFloorHeight, floorTint, setTerrainArea, floorSteps, texturedLobe, redCellGeometry, sprite, addMesh, roomSteps, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat, shadeRoofline } from './arena-scene.mjs';
+import { firstFrame, prepareAll as prepareAllOf, prepareMission as prepareMissionOf, rehearseMission } from './world-preparation.mjs';
 import { BossFX } from './boss-fx.mjs';
 import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 import { roofScale } from './landmarks.mjs';
@@ -164,9 +168,47 @@ const NODE_RING_CRITICAL = new THREE.Color(0xff4d3d);
 // The HUD marks a node critical at this integrity (hud.mjs).
 const NODE_CRITICAL = 32;
 
+// CubeCamera.update(), one side at a time.
+function* cubeSteps(camera, renderer, scene) {
+  if (camera.coordinateSystem !== renderer.coordinateSystem) {
+    camera.coordinateSystem = renderer.coordinateSystem;
+    camera.updateCoordinateSystem();
+  }
+  camera.updateMatrixWorld();
+  const { texture } = camera.renderTarget, mipmaps = texture.generateMipmaps;
+  for (const [side, lens] of camera.children.entries()) {
+    const target = renderer.getRenderTarget();
+    texture.generateMipmaps = mipmaps && side === 5;
+    renderer.setRenderTarget(camera.renderTarget, side);
+    try { renderer.render(scene, lens); } finally {
+      renderer.setRenderTarget(target);
+      texture.generateMipmaps = mipmaps;
+    }
+    yield;
+  }
+  texture.needsPMREMUpdate = true;
+}
+
 export class World {
-  constructor(canvas, area = 'artery') {
+  // Builds everything at once; World.create does the same in short pieces.
+  constructor(canvas, area = 'artery', whole = true) {
     this.canvas = canvas;
+    this.building = this.build(area, !whole);
+    if (whole) allAtOnce(this.building);
+  }
+
+  // Building the world is seconds of work on the main thread, so the game, whose menu is up by
+  // then, has it done in pieces with rests between them. The WebGL context is made before the first
+  // rest: a browser without one is known at once.
+  static async create(canvas, area, pause = rest) {
+    const world = new World(canvas, area, false);
+    await bitByBit(world.building, pause);
+    return world;
+  }
+
+  // `later`: the weapons' modelled bodies are fitted by loadWeaponModels(), in pieces of their own.
+  * build(area, later) {
+    const { canvas } = this, painted = later ? prepareBioTextures() : null;
     // Low draws straight to the canvas. Other presets multisample offscreen
     // where supported, so the canvas itself never needs MSAA.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -177,16 +219,20 @@ export class World {
     this.renderer.setOpaqueSort(drawOrder);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    yield;
     bakeShellNoise(this.renderer);
+    yield;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x230f11);
     this.scene.fog = new THREE.FogExp2(0x462524, .036);
     // Prefiltered up front, the same kind of map as the arena captures that replace it.
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    yield;
     this.studioEnvironment = this.pmrem.fromEquirectangular(reflectionTexture()).texture;
     this.scene.environment = this.studioEnvironment;
     this.scene.environmentIntensity = .51;
 
+    yield;
     this.camera = new THREE.PerspectiveCamera(61, 1, .063, 240);
     this.camera.rotation.order = 'YXZ';
     this.camera.position.set(0, 1.7, 18);
@@ -203,7 +249,8 @@ export class World {
     this.teammateMuzzle = new THREE.Vector3();
     this.scene.add(this.teammateView.root);
     // The player's own suit, drawn only in the third-person camera view.
-    this.selfView = createTeammate(this.glow, { hd: true });
+    this.selfView = yield* teammateSteps(this.glow, { hd: true, later });
+    yield;
     // Yaw first, so the body's lean (pitch and roll) is in its own frame.
     this.selfView.root.rotation.order = 'YXZ';
     this.thirdPivot = new THREE.Vector3();
@@ -244,22 +291,30 @@ export class World {
     // What small things in the air come down on (see groundUnder), and one hot fleck of a blast.
     const ground = (x, z, y) => this.groundUnder(x, z, y);
     const spark = this.spark = (...args) => this.tracers.spark(...args);
+    yield;
+    yield* prepareSprites();
     this.explosions = new ExplosionFX(this.scene, {
       floorHeight: ground, burst: (...args) => this.burst(...args), spark,
       // Clods of the arena's own tissue, torn up by the blast.
       debris: (point, scale) => this.deaths.chunk(point, this.impacts.wound, { size: .17 * scale, speed: 5.5 * scale, up: 6.5 * scale, life: 1.6, stain: false }),
     });
+    yield;
+    yield* prepareDebris();
     this.deaths = new DeathFX(this);
+    yield;
     this.impacts = new ImpactFX(this);
+    yield;
     // The HDR finishing pipeline (bloom, mist, grade); Medium and above.
     this.post = LOW_MEMORY ? null : new PostFX(this.renderer);
 
+    yield;
     this.weaponScene = new THREE.Scene();
     this.weaponScene.environment = this.scene.environment;
     this.weaponScene.environmentIntensity = .83;
     this.weaponCamera = new THREE.PerspectiveCamera(55, 1, .026, 5);
     // The arsenal view holds the gloves and all five weapons; only the equipped one is visible.
-    this.carbine = createArsenalView();
+    this.carbine = yield* arsenalSteps({ later });
+    yield;
     this.weaponScene.add(this.carbine.model);
     // Plasm on the visor after swimming through a white blood cell (visor-fx.mjs).
     this.visor = new VisorGoo();
@@ -267,10 +322,12 @@ export class World {
     this.cracks = new VisorCracks();
     this.visorOverlay = createVisorOverlay(Object.assign(this.visor.uniforms, this.cracks.uniforms));
     this.weaponScene.add(this.visorOverlay);
+    yield;
     this.repairTool = createRepairTool(this.carbine.supportHand);
     this.weaponScene.add(this.repairTool.model);
     // The off hand that throws grenades and stun charges in first person (throw-arm.mjs).
     this.throwArm = createThrowArm(this.weaponScene);
+    yield;
     // The first-person gloves and arms wear the operator's suit (Lifeline unless they picked one).
     this.armsReady = wearSuit();
     this.carbine.model.traverse(part => {
@@ -311,11 +368,15 @@ export class World {
 
     const anisotropy = Math.min(TISSUE_ANISOTROPY, this.renderer.capabilities.getMaxAnisotropy());
     const tile = configureTile(fallbackTissue(), anisotropy, true);
+    yield;
     const normal = normalFromImage(tile.image, anisotropy);
-    this.room = makeRoom(this.scene, tile, normal, this.glow, this.random);
+    yield;
+    this.room = yield* roomSteps(this.scene, tile, normal, this.glow, this.random);
     for (const mesh of [this.room.floor, this.room.wall, this.room.canopy]) mesh.renderOrder = SHELL_ORDER;
+    yield;
     this.areaLights = { ambient, backlight, fill, warm, side };
     this.atmosphere = makeAtmosphere(this.scene, this.glow, this.random);
+    yield;
     this.cellColors = this.atmosphere.cells.instanceColor.clone();
     this.cellFrustum = new THREE.Frustum();
     this.cellProjection = new THREE.Matrix4();
@@ -328,18 +389,21 @@ export class World {
     // Close-range ground detail and the second blended tissue; off on Low quality.
     this.groundDetail = { value: LOW_MEMORY ? 0 : 1 };
     this.causticFloors = new Map();
-    this.tissueViews = [
-      makeTissue(this.scene, this.glow, normal, this.random),
-      makeTissue(this.scene, this.glow, normal, randomSource(327113), true),
-      makeTissue(this.scene, this.glow, normal, randomSource(551903), true),
-      makeTissue(this.scene, this.glow, normal, randomSource(718231), true),
-    ];
+    this.tissueViews = [];
+    for (const seed of [null, 327113, 551903, 718231]) {
+      yield;
+      this.tissueViews.push(makeTissue(this.scene, this.glow, normal, seed ? randomSource(seed) : this.random, !!seed));
+    }
+    yield;
     this.junctionField = makeJunctionField(this.room.junctionDetails, this.tissueViews[0], this.glow);
     // One turret view per suit in the largest squad: every suit can place its own turret.
-    this.turretViews = Array.from({ length: COOP_MAX_PLAYERS }, () => createTurret(this.glow));
+    this.turretViews = [];
+    for (let i = 0; i < COOP_MAX_PLAYERS; i++) { yield; this.turretViews.push(createTurret(this.glow)); }
+    yield;
     this.turretView = this.turretViews[0];
     this.abilityFx = new AbilityFX(this.scene, this.explosions, this.random, spark);
     this.bossFx = new BossFX(this);
+    yield;
     this.terrainViews = new Map();
     // How the suit's own moves feel through the camera and the weapon (see applyFeel).
     this.feel = { rush: 0, side: 0, forward: 0, dip: 0, dipV: 0, focus: 0, bash: 0, throw: 0, climb: 0, climbTime: .4, slide: 0, crouch: 0,
@@ -347,7 +411,6 @@ export class World {
     for (const view of this.turretViews) this.scene.add(view.model);
     // Medic drones, one per suit in the largest squad, built once their model has loaded.
     this.droneViews = null;
-    this.droneModelReady = droneModelReady.then(() => this.ensureDroneViews());
     this.turretMuzzle = new THREE.Vector3();
     this.leakTime = 0;
     this.toolStream = addMesh(this.scene, new THREE.CylinderGeometry(.014, .005, 1, 9, 1, true),
@@ -367,12 +430,9 @@ export class World {
     this.tetherStart = new THREE.Vector3();
     this.tetherEnd = new THREE.Vector3();
     this.tetherDirection = new THREE.Vector3();
-    // Every pathogen is a scanned model; arenas are prepared once they have loaded.
+    // Every pathogen is a scanned model, loaded for the missions that field it (needModels).
     this.enemyModels = new Map();
-    this.enemyModelsReady = loadEnemyModels().then(models => {
-      this.enemyModels = models;
-      this.dressGuardModel();
-    });
+    yield;
     this.sporeDroplet = texturedLobe(1, 30, 20, .16);
     this.sporeTrail = new THREE.SphereGeometry(1, 9, 6);
     this.sporeDropletMaterial = biologicalMaterial(0x8f2f6c, normal, {
@@ -402,11 +462,12 @@ export class World {
       const maps = membraneMaps(26701, [238, 181, 170]);
       return createHeartValve(this.scene, maps, redCellGeometry(), randomSource(9468));
     };
+    yield;
     this.capturedEnvironments = new Map();
-    this.textureReady = loadTexture(new URL('./assets/tissue.webp', import.meta.url).href).then(asset => {
+    this.textureReady = loadTexture(new URL('./assets/tissue.webp', import.meta.url).href).then(async asset => {
       configureTile(asset, anisotropy, true);
       replaceTexture(tile, asset);
-      replaceTexture(normal, normalFromImage(asset.image, anisotropy, LOW_MEMORY ? 512 : 1024));
+      replaceTexture(normal, await bitByBit(normalSteps(asset.image, anisotropy, LOW_MEMORY ? 512 : 1024)));
     }).catch(() => {
       // The generated tissue stays in use if the photo texture cannot be loaded.
     });
@@ -457,25 +518,43 @@ export class World {
     this.lastRender = 0;
     this.lightProxies = new Map();
     this.lightMembers = new Map();
-    this.setArea(area);
+    yield;
+    yield painted;
+    yield* this.layArea(area);
     this.setQuality(LOW_MEMORY ? 'low' : 'high');
+  }
+
+  // Has these pathogens' models ready to be placed (world-preparation.mjs areaModels lists an
+  // arena's). Throws MissingAsset when one cannot be fetched; asking again tries again.
+  async needModels(types) {
+    await Promise.all(types.filter(type => !this.enemyModels.has(type)).map(async type => {
+      const model = await needEnemyModel(type);
+      if (this.enemyModels.has(type)) return;
+      this.enemyModels.set(type, model);
+      if (type === 'guard') this.dressGuardModel();
+    }));
+    if (types.includes('nanonaut')) await prepareSoldierCarbine();
+  }
+
+  // Every species, and the drone, for the tools that look at all of them. The game loads what a mission needs.
+  get enemyModelsReady() {
+    return (this.everyModel ??= this.needModels(Object.keys(ENEMY_MODELS)));
+  }
+  get droneModelReady() {
+    return loadDroneModel().then(() => this.ensureDroneViews());
   }
 
   prepareAll(...args) {
     return prepareAllOf(this, ...args);
   }
 
-  async prepareScenes(...args) {
-    return prepareScenesOf(this, ...args);
-  }
-
-  async prepareArea(...args) {
-    return prepareAreaOf(this, ...args);
-  }
-
   async prepareMission(...args) {
     return prepareMissionOf(this, ...args);
   }
+
+  // The same in its two halves: what can be done ahead of a mission, and its own first picture.
+  rehearseMission(...args) { return rehearseMission(this, ...args); }
+  firstFrame(sim) { return firstFrame(this, sim); }
 
   ensureDroneViews() {
     if (this.droneViews) return this.droneViews;
@@ -531,7 +610,12 @@ export class World {
     return [...this.visor.takeCues(), ...this.cracks.takeCues(), ...outro];
   }
 
+  // Lays out an arena: its shell, growth, props, terrain and lights, built the first time.
   setArea(area) {
+    allAtOnce(this.layArea(area));
+  }
+
+  * layArea(area) {
     this.visor.reset();
     this.cracks.reset();
     this.cracksFor = null;
@@ -549,7 +633,7 @@ export class World {
     if (this.terrainArea !== this.area) {
       this.terrainArea = this.area;
       setTerrainArea(this.area);
-      shapeFloor(this.room.floor.geometry);
+      yield* floorSteps(this.room.floor.geometry);
     }
     const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels } = this.room;
     arteryDetails.visible = this.area === 'artery';
@@ -557,13 +641,18 @@ export class World {
     heartDetails.visible = heart;
     // The bloodstream's own wall vessels; every organ dresses itself.
     tinyVessels.visible = !profile;
+    yield;
     if (heart && !this.heart) this.heart = this.makeHeart();
+    yield;
     if (this.heart) this.heart.group.visible = heart;
     if (profile && !this.organEnvironments.has(area)) {
       const environment = createOrganEnvironment(area, {
         membraneMaps, floorHeight, glow: this.glow, nodes: TISSUE_NODES[area], detail: this.groundDetail,
       });
-      environment.shell = this.baseShellMaterials.map((source, index) => {
+      yield;
+      environment.shell = [];
+      for (const [index, source] of this.baseShellMaterials.entries()) {
+        yield;
         const material = source.clone();
         Object.assign(material, environment.maps);
         if (profile.surfaces) Object.assign(material, bioSurface(profile.surfaces[index]));
@@ -571,12 +660,13 @@ export class World {
         material.normalScale.setScalar(index === 0 ? .32 : .53);
         material.roughness = index === 0 ? .83 : .76;
         material.clearcoat = index === 0 ? .29 : .37;
-        if (index === 0) return this.dressGround(material, area);
+        if (index === 0) { environment.shell.push(yield* this.dressGround(material, area)); continue; }
         const sheenTint = new THREE.Color(profile.back ?? profile.accent).lerp(new THREE.Color(0xffffff), .5);
-        return patchShell(material, { area, kind: index === 1 ? 'wall' : 'canopy', detail: this.groundDetail, sheenTint, sheenStrength: index === 1 ? .2 : .15 });
-      });
+        environment.shell.push(patchShell(material, { area, kind: index === 1 ? 'wall' : 'canopy', detail: this.groundDetail, sheenTint, sheenStrength: index === 1 ? .2 : .15 }));
+      }
       this.organEnvironments.set(area, environment);
     }
+    yield;
     if (area === 'brain' && !this.megaVirus) {
       this.megaVirus = createMegaVirus(membraneMaps, this.glow, {
         burst: (...args) => this.burst(...args),
@@ -586,14 +676,16 @@ export class World {
       });
       this.scene.add(this.megaVirus.root);
     }
+    yield;
     if (!this.levelProps.has(this.area)) {
-      const props = createLevelProps(this.area, {
+      const props = yield* levelPropSteps(this.area, {
         glow: this.glow, floorHeight: drawnFloor(this.room.floor.geometry, floorHeight), nodes: TISSUE_NODES[this.area], obstacles: arenaObstacles(this.area),
         keepOff: terrainFootprints(terrainFor(this.area)),
       });
       props.setQuality(this.quality !== 'low', presets[this.quality]?.detail);
       this.levelProps.set(this.area, props);
     }
+    yield;
     this.props?.root.removeFromParent();
     this.props = this.levelProps.get(this.area);
     this.scene.add(this.props.root);
@@ -604,9 +696,10 @@ export class World {
     if (!this.organEnvironment) {
       // Artery, junction and heart share the base shell's look, each with its own ground, vessels and caustics.
       if (!this.causticFloors.has(this.area)) {
+        yield;
         const [baseFloor, baseWall, baseCanopy] = this.baseShellMaterials;
         this.causticFloors.set(this.area, [
-          this.dressGround(baseFloor.clone(), this.area),
+          yield* this.dressGround(baseFloor.clone(), this.area),
           patchShell(Object.assign(baseWall.clone(), { color: new THREE.Color(blood.wall) }), { area: this.area, kind: 'wall', detail: this.groundDetail, sheenStrength: .2 }),
           patchShell(Object.assign(baseCanopy.clone(), { color: new THREE.Color(blood.roof) }), { area: this.area, kind: 'canopy', detail: this.groundDetail, sheenStrength: .15 }),
         ]);
@@ -618,17 +711,21 @@ export class World {
       [floor.material, wall.material, canopy.material] = this.causticFloors.get(this.area);
     }
     // What grows on the floor, and the hazards that lie on it, read its shape and paint from here.
+    yield;
     layGround(floor);
+    yield;
     // Shelves and ridges wear this arena's floor, so they are built once its material is chosen.
     this.terrainView?.removeFromParent();
     this.terrainView = this.terrainViews.get(this.area) ??
       createTerrainView(terrainFor(this.area), baseFloorHeight, this.area, floor.material, floorTint);
     this.terrainViews.set(this.area, this.terrainView);
     this.scene.add(this.terrainView);
+    yield;
     canopy.scale.y = roofScale(this.area);
     shadeRoofline(wall.geometry, canopy.geometry, roofScale(this.area));
     // Flesh scatters light: every soft surface of this arena gets the subsurface terms.
     for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, tinyVessels, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
+    yield;
     this.scene.background.setHex(profile?.background ?? blood.background);
     this.scene.fog.color.setHex(profile?.fog ?? blood.fog);
     // Larger arenas need thinner haze so the far side of the chamber still reads.
@@ -698,6 +795,7 @@ export class World {
       sheen.visible = false;
       this.junctionField.supports[branch].support.visible = false;
     }
+    yield;
     this.nodes = TISSUE_NODES[this.area];
     for (let i = 0; i < this.tissueViews.length; i++) {
       const view = this.tissueViews[i];
@@ -770,8 +868,8 @@ export class World {
   }
 
   // Gives an arena's floor its unique painted ground, blended tissue, wetness and caustics.
-  dressGround(material, area) {
-    const maps = paintGround(area, { nodes: TISSUE_NODES[area] ?? [], obstacles: arenaObstacles(area), pieces: terrainFor(area), size: LOW_MEMORY ? 1024 : 2048 });
+  * dressGround(material, area) {
+    const maps = yield* groundSteps(area, { nodes: TISSUE_NODES[area] ?? [], obstacles: arenaObstacles(area), pieces: terrainFor(area), size: LOW_MEMORY ? 1024 : 2048 });
     if (maps) for (const texture of [maps.macro, maps.mask]) texture.anisotropy = Math.min(TISSUE_ANISOTROPY, this.renderer.capabilities.getMaxAnisotropy());
     return patchGround(material, { time: this.surfaceTime, area, maps, detail: this.groundDetail });
   }
@@ -897,6 +995,12 @@ export class World {
   }
 
   // The player's own suit body: shown only in third person, posed like a teammate's.
+  // Stands the player's own body somewhere in view, while the loading screen rehearses the arena.
+  showOwnBody(sim, at) {
+    const player = sim && { ...sim.player, ...at, id: 'self', name: '', linked: true, suit: sim.player.suit ?? savedSuit(), weaponLoadout: sim.weaponLoadout };
+    this.selfView.update(player, player ? floorHeight(at.x, at.z) : 0, 0, true);
+  }
+
   updateSelfView(sim, input, dt, reduceMotion) {
     const player = sim.player;
     // In the closing shot the body is drawn once the camera has pulled clear of the helmet.
@@ -1657,7 +1761,12 @@ export class World {
   // softboxes as the arena's environment. Wet tissue then mirrors its own glowing vessels, pools
   // and walls, and the ambient bounce takes on the chamber's own colour. Captured once per arena.
   captureEnvironment() {
-    if (this.environmentArea === this.area) return;
+    allAtOnce(this.captureReflections());
+  }
+
+  // One side of the cube at a time, for the loading screen's rehearsal.
+  * captureReflections() {
+    if (this.environmentArea === this.area || LOW_MEMORY || !this.textureSettled) return;
     this.environmentArea = this.area;
     let environment = this.capturedEnvironments.get(this.area);
     if (!environment) {
@@ -1676,7 +1785,7 @@ export class World {
       this.headlamp.intensity = 0;
       const target = this.renderer.getRenderTarget();
       try {
-        this.environmentCamera.update(this.renderer, this.scene);
+        yield* cubeSteps(this.environmentCamera, this.renderer, this.scene);
       } finally {
         this.renderer.setRenderTarget(target);
         for (const object of hidden) object.visible = true;
@@ -1694,7 +1803,7 @@ export class World {
   // drawTime: milliseconds this took on the main thread, for the performance overlay.
   drawFrame(reduceMotion = false, fresh = false) {
     const start = performance.now();
-    if (!LOW_MEMORY && this.textureSettled) this.captureEnvironment();
+    this.captureEnvironment();
     this.scene.matrixWorldAutoUpdate = !fresh;
     try {
       this.renderScene(reduceMotion);

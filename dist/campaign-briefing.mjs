@@ -1,5 +1,6 @@
-// Story briefings from the lab: the campaign opener and one per mission. The <video> lives in
-// a nonvisual compatibility dialog; the canvas UI draws its frames (see ui-bindings snapshot).
+// Story briefings from the lab: the campaign opener and one per mission. The <video> shows itself,
+// under the canvas UI, which draws only the skip button (ui.css): the next mission is made ready
+// meanwhile, and the film must not stutter for it.
 // Each briefing resolves once the clip ends, is skipped, or cannot play, so play always continues.
 import { byId } from './dom.mjs';
 import { session } from './session.mjs';
