@@ -5,7 +5,8 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const playerKey = player => 'player:' + (player.id ?? 'solo');
 const point = p => ({ x: p.x, y: p.y ?? 1.7, z: p.z });
-const majorBossAttacks = new Set(['charge', 'slam', 'eruption', 'pull', 'pulse']);
+const majorBossAttacks = new Set(['charge', 'slam', 'eruption', 'pull', 'pulse', 'salvo', 'sweep']);
+const windingUp = boss => boss.telegraph?.remaining > 0 && majorBossAttacks.has(boss.telegraph.kind);
 const ordinary = e => !e.boss && !e.segmentOf && !e.nest && !e.tutorial && e.type !== 'colony';
 
 export class EnemyMemory {
@@ -73,7 +74,7 @@ export class EncounterDirector {
       // A heart colony only presses the squad while its valve is open.
       if (e.type === 'colony' && this.world.sim.colonyExposed?.(e) === false) continue;
       const active = (e.boss === 'thrombus' && e.state === 'charge') || (e.boss === 'macrophage' && e.state === 'pull');
-      scripted += active || (e.telegraph?.remaining > 0 && majorBossAttacks.has(e.telegraph.kind)) ? 2 : 1;
+      scripted += active || windingUp(e) ? 2 : 1;
     }
     const brain = this.world.sim.boss;
     if (brain && brain.state !== 'defeated') scripted += brain.state === 'warning' ? 2 : 1;
@@ -88,8 +89,10 @@ export class EncounterDirector {
   // A soldier's turn to fire on a suit. Rounds arrive the moment they are fired, so these turns
   // are shared more tightly than other attacks: only so many soldiers fire on one suit together,
   // and when a burst ends the next waits a moment. However many are out, there are gaps to move in.
+  // Nobody opens fire while a boss winds up a major attack: that warning is the suit's to run on.
   takeAim(enemy, suit, duration) {
     const key = playerKey(suit);
+    for (const e of this.world.sim.enemies) if (e.boss && windingUp(e)) return false;
     let firing = 0;
     for (const slot of this.pressure.values()) if (slot.rifle && slot.suit === key) firing++;
     if (firing >= this.rifles || this.world.sim.clock < (this.lulls.get(key) ?? 0) || !this.acquire(enemy, 'player', duration, suit)) return false;

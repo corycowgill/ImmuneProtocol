@@ -4,21 +4,21 @@ The Nanonaut (`nanonaut`) is a human operator in a red and yellow biosuit who ha
 
 ## Gameplay and AI
 
-At Medium it has 120 health, runs at 4.4 m/s, walks aimed at 1.6 m/s and scores 280. Each carbine round that lands deals 14 authored suit damage before the game's wave and difficulty multipliers. Its hitbox is a body capsule and a head sphere (`humanoidHit` in [`nanonaut.mjs`](../dist/nanonaut.mjs)): a head shot is critical, a shot over the helmet misses, and it is shorter when crouched behind cover. It can come as an armoured elite, like the drones.
+At Medium it has 120 health, runs at 4.4 m/s, walks aimed at 1.6 m/s and scores 280. Each carbine round that lands deals 10 authored suit damage before the game's wave and difficulty multipliers. Its hitbox is a body capsule and a head sphere (`humanoidHit` in [`nanonaut.mjs`](../dist/nanonaut.mjs)): a head shot is critical, a shot over the helmet misses, and it is shorter when crouched behind cover. It can come as an armoured elite, like the drones.
 
 Its tactics run on the shared controller ([`tactical-ai.mjs`](../dist/tactical-ai.mjs), profile `soldier` in [`ai-profiles.mjs`](../dist/ai-profiles.mjs)) for sight, hearing, memory, squad sharing and routes, with a soldier's layer on top (`stepNanonaut`). Its state is plain data on `enemy.soldier`, so co-op snapshots carry it:
 
 - **Patrol and search.** With no suit in sight it walks the controller's patrol, sweeping its gaze left and right. A suit it has lost it goes to look for, rifle up.
 - **Cover and peeks.** It looks for an obstacle within 17 m that hides it from the suit and has a peek point beside it that sees the suit, preferring spots in its fighting band (7–17 m) and spots no squadmate already holds. It runs there, crouches out of sight for 0.9–2.1 s, steps out to the peek point and fires for 1.4–2.6 s, then ducks back. It holds its angle on where the suit was last seen. If the suit flanks it so the cover no longer hides it, it moves.
-- **Fire.** Bursts of three to six rounds a tenth of a second apart, with a pause between bursts. It needs a clear line of fire (obstacle footprints, low scenery and the artery's vessels, in 3D) and one of the encounter director's attack slots, so a squad takes turns rather than firing all at once. Its first shot comes 0.38 s after it acquires a suit. It fights at mid range, the way shooter infantry do: it sees a suit from 36 m but only opens fire within 28 m, and closes in from further out. Accuracy rises the longer it holds its aim, falls quickly with range (full inside 8 m, about two thirds at 18 m and a third at 28 m), when either side is moving, when the suit dashes, slides or crouches, and when it is being shot at. Misses fly past the suit and strike what is behind it; a round that meets cover stops there.
+- **Fire.** Bursts of three to six rounds a tenth of a second apart, with a pause between bursts. It needs a clear line of fire (obstacle footprints, low scenery and the artery's vessels, in 3D) and a turn from the encounter director (`takeAim`): one, two or three soldiers (Easy, Medium, Hard) fire on a suit together, and after a burst the next waits 0.9, 0.5 or 0.25 s, so however large the squad there are gaps to move in, and nobody opens fire while a boss winds up a major attack. Its first shot comes 0.38 s after it acquires a suit. A burst's opening round always passes 0.4 to 0.65 m beside the visor, and the first burst at a suit in four seconds holds 0.3 s after it: a warning before any harm. A soldier the suit cannot see (more than 63° off its crosshair) is a poorer shot, and only one attack at a time (two on Hard) may come from there. It fights at mid range, the way shooter infantry do: it sees a suit from 36 m but only opens fire within 28 m, and closes in from further out. Accuracy rises the longer it holds its aim, falls quickly with range (full inside 8 m, about two thirds at 18 m and a third at 28 m), when either side is moving, when the suit dashes, slides or crouches, and when it is being shot at. Misses fly past the suit and strike what is behind it; a round that meets cover stops there.
 - **Easy to spot.** Its red and yellow suit would blend into red tissue, so it carries a warm edge light that is faint up close and strengthens with distance (`addHostileRim` in [`enemy-models.mjs`](../dist/enemy-models.mjs)), a large muzzle flash, and thick tracers, so a firing soldier can be picked out across a busy arena.
 - **In the open** it strafes side to side while it fires, and now and then drops to a knee for a steadier burst. It backs off from a suit closer than 5 m and advances on one beyond its band.
-- **Dodges.** When a suit lines its view up on it (its own `aimedAt` check), it may dive sideways (evasion 0.45, then 2.4 s before it can again).
+- **Dodges.** When a suit lines its view up on it (`aimedAt` in `tactical-ai.mjs`), it may dive sideways (evasion 0.45, then 2.4 s before it can again).
 - **Reloads.** A 26-round magazine, reloaded in 2.2 s, crouched, in cover when it has some. It cannot fire while reloading.
 - **Suppression.** Being hit sends it into cover and spoils its aim for 1.6 s.
 - **Push.** A suit below 35 health with the squad around it is pushed: it advances firing.
 
-One shared AI bug was found and left alone: `EnemyAIController.perceive` computes the bearing for crosshair evasion as `atan2(-dx, -dz)`, but the suit's view runs along `(-sin yaw, -cos yaw)`, so the other evasive species dodge when a suit looks directly away from them. Fixing it changes their balance (the Rogue Bot tests depend on it), so the Nanonaut uses its own check and the shared code is unchanged.
+(The shared crosshair check once read the suit's yaw the wrong way round, so the other species dodged when a suit looked away from them. It is fixed: they get one chance to flinch each time an aim settles on them, scaled by difficulty in `AI_DIFFICULTY.evasion`.)
 
 ## Missions
 
@@ -98,6 +98,7 @@ Each frame the spine and chest are turned so the barrel points exactly where the
 
 - player-only and present in all ten areas;
 - bursts that hurt a suit in the open, with misses;
+- a burst's opening round passes beside the visor, soldiers take turns, and attacks from behind come one at a time;
 - no round through cover;
 - runs to cover hidden from the suit, then peeks and fires;
 - reloads when dry and cannot fire meanwhile;

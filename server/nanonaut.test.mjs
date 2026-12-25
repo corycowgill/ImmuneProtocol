@@ -280,3 +280,13 @@ test('a suit is pressed from in front: attacks from behind it come one at a time
   const seen = landed(0), unseen = landed(Math.PI);
   assert.ok(unseen < seen * .8, `${unseen.toFixed(2)} from behind, ${seen.toFixed(2)} in front`);
 });
+
+test('soldiers hold their fire while a boss winds up a major attack', () => {
+  const f = fixture({ suit: { x: 0, z: 14 } }), director = f.sim.ai.director;
+  f.suit.yaw = 0;
+  const boss = { id: 900, boss: 'screamer', type: 'screamer', health: 1, x: 0, z: -9, telegraph: { kind: 'pulse', remaining: 1 } };
+  f.sim.enemies.push(boss);
+  assert.equal(director.takeAim(f.soldier, f.suit, 1), false);
+  boss.telegraph.remaining = 0;
+  assert.equal(director.takeAim(f.soldier, f.suit, 1), true);
+});
