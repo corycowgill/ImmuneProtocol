@@ -177,7 +177,7 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
     });
     ports.push({
       lobe, body, hull, core, sheen, lamp, leaves, skin, rest: body.position.clone(),
-      leaf: 0, leafSpeed: 0, flinch: 0, flinchSpeed: 0, flash: 0, gulp: 0, ruptured: false, index,
+      leaf: 0, leafSpeed: 0, flinch: 0, flinchSpeed: 0, flash: 0, gulp: 0, beat: index * 2.1, ruptured: false, index,
     });
   }
 
@@ -209,7 +209,7 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
     cord(parts, [vector(0, 4, -21), vector(.5, 1.8, -20.5), vector(-2, .1, -22), vector(-5, .1, -27)], .46, fibers);
   });
 
-  let roar = 0, death = 0, reducedNow = false;
+  let roar = 0, death = 0, signalled = 0, reducedNow = false;
   const shake = new THREE.Vector3();
   const nearest = x => ports.reduce((best, port) => Math.abs(port.lobe.x - x) < Math.abs(best.lobe.x - x) ? port : best);
   const front = port => ({ x: port.lobe.x, y: port.lobe.y, z: port.lobe.z + port.lobe.radius });
@@ -292,7 +292,9 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
         const warning = selected && boss.state === 'warning';
         // How far through its warning (0 to 1): it swells and shakes harder toward the end.
         const build = warning ? clamp(1 - boss.remaining / (boss.duration || 1), 0, 1) : 0;
-        const beat = reduced ? .5 : .5 + .5 * Math.sin(time * (warning ? 9 + 14 * build : 5) + lobe.x);
+        // (Run up from its changing rate: the clock times that rate would strobe.)
+        port.beat += dt * (warning ? 9 + 14 * build : 5);
+        const beat = reduced ? .5 : .5 + .5 * Math.sin(port.beat);
         const breathe = reduced ? 0 : Math.sin(time * 1.25 + index * 2.1);
 
         // Springs: the flinch (a hit pushes it back into the wall) and the petals.
@@ -346,11 +348,11 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
         skin.emissive.copy(HIT_WHITE);
         skin.emissiveIntensity = .3 * port.flash;
       }
+      // Signals race along the cords faster as a weak point readies, and in a roar.
+      signalled = (signalled + dt * (.54 + boss.phase * .12 + (boss.state === 'warning' ? .5 : 0) + roaring)) % 1;
       for (const { bead, path, slot } of signals) {
         bead.visible = !defeated && (boss.state !== 'sealed' || boss.phase > 1);
-        // Signals race along the cords faster as a weak point readies, and in a roar.
-        const speed = .54 + boss.phase * .12 + (boss.state === 'warning' ? .5 : 0) + roaring;
-        path.getPoint(reduced ? .5 : (time * speed + slot) % 1, bead.position);
+        path.getPoint(reduced ? .5 : (signalled + slot) % 1, bead.position);
         bead.scale.setScalar(.15 + .018 * boss.phase + .08 * roaring);
       }
     },
