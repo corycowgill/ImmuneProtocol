@@ -151,6 +151,16 @@ test('a stun charge strikes on the frame it goes off, in one draw, and falls qui
   assert.equal(mesh.visible, false);
 });
 
+test('a ring laid again starts at its own blast, not where the last one lay', () => {
+  const fx = new AbilityFX(new THREE.Scene(), { sprite() {} });
+  fx.ring(0, .06, 0, 0xffffff, 6, .5);
+  fx.update({ projectiles: [], enemies: [] }, camera, .3, false, null);
+  fx.reset();
+  const { mesh } = fx.ring(20, .06, 9, 0xffffff, 6, .5), { position } = mesh.geometry.attributes;
+  assert.equal(fx.rings.length, 1, 'the pooled ring is used again');
+  for (let i = 0; i < position.count; i++) assert.ok(Math.hypot(position.getX(i) - 20, position.getZ(i) - 9) < 1);
+});
+
 test('debris and puddles are one draw per shape, land on shelves and come back to their pools', () => {
   setTerrainArea('artery');
   const world = { scene: new THREE.Scene(), clock: 0, random: Math.random, burst() {}, groundUnder: (x, z, y = -Infinity) => (x > 1 && y > .9 ? 1 : 0) };

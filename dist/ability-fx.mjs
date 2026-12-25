@@ -174,8 +174,10 @@ export class AbilityFX {
     if (flat) ring.mesh.position.set(0, 0, 0);
     else ring.mesh.position.set(x, y, z);
     ring.mesh.rotation.set(0, 0, 0);
-    // The size the first update gives it: a facing ring drew one frame a metre wide, filling the view.
+    // The size the first update gives it: a facing ring drew one frame a metre wide, filling the
+    // view, and one on the ground where the last one had been.
     ring.mesh.scale.setScalar(flat ? 1 : radius * .15);
+    if (flat) layRing(ring.mesh.geometry, x, z, radius * .15, y - floorHeight(x, z), floorHeight);
     Object.assign(ring, { life, duration: life, radius, flat, x, y, z, facing: false });
     return ring;
   }

@@ -358,7 +358,8 @@ export function createVisorOverlay(uniforms) {
           vec3 light = normalize(vec3(-.45, .7, .8));
           // Wet: a window-shaped sheen along each glob's upper edge, a small one below, and a body
           // that darkens where it curves away and takes the fluid's own deep colour where it is thick.
-          // The glint is small and only on a slope: any broader it lay on the goo like chips of paper.
+          // The glint is small, only on a slope and in the fluid's own light colour: broad and
+          // white it lay on the goo like chips of paper.
           float sheen = smoothstep(.985, .9995, dot(normal, normalize(light + vec3(0., 0., 1.)))) * smoothstep(.2, .6, t);
           float under = pow(max(0., dot(normal, normalize(vec3(.5, -.75, .7)))), 24.) * smoothstep(.12, .4, t) * .35;
           vec3 body = mix(gooColor * .5, gooTint * .8, smoothstep(.1, .85, t) * .75);
@@ -366,7 +367,7 @@ export function createVisorOverlay(uniforms) {
           float middle = length((uv - .5) * vec2(gooAspect, 1.));
           float alpha = clamp(t * .8 + length(normal.xy) * .22, 0., .9);
           alpha = min(alpha, mix(.22, .9, smoothstep(.2, .4, middle)));
-          vec4 film = vec4(body + (sheen * .8 + under) * mix(vec3(1.), gooColor, .3), clamp(alpha + sheen * .25, 0., .92));
+          vec4 film = vec4(body + (sheen * .5 + under) * mix(vec3(1.), gooColor, .5), clamp(alpha + sheen * .1, 0., .92));
           result = vec4(mix(result.rgb, film.rgb, film.a), film.a + result.a * (1. - film.a));
         }
         // The glove crossing right in front of the lens, out of focus: a dark glove
