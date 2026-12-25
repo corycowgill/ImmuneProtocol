@@ -345,6 +345,20 @@ test('no crystal at the wall hangs where a suit can walk its eye into it, nor ov
   }
 });
 
+test('a ring of light on the floor dies away before the foot of raised ground', () => {
+  for (const area of ['heart', 'ear', 'brain']) {
+    const { root } = createLevelProps(area, { glow: null, floorHeight });
+    const { position, clear } = root.getObjectByName('floor-ripples').geometry.attributes, raised = terrainFor(area).filter(piece => piece.kind !== 'mound');
+    let whole = 0;
+    for (let i = 0; i < position.count; i++) {
+      const near = Math.min(...raised.map(piece => edgeDistance(piece, position.getX(i), position.getZ(i))));
+      if (near < .5) assert.equal(clear.getX(i), 0);
+      if (near > 2.2) { assert.equal(clear.getX(i), 1); whole++; }
+    }
+    assert.ok(whole > position.count * .7, `${area}: ${whole} of ${position.count}`);
+  }
+});
+
 test('the heart\'s pacemaker shows the player no pole of its texture, where it is mirrored four ways', () => {
   const { root } = createLevelProps('heart', { glow: null, floorHeight });
   let node = null;

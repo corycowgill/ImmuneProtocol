@@ -25,6 +25,7 @@ import { ORGAN_MISSIONS } from './organs.mjs';
 import { JUNCTION_INLETS } from './simulation.mjs';
 import { bioMaterial, lumpySphere, mergeGeometries, strand, seeded, SplineCurve } from './level-props.mjs';
 import { particles } from './level-details.mjs';
+import { edgeDistance, terrainFor } from './terrain.mjs';
 import { leavesCover } from './post-fx.mjs';
 
 const TAU = Math.PI * 2;
@@ -731,16 +732,25 @@ function waveGlsl(wave, at, time) {
 }
 
 // Rings of light rolling out across the whole floor (a sound wave, a heartbeat, a neural storm).
-function ripples(root, time, place, wave) {
+function ripples(root, time, place, area, wave) {
   // Every square of the floor's grid: with fewer, the floor's bumps rise through the sheet and cut
   // dark, straight-edged holes in a passing ring.
   const geometry = floorPatch(place, 0, 0, FLOOR_X * 1.02, FLOOR_Z * 1.02);
+  // The sheet lies on the floor and not on the raised ground that stands on it, so a ring dies away
+  // before it gets there: it would stop dead at the foot and draw it as a dark, many-sided plate.
+  const { position } = geometry.attributes, clear = new Float32Array(position.count).fill(1);
+  for (const piece of terrainFor(area)) {
+    if (piece.kind === 'mound') continue;
+    for (let i = 0; i < clear.length; i++) clear[i] = Math.min(clear[i], THREE.MathUtils.smoothstep(edgeDistance(piece, position.getX(i), position.getZ(i)), .5, 2.1));
+  }
+  geometry.setAttribute('clear', new THREE.BufferAttribute(clear, 1));
   const material = new THREE.ShaderMaterial({
     uniforms: { time },
     vertexShader: /* glsl */ `
-      varying vec2 vXZ; varying float vDistance;
+      attribute float clear;
+      varying vec2 vXZ; varying float vDistance, vClear;
       void main() {
-        vXZ = position.xz;
+        vXZ = position.xz; vClear = clear;
         vec4 view = modelViewMatrix * vec4(position, 1.0);
         vDistance = -view.z;
         gl_Position = projectionMatrix * view;
@@ -748,12 +758,12 @@ function ripples(root, time, place, wave) {
     `,
     fragmentShader: /* glsl */ `
       uniform float time;
-      varying vec2 vXZ; varying float vDistance;
+      varying vec2 vXZ; varying float vDistance, vClear;
       void main() {
         float inside = 1.0 - smoothstep(.92, 1.02, length(vXZ / vec2(${FLOOR_X.toFixed(1)}, ${FLOOR_Z.toFixed(1)})));
         float ring = ${waveGlsl(wave, 'vXZ', 'time')};
         ${wave.echo ? `ring += .5 * ${waveGlsl({ ...wave, offset: (wave.offset ?? 0) - wave.echo }, 'vXZ', 'time')};` : ''}
-        gl_FragColor = vec4(${glslColor(wave.color)} * ring * inside * ${wave.strength.toFixed(2)} * (1.0 - smoothstep(50.0, 90.0, vDistance)), 1.0);
+        gl_FragColor = vec4(${glslColor(wave.color)} * ring * inside * vClear * ${wave.strength.toFixed(2)} * (1.0 - smoothstep(50.0, 90.0, vDistance)), 1.0);
       }
     `,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -1117,7 +1127,7 @@ function bloodstream(root, random, time, place, area) {
     };
     material.customProgramCacheKey = () => 'landmark-pacemaker';
     root.add(new THREE.Mesh(node, material));
-    ripples(root, time, place, { origin: PACEMAKER, period: 1.15, speed: 30, width: 2, reach: 34, color: 0xff6a3a, strength: .2 });
+    ripples(root, time, place, area, { origin: PACEMAKER, period: 1.15, speed: 30, width: 2, reach: 34, color: 0xff6a3a, strength: .2 });
     focus.push([PACEMAKER[0], roofHeight(...PACEMAKER) - 2, PACEMAKER[1]]);
   }
   const swarm = antibodies(root, random, heart ? 22 : 28, { color: 0xc89a70, glow: 0x803a10, strength: .35, high: [4, 14] });
@@ -1747,7 +1757,7 @@ function ear(root, random, time, place) {
     color: 0x6a8ab8, emissive: 0x0a1a30, emissiveIntensity: 1, roughness: .45, clearcoat: .6, clearcoatRoughness: .35,
   }), time, { color: 0x8ad8ff, speed: 16, spacing: 11, tail: 4.5, strength: 1.9 }, 'cochlea');
   root.add(new THREE.Mesh(coil, material));
-  ripples(root, time, place, { origin: [cx, cz], period: 2.4, speed: 11, width: 1, reach: 40, echo: .35, color: 0x7ad8ff, strength: .32 });
+  ripples(root, time, place, 'ear', { origin: [cx, cz], period: 2.4, speed: 11, width: 1, reach: 40, echo: .35, color: 0x7ad8ff, strength: .32 });
   // Resonance strings at the walls: taut glowing fibres from floor to roof, waves running up them.
   const strings = [];
   for (const spot of wallSpots(random, 'ear', 14, { min: .96, max: 1.02 })) {
@@ -1816,7 +1826,7 @@ function brain(root, random, time, place) {
   // The cell bodies glow amber and flare as they fire: the warm lights of a violet and blue chamber.
   root.add(new THREE.Mesh(mergeGeometries(somas), nerve(0xe88850, 0x7a2606, 0xff7828, .8)));
   // The storm's wave across the floor, ahead of it lighting the neurons.
-  ripples(root, time, place, { ...STORM, strength: .5 });
+  ripples(root, time, place, 'brain', { ...STORM, strength: .5 });
   return updates;
 }
 
