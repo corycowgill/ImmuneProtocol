@@ -606,6 +606,7 @@ export class World {
     clouds.forEach(({ cloud }, index) => cloud.material.color.setHex(profile?.atmosphere ?? (index > 4 ? 0xb77266 : 0xfac597)));
     this.deaths?.clear();
     this.post?.setArea(this.area);
+    this.renderScale?.newScene();
     setPathogenRim(...(PATHOGEN_RIMS[this.area] ?? PATHOGEN_RIMS.artery));
     // Drone grime takes on the arena's own fluid: a darker, more saturated cut of its fog.
     { const fog = this.scene.fog.color, hsl = {}; fog.getHSL(hsl); setMachineGrime(new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 1.4 + .15), .1).getHex()); }

@@ -44,7 +44,7 @@ Findings from the first run (24 pathogens, 1280 × 720): scene update about 1 ms
 Changes:
 
 - **Light loop.** The stock three.js shader evaluates the full reflectance model for every point light on every pixel, including lights that are switched off (muzzle flash, explosion pool, indicators) or out of range. `world.mjs` patches the shared shader chunk to skip lights whose contribution is exactly zero. No pixel changes.
-- **Dynamic resolution** (`dist/render-scale.mjs`). Below 50 fps the canvas is drawn at a lower scale, down to 60% per axis, and restored after several seconds at 57 fps or more. If fewer pixels do not raise the frame rate (a 30 Hz display, a CPU limit) the scale is restored and adaptation backs off. Covered by `server/render-scale.test.mjs`.
+- **Dynamic resolution** (`dist/render-scale.mjs`). After a second below 58 fps (at once below 48) the canvas is drawn at a lower scale, down to 60% per axis, and raised again after four steady seconds at 59.4 fps or more. A raise that costs frames is taken back and retried after 30 seconds, then a minute, then two, so a machine that is just too slow for full resolution settles instead of bouncing. If fewer pixels do not close the gap to the target (a 30 Hz display, a CPU limit) the scale is restored and adaptation backs off. Limits scale with the frame limit. Covered by `server/render-scale.test.mjs`.
 - **Decor geometry.** Small or distant instanced decor uses coarser meshes: blood river cells 784 → 196 triangles, drifting cells 672 → 448, villus grass 180 → 84, tall villi 840 → 448, lymphocytes and ear cilia 396 → 176.
 
 | Arena (no pathogens) | Triangles before | After |

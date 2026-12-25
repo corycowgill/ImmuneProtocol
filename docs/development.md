@@ -226,7 +226,7 @@ Saves stay in `localStorage`: the operator list is `immune-protocol.profiles`, a
 
 **Pathogen detail.** [`dist/mesh-lod.mjs`](../dist/mesh-lod.mjs) simplifies each pathogen model as it loads and draws the coarsest version that is out by less than a pixel where it stands.
 
-**Dynamic resolution.** When the frame rate drops below about 50 fps the game renders at a lower resolution, down to 60% per axis, and sharpens again once it has headroom.
+**Dynamic resolution.** When the frame rate stays below about 58 fps (or the same share of the chosen frame limit) the game renders at a lower resolution, down to 60% per axis, and sharpens again once it has headroom. A return to a higher resolution that costs frames is undone and retried less and less often.
 
 **Installable app and offline cache.** `manifest.webmanifest` (icons in `dist/assets/app/`) makes the game installable full screen in landscape, and `sw.js` caches it. Code and data (the page, modules, styles, translations) are network first with a four-second fallback to the cache, so a deploy is picked up on the next launch; models, textures, music, sounds and fonts are cache first and rechecked with the server at most once a day; story videos and range requests are left to the browser. `boot.mjs` registers the worker after the page loads, and not on `localhost` or `127.0.0.1` unless the URL has `?sw=1`, so local edits are never hidden by a cached module. To drop every cached copy after a change in caching itself, bump the cache names at the top of `sw.js`.
 
