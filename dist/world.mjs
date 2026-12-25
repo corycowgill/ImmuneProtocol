@@ -29,15 +29,15 @@ const HEADLAMP_DECAY = 1.2;
 const BLOOD = {
   artery: {
     background: 0x12060f, fog: 0x2c1030, density: .019, wall: 0xc48890, roof: 0x805060,
-    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 80, rim: [0xc8e4ff, .9],
+    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 80, rim: [0xc8e4ff, .72],
   },
   junction: {
     background: 0x0c060f, fog: 0x24102e, density: .020, wall: 0xa87c98, roof: 0x6a4460,
-    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 70, rim: [0xc8e4ff, .9],
+    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 70, rim: [0xc8e4ff, .72],
   },
   heart: {
     background: 0x12060c, fog: 0x280e24, density: .018, wall: 0xa87488, roof: 0x6c4054,
-    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 60, rim: [0xc8e4ff, .8],
+    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 60, rim: [0xc8e4ff, .65],
   },
 };
 import { terrainFor, terrainFootprints } from './terrain.mjs';
@@ -650,6 +650,8 @@ export class World {
     // The weapon picks up the arena: sky from its mist, ground and bounce from its fog and floor,
     // so the gun sits in the world instead of in a neutral studio.
     const mist = new THREE.Color().setRGB(...(this.post?.look.mist ?? [.62, .3, .28]));
+    // (Its hue only: the bloodstream's mist is dim, which must not darken the gun.)
+    mist.multiplyScalar(Math.max(1, .5 / Math.max(mist.r, mist.g, mist.b)));
     this.weaponAmbient.color.setHex(0xf9ded4).lerp(mist, .4);
     this.weaponAmbient.groundColor.copy(this.scene.fog.color).multiplyScalar(1.6);
     this.weaponBounce.color.copy(this.scene.fog.color).lerp(new THREE.Color(0xffd8c7), .45);
