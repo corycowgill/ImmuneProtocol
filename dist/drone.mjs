@@ -5,6 +5,7 @@
 import * as THREE from './vendor/three.module.js';
 import { normalizeDroneBuild } from './weapon-mods.mjs';
 import { loadModel, loadTexture } from './asset-loading.mjs';
+import { versionQuery } from './asset-versions.mjs';
 import { createCharms, createKit, modelledNode, paint, stickerTexture } from './arsenal-models.mjs';
 import { decalTexture } from './weapon-skins.mjs';
 import { leavesCover } from './post-fx.mjs';
@@ -23,7 +24,7 @@ const MOUNTS = {
 const ROTORS = ['rotor-0', 'rotor-1', 'rotor-2', 'rotor-3'];
 
 let droneScene = null, droneLoad = null;
-export const droneFiles = () => ['drone.glb', 'drone-weathering.webp'].map(name => new URL('./assets/companions/' + name, import.meta.url).href);
+export const droneFiles = () => ['drone.glb' + versionQuery('drone'), 'drone-weathering.webp'].map(name => new URL('./assets/companions/' + name, import.meta.url).href);
 // Throws when a file cannot be fetched, and tries afresh the next time it is asked.
 export function loadDroneModel() {
   if (typeof document === 'undefined') return Promise.resolve(null);

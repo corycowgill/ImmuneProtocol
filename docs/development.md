@@ -277,6 +277,21 @@ Scenery is built from two shapes in `level-props.mjs`. A `strand` is anything lo
 
 Most Blender scripts need Blender 4.2 LTS or newer and `gltfpack` on your `PATH`, or `GLTFPACK` pointing at the `gltfpack` binary or its npm `cli.js` (for example via `npx gltfpack` or `npm i -g gltfpack`).
 
+### Packing a finished file
+
+The suits, the soldier, the weapon bodies, the machines (Rogue Bot, Crawler, Mega Nano Bot) and the drone are packed after they are built:
+
+```sh
+npm ci
+node tools/assets/repack.mjs [model.glb ...]
+```
+
+[`repack.mjs`](../tools/assets/repack.mjs) reorders the vertices, rounds away bits nobody can see (a thirtieth of a millimetre, a twentieth of a degree) and packs the rest with meshopt. It compares the result with what it was given, triangle by triangle and clip by clip, and writes nothing if a name, a material, the skeleton or the shape differs. Attributes stay 32-bit floats. [`compare.mjs`](../tools/assets/compare.mjs) does the same for any two versions of a model. The files as they were before they were packed are in the history at `8e18d66`.
+
+`node tools/assets/sounds.mjs` packs each `.wav` in `dist/assets/sfx/` as `.flac`, with the same samples (needs ffmpeg). The game asks for the `.flac`, and for the `.wav` only in a browser that cannot read it.
+
+The offline cache keeps a file under its address, so a rebuilt file needs a new one: give it a new version in [`asset-versions.mjs`](../dist/asset-versions.mjs), then run `node tools/assets/versions.mjs`, which records what each address stands for. A test fails when a file changed and its address did not, and when a `.flac` was not made from the `.wav` beside it.
+
 ### Weapons
 
 The five weapon bodies are hard-surface models built in Blender by `tools/weapons/build_weapons.py`:

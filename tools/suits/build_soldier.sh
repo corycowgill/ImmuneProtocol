@@ -13,3 +13,5 @@ node tools/nanonaut/merge_clips.mjs $R/nanonaut-extra.glb $OUT 2>&1 | grep -o "r
 FILE=$OUT node tools/suits/finish_v2.mjs export nanonaut $R
 python3 tools/suits/v2_materials.py $R nanonaut
 FILE=$OUT node tools/suits/finish_v2.mjs apply nanonaut $R
+# Smaller to download; then give `nanonaut` a new version in dist/asset-versions.mjs.
+node tools/assets/repack.mjs $OUT

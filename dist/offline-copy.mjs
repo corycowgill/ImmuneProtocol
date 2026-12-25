@@ -4,7 +4,7 @@ import { quiet } from './background-work.mjs';
 // nearly nothing. Once the game is idle this names the files the page has already fetched, and the
 // worker copies them out of the browser's own cache: without a connection, or on the next visit,
 // they are there. Films are left out: they stream.
-const KEPT = /\.(?:html|mjs|js|css|json|webmanifest|glb|webp|png|jpg|svg|woff2|mp3|wav)$/;
+const KEPT = /\.(?:html|mjs|js|css|json|webmanifest|glb|webp|png|jpg|svg|woff2|mp3|flac|wav)$/;
 
 // The page's own files among these addresses, without those named before.
 export function filesToKeep(addresses, { base, origin }, named = new Set()) {

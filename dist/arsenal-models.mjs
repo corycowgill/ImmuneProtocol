@@ -26,7 +26,7 @@ function loadWeapon(kind) {
   if (!weaponLoads.has(kind)) {
     weaponLoads.set(kind, loadModel(new URL('./assets/weapons/' + kind + '.glb' + versionQuery('weapons'), import.meta.url).href)
       .then(async gltf => {
-        const atlas = await loadTexture(new URL('./assets/weapons/' + kind + '-weathering.webp' + versionQuery('weapons'), import.meta.url).href);
+        const atlas = await loadTexture(new URL('./assets/weapons/' + kind + '-weathering.webp' + versionQuery('weathering'), import.meta.url).href);
         // Blender's atlas is stored bottom-up; glTF UVs already count from the top.
         atlas.flipY = false;
         atlas.colorSpace = THREE.NoColorSpace;
@@ -41,8 +41,8 @@ function loadWeapon(kind) {
 }
 
 // The files a weapon in hand comes from, for the loading bar.
-export const weaponFiles = () => MODELLED.flatMap(kind => ['.glb', '-weathering.webp']
-  .map(end => new URL('./assets/weapons/' + kind + end + versionQuery('weapons'), import.meta.url).href));
+export const weaponFiles = () => MODELLED.flatMap(kind => ['.glb' + versionQuery('weapons'), '-weathering.webp' + versionQuery('weathering')]
+  .map(end => new URL('./assets/weapons/' + kind + end, import.meta.url).href));
 
 // Weapons built before the models came in, waiting to be given them.
 const undressed = new Set();

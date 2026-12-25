@@ -422,8 +422,10 @@ function prepare(type, gltf) {
 }
 
 // A rebuilt model's version makes it a new file to the offline cache (asset-versions.mjs).
-export const enemyModelFile = type =>
-  new URL('./assets/enemies/' + (ENEMY_MODELS[type].file ?? type) + '.glb' + versionQuery(type), import.meta.url).href;
+export const enemyModelFile = type => {
+  const file = ENEMY_MODELS[type].file ?? type;
+  return new URL('./assets/enemies/' + file + '.glb' + versionQuery(file), import.meta.url).href;
+};
 
 // Resolves to a species' template Group. Throws when its file cannot be fetched, and tries afresh
 // the next time it is asked.

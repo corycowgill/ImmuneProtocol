@@ -25,3 +25,5 @@ node tools/suits/finish_v2.mjs apply $suit $R
 # The High tier's 4K copy, then the build becomes the suit the game wears (rigged/<suit>.glb).
 tools/suits/hd_v2.sh $suit $R/hd
 mv dist/assets/suits/rigged/$C.glb dist/assets/suits/rigged/$suit.glb
+# Smaller to download; then give `suits` a new version in dist/asset-versions.mjs.
+node tools/assets/repack.mjs dist/assets/suits/rigged/$suit.glb dist/assets/suits/rigged/hd/$suit.glb

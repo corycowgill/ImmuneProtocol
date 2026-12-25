@@ -16,7 +16,7 @@ const RECHECK = 24 * 60 * 60 * 1000;
 const FETCHED_AT = 'x-immune-cached-at';
 
 const CODE_TYPES = /\.(?:html|mjs|js|css|json|webmanifest)$/;
-const ASSET_TYPES = /\.(?:glb|webp|png|jpg|svg|woff2|mp3|wav)$/;
+const ASSET_TYPES = /\.(?:glb|webp|png|jpg|svg|woff2|mp3|flac|wav)$/;
 
 self.addEventListener('install', event => {
   // The shell, so a launch with no connection still reaches the loading screen.
