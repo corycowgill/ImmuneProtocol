@@ -31,7 +31,8 @@ export const hudFeed = {
   // Timed dangers under the wave panel, most urgent first:
   // [{ id, label, detail, seconds, fraction, color, urgent, quiet }].
   threats: [],
-  // The centre announcement: { title, detail, tone, duration }; session.announcementTimer runs it.
+  // The centre announcement: { title, detail, tone, duration, fall }; session.announcementTimer runs it.
+  // `fall`: it tells of a boss's fall, worth this much, and a countdown that starts meanwhile waits for it.
   banner: null,
   // Announcements that wait for the one on screen to run out: [{ title, detail, tone, duration, sound }].
   bannersNext: [],

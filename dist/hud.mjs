@@ -172,7 +172,8 @@ function drawWaveOutro() {
     return;
   }
   const count = seconds(outro.remaining), final = outro.final || !!valve || !!airway;
-  hudFeed.outro = {
+  // A boss that fell last has the first half of the countdown (field-events.mjs startCountdown).
+  hudFeed.outro = hudFeed.banner?.fall && outro.remaining > outro.duration / 2 ? null : {
     title: final ? 'AREA SECURED' : 'WAVE ' + pad(wave) + ' CLEARED',
     detail: final ? 'Mission report in' : area === 'junction' || session.onlineRun ? 'Regroup in' : 'Armory opens in',
     seconds: count, fraction: clamp(outro.remaining / outro.duration, 0, 1), tone: 'good',
