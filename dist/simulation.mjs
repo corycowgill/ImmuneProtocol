@@ -374,7 +374,8 @@ export function shotStandIn(state, enemies = state.enemies) {
 
 // Moves an actor out of any of the circles [x, z, radius] it stands in.
 function pushOutOf(actor, circles) {
-  for (const [x, z, size] of circles) {
+  for (let i = 0; i < circles.length; i++) {
+    const x = circles[i][0], z = circles[i][1], size = circles[i][2];
     const dx = actor.x - x;
     const dz = actor.z - z;
     const distance = Math.hypot(dx, dz);
@@ -2375,16 +2376,17 @@ export class Simulation {
   // Pathogens flow around solid scenery instead of drifting through it.
   skirtObstacles(enemy) {
     const base = (enemy.y ?? 0) - (SPECIES[enemy.type]?.y ?? 0);
-    for (const [index, [x, z, size]] of this.obstacles.entries()) {
+    for (let index = 0; index < this.obstacles.length; index++) {
+      const obstacle = this.obstacles[index], x = obstacle[0], z = obstacle[1];
+      const dx = enemy.x - x;
+      const dz = enemy.z - z;
+      const gap = Math.hypot(dx, dz);
+      const reach = obstacle[2] + enemy.radius * .5;
+      if (gap >= reach || gap < 1e-4) continue;
       // A pathogen up on (or floating over) a low obstacle, a clot or a mound, moves across it:
       // crawlers walk its surface and floating pathogens drift over the top.
       const solid = this.solids?.[index];
       if (solid && climbable(solid) && base >= solidTopAt([solid], enemy.x, enemy.z) - .3) continue;
-      const dx = enemy.x - x;
-      const dz = enemy.z - z;
-      const gap = Math.hypot(dx, dz);
-      const reach = size + enemy.radius * .5;
-      if (gap >= reach || gap < 1e-4) continue;
       // Slide along the surface on the side it was already heading for.
       const side = dx * Math.cos(enemy.heading) - dz * Math.sin(enemy.heading) >= 0 ? -1 : 1;
       enemy.x = x + dx / gap * reach + dz / gap * side * .04;

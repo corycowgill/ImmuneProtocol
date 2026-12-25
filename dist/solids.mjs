@@ -85,11 +85,15 @@ export function solidSpan(solid, x, z, footprint = SUIT_RADIUS) {
   return [Math.max(0, solid.c - s), solid.c + s];
 }
 
+// These walk the list by index: they run for every suit, pathogen and round each step, and an
+// iterator is an object per solid.
+
 // The highest solid surface under a suit whose feet are at `feet`: solids whose underside clears
 // its head are ignored (it walks under them). 0 where there is none.
 export function solidGround(solids, x, z, feet, footprint = SUIT_RADIUS, head = SUIT_HEAD) {
   let height = 0;
-  for (const solid of solids) {
+  for (let i = 0; i < solids.length; i++) {
+    const solid = solids[i];
     if (Math.abs(x - solid.x) > solid.r + footprint || Math.abs(z - solid.z) > solid.r + footprint) continue;
     const span = solidSpan(solid, x, z, footprint);
     if (!span || span[0] > feet + head) continue;
@@ -102,7 +106,8 @@ export function solidGround(solids, x, z, feet, footprint = SUIT_RADIUS, head = 
 // high something must be to pass over it there. 0 where there is no solid.
 export function solidTopAt(solids, x, z) {
   let top = 0;
-  for (const solid of solids) {
+  for (let i = 0; i < solids.length; i++) {
+    const solid = solids[i];
     if (Math.abs(x - solid.x) > solid.r || Math.abs(z - solid.z) > solid.r) continue;
     const span = solidSpan(solid, x, z, 0);
     if (span && span[0] < 1 && span[1] > top) top = span[1];
@@ -117,7 +122,8 @@ export const climbable = solid => solid.kind !== 'pillar';
 // highest solid there whose underside is below it (it passes under the rest). 0 where none.
 export function surfaceUnder(solids, x, z, y) {
   let top = 0;
-  for (const solid of solids) {
+  for (let i = 0; i < solids.length; i++) {
+    const solid = solids[i];
     if (Math.abs(x - solid.x) > solid.r || Math.abs(z - solid.z) > solid.r) continue;
     const span = solidSpan(solid, x, z, 0);
     if (span && span[0] <= y + .05 && span[1] > top) top = span[1];
@@ -130,7 +136,8 @@ export function surfaceUnder(solids, x, z, y) {
 export function raySolids(solids, origin, direction, range = Infinity) {
   let nearest = range;
   const { x: ox, y: oy, z: oz } = origin, { x: dx, y: dy, z: dz } = direction;
-  for (const solid of solids) {
+  for (let i = 0; i < solids.length; i++) {
+    const solid = solids[i];
     // Squash the body into a unit sphere: x and z by its radius, y by its half-height.
     const sy = Math.min(solid.half, 1e3);
     const px = (ox - solid.x) / solid.r, py = (oy - solid.c) / sy, pz = (oz - solid.z) / solid.r;

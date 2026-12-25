@@ -295,10 +295,12 @@ export function pieceHeight(piece, x, z, time = 0) {
   return top * (1 - t * t * (3 - 2 * t));
 }
 
-// The raised ground at a point: the highest piece there, 0 on the base floor.
+// The raised ground at a point: the highest piece there, 0 on the base floor. (Every pathogen
+// asks each step: an indexed loop, because an iterator over 78 pieces is 78 objects.)
 export function groundHeight(pieces, x, z, time = 0) {
   let height = 0;
-  for (const piece of pieces) {
+  for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i];
     if (piece.kind === 'ridge') {
       if (Math.min(piece.x1, piece.x2) - piece.width > x || Math.max(piece.x1, piece.x2) + piece.width < x ||
         Math.min(piece.z1, piece.z2) - piece.width > z || Math.max(piece.z1, piece.z2) + piece.width < z) continue;
