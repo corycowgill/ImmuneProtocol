@@ -20,21 +20,21 @@ import { openWounds, WOUND_VERTEX, WOUND_DENT, WOUND_FRAGMENT, WOUND_COLOR, WOUN
 // a boss's finer skin, close to: the tissue it is made of (bio-textures.mjs), its repeats and strength.
 // Only two are better for it; hard, dark or crystal shells looked the same or wrong.
 export const ENEMY_MODELS = Object.freeze({
-  virus: { kin: 0xff5a3c, size: .9, glow: 0x4a160c },
+  virus: { kin: 0xff7a55, size: .9, glow: 0x4a160c },
   spore: { kin: 0xc4deff, size: .82, glow: 0x3c1240 },
   // Brightened so its gold body holds up under the arenas' cooler fill and split toning.
   bacillus: { kin: 0xffc83c, size: 1, glow: 0x4a3a0c, brighten: 1.45, flare: .4 },
   splitter: { kin: 0xd65cff, size: 1, glow: 0x5a1a6a, brighten: 1.7 },
   guard: { kin: 0x6cfff0, size: 1.05, glow: 0x0c3434 },
   colony: { kin: 0xc8ff60, size: 1.4, glow: 0x1c2a0c, flare: .2 },
-  phage: { kin: 0x9a6cff, size: .98, glow: 0x2c1648, flare: .4 },
+  phage: { kin: 0xb48cff, size: .98, glow: 0x2c1648, flare: .4 },
   // The Grip Phage wears the phage's scan, stained a sickly green with longer, splayed fibres.
   latcher: { kin: 0xb4ff6c, size: .92, glow: 0x1e3a0c, file: 'phage', tint: 0x9fe07a, flare: .4 },
   flagellate: { kin: 0xb27cff, size: 1, glow: 0x24103c, flare: .4 },
-  blister: { kin: 0xff6a4c, size: .92, glow: 0x461410, flare: .5 },
-  filovirus: { kin: 0xff5a34, size: 1.2, glow: 0x46100a },
-  amoeba: { kin: 0x8a7cff, size: 1.12, glow: 0x24204a, flare: .3, closed: true },
-  rogue: { kin: 0xff4c40, size: 1.15, glow: 0x46120e, flare: .5 },
+  blister: { kin: 0xff8660, size: .92, glow: 0x461410, flare: .5 },
+  filovirus: { kin: 0xff7440, size: 1.2, glow: 0x46100a },
+  amoeba: { kin: 0xa79cff, size: 1.12, glow: 0x24204a, flare: .3, closed: true },
+  rogue: { kin: 0xff6a5a, size: 1.15, glow: 0x46120e, flare: .5 },
   // Hard-surface medical drone, built and texture-baked in Blender.
   'rogue-bot': { size: 1, glow: 0xffffff },
   // Its eight-legged ground sibling (tools/enemies/build_crawler.py); legs are separate nodes.
@@ -66,15 +66,16 @@ export const ENEMY_MODELS = Object.freeze({
 //     species into the same chalk drawing.)
 //   - Thin edges and spikes let that light through, in the body's own colour deepened.
 //   - At 20 m a body is a few dozen pixels of dark red on dark red, so with distance it is raised out
-//     of the shade by its own colour and its outline grows, on every side, in its kin's: that, and not
-//     a white line, is what tells it from the tissue and from the next species.
+//     of the shade by its own colour and its outline grows, on every side, more than half in its kin's. The
+//     colour tells it from the next species; the pale part keeps it lighter than the tissue, which is
+//     all that a player who cannot tell red from green has to go by.
 const RIM = {
   pathogenRim: { value: new THREE.Color(0x9fd8ff) }, pathogenRimStrength: { value: .9 },
   backLight: { value: new THREE.Vector3(-.54, .45, -.72) }, backColor: { value: new THREE.Color(0xffbd9e) },
 };
 // A boss is several times their size: it fills as much of the view at 40 m as they do at 12, so it
 // needs far less of a rim, and too much of one turns it to glass.
-export const PATHOGEN_RIM = Object.freeze({ range: [5, 20], far: 2.6, lift: [.12, .74], boss: Object.freeze({ strength: .4, size: 3.2 }) });
+export const PATHOGEN_RIM = Object.freeze({ range: [4, 18], far: 3.3, lift: [.12, .74], machine: .55, boss: Object.freeze({ strength: .4, size: 3.2 }) });
 export function setPathogenRim(color, strength, back = null) {
   RIM.pathogenRim.value.setHex(color);
   RIM.pathogenRimStrength.value = strength;
@@ -96,9 +97,10 @@ export function addPathogenRim(material, boss = material?.userData.bossRim) {
   const coreHeat = material.coreHeat = { value: new THREE.Color(0, 0, 0) };
   const wounds = openWounds(material);
   material.userData.bossRim = !!boss;
-  const rimBody = { value: new THREE.Vector2(...(boss ? [PATHOGEN_RIM.boss.strength, 1 / PATHOGEN_RIM.boss.size] : [1, 1])) };
-  // Without a kin's colour (machines, bosses) it stays the arena's.
-  const kin = material.userData.kin, rimKin = kin == null ? RIM.pathogenRim : { value: new THREE.Color(kin) };
+  // Without a kin's colour (machines, bosses) the outline stays the arena's; white hulls need less of it.
+  const { kin } = material.userData;
+  const rimBody = { value: new THREE.Vector2(...(boss ? [PATHOGEN_RIM.boss.strength, 1 / PATHOGEN_RIM.boss.size] : [kin == null ? PATHOGEN_RIM.machine : 1, 1])) };
+  const rimKin = kin == null ? RIM.pathogenRim : { value: new THREE.Color(kin) };
   const { range, far, lift } = PATHOGEN_RIM;
   // A boss is walked up to, and its scan's finest detail is a hand across.
   const hide = material.userData.hide, skin = material.bossSkin = hide && { bossSkin: { value: bioTexture(hide[0], [1, 1], true) }, bossSkinScale: { value: new THREE.Vector2(hide[1], hide[2]) } };
@@ -127,7 +129,7 @@ export function addPathogenRim(material, boss = material?.userData.bossRim) {
         #endif
         float rimAbove = dot(rimNormal, rimUp);
         float rimLit = smoothstep(-.3, .8, dot(rimNormal, (viewMatrix * vec4(backLight, 0.)).xyz) * .75 + rimAbove * .4) * rimOpen;
-        totalEmissiveRadiance += mix(pathogenRim, rimKin, rimFar * .7) * pathogenRimStrength * rimBody.x * mix(1., ${far.toFixed(2)}, rimFar) * mix(mix(.07, .5, rimFar), 1.6, rimLit) * rimFacing * rimFacing * rimFacing * (1. - .7 * rawFlesh);
+        totalEmissiveRadiance += mix(pathogenRim, rimKin, rimFar * .58) * pathogenRimStrength * rimBody.x * mix(1., ${far.toFixed(2)}, rimFar) * mix(mix(.07, .5, rimFar), 1.6, rimLit) * rimFacing * rimFacing * rimFacing * (1. - .7 * rawFlesh);
         // Its own colour, deepened by the way through it. Dark shells are raised further than bright
         // ones: an even share would leave the first black and make a lamp of the second.
         float rimMost = max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, .03));

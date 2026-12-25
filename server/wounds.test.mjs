@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { World } from '../dist/world.mjs';
-import { addHostileRim, addPathogenRim } from '../dist/enemy-models.mjs';
+import { ENEMY_MODELS, addHostileRim, addPathogenRim } from '../dist/enemy-models.mjs';
 import { blockShot, turnsShot, woundView } from '../dist/pathogen-views.mjs';
 import { DeathFX } from '../dist/death-fx.mjs';
 import { WOUNDS, healWounds, openWounds, setWoundDetail, settleWounds, woundBody } from '../dist/wounds.mjs';
@@ -201,4 +201,51 @@ test('a material without wounds of its own is left alone', () => {
   assert.equal(woundBody(null, { point: { x: 0, y: 0, z: 1 }, eye }), false);
   healWounds(plain.material); settleWounds(plain.material, .1); healWounds(undefined);
   assert.ok(Object.keys(openWounds(plain.material)).includes('woundMeat'));
+});
+
+// Runs a material's own changes over three.js's shader, as the renderer would.
+function shaderOf(material) {
+  const { vertexShader, fragmentShader } = THREE.ShaderLib.physical;
+  const shader = { uniforms: {}, vertexShader, fragmentShader };
+  material.onBeforeCompile(shader);
+  const whole = text => { let last; do { last = text; text = text.replace(/#include <(\w+)>/g, (line, name) => THREE.ShaderChunk[name]); } while (text !== last); return text; };
+  return { vertex: whole(shader.vertexShader), fragment: whole(shader.fragmentShader), uniforms: shader.uniforms };
+}
+const count = (text, piece) => text.split(piece).length - 1;
+
+test('every change to the creatures\' shader finds its place in it', () => {
+  for (const material of [addPathogenRim(new THREE.MeshPhysicalMaterial()), addHostileRim(new THREE.MeshStandardMaterial())]) {
+    const { vertex, fragment, uniforms } = shaderOf(material);
+    assert.ok(vertex.indexOf('transformed += sunk') > vertex.indexOf('vec3 transformed = vec3( position )'), 'the dent is made in the skin\'s own space');
+    assert.ok(vertex.indexOf('transformed += sunk') < vertex.indexOf('vec4 skinVertex'), 'and before the bones move it');
+    // In this order: its colour, how wet it is, which way it faces, and then what glows.
+    const places = ['rawFlesh = smoothstep', 'mix(mix(roughnessFactor', 'metalnessFactor = mix(metalnessFactor, woundCoat', 'float steep', 'totalEmissiveRadiance *= 1.'].map(piece => fragment.indexOf(piece));
+    assert.ok(places.every((at, i) => at > (places[i - 1] ?? 0)), `${places}`);
+    assert.equal(count(fragment, 'RE_Direct( directLight'), count(fragment, 'if ( directLight.visible ) RE_Direct( directLight'), 'no lamp is worked out that does not reach the body');
+    for (const name of ['woundAt', 'woundWay', 'woundState', 'woundMeat', 'woundFine']) assert.equal(uniforms[name], material.wounds[name] ?? uniforms[name], name);
+    assert.ok(uniforms.woundMeat && uniforms.woundFine);
+  }
+});
+
+test('a picture used twice is read once, though the loader hands out copies of it', () => {
+  const picture = () => new THREE.DataTexture(new Uint8Array(4), 1, 1), colour = picture(), orm = picture();
+  const maps = { map: colour, emissiveMap: colour.clone(), roughnessMap: orm, metalnessMap: orm.clone(), aoMap: orm.clone() };
+  const thrifty = addPathogenRim(new THREE.MeshPhysicalMaterial(maps)), plain = addPathogenRim(new THREE.MeshPhysicalMaterial({ ...maps, emissiveMap: picture(), metalnessMap: picture(), aoMap: picture() }));
+  const reads = material => ['emissiveMap', 'metalnessMap', 'aoMap'].map(name => count(shaderOf(material).fragment, `texture2D( ${name},`));
+  assert.deepEqual(reads(thrifty), [0, 0, 0]);
+  assert.deepEqual(reads(plain), [1, 1, 1], 'pictures of their own are still read');
+  assert.notEqual(thrifty.customProgramCacheKey(), plain.customProgramCacheKey(), 'and the two never share a program');
+});
+
+test('every organic species has a colour of its own at a distance', () => {
+  const kin = Object.entries(ENEMY_MODELS).filter(([, model]) => model.kin != null).map(([type, model]) => [type, new THREE.Color(model.kin)]);
+  assert.ok(kin.length >= 13);
+  for (const [type, colour] of kin) {
+    const { l } = colour.getHSL({}, THREE.SRGBColorSpace);
+    assert.ok(l > .6, `${type}'s is lighter than the tissue behind it: ${l.toFixed(2)}`);
+  }
+  // The two that are otherwise one scan, and the two dark ones that swim together.
+  const apart = (a, b) => { const [x, y] = [a, b].map(type => kin.find(([name]) => name === type)[1]); return Math.hypot(x.r - y.r, x.g - y.g, x.b - y.b); };
+  assert.ok(apart('phage', 'latcher') > .5);
+  assert.ok(apart('spore', 'splitter') > .5);
 });
