@@ -51,7 +51,10 @@ export const ENEMY_MODELS = Object.freeze({
 
 // A fresnel rim light shared by every pathogen material, so silhouettes separate from tissue of
 // the same hue, plus a faint shadow-side lift. world.mjs sets the colour and strength per arena (setPathogenRim).
+// Both grow with distance: up close the body's own texture and light carry it, while at 20 m it is a
+// few dozen pixels of dark red on dark red, and its outline is all there is to read.
 const RIM = { pathogenRim: { value: new THREE.Color(0x9fd8ff) }, pathogenRimStrength: { value: .9 } };
+export const PATHOGEN_RIM = Object.freeze({ range: [8, 22], far: 2.6, lift: [.05, .5] });
 export function setPathogenRim(color, strength) {
   RIM.pathogenRim.value.setHex(color);
   RIM.pathogenRimStrength.value = strength;
@@ -59,22 +62,86 @@ export function setPathogenRim(color, strength) {
 export function addPathogenRim(material) {
   if (!material || material.userData.pathogenRim || !('emissive' in material)) return material;
   material.userData.pathogenRim = true;
+  // The attack glow (pathogen-views.mjs), each body's own: light along its outline, so a wind-up
+  // reads as a burning edge whatever the body's own colour.
+  const attackHeat = material.attackHeat = { value: new THREE.Color(0, 0, 0) };
+  const { range, far, lift } = PATHOGEN_RIM;
   const previous = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     previous?.call(material, shader, renderer);
-    Object.assign(shader.uniforms, RIM);
+    Object.assign(shader.uniforms, RIM, { attackHeat });
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform vec3 pathogenRim;\nuniform float pathogenRimStrength;\nvoid main() {')
+      .replace('void main() {', 'uniform vec3 pathogenRim, attackHeat;\nuniform float pathogenRimStrength;\nvoid main() {')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float rimFacing = 1. - saturate(dot(normalize(normal), normalize(vViewPosition)));
-        totalEmissiveRadiance += pathogenRim * pathogenRimStrength * rimFacing * rimFacing * rimFacing;
+        float rimFar = smoothstep(${range[0].toFixed(1)}, ${range[1].toFixed(1)}, length(vViewPosition));
+        totalEmissiveRadiance += pathogenRim * pathogenRimStrength * mix(1., ${far.toFixed(2)}, rimFar) * rimFacing * rimFacing * rimFacing;
         // Shadow-side lift: light scattered through the membrane, tinted by the rim colour, with an
         // albedo floor so dark-shelled species keep their form instead of crushing to black.
-        totalEmissiveRadiance += max(diffuseColor.rgb, vec3(.03)) * pathogenRim * .05;`);
+        totalEmissiveRadiance += max(diffuseColor.rgb, vec3(.03)) * pathogenRim * mix(${lift[0].toFixed(2)}, ${lift[1].toFixed(2)}, rimFar);
+        totalEmissiveRadiance += attackHeat * (.06 + rimFacing * rimFacing);`);
   };
   const key = material.customProgramCacheKey?.bind(material);
   material.customProgramCacheKey = () => (key ? key() : '') + '|pathogen-rim';
   return material;
+}
+
+// The Shellback's shield: seven overlapping scutes over exactly the front that turns shots
+// (GUARD_FRONT_THRESHOLD in simulation.mjs, a cone of 57 degrees about +Z), so what is covered and
+// what is not is plain from any side. One mesh: its skin is also what the dying body sheds.
+const SHIELD = { radius: 1.13, ring: .6, scutes: 6 };
+export function createGuardCarapace(membraneMaps) {
+  // Rings from its middle out, and how far each lies below it: two terraces, as it has grown, and the rim.
+  const RINGS = [[0, 0], [.25, .02], [.44, .05], [.49, .12], [.7, .16], [.75, .23], [.94, .29], [1, .36], [1, .36], [.97, .48]], AROUND = 24, EDGE = 7;
+  const positions = [], uvs = [], index = [];
+  const axis = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3(), point = new THREE.Vector3();
+  const scute = (away, turn, width, height, lift, tip) => {
+    // The scute's middle on the sphere, and its keel running outward from the shield's own middle.
+    const cos = Math.cos(turn), sin = Math.sin(turn);
+    axis.set(Math.sin(away) * cos, Math.sin(away) * sin, Math.cos(away));
+    up.set(Math.cos(away) * cos, Math.cos(away) * sin, -Math.sin(away));
+    side.crossVectors(up, axis);
+    const first = positions.length / 3;
+    for (const [r, sunk] of RINGS) {
+      for (let k = 0; k < AROUND; k++) {
+        const angle = k / AROUND * Math.PI * 2, x = Math.sin(angle), y = Math.cos(angle);
+        // A rounded hexagon, drawn out to a blunt point at its outer end.
+        const hexagon = 1 - .07 * Math.cos(angle * 6), out = Math.max(0, y) ** 3 * tip;
+        const u = r * x * width * hexagon * (1 - out * .5), v = r * y * height * (hexagon + out), d = Math.hypot(u, v);
+        // Domed, with a keel down its length, its outer end lifted clear.
+        const keel = .055 * Math.max(0, 1 - Math.abs(r * x) / .3) * (1 - r * r);
+        const rise = lift + .07 * (1 - r * r) + keel - sunk * .28 + .13 * tip * Math.max(0, r * y) ** 2;
+        point.copy(axis).multiplyScalar(Math.cos(d));
+        if (d > 0) point.addScaledVector(side, Math.sin(d) * u / d).addScaledVector(up, Math.sin(d) * v / d);
+        point.multiplyScalar(SHIELD.radius + rise);
+        positions.push(point.x, point.y, point.z);
+        uvs.push(.5 + r * x * .16 + away, .5 + r * y * .16 + turn);
+      }
+    }
+    for (let ring = 0; ring < RINGS.length - 1; ring++) {
+      if (ring === EDGE) continue; // a hard edge: its normals are not shared
+      for (let k = 0; k < AROUND; k++) {
+        const a = first + ring * AROUND + k, b = first + ring * AROUND + (k + 1) % AROUND, c = a + AROUND, d = b + AROUND;
+        index.push(a, b, c, b, d, c);
+      }
+    }
+  };
+  // One reaches out to either side on the level, where the player goes round it.
+  for (let i = 0; i < SHIELD.scutes; i++) scute(SHIELD.ring, i / SHIELD.scutes * Math.PI * 2, .345, .32, i % 2 ? .012 : 0, .55);
+  scute(0, Math.PI / 2, .4, .4, .075, 0);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  const plates = new THREE.Mesh(geometry, addPathogenRim(new THREE.MeshPhysicalMaterial({
+    ...membraneMaps(57183, [218, 214, 190]), color: 0xb4d6c8, roughness: .56, clearcoat: .35, clearcoatRoughness: .4,
+    sheen: .2, sheenColor: 0x8fe0d6, normalScale: new THREE.Vector2(.5, .5), side: THREE.DoubleSide,
+  })));
+  const shield = new THREE.Group();
+  shield.name = 'guard-carapace';
+  shield.add(plates);
+  return shield;
 }
 
 // Human soldiers wear red and yellow in arenas of red tissue, so they carry their own edge light
@@ -191,7 +258,7 @@ function prepareHumanoid(type, gltf) {
 
 // A placed copy of a template: skinned models need their own skeleton.
 export function cloneEnemyModel(template) {
-  return template?.userData.humanoid ? Object.assign(cloneSkinned(template), { userData: template.userData }) : template.clone();
+  return template?.userData.humanoid ? cloneSkinned(template) : template.clone();
 }
 
 function prepare(type, gltf) {

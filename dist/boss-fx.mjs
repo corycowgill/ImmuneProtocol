@@ -356,6 +356,14 @@ export class BossFX {
     }
   }
 
+  // Ends a warning: its zones flash and fade if its blow `landed`, or only fade.
+  release(tell, landed) {
+    for (const zone of this.zones) {
+      if (zone.tell !== tell) continue;
+      zone.tell = null; zone.fadeOut = 1; zone.release = landed ? 1 : 0;
+    }
+  }
+
   update(sim, dt, reduceMotion) {
     this.time += dt;
     // Warnings: a zone per floor footprint of every boss's live warning.
@@ -372,10 +380,7 @@ export class BossFX {
         if (landed && last.tell.rings) {
           for (const ring of last.tell.rings) this.shockwave(ring.x, ring.z, ring.radius * 1.4, 0xff7a3a, .5, 1);
         }
-        for (const zone of this.zones) {
-          if (zone.tell !== last.tell) continue;
-          zone.tell = null; zone.fadeOut = 1; zone.release = landed ? 1 : 0;
-        }
+        this.release(last.tell, landed);
       }
       this.tracked.set(boss.id, { tell, left: tell?.remaining ?? 0 });
       if (tell) this.paint(boss, tell);
@@ -398,7 +403,12 @@ export class BossFX {
         }
       }
     }
-    for (const id of [...this.tracked.keys()]) if (!seen.has(id)) this.tracked.delete(id);
+    // A boss gone in the middle of a warning (killed, or its simulation replaced) takes it along.
+    for (const [id, last] of this.tracked) {
+      if (seen.has(id)) continue;
+      if (last.tell) this.release(last.tell, false);
+      this.tracked.delete(id);
+    }
     // Zones: fade in while live, flash and fade out after.
     for (const zone of this.zones) {
       const { uniforms } = zone;

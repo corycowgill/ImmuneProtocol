@@ -782,25 +782,3 @@ export function createOrganEnvironment(area, { membraneMaps, floorHeight, glow, 
     },
   };
 }
-
-// The Shellback's armoured front: the tell for which side blocks shots. The scanned
-// capsid model wears it (world.mjs).
-export function createGuardCarapace(membraneMaps) {
-  const carapace = new THREE.MeshPhysicalMaterial({
-    ...membraneMaps(57183, [218, 182, 161]), color: 0xe1bc98, roughness: .55, clearcoat: .43, sheen: .20,
-    sheenColor: 0xecaa7d, side: THREE.DoubleSide,
-  });
-  const plating = new THREE.Group();
-  plating.name = 'guard-carapace';
-  const plate = new THREE.SphereGeometry(1.01, 28, 18, 0, Math.PI, .36, 2.49);
-  plate.scale(.86, 1.02, .53);
-  place(plating, plate, carapace, 0, .14, .48);
-  for (let i = -2; i <= 2; i++) {
-    const y = i * .265 + .12;
-    const width = .84 * Math.sqrt(1 - (y - .12) ** 2);
-    const ridge = [[-width, y - .12, .52], [-width * .68, y + .04, .82], [0, y + .11, 1.04],
-      [width * .68, y + .04, .82], [width, y - .12, .52]];
-    place(plating, tube(ridge, i === 0 ? .105 : .074, 23, 8), carapace, 0, 0, 0);
-  }
-  return plating;
-}

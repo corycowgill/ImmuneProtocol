@@ -57,6 +57,29 @@ test('a warning cut short fades without a blow', () => {
   assert.equal(world.explosions.shake, 0);
 });
 
+test('a warning goes with its boss when it dies or its mission is replaced', () => {
+  const world = fakeWorld();
+  const fx = new BossFX(world);
+  const enemy = boss({ telegraph: { kind: 'slam', x: 0, z: 0, radius: 9, duration: 1.15, remaining: .04 } });
+  for (let t = 0; t < .3; t += 1 / 30) fx.update({ enemies: [enemy] }, 1 / 30, false);
+  const zone = fx.zones.find(item => item.tell === enemy.telegraph);
+  assert.ok(zone.disc.visible);
+  for (let t = 0; t < 2; t += 1 / 30) fx.update({ enemies: [] }, 1 / 30, false);
+  assert.ok(!zone.disc.visible, 'its zone is gone from the floor');
+  assert.equal(zone.tell, null);
+  assert.ok(fx.rings.every(ring => !ring.mesh.visible), 'and the blow never lands');
+});
+
+test('the White Cell never coils far enough to turn its pseudopods inside out', () => {
+  const world = fakeWorld(), view = bossView(), other = bossView();
+  const warned = design => boss({ boss: design, warning: 'CRUSH', telegraph: { kind: 'crush', x: 0, z: 0, radius: 5, duration: 1, remaining: .1 } });
+  const cell = warned('macrophage'), colossus = warned('colossus');
+  for (let i = 0; i < 60; i++) { world.clock += 1 / 60; poseBoss(world, cell, view, 1 / 60, false); poseBoss(world, colossus, other, 1 / 60, false); }
+  assert.ok(view.clench <= .3 && view.clench > .25);
+  assert.ok(other.clench > .9);
+  assert.ok(view.model.rotation.x < other.model.rotation.x, 'it rears back further instead');
+});
+
 test('a charge is painted as a lane toward its target', () => {
   const fx = new BossFX(fakeWorld());
   const enemy = boss({ boss: 'thrombus', state: 'aim', telegraph: { kind: 'charge', x: 0, z: 0, radius: 3.5, duration: 1.15, remaining: 1, toX: 0, toZ: 20, length: 30 } });

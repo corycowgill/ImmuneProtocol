@@ -1,0 +1,166 @@
+// How the pathogens are drawn: strikes that stay with the body, facing, hits with weight, and
+// wind-ups that build (dist/pathogen-views.mjs).
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from '../dist/vendor/three.module.js';
+import { World } from '../dist/world.mjs';
+import { addPathogenRim, createGuardCarapace } from '../dist/enemy-models.mjs';
+import { STRIKE_TIME, aimGlint, attackHeat, blockShot } from '../dist/pathogen-views.mjs';
+
+const SPECIES = ['virus', 'bacillus', 'spore', 'phage', 'flagellate', 'splitter', 'blister', 'filovirus', 'amoeba', 'rogue', 'guard'];
+
+function stage(types = SPECIES) {
+  const models = new Map(types.map(type => {
+    const model = new THREE.Group();
+    const membrane = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), addPathogenRim(new THREE.MeshStandardMaterial({ emissive: 0x110000 })));
+    membrane.name = 'attack-membrane';
+    model.add(membrane);
+    if (type === 'guard') { const plates = new THREE.Group(); plates.name = 'guard-carapace'; model.add(plates); }
+    return [type, model];
+  }));
+  return Object.assign(Object.create(World.prototype), {
+    scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), enemyModels: models, enemyViews: new Map(), enemyPool: new Map(),
+    shadowGeometry: new THREE.PlaneGeometry(2, 2), shadowMaterial: new THREE.MeshBasicMaterial(), random: () => .5, clock: 0,
+  });
+}
+let ids = 0;
+const enemy = (type, extra) => ({ id: ++ids, type, x: 0, y: 1, z: 0, heading: 0, radius: 1, maxHealth: 60, action: 'idle', actionProgress: 0, ...extra });
+const step = (world, list, dt = 1 / 60, reduced = false) => { world.clock += dt; world.updateEnemies(list, dt, reduced); };
+const strayed = (world, body) => {
+  const { position } = world.enemyViews.get(body.id).model;
+  return Math.hypot(position.x - body.x, position.z - body.z);
+};
+
+test('a body striking tissue stays where it is, however far off the tissue', () => {
+  const world = stage();
+  const bodies = SPECIES.map((type, i) => enemy(type, { x: i * 4, node: { x: 0, y: 1, z: 45 } }));
+  step(world, bodies);
+  for (const body of bodies) world.enemyViews.get(body.id).strike = STRIKE_TIME;
+  let furthest = 0;
+  for (let i = 0; i < 20; i++) {
+    step(world, bodies);
+    for (const body of bodies) {
+      const off = strayed(world, body);
+      assert.ok(off < .5, `${body.type} is ${off.toFixed(2)} m from its body`);
+      furthest = Math.max(furthest, off);
+    }
+  }
+  assert.ok(furthest > .2, 'the thrust still shows');
+  for (const body of bodies) assert.ok(strayed(world, body) < .01, `${body.type} is back in place`);
+});
+
+test('a blocked shot shoves the Shellback back from the shooter, a little, and it recovers', () => {
+  const world = stage(['guard']), guard = enemy('guard', { maxHealth: 160, node: { x: 0, y: 1, z: 45 } });
+  step(world, [guard]);
+  const view = world.enemyViews.get(guard.id);
+  let furthest = 0;
+  // Sustained fire from +Z: each hit lands on the plates facing it.
+  for (let i = 0; i < 90; i++) {
+    if (i < 60 && i % 5 === 0) blockShot(view, { x: 0, y: 1, z: 1 });
+    step(world, [guard]);
+    assert.ok(view.model.position.z < .06, 'never toward the shooter, but for the sway of settling');
+    furthest = Math.max(furthest, strayed(world, guard));
+  }
+  assert.ok(furthest > .05 && furthest < .3, `rocked ${furthest.toFixed(2)} m`);
+  assert.ok(strayed(world, guard) < .02, 'and back');
+});
+
+test('a body turns to where it is going, at a rate it could turn, instead of spinning', () => {
+  const world = stage(['phage']), body = enemy('phage');
+  step(world, [body]);
+  const view = world.enemyViews.get(body.id);
+  let last = view.model.rotation.y;
+  for (let i = 0; i < 90; i++) {
+    body.x += 3 / 60;
+    step(world, [body]);
+    assert.ok(Math.abs(view.model.rotation.y - last) < .1, 'no jump');
+    last = view.model.rotation.y;
+  }
+  assert.ok(Math.abs(view.facing - Math.PI / 2) < .1, 'facing its travel');
+  for (let i = 0; i < 300; i++) step(world, [body]);
+  assert.ok(Math.abs(view.facing) < .1, 'and its heading at rest');
+  // Stunned it holds its pose.
+  body.x += .1; body.stunRemaining = 1; step(world, [body]);
+  const held = view.facing;
+  body.heading = 2; step(world, [body]);
+  assert.ok(Math.abs(view.facing - held) < .02);
+});
+
+test('a hit drives a body back and tips it away from the shot, heavy bodies less', () => {
+  const world = stage(['virus']), light = enemy('virus'), heavy = enemy('virus', { x: 6, maxHealth: 320 });
+  step(world, [light, heavy]);
+  for (const body of [light, heavy]) world.enemyViews.get(body.id).knock = new THREE.Vector3(0, 0, -.12);
+  const back = [0, 0], tip = [0, 0];
+  for (let i = 0; i < 60; i++) {
+    step(world, [light, heavy]);
+    [light, heavy].forEach((body, k) => {
+      const { model } = world.enemyViews.get(body.id);
+      back[k] = Math.min(back[k], model.position.z); tip[k] = Math.min(tip[k], model.rotation.x);
+    });
+  }
+  assert.ok(back[0] < -.08 && back[0] > -.5, `driven ${back[0]}`);
+  assert.ok(tip[0] < -.08, 'its top is thrown back');
+  assert.ok(back[1] > back[0] * .7);
+  assert.ok(strayed(world, light) < .02, 'and it settles where it is');
+});
+
+test('a wind-up builds to the strike, draws back from the target, and lets go of its light after', () => {
+  let last = -1;
+  for (let k = 0; k <= 1; k += .05) {
+    const heat = attackHeat('virus-windup', k, true);
+    assert.ok(heat >= last, 'a steady ramp under reduced motion');
+    last = heat;
+  }
+  assert.ok(last > 2.5 && attackHeat('virus-windup', .5) < 1);
+  let dips = 0;
+  for (let k = .6, before = attackHeat('virus-windup', .59); k <= 1; k += .01) {
+    const heat = attackHeat('virus-windup', k);
+    if (heat < before) dips++;
+    before = heat;
+  }
+  assert.ok(dips > 3, 'one beat, dark then bright, just before the strike');
+
+  const world = stage(['virus']);
+  world.camera.position.set(0, 1, 20);
+  const body = enemy('virus');
+  step(world, [body]);
+  body.action = 'virus-windup';
+  for (let i = 0; i <= 28; i++) { body.actionProgress = i / 30; step(world, [body]); }
+  const view = world.enemyViews.get(body.id);
+  assert.ok(view.model.position.z < -.15, 'drawn back from its target');
+  assert.ok(view.model.rotation.x < -.25, 'and reared up');
+  assert.ok(view.attackMembrane.attackHeat.value.r > .8, 'its outline burns');
+  assert.ok(view.tell.visible && view.tell.material.opacity > .3, 'and a glow stands behind it');
+  assert.ok(view.tell.position.z < view.model.position.z, 'behind, seen from the camera');
+  const { tell } = view, children = world.scene.children.length;
+  step(world, []);
+  assert.equal(tell.visible, false);
+  step(world, [enemy('virus')]);
+  assert.equal(world.scene.children.length, children, 'one glow per body, reused with it');
+  assert.equal(tell.visible, false);
+});
+
+test('a soldier\'s sight glints as its burst comes due, and only then', () => {
+  const soldier = { state: 'strafe', targetId: 'a', burst: 0, rest: 0, aimTime: 0 };
+  assert.equal(aimGlint(soldier), 0);
+  assert.ok(aimGlint({ ...soldier, aimTime: .2 }) < aimGlint({ ...soldier, aimTime: .35 }));
+  assert.equal(aimGlint({ ...soldier, aimTime: 2 }), 1);
+  assert.ok(aimGlint({ ...soldier, aimTime: 2, rest: .3 }) < .2, 'resting between bursts it dims');
+  for (const other of [{ burst: 3 }, { rest: .8 }, { state: 'reload' }, { state: 'cover' }, { targetId: null }]) assert.equal(aimGlint({ ...soldier, aimTime: 2, ...other }), 0);
+});
+
+test('the Shellback\'s plates cover the front that turns shots, and no more', () => {
+  const shield = createGuardCarapace(() => ({})), [plates] = shield.children;
+  assert.equal(shield.name, 'guard-carapace');
+  assert.equal(shield.children.length, 1, 'one mesh, one draw');
+  const { position } = plates.geometry.attributes, point = new THREE.Vector3();
+  let widest = 0, across = 0;
+  for (let i = 0; i < position.count; i++) {
+    const away = point.fromBufferAttribute(position, i).angleTo(new THREE.Vector3(0, 0, 1));
+    widest = Math.max(widest, away);
+    if (Math.abs(point.y) < .1) across = Math.max(across, away);
+  }
+  // guardFaces (simulation.mjs) turns shots from within acos(.55) of its heading, on the level.
+  assert.ok(Math.abs(across - Math.acos(.55)) < .16, `on the level it reaches ${(across * 57.3).toFixed(0)} degrees`);
+  assert.ok(widest < Math.acos(.55) + .16);
+});

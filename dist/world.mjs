@@ -21,7 +21,7 @@ const HEADLAMP = { artery: 30, junction: 30, heart: 26, lungs: 24, stomach: 30, 
 import { terrainFor, terrainFootprints } from './terrain.mjs';
 import { AbilityFX } from './ability-fx.mjs';
 import { createTurret } from './turret.mjs';
-import { createGuardCarapace, createOrganEnvironment, organProfile } from './organ-world.mjs';
+import { createOrganEnvironment, organProfile } from './organ-world.mjs';
 import { createMegaVirus } from './mega-virus.mjs';
 import { bioSurface, createLevelProps } from './level-props.mjs';
 import { TISSUE_ANISOTROPY } from './bio-textures.mjs';
@@ -55,7 +55,7 @@ import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareAr
 import { BossFX } from './boss-fx.mjs';
 import { roofScale } from './landmarks.mjs';
 import { noteBossEvent, noteNanobotEvent } from './boss-motion.mjs';
-import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf } from './pathogen-views.mjs';
+import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf, blockShot, STRIKE_TIME } from './pathogen-views.mjs';
 import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
 import { TracerPool } from './shot-fx.mjs';
 import { spectatePose } from './spectate.mjs';
@@ -1381,7 +1381,7 @@ export class World {
         }
         if (event.type === 'damage' && event.target === 'tissue') {
           const attacker = this.enemyViews.get(event.id);
-          if (attacker) attacker.strike = .23;
+          if (attacker) attacker.strike = STRIKE_TIME;
           const anchor = event.branch && this.area === 'junction' && event.anchor === 'gash'
             ? JUNCTION_GASH_SITES[event.branch] : this.nodes.find(node => node.id === event.nodeId) ?? OBJECTIVE;
           this.burst(THREE.MathUtils.lerp(anchor.x, event.x, .58), anchor.y + .03,
@@ -1404,7 +1404,7 @@ export class World {
         }
         if (event.type === 'guard' && event.stage === 'block') {
           const guard = this.enemyViews.get(event.id);
-          if (guard) guard.strike = .23;
+          if (guard) blockShot(guard, event);
           // Deflected rounds spark off the shell; kept small so sustained fire doesn't bleach it.
           this.burst(event.x, event.y, event.z, 0xc9a978, 4, 2.4);
         }
