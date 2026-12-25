@@ -19,7 +19,7 @@
 // floats above head height. Pulses run in the shaders; the floaters move on the CPU, a few dozen
 // matrices a frame. Low quality hides the costliest pieces.
 import * as THREE from './vendor/three.module.js';
-import { ARENA_GROWTH, grow } from './arena-scale.mjs';
+import { ARENA_GROWTH, RIM, beyondRim, grow } from './arena-scale.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { bioMaterial, lumpySphere, mergeGeometries, strand, seeded, SplineCurve } from './level-props.mjs';
 import { particles } from './level-details.mjs';
@@ -1197,14 +1197,49 @@ function lungs(root, random, time) {
   return updates;
 }
 
+// Where the stomach's landmarks stand, past the edge of the floor a suit can reach: its vents,
+// and the geodes of acid crystal between them.
+function gastricStands(random) {
+  const vents = wallSpots(random, 'stomach', 6, { min: .88, max: .93 });
+  for (const vent of vents) {
+    vent.height = 6 + random() * 5; vent.base = 2.2 + random(); vent.lean = (random() - .5) * .25;
+    [vent.x, vent.z] = beyondRim(vent.x, vent.z, vent.base * 1.08 + .5);
+  }
+  const geodes = wallSpots(random, 'stomach', 7, { min: .97, max: 1.02, avoid: [...vents.map(vent => [vent.x, vent.z, 10]), [0, -FLOOR_Z, 16]] });
+  // (A burst stands 1.5 m out from its spot, and its outer crystals lean 2.6 m further.)
+  for (const geode of geodes) [geode.x, geode.z] = beyondRim(geode.x, geode.z, 4.4);
+  return { vents, geodes };
+}
+
+// The folds of the stomach's lining part round them, and round the pylorus in its far wall: a point
+// (metres) on a fold of that thickness at height y, moved back to pass behind whatever stands there.
+export const PYLORUS_Z = -(RIM.z + 1.9);
+let stands;
+export function behindStands(x, z, y, thick) {
+  if (!stands) {
+    const { vents, geodes } = standsOf('stomach');
+    stands = [...vents.map(({ x, z, inward, base }) => ({ x, z, inward, wide: base, deep: base * .5, top: 99 })),
+      ...geodes.map(({ x, z, inward }) => ({ x: x + inward.x * 1.5, z: z + inward.z * 1.5, inward, wide: 1.8, deep: .9, top: 5 })),
+      { x: 0, z: PYLORUS_Z, inward: { x: 0, z: 1 }, wide: 7, deep: 10, top: 9 }];
+  }
+  let push = 0, away;
+  for (const { x: standX, z: standZ, inward, wide, deep, top } of stands) {
+    const dx = x - standX, dz = z - standZ, behind = -dx * inward.x - dz * inward.z, aside = Math.abs(dx * inward.z - dz * inward.x);
+    if (behind < -15) continue;
+    const near = (1 - THREE.MathUtils.smoothstep(aside, wide, wide + thick + 4.5)) * (1 - THREE.MathUtils.smoothstep(y - thick, top, top + 2));
+    if (near * (deep + thick - behind) > push) { push = near * (deep + thick - behind); away = inward; }
+  }
+  return push ? [x - away.x * push, z - away.z * push] : [x, z];
+}
+
 function stomach(root, random, time, place) {
   const updates = [];
-  const spots = wallSpots(random, 'stomach', 6, { min: .88, max: .93 });
-  focus.push(...spots.map(spot => [spot.x, 5, spot.z]));
+  const { vents: spots, geodes } = gastricStands(random);
   // Gastric vents: rough chimneys venting glowing acid plumes.
   const vents = [], mouths = [];
   for (const spot of spots) {
-    const height = 6 + random() * 5, base = 2.2 + random() * 1;
+    const { height, base, lean } = spot;
+    focus.push([spot.x, 5, spot.z]);
     const profile = [];
     for (let i = 0; i <= 12; i++) {
       const t = i / 12;
@@ -1214,7 +1249,6 @@ function stomach(root, random, time, place) {
     // Turned down into the throat so the mouth reads as hollow.
     profile.push(new THREE.Vector2(base * .3, height - .6));
     const chimney = new THREE.LatheGeometry(profile, 14);
-    const lean = (random() - .5) * .25;
     const y = floorAt(place, spot.x, spot.z) - .4;
     chimney.rotateZ(lean);
     chimney.translate(spot.x, y, spot.z);
@@ -1240,7 +1274,6 @@ function stomach(root, random, time, place) {
     return [x + (random() - .5) * 1.6, y, z + (random() - .5) * 1.6];
   }, { rise: 1, height: 9, size: .5, speed: .1, color: 0xeaff9a, style: 'bubble', opacity: .8 });
   // Acid crystal geodes between the vents.
-  const geodes = wallSpots(random, 'stomach', 7, { min: .97, max: 1.02, avoid: spots.map(spot => [spot.x, spot.z, 8]) });
   for (const spot of geodes) spot.y = floorAt(place, spot.x, spot.z);
   crystals(root, random, geodes, { color: 0xc8ff8a, glow: 0x7ad62a, size: [1.6, 4.8], strength: .75 });
   for (const spot of spots) pool(spot.x + spot.inward.x * 3, spot.z + spot.inward.z * 3, 8, 0xb8ff4a, 1);
@@ -1500,18 +1533,30 @@ function toadstoolSkin(time) {
   return reactive(material, time, 'caps');
 }
 
+// Where the colon's landmarks stand: its bacteriophages, and colonies of toadstools between them.
+function colonStands(random) {
+  const phages = wallSpots(random, 'colon', 5, { min: .87, max: .92 });
+  for (const phage of phages) {
+    phage.size = 1.5 + random() * .5;
+    // A suit can walk under the arch of the legs, not into the baseplate and its pins.
+    [phage.x, phage.z] = beyondRim(phage.x, phage.z, phage.size * 1.2 + .5);
+  }
+  return { phages, colonies: wallSpots(random, 'colon', 9, { min: 1, max: 1.05, avoid: phages.map(({ x, z }) => [x, z, 9]) }) };
+}
+
 function colon(root, random, time, place) {
   const updates = [];
+  const { phages: spots, colonies } = colonStands(random);
   // Bacteriophages landed against the walls, heads glowing with their payload.
-  const spots = wallSpots(random, 'colon', 5, { min: .87, max: .92 });
-  focus.push(...spots.map(spot => [spot.x, 5, spot.z]));
   const parts = [];
   for (const spot of spots) {
-    const geometry = phageGeometry(random);
-    const size = 1.5 + random() * .5;
+    const geometry = phageGeometry(random), { size } = spot;
+    focus.push([spot.x, 5, spot.z]);
     geometry.scale(size, size, size);
     geometry.rotateZ((random() - .5) * .2);
     geometry.rotateY(random() * TAU);
+    // Its feet flat on the floor, the rest leaning out over the room, clear of the wall as that arches in.
+    geometry.applyMatrix4(matrix.set(1, spot.inward.x * .42, 0, 0, 0, 1, 0, 0, 0, spot.inward.z * .42, 1, 0, 0, 0, 0, 1));
     geometry.translate(spot.x, floorAt(place, spot.x, spot.z) - .1, spot.z);
     parts.push(geometry);
     contact(spot.x, spot.z, 4.6 * size, .55);
@@ -1520,7 +1565,6 @@ function colon(root, random, time, place) {
   phages.name = 'phages';
   root.add(phages);
   // Colonies of glowing toadstools.
-  const colonies = wallSpots(random, 'colon', 9, { min: 1, max: 1.05, avoid: spots.map(spot => [spot.x, spot.z, 9]) });
   const fungi = [];
   for (const spot of colonies) {
     contact(spot.x + spot.inward.x, spot.z + spot.inward.z, 3.4, .45);
@@ -1531,7 +1575,9 @@ function colon(root, random, time, place) {
       const height = i ? 3.6 * (1 - i / count) * (.75 + random() * .3) + .7 : 3.6 + random() * .8, width = .16 + height * .062;
       for (let tries = 0; tries < 12; tries++) {
         const angle = random() * TAU, reach = i ? .9 + random() * 2.1 : 0;
-        const x = spot.x - spot.inward.x * .4 + Math.cos(angle) * reach, z = spot.z - spot.inward.z * .4 + Math.sin(angle) * reach;
+        // Out of a suit's way: the stalk, and the cap too of one no higher than its head.
+        const [x, z] = beyondRim(spot.x - spot.inward.x * .4 + Math.cos(angle) * reach, spot.z - spot.inward.z * .4 + Math.sin(angle) * reach,
+          width * (height < 3.7 ? 3 : 1.4) + .5);
         if (grown.some(other => Math.hypot(x - other.x, z - other.z) < other.width * 1.4 + width * 2.8)) continue;
         grown.push({ x, z, width });
         toadstool(random, fungi, x, floorAt(place, x, z), z, height, width);
@@ -1692,6 +1738,15 @@ const MIST = {
 };
 
 const AREAS = { artery: bloodstream, junction: bloodstream, heart: bloodstream, lungs, stomach, intestines, colon, lymph, ear, brain };
+
+// The landmarks draw from their own seed, whatever else an arena is dressed in.
+export function landmarkSeed(area) {
+  return [...area].reduce((sum, char) => sum * 37 + char.charCodeAt(0), 11) >>> 0;
+}
+// So an arena's other builders can tell where they stand and leave them room.
+export function standsOf(area) {
+  return (area === 'colon' ? colonStands : gastricStands)(seeded(landmarkSeed(area)));
+}
 
 // Adds an arena's landmarks to `root`. Returns { update(time, sim, dt), setQuality(high) }.
 let sharedTime = { value: 0 };

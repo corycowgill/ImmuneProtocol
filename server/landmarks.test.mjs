@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { createLevelProps, lumpySphere, mergeGeometries, rodGeometry, strand } from '../dist/level-props.mjs';
-import { crystalShard, roofHeight, roofScale } from '../dist/landmarks.mjs';
+import { behindStands, crystalShard, roofHeight, roofScale } from '../dist/landmarks.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 import { cullDecor } from '../dist/decor-chunks.mjs';
 import { Simulation } from '../dist/simulation.mjs';
@@ -242,4 +242,14 @@ test('each arena dresses itself in few draws, none of them empty', () => {
     assert.ok(draws <= mostDraws, `${area} draws ${draws} batches of dressing in one view (limit ${mostDraws})`);
     assert.ok(triangles <= mostTriangles * 1000, `${area} draws ${Math.round(triangles / 1000)}k triangles of dressing in one view (limit ${mostTriangles}k)`);
   }
+});
+
+test('the folds of the stomach pass behind its vents, wherever those stand', () => {
+  const vents = createLevelProps('stomach', { glow: null, floorHeight: () => 0 }).root.getObjectByName('landmarks-stomach').userData.focus;
+  assert.equal(vents.length, 6);
+  for (const [x, , z] of vents) {
+    const [backX, backZ] = behindStands(x, z, 2, 1.5);
+    assert.ok(Math.hypot(backX, backZ) > Math.hypot(x, z) && Math.hypot(backX - x, backZ - z) > 2.4, `a fold crosses the vent at ${x}, ${z}`);
+  }
+  assert.deepEqual(behindStands(30, 0, 2, 1.5), [30, 0], 'one out over the floor stays where it is');
 });

@@ -163,3 +163,22 @@ test('the larger forms are one relief at every detail: low, facing up, and run o
     }
   }
 });
+
+test('no air sac hangs loose: each touches another on the way down to one that stands on the floor', () => {
+  const props = createLevelProps('lungs', { glow: null, floorHeight, nodes: nodesOf('lungs'), obstacles: arenaObstacles('lungs') });
+  const matrix = new THREE.Matrix4(), sacs = [];
+  props.root.getObjectByName('alveoli').traverse(mesh => {
+    for (let i = 0; mesh.isInstancedMesh && i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      const { elements } = matrix;
+      sacs.push({ at: new THREE.Vector3().setFromMatrixPosition(matrix), r: Math.hypot(elements[0], elements[1], elements[2]), held: false });
+    }
+  });
+  assert.ok(sacs.length > 340);
+  const held = sacs.filter(sac => sac.held = sac.at.y < sac.r * .9);
+  // (Their skins bulge and dip by .07 of their size, so a hair's touch is not enough.)
+  for (const sac of held) {
+    for (const other of sacs) if (!other.held && other.at.distanceTo(sac.at) < (other.r + sac.r) * .86) { other.held = true; held.push(other); }
+  }
+  assert.equal(sacs.filter(sac => !sac.held).length, 0);
+});

@@ -1,12 +1,14 @@
 import * as THREE from './vendor/three.module.js';
 import { chunkInstances } from './decor-chunks.mjs';
-import { ARENA_GROWTH } from './arena-scale.mjs';
+import { ARENA_GROWTH, RIM, beyondRim } from './arena-scale.mjs';
 import { GASTRIC_PASSAGE, GASTRIC_VALVES } from './gastric.mjs';
 import { createHazardFX } from './hazard-fx.mjs';
 import { patchShell } from './ground-fx.mjs';
 import { SplineCurve, bioSurface, lumpySphere, mergeGeometries, quiltedBall, strand } from './level-props.mjs';
 import { glassy } from './landmarks.mjs';
 import { bioTexture } from './bio-textures.mjs';
+import { PYLORUS_Z, behindStands, standsOf } from './landmarks.mjs';
+import { terrainFor } from './terrain.mjs';
 
 const TAU = 2 * Math.PI;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -161,6 +163,31 @@ function ringGeometry(radius, thickness, around, along) {
   return ring;
 }
 
+// Anatomy was authored for the original 29 x 41 m arenas; stretch it to the enlarged chambers.
+const ANATOMY_SCALE = [1.45 * ARENA_GROWTH, 1.22 * (1 + (ARENA_GROWTH - 1) / 2), 1.45 * ARENA_GROWTH];
+const [WIDE, HIGH] = ANATOMY_SCALE;
+
+// How high a suit's eye can be round a place in the arena, in metres: up in a jump off the highest
+// ground within `reach` of it.
+function eyeOver(area, x, z, reach) {
+  let top = 0;
+  for (const piece of terrainFor(area)) {
+    if (piece.kind !== 'ridge' && Math.hypot(piece.x - x, piece.z - z) < reach + piece.radius) top = Math.max(top, piece.top + (piece.breathe?.amp ?? 0));
+  }
+  return top + 3;
+}
+
+// Nothing here is solid, so whatever comes down within a suit's reach stands past the edge of the
+// floor it can walk. In the anatomy's units, for a form `thick` across: its middle moved straight
+// out from that edge, or (`across`) sideways only, so an arch keeps its place along the chamber.
+function outside(x, z, thick) {
+  return beyondRim(x * WIDE, z * WIDE, thick * WIDE + .5).map(value => value / WIDE);
+}
+function across(x, z, thick) {
+  for (let i = 0; i < 200 && Math.abs(outside(x, z, thick)[0] - x) > 1e-6; i++) x += Math.sign(x) * .1;
+  return x;
+}
+
 function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
   const branches = [];
   const capillaries = [];
@@ -174,34 +201,46 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
   const sacSkins = [0xf6b0b2, 0xf0bcbc].map(color => skin(color, { ...net, roughness: .3, clearcoat: .8,
     emissive: 0x5a0c18, emissiveIntensity: .3 }));
   const sac = lumpySphere(4 / 3, .1, 5);
+  const deep = new THREE.MeshBasicMaterial({ color: 0x150e1a, transparent: true, opacity: .4, depthWrite: false });
   for (const side of [-1, 1]) {
+    // The mouth of a bronchus: it opens in the wall, square to it, and runs back through it.
     const airway = new THREE.Group();
-    airway.position.set(side * 15, 1.1, -29);
+    const [mouthX, mouthZ] = outside(side * 15, -34.5, .6);
+    airway.position.set(mouthX, 1.1, mouthZ);
+    airway.rotation.y = -Math.atan2(mouthX * RIM.z ** 2, -mouthZ * RIM.x ** 2);
     root.add(airway);
     const rings = [];
     for (let i = 0; i < 8; i++) {
-      rings.push(at(ringGeometry(4.6 - i * .24, .31, 9, 45), [0, .8 + i * .10, -i * 1.15], [1 + i * .045, .68 + i * .025, 1]));
+      rings.push(at(ringGeometry(4.6 - i * .24, .31, 9, 45), [0, .8 + i * .10, -i * .64], [1 + i * .045, .68 + i * .025, .8]));
     }
     tubes(airway, rings, ringSkin);
-    const throat = place(airway, new THREE.CylinderGeometry(3.6, 4.65, 11, 40, 4, true), skin(0x71545a, { side: THREE.DoubleSide, roughness: .58 }), 0, .95, -5.6);
+    const throat = place(airway, new THREE.CylinderGeometry(3.6, 4.65, 5.6, 40, 2, true), skin(0x71545a, { side: THREE.DoubleSide, roughness: .58 }), 0, .95, -2.8);
     throat.rotation.x = -Math.PI / 2;
     throat.scale.z = .70;
+    // It goes on into the dark, which thickens with every veil across it.
+    place(airway, mergeGeometries(Array.from({ length: 6 }, (_, i) => new THREE.CircleGeometry(4.2 - i * .12, 32).translate(0, 0, -2.2 - i * .67))),
+      deep, 0, .95, 0).scale.y = .70;
     glows.push(centerGlow(root, glow, side * 15, 3.8, -23, side < 0 ? 0xffb0a0 : 0x90c0ff, side < 0 ? 230 : 360, 28));
     for (let cluster = 0; cluster < 5; cluster++) {
-      const x = side * (22 + Math.cos(cluster * 1.4) * 3);
-      const z = -31 + cluster * 12;
-      const y = 1.3 + random() * 4.7;
+      let x = side * (22 + Math.cos(cluster * 1.4) * 3);
+      let z = -31 + cluster * 12;
+      let y = 1.3 + random() * 4.7, low = 0;
       const bunch = new THREE.Group();
-      bunch.position.set(x, y, z);
       root.add(bunch);
       instances(bunch, sac, sacSkins[cluster % 2], 18, index => {
         const phi = index * 2.39996;
         const height = (index / 17 - .5) * 2;
         const radius = Math.sqrt(1 - height ** 2);
         const cell = .69 + random() * .88;
+        low = Math.min(low, height * 2.5 - cell * .95);
         return { position: [Math.cos(phi) * radius * 2.5, height * 2.5, Math.sin(phi) * radius * 3.2],
           scale: [cell, cell * .85, cell * 1.04], angles: [phi * .1, phi, height * .36], brightness: .65 + random() * .36 };
       });
+      // Bunches near the wall bud from it; the ones over the floor hang clear of a suit beneath them
+      // (each swells by a tenth as it breathes).
+      if (Math.hypot(x * WIDE / RIM.x, z * WIDE / RIM.z) > .8) [x, z] = outside(x, z, 4.6);
+      else y = Math.max(y, eyeOver('lungs', x * WIDE, z * WIDE, 4.6 * WIDE) / HIGH + .4 - low * 1.09 + (y - 1.3) * .2);
+      bunch.position.set(x, y, z);
       lungs.push({ bunch, phase: cluster * .53 + side * .6 });
       branches.push(tube([[x, y, z], [x + side * 1.7, y + 2, z - 1], [side * 20, 10 + cluster * .33, z - 4],
         [side * 15, 13, z - 7], [side * 8, 14, z - 10]], .29 + cluster * .039, 18, 9, { ends: [0, 2.4] }));
@@ -210,9 +249,10 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
           [x + (limb - 1.5) * 1.7, y + .24, z + (limb % 2 ? 3 : -1.2)]], .055 + random() * .044, 10, 6, { ends: [0, .8] }));
       }
     }
-    // The main bronchi meet at the middle of the chamber and go on up through the roof as one.
-    branches.push(tube([[side * 16, 9, -32], [side * 11, 11.5, -25], [side * 5, 10.5, -12], [side * .8, 11.2, 1],
-      [side * .5, 14, 9], [side * .3, 19, 13]], t => 1.05 + .35 * t, 40, 14, { ends: [1.2, 0] }));
+    // The main bronchi come out of the wall over its mouths, meet at the middle of the chamber and
+    // go on up through the roof as one.
+    branches.push(tube([[side * 21.5, 7.6, -42], [side * 16, 9, -32], [side * 11, 11.5, -25], [side * 5, 10.5, -12], [side * .8, 11.2, 1],
+      [side * .5, 14, 9], [side * .3, 19, 13]], t => 1.05 + .35 * t, 46, 14, { ends: [1.2, 0] }));
   }
   tubes(root, branches, skin(0xbf8490));
   tubes(root, capillaries, skin(0xa15e72));
@@ -363,9 +403,11 @@ function makeStomach(root, skin, lobe, random, glow) {
   // up against their neighbours and part again. Each sinks into the wall at both ends, no two at
   // the same place.
   const rugae = [];
+  const { lerp, smoothstep } = THREE.MathUtils;
   for (let i = 0; i < 15; i++) {
     const y = -.1 + i * .93, wander = random() * TAU, roam = random() * TAU;
     const from = 1.03 + (random() - .5) * .08, sweep = 1.97 + (random() - .5) * .08 - from;
+    const thick = .72 + random() * .4, swell = random() * TAU;
     const points = [];
     for (let sample = 0; sample <= 34; sample++) {
       const t = sample / 34, angle = Math.PI * (from + sweep * t);
@@ -373,10 +415,14 @@ function makeStomach(root, skin, lobe, random, glow) {
       const ripple = 1 + Math.sin(sample * .44 + i * .52) * .055 + Math.sin(sample * .83 + roam) * .02;
       // The last eighth of each end runs out through the wall.
       const into = Math.max(0, 1 - Math.min(t, 1 - t) * 8) ** 1.3 * .32;
-      points.push([Math.cos(angle) * 33 * (ripple * falloff + into), y + Math.cos(sample * .53 + i * .64) * .42 + Math.sin(sample * .29 + wander) * .38,
-        Math.sin(angle) * 41 * (ripple * falloff + into)]);
+      const x = Math.cos(angle) * 33 * (ripple * falloff + into), z = Math.sin(angle) * 41 * (ripple * falloff + into);
+      const height = y + Math.cos(sample * .53 + i * .64) * .42 + Math.sin(sample * .29 + wander) * .38;
+      // The low ones keep off the floor a suit walks; the higher they are, the further they lean in.
+      const [clearX, clearZ] = outside(x, z, thick * 1.34), low = 1 - smoothstep(height - thick, 2.6, 6);
+      // They part round the pylorus, the vents and the crystals.
+      const [atX, atZ] = behindStands(lerp(x, clearX, low) * WIDE, lerp(z, clearZ, low) * WIDE, height * HIGH, thick * WIDE);
+      points.push([atX / WIDE, height, atZ / WIDE]);
     }
-    const thick = .72 + random() * .4, swell = random() * TAU;
     rugae.push(tube(points, t => thick * (1 + .2 * Math.sin(t * 31 + swell) + .14 * Math.sin(t * 53 + roam)), 74, 9, { ends: [1, 1] }));
   }
   tubes(root, rugae, skin(0xd08a70));
@@ -388,7 +434,7 @@ function makeStomach(root, skin, lobe, random, glow) {
     const radius = THREE.MathUtils.lerp(6.4, .3, t ** .85) * (1 + .1 * pucker * t);
     return [Math.cos(angle) * radius, Math.sin(angle) * radius * .7, roll * .5 * (1 - t * .55) + pucker * .3 * t - t * t * 4.2 - Math.max(0, .12 - t) * 14];
   });
-  place(root, throat, skin(0xc06a52, { side: THREE.DoubleSide, roughness: .4, clearcoat: .8 }), 0, 2.8, -34.4);
+  place(root, throat, skin(0xc06a52, { side: THREE.DoubleSide, roughness: .4, clearcoat: .8 }), 0, 2.8, PYLORUS_Z / WIDE);
   const simmer = [centerGlow(root, glow, -9, 3.5, -25, 0xffb858, 380, 37), centerGlow(root, glow, 9, 2.9, -25, 0xc8d850, 300, 31)];
   const droplets = instances(root, lobe.small, new THREE.MeshPhysicalMaterial({
     color: 0x89834d, roughness: .21, clearcoat: .95, transparent: true, opacity: .63,
@@ -553,21 +599,23 @@ function makeIntestines(root, skin, lobe, random, glow) {
   for (let i = 0; i < 7; i++) {
     const z = -39 + i * 11;
     const points = [];
+    const thick = .81 + random() * .61, swell = random() * TAU;
+    // Each fold springs from the floor at both walls.
+    const bend = Math.sin(i * .95) * 3.3, footZ = z + Math.cos(i * .45) * 3.4;
+    const east = across(25 + bend, footZ, thick * 1.5), west = across(-25 + bend, footZ, thick * 1.5);
     for (let segment = 0; segment <= 14; segment++) {
       const theta = segment / 14 * Math.PI;
-      const bend = Math.sin(i * .95) * 3.3;
-      points.push([Math.cos(theta) * 25 + bend, 2.8 + 9.7 * Math.sin(theta) ** .66,
+      points.push([(east + west) / 2 + Math.cos(theta) * (east - west) / 2, 2.8 + 9.7 * Math.sin(theta) ** .66,
         z + Math.cos(theta * 2 + i * .45) * 3.4]);
     }
-    // Each fold springs from the floor at both walls.
     points.unshift([points[0][0] + 1.4, -1.6, points[0][2] + .8]);
     points.push([points[15][0] - 1.4, -1.6, points[15][2] - .8]);
-    const thick = .81 + random() * .61, swell = random() * TAU;
     folds.push(tube(points, t => thick * (1 + .16 * Math.sin(t * 26 + swell) + .5 * Math.exp(-Math.min(t, 1 - t) * 16)), 50, 11, { ends: [0, 0] }));
     for (const side of [-1, 1]) {
       // Loops of gut that rise from the floor and pass out through the wall.
-      pillars.push(tube([[side * 31.5, -2, z + 7.4], [side * 24, 2.1, z + 4], [side * 23.8, 4.6, z - 2],
-        [side * 27, 7.7, z - 6], [side * 35, 10.4, z - 8.5]], t => .68 * (1 + .12 * Math.sin(t * 40)), 27, 10, { ends: [0, 0] }));
+      const out = Math.max(across(side * 24, z + 4, .8) * side - 24, across(side * 23.8, z - 2, .8) * side - 23.8);
+      pillars.push(tube([[side * (31.5 + out), -2, z + 7.4], [side * (24 + out), 2.1, z + 4], [side * (23.8 + out), 4.6, z - 2],
+        [side * (27 + out), 7.7, z - 6], [side * (35 + out), 10.4, z - 8.5]], t => .68 * (1 + .12 * Math.sin(t * 40)), 27, 10, { ends: [0, 0] }));
     }
   }
   tubes(root, folds, skin(0xf0b0a2));
@@ -588,15 +636,17 @@ function makeColon(root, skin, lobe, random, glow) {
   const haustra = [];
   const bands = [];
   const BANDS = [.55, Math.PI / 2, Math.PI - .55];
+  // Half the width they span: their feet stand past the edge of the floor a suit walks.
+  const SPAN = 31.6;
   for (let i = 0; i < 9; i++) {
     const z = -41 + i * 9.6;
     const points = [];
     for (let segment = 0; segment <= 16; segment++) {
       const theta = segment / 16 * Math.PI;
-      points.push([Math.cos(theta) * 28, 1.5 + 11.5 * Math.sin(theta) ** .7, z + Math.sin(theta * 3 + i) * 1.4]);
+      points.push([Math.cos(theta) * SPAN, 1.5 + 11.5 * Math.sin(theta) ** .7, z + Math.sin(theta * 3 + i) * 1.4]);
     }
-    points.unshift([29, -2.4, points[0][2]]);
-    points.push([-29, -2.4, points[17][2]]);
+    points.unshift([SPAN + 1, -2.4, points[0][2]]);
+    points.push([-SPAN - 1, -2.4, points[17][2]]);
     const thick = 1.25 + random() * .5;
     haustra.push(tube(points, t => {
       const theta = (t - .055) / .89 * Math.PI;
@@ -607,7 +657,7 @@ function makeColon(root, skin, lobe, random, glow) {
     const points = [];
     for (let step = 0; step <= 12; step++) {
       const z = -46 + step * 7.8;
-      points.push([Math.cos(angle) * 27, 1.5 + Math.sin(angle) * 11.5 + Math.sin(step * .9) * .4, z]);
+      points.push([Math.cos(angle) * SPAN * .964, 1.5 + Math.sin(angle) * 11.5 + Math.sin(step * .9) * .4, z]);
     }
     // Flat ribbons, lying against the folds they gather.
     bands.push(tube(points, t => 1.25 + .2 * Math.sin(t * 38), 60, 10, { ends: [0, 0], flat: [new THREE.Vector3(-Math.sin(angle), Math.cos(angle), 0), .42] }));
@@ -619,15 +669,25 @@ function makeColon(root, skin, lobe, random, glow) {
     const side = index % 2 ? -1 : 1;
     const z = -42 + Math.floor(index / 2) * 5.2;
     const size = 2.6 + random() * 1.8;
-    return { position: [side * (30.5 + random() * 2), 2.5 + random() * 5, z], scale: [size * .6, size, size * .9],
+    // (Further out by the .07 they are drawn in at the height of a squeeze.)
+    return { position: [side * Math.max(30.5 + random() * 2, across(27, z, size * .67) / .93), 2.5 + random() * 5, z], scale: [size * .6, size, size * .9],
       angles: [0, side * .3, side * .2], brightness: .7 + random() * .3 };
   });
   pouches.frustumCulled = false;
+  const { phages, colonies } = standsOf('colon');
   const residue = instances(root, lobe, skin(0xa07c48, { roughness: .78, clearcoat: .2 }), 46, () => {
     const angle = random() * TAU;
     const radial = .86 + random() * .1;
     const size = .5 + random() ** 2 * 2.2;
-    return { position: [Math.cos(angle) * 30 * radial, size * .3, Math.sin(angle) * 41 * radial],
+    let x = Math.cos(angle) * 30 * radial, z = Math.sin(angle) * 41 * radial;
+    // Those a crouched suit's eye would be inside of are banked against the wall instead, along it
+    // from the phages and the toadstools.
+    const clear = (at, room) => Math.hypot(at.x - x * WIDE, at.z - z * WIDE) > room + size * 1.4 * WIDE;
+    for (let turn = angle, tries = 0; size > .55 && tries < 60; tries++, turn += .05) {
+      [x, z] = outside(Math.cos(turn) * 30 * radial, Math.sin(turn) * 41 * radial, size * 1.42);
+      if (colonies.every(colony => clear(colony, 3)) && phages.every(phage => clear(phage, 2.5))) break;
+    }
+    return { position: [x, size * .3, z],
       scale: [size * 1.3, size * .6, size], angles: [0, random() * TAU, 0], brightness: .55 + random() * .4 };
   });
   residue.frustumCulled = false;
@@ -867,9 +927,6 @@ const BUILDERS = {
   lungs: makeLungs, stomach: makeStomach, intestines: makeIntestines, colon: makeColon, lymph: makeLymph,
   ear: makeEar, brain: makeBrain,
 };
-// Anatomy was authored for the original 29 x 41 m arenas; stretch it to the enlarged chambers.
-const ANATOMY_SCALE = [1.45 * ARENA_GROWTH, 1.22 * (1 + (ARENA_GROWTH - 1) / 2), 1.45 * ARENA_GROWTH];
-
 export function createOrganEnvironment(area, { membraneMaps, floorHeight, glow, nodes, detail = { value: 1 } }) {
   const profile = PROFILES[area];
   const root = new THREE.Group();

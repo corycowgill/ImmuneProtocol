@@ -2,14 +2,14 @@ import { arteryClotHeight } from './solids.mjs';
 import * as THREE from './vendor/three.module.js';
 import { chunkInstances, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
 import { floorLayout } from './floor-layout.mjs';
-import { ARENA_GROWTH } from './arena-scale.mjs';
+import { ARENA_GROWTH, beyondRim } from './arena-scale.mjs';
 
 // Half-extents of the playable floor, for scenery scattered across or around it.
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
 import { bioTexture } from './bio-textures.mjs';
 import { addLevelDetails, placement } from './level-details.mjs';
-import { addLandmarks, crystalBurst, crystalStone, glassy, roofHeight, roofScale } from './landmarks.mjs';
+import { addLandmarks, crystalBurst, crystalStone, glassy, landmarkSeed, roofHeight, roofScale } from './landmarks.mjs';
 
 // Large-scale set dressing and ambient VFX for every arena: blood-cell rivers and a pumping valve
 // gate in the bloodstream, patrolling white blood cells, the villus forest of the small intestine,
@@ -818,14 +818,16 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
     const count = Math.round(size * 3.2);
     for (let i = 0; i < count; i++) {
       const angle = random() * TAU;
-      const r = Math.sqrt(random()) * size * .85;
-      placements.push([x + Math.cos(angle) * r, z + Math.sin(angle) * r, .7 + random() * .6, 8 + (1 - r / size) * 9 + random() * 4]);
+      const reach = Math.sqrt(random()), width = .7 + random() * .6;
+      // None stands out past the wall a suit meets here (its shaft is about .56 of its width).
+      const r = Math.min(reach * size * .85, size - width * .56 - .22);
+      placements.push([x + Math.cos(angle) * r, z + Math.sin(angle) * r, width, 8 + (1 - r / size) * 9 + random() * 4]);
     }
   }
   for (let i = 0; i < 300; i++) {
     const angle = random() * TAU;
-    const scale = 1.0 + random() * .16;
-    placements.push([Math.cos(angle) * FLOOR_X * scale, Math.sin(angle) * FLOOR_Z * scale, .8 + random() * .7, 7 + random() * 11]);
+    const scale = 1.0 + random() * .16, width = .8 + random() * .7;
+    placements.push([...beyondRim(Math.cos(angle) * FLOOR_X * scale, Math.sin(angle) * FLOOR_Z * scale, width * .6 + .4), width, 7 + random() * 11]);
   }
   const forest = new THREE.InstancedMesh(geometry, tall, placements.length);
   placements.forEach(([x, z, width, height], index) => {
@@ -1633,9 +1635,8 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
     updates.push((dt, sim) => drift(dt, time.value, area === 'lungs' && sim?.organ?.phase === 'active' ? -3 : 0));
   }
 
-  // The landmarks draw from their own seed so the rest of the layout stays as it was.
   const landmarks = addLandmarks(area, root, {
-    random: seeded([...area].reduce((sum, char) => sum * 37 + char.charCodeAt(0), 11) >>> 0), time,
+    random: seeded(landmarkSeed(area)), time,
     place: placement(seeded(91), nodes, obstacles, floorHeight, keepOff), light: { color: shaftColor, landings: shafts.landings },
   });
   updates.push((dt, sim) => landmarks.update(time.value, sim, dt));
