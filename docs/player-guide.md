@@ -363,7 +363,8 @@ Biological pathogens lunge, latch or spit:
 - **Lungers** coil, then leap at a fixed landing point. Viruses coil before lunging; step sideways during the windup to evade.
 - **Latchers** ignore your suit, grab a tissue node and tear. Bacilli head straight for the tissue, brace, and tear until you dislodge them.
 - **Ranged** pathogens hang back and spit. Spores swell before spitting a slow projectile; step sideways during the windup.
-- **Shellbacks** guard their front. Aim for exposed tissue from the side or rear.
+- **Shellbacks** guard their front with a shield of plates that flashes as it turns a shot. Aim for the bare, smouldering body from the side or rear.
+- **Wind-ups** can be read across the arena: a pathogen draws back and its outline burns brighter until it strikes, and a Nanonaut's sight glints just before it fires.
 - **Splitters** break into two smaller attackers on death, so keep the area in sight after the first kill.
 - **Grip Phages** hunt suits, not tissue. A green phage that senses suits all around it, it leaps at your visor and, if the pounce lands, **clings to it**: your visor is smeared with its fluid, you move at about half speed, and your suit drains (about 2.5% a second on Medium). An alarm under the crosshair names your bash control, and on touchscreens the bash button glows red. **Bash it off** (it is thrown back and stunned), shoot it point-blank, or stun it; it lets go by itself after about four and a half seconds. Each wave that brings them brings a couple, not a swarm. Dashing through the pounce's dodge window stops it latching, and only one can hold a suit at a time.
 
