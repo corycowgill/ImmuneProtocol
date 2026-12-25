@@ -15,7 +15,7 @@ import { ARENA_GROWTH, beyondRim, grow } from './arena-scale.mjs';
 import { wallMargin } from './arena-scene.mjs';
 import { BRONCHUS_MOUTHS, BRONCHUS_REACH, behindStands, roofScale, sweepClear } from './landmarks.mjs';
 import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
-import { ball, colony, crater, films, joined, morphing, papillae, rooted, spreadPlatelet, swell, turned, withRoot } from './ground-growth.mjs';
+import { ball, colony, crater, films, joined, morphing, papillae, rooted, ROOTED_ORDER, spreadPlatelet, swell, turned, withRoot } from './ground-growth.mjs';
 import { floorLayout } from './floor-layout.mjs';
 import { seeded, bioMaterial, tissueSheen, addSway, lumpySphere, redCellGeometry, mergeGeometries, tube, taperedTube, tectorialMembrane, SplineCurve } from './level-props.mjs';
 import { leavesCover } from './post-fx.mjs';
@@ -1348,6 +1348,7 @@ export function addLevelDetails(area, root, { time, nodes = [], obstacles = [], 
   const flavour = FLAVOUR[area]?.(group, random, place);
   const cover = groundCover(group, random, place, area);
   keepClear = () => true;
+  group.traverse(piece => { if (piece.material?.userData.rooted) piece.renderOrder = ROOTED_ORDER; });
   return (high, fraction = 1) => {
     if (typeof quality === 'function') quality(high);
     small(high, fraction);

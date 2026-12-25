@@ -67,12 +67,15 @@ const vertexBody = (sway, drape) => /* glsl */ `
 // Gives a standard or physical material its roots. `own` is how much of the body's colour is the
 // material's own; the rest is the floor's, lifted. The pieces must carry the `root` attribute.
 // Drawn with the see-through things so the skirt can fade, but solid everywhere else: it writes
-// depth and goes before the floor's decals and films (which draw at higher orders).
+// depth and goes before all of them (ROOTED_ORDER), or a piece behind a crystal, which writes none,
+// would be painted over it. Only the floor's own decals, which it stands on, come first.
 // `shade`: how bright the body is at its foot (it is full at the top).
 // `drape`: for forms metres across, which follow the ground under every corner (they are placed
 // upright, at the floor's height at their middle).
+export const ROOTED_ORDER = -.5;
 export function rooted(material, { own = .5, lift = 1.35, shade = .55, sway = 0, time = null, drape = false } = {}) {
   material.transparent = true;
+  material.userData.rooted = true;
   leavesCover(material);
   const uniforms = { rootOwn: { value: own }, rootLift: { value: lift }, rootShade: { value: shade }, rootSway: { value: sway }, rootTime: time ?? { value: 0 }, rootPush: SWAY_PUSH };
   material.onBeforeCompile = shader => {

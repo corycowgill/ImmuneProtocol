@@ -817,7 +817,7 @@ function placeOnRing(patrol, ring, angle, random) {
 
 // ---------------------------------------------------------------- small intestine
 
-function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
+function villusForest(root, time, random, nodes, obstacles, keepOff, { pathDistance }) {
   // Bent onto the coarser finger before it takes its place (ground-growth.mjs).
   const finger = (rows, radial) => turned(fingerGeometry(rows, radial), radial, rows);
   const whole = morphing([[finger(16, 14), 300], [finger(8, 7), 0]]);
@@ -863,7 +863,9 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
       const r = Math.sqrt(random()) * .98;
       x = Math.cos(angle) * FLOOR_X * r;
       z = Math.sin(angle) * FLOOR_Z * r;
-    } while (nodes.some(node => Math.hypot(node.x - x, node.z - z) < 4.2) || pathDistance(x, z) < 1.1);
+      // (Nor under a terrace or a ledge: it would grow up through the step.)
+    } while (nodes.some(node => Math.hypot(node.x - x, node.z - z) < 4.2) || pathDistance(x, z) < 1.1 ||
+      keepOff.some(([ox, oz, radius]) => Math.hypot(ox - x, oz - z) < radius + .2));
     const height = .35 + random() ** 2 * 1.2;
     const width = .16 + random() * .16;
     tempE.set((random() - .5) * .3, random() * TAU, (random() - .5) * .3);
@@ -1637,7 +1639,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
   }
 
   if (area === 'intestines') {
-    const setGrass = villusForest(root, time, random, nodes, obstacles, floorLayout(area, { nodes, obstacles, keepOff }));
+    const setGrass = villusForest(root, time, random, nodes, obstacles, keepOff, floorLayout(area, { nodes, obstacles, keepOff }));
     const drift = nutrientDrift(root, glow, 500, random, 0xffe2a0);
     updates.push((dt, sim) => drift(dt, time.value, sim?.organ?.phase === 'active' ? 2 : 0));
     updates.quality = setGrass;
