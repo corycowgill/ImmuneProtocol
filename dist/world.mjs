@@ -45,8 +45,8 @@ import { ENEMY_MODELS, animatePathogen, loadEnemyModels, pathogenMotion, setMach
 // red and amber organs (their shadows turn violet), candlelight in the blue ones. The number is its
 // strength on pathogens.
 const RIM_LIGHTS = {
-  artery: [0xa8e4ff, .5], junction: [0xa8e4ff, .5], heart: [0xa8e4ff, .48], lungs: [0xc8f0ff, .42], stomach: [0xa0e8ff, .45],
-  intestines: [0xa8e8ff, .45], colon: [0xa8e0ff, .45], lymph: [0xffd09c, .5], ear: [0xffd0a0, .5], brain: [0xffdca4, .5],
+  artery: [0xc8e4ff, .9], junction: [0xc8e4ff, .9], heart: [0xc8e4ff, .8], lungs: [0xc8f0ff, .5], stomach: [0xa8e8ff, .6],
+  intestines: [0xa8e8ff, .55], colon: [0xa8e0ff, .6], lymph: [0xffd09c, .55], ear: [0xffd0a0, .55], brain: [0xffdca4, .6],
 };
 import { presets, qualityFor } from './graphics-presets.mjs';
 import { RenderScale } from './render-scale.mjs';
@@ -269,14 +269,15 @@ export class World {
     this.weaponKey.shadow.camera = new THREE.OrthographicCamera(-.87, .87, .87, -.87, .05, 5);
     this.weaponKey.shadow.bias = -.00025;
     this.weaponKey.shadow.normalBias = .003;
-    this.weaponRim = new THREE.DirectionalLight(0xaed5db, 2.4);
+    // The rim draws the bright line along the top of the weapon; setArea gives it the arena's rim colour.
+    this.weaponRim = new THREE.DirectionalLight(0xaed5db, 4.5);
     this.weaponRim.position.set(.7, .8, -.6);
     const weaponBounce = this.weaponBounce = new THREE.DirectionalLight(0xffd8c7, 1.24);
     weaponBounce.position.set(-.95, .28, .8);
     this.weaponFlash = new THREE.PointLight(0xffc776, 0, 2.3, 2);
     // A soft fill from the eye, so faces turned toward the camera (the back of the receiver in
     // aim-down-sights) read as gunmetal instead of black.
-    const weaponFill = new THREE.DirectionalLight(0xdfe6ea, 1.4);
+    const weaponFill = new THREE.DirectionalLight(0xdfe6ea, 1.1);
     weaponFill.position.set(.1, .25, 1);
     this.weaponScene.add(this.weaponKey, this.weaponKey.target, this.weaponRim, weaponBounce, weaponFill, this.weaponFlash);
     this.weaponPose = {

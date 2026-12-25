@@ -52,7 +52,7 @@ const PROFILES = {
     seed: 57839, floor: 0x8a98a4, wall: 0x4c7080, ceiling: 0x3e6478,
     background: 0x061016, fog: 0x0e2430, density: .024, back: 0xfff2dc, key: 0x58c8e0,
     low: 0x0c2430, accent: 0xffe0b8, atmosphere: 0xadcce5, hazard: 0x8fe9ea,
-    light: { sky: 0x60a8d0, ambient: .64, backlight: 1.6, fill: 1.1, warm: 280, anatomy: 0xaaceda },
+    light: { sky: 0x60b0c8, ambient: .64, backlight: 1.6, fill: 1.1, warm: 280, anatomy: 0xaaceda },
   },
   brain: {
     surfaces: ['neural', 'neural', 'neural'],

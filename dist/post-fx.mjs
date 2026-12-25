@@ -90,7 +90,7 @@ export const LOOKS = Object.freeze({
   // Navy and ivory: a pale floor under warm light in a night-blue chamber.
   lymph: { ...BASE, exposure: 1, saturation: 1.02, contrast: 1.45, tint: [.97, 1, 1.04], lift: [0, 0, .0015], gain: [1, 1, 1.02], mist: [.12, .18, .36], mistDensity: .013, mistHeight: 1.6, lampHaze: .25, shadowTone: [0, .0006, .004], highlightTone: [.014, .007, -.01] },
   // Cold teal and slate: a deep-sea cave with one pale pool of light.
-  ear: { ...BASE, exposure: .9, saturation: 1.08, contrast: 1.5, tint: [.92, 1.02, 1.04], lift: [0, .0005, .001], gain: [1, 1.01, 1.01], mist: [.09, .22, .28], mistDensity: .013, lampHaze: .25, shadowTone: [0, .0014, .003], highlightTone: [.014, .007, -.01] },
+  ear: { ...BASE, exposure: .9, saturation: 1.08, contrast: 1.5, tint: [.92, 1.02, 1.04], lift: [0, .0005, .001], gain: [.98, 1.01, .92], mist: [.09, .22, .28], mistDensity: .013, lampHaze: .25, shadowTone: [0, .0014, .003], highlightTone: [.014, .007, -.01] },
   // Deep violet and blue, lit warm: the floor is the bright stage, the far side sinks into night.
   brain: { ...BASE, exposure: 1.05, contrast: 1.45, bloom: .68, saturation: 1, tint: [.96, .98, 1.06], lift: [0, 0, .001], gain: [1.02, .98, 1.05], mist: [.14, .15, .4], mistDensity: .012, lampHaze: .25, shadowTone: [0, .0005, .004], highlightTone: [.02, .008, -.012] },
 });
