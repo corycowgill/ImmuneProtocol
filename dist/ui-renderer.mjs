@@ -1,5 +1,5 @@
 import { CJK, isNonLatin, translate, upper, verbatim } from './i18n.mjs';
-import { fitLine, fitSize, lines, intersect, clamp } from './ui-core.mjs';
+import { fitLine, fitSize, lines, spacing, intersect, clamp } from './ui-core.mjs';
 import { DANGER, UI_THEME, nodeColor, uiFace, uiLineHeight } from './ui-theme.mjs';
 import { TIERS } from './achievements.mjs';
 import { KEYCAP, keycap } from './hud-feed.mjs';
@@ -540,7 +540,9 @@ export class CanvasUiRenderer {
       this.box(r, on ? '#1c2d27f0' : active ? '#1a272ff0' : '#111b22e6', focused ? t.green : on ? color : t.line);
       const size = Math.min(r.w - 16, r.h - 30);
       this.emblem(item.src, r.x + r.w / 2, r.y + 8 + size / 2, size / 2, on ? color : '#ffffff30');
-      this.text(item.text, { x: r.x + 4, y: r.y + r.h - 20, w: r.w - 8, h: 14 }, fitLine(item.text, r.w - 8, this.measure, 10, 600, 7.5), on ? color : t.muted, 600, 'center', 1, 1.2);
+      // A name too long for one row under its emblem takes two.
+      if (this.measure(item.text, 7.5, 600) > r.w - 8) this.centred(item.text, { x: r.x + 4, y: r.y + r.h - 22, w: r.w - 8, h: 20 }, 8, on ? color : t.muted, 600, 'center', { leading: 1.15 });
+      else this.text(item.text, { x: r.x + 4, y: r.y + r.h - 20, w: r.w - 8, h: 14 }, fitLine(item.text, r.w - 8, this.measure, 10, 600, 7.5), on ? color : t.muted, 600, 'center', 1, 1.2);
       if (item.disabled) {
         // A boss emblem still to be earned; the item draws faded, the lock at full strength.
         c.globalAlpha = 1;
@@ -847,11 +849,14 @@ export class CanvasUiRenderer {
     const x = art.x + side + 14, w = r.x + r.w - 12 - x;
     this.text(item.text, { x, y: r.y + 11, w, h: 22 }, fitLine(item.text, w, this.measure, 16, 700, 12), earned ? t.paper : '#c6d1d5', 700, 'left', 1, 1.25);
     let small = 12;
-    while (small > 10 && lines(item.detail, w, this.measure, small).length > 2) small -= .5;
+    while (small > 8.5 && lines(item.detail, w, this.measure, small).length > 2) small -= .5;
     const used = this.text(item.detail, { x, y: r.y + 34, w, h: 36 }, small, earned ? '#b9c7cc' : t.faint, 500, 'left', 2, 1.4);
     if (item.reward) {
       // Under the description, which takes two lines in most languages.
-      const ry = r.y + (used > 20 ? 70 : 54), reward = upper('REWARD · ' + upper(item.reward)), mono = (text, size, weight) => this.measure(text, size, weight, 'mono');
+      const ry = r.y + (used > 20 ? 70 : 54), mono = (text, size, weight) => this.measure(text, size, weight, 'mono');
+      // The lock or tick beside it says it is a reward where there is no room for the word.
+      let reward = upper('REWARD · ' + upper(item.reward));
+      if (fitLine(reward, w - 17, mono, 9, 700, 6.5, .4) <= 7) reward = upper(item.reward);
       this.icon(earned ? 'check' : 'lock', { x, y: ry, w: 12, h: 12 }, earned ? t.green : t.muted);
       this.text(reward, { x: x + 17, y: ry, w: w - 17, h: 14 }, fitLine(reward, w - 17, mono, 9, 700, 6.5, .4), earned ? t.green : t.muted, 700, 'left', 1, 1.3, 'mono', .4);
     }
@@ -1051,7 +1056,10 @@ export class CanvasUiRenderer {
     const x = r.x + 34, w = r.w - 44 - timeW, both = item.detail && !compact;
     if (time) this.label(time, { x: r.x + r.w - 10 - timeW, y: r.y, w: timeW, h: r.h - 3 }, timeSize, item.urgent ? '#ffd9c4' : color, 800, 'right');
     const title = upper(item.text), size = fitLine(title, w, this.measure, compact ? 11 : 12.5, 700, 8.5, .5);
-    const used = this.label(title, { x, y: r.y + (both ? r.h < 40 ? 2 : 5 : 0), w, h: both ? 17 : r.h - 3 }, size, '#fff3e2', 700, 'left', { tracking: .5 }) ?? 0;
+    // A quiet strip on an upright phone is narrow: a warning too long for its one row takes two.
+    const wraps = !both && this.measure(title, size, 700) + spacing(title, .5) > w;
+    if (wraps) this.centred(title, { x, y: r.y, w, h: r.h - 3 }, 9, '#fff3e2', 700, 'left', { leading: 1.2 });
+    const used = wraps ? w : this.label(title, { x, y: r.y + (both ? r.h < 40 ? 2 : 5 : 0), w, h: both ? 17 : r.h - 3 }, size, '#fff3e2', 700, 'left', { tracking: .5 }) ?? 0;
     if (both) this.label(item.detail, { x, y: r.y + r.h - (r.h < 40 ? 19 : 21), w, h: 15 }, fitLine(item.detail, w, this.measure, 11.5, 600, 9), color, 600);
     // On one line the detail shows only whole.
     else if (item.detail && this.measure(item.detail, 11, 600) <= w - used - 8) this.label(item.detail, { x: x + used + 8, y: r.y, w: w - used - 8, h: r.h - 3 }, 11, color, 600);

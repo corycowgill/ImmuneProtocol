@@ -30,6 +30,16 @@ export function nextAnnouncement() {
   announce(next.title, next.detail, next.duration, next.tone);
   if (next.sound) session.audio.play(next.sound);
 }
+// A boss's fall is read before the countdown takes over the centre of the screen: for this long in all,
+// half the countdown. hud.mjs drawWaveOutro waits for it.
+const FALL_SECONDS = 2;
+function startCountdown() {
+  const { banner } = hudFeed, read = banner ? banner.duration - session.announcementTimer : 0;
+  if (!banner?.fall || read >= FALL_SECONDS) return clearAnnouncement();
+  hudFeed.bannersNext.length = 0;
+  Object.assign(banner, { detail: banner.fall, duration: FALL_SECONDS });
+  session.announcementTimer = FALL_SECONDS - read;
+}
 export function clearAnnouncement() {
   hudFeed.banner = null;
   hudFeed.bannersNext.length = 0;
@@ -57,6 +67,9 @@ export function applyEvents() {
       observe(step.events, step.clock);
       tell(step.events.filter(lasting), SILENT);
     }
+    // Of the news that queued up meanwhile only the last still holds, so it shows at once.
+    const { bannersNext } = hudFeed;
+    if (bannersNext.length) { bannersNext.splice(0, bannersNext.length - 1); nextAnnouncement(); }
   }
   if (events.length && events[0] !== observedStep) {
     observedStep = events[0];
@@ -104,10 +117,7 @@ function tell(events, audio) {
     if (event.type === 'checkpoint' && event.stage === 'restored' && session.onlineRun) {
       announce(event.airway ? 'THE AIRWAY' : 'WAVE ' + pad(event.wave), 'SQUAD RESUMED FROM CHECKPOINT', 3.2);
     }
-    if (event.type === 'outro') {
-      // The countdown banner takes over the centre of the screen.
-      clearAnnouncement();
-    }
+    if (event.type === 'outro') startCountdown();
     if (event.type === 'suit' && event.stage === 'revive') {
       const revived = session.sim.players?.find(player => player.id === event.targetId);
       if (event.targetId === session.sim.player.id) announce('SUIT REVIVED', 'BACK IN THE FIGHT', 2.5, 'good');
@@ -150,7 +160,7 @@ function tell(events, audio) {
     } else if (event.type !== 'mission' && event.type !== 'ping' && !event.echo) audio.play(event);
     if (event.type === 'boss') {
       if (event.stage === 'defeated') {
-        announce('MEGA VIRUS DOWN', 'CLEAR SURVIVING PATHOGENS', 2.5, 'good');
+        announce('MEGA VIRUS DOWN', session.sim.enemies.length ? 'CLEAR SURVIVING PATHOGENS' : '', 2.5, 'good');
       }
     }
     if (event.type === 'airway') {
@@ -183,7 +193,9 @@ function tell(events, audio) {
       if (event.stage === 'defeated') {
         if (!ownSounds) audio.play({ type: 'boss', stage: 'defeated', x: event.x, z: event.z });
         hudFeed.bannersNext.length = 0;
-        announce(event.name.toUpperCase() + ' DOWN', session.sim.enemies.length ? 'CLEAR WHAT IS LEFT' : '+2,500 SCORE', 3, 'good');
+        const score = event.boss === 'nanobot' ? '+5,000 SCORE' : '+2,500 SCORE';
+        announce(event.name.toUpperCase() + ' DOWN', session.sim.enemies.length ? 'CLEAR WHAT IS LEFT' : score, 3, 'good');
+        hudFeed.banner.fall = score;
       }
       if (!ownSounds && event.stage === 'ability' && ['charge', 'slam', 'pull', 'pulse-warning', 'burrow', 'volley'].includes(event.ability)) {
         audio.play({ type: 'boss', stage: 'warning', x: event.x, z: event.z });
@@ -211,12 +223,12 @@ function tell(events, audio) {
         announce('ANTIBODY CACHE SECURED', collector && collector.id !== session.sim.player.id ? 'COLLECTED BY ' + (collector.name || 'TEAMMATE').toUpperCase() : 'SUIT PATCHED · MAGAZINE FULL · +1 GRENADE · +250', 2.2, 'good');
       }
     }
-    if (event.type === 'turret') {
+    // Only your own turret's and drone's orders are announced.
+    if (event.type === 'turret' && !teammate) {
       if (event.stage === 'deployed') announce('AUTO-TURRET ONLINE', 'COVERING THIS POSITION', 1.8);
       if (event.stage === 'redeployed' || event.stage === 'moved') announce('AUTO-TURRET REPOSITIONED', 'COVERING THE NEW POSITION', 1.5);
       if (event.stage === 'invalid') announce('PLACEMENT BLOCKED', 'FACE CLEAR GROUND AND TRY AGAIN', 1.8);
     }
-    // Only your own drone's orders are announced.
     if (event.type === 'drone' && (event.playerId == null || event.playerId === session.sim.player?.id)) {
       if (event.stage === 'stationed') announce('MEDIC DRONE STATIONED', 'MENDING AROUND THIS SPOT', 1.6);
       if (event.stage === 'following') announce('MEDIC DRONE RECALLED', 'FOLLOWING YOUR SUIT', 1.4);

@@ -25,7 +25,7 @@ function inHazard(hazard, x, z) {
     : Math.abs(x - hazard.x) < hazard.width / 2 + 2 && Math.abs(z - hazard.z) < hazard.depth / 2 + 2;
 }
 
-// A spot on the outer ring of the arena that is away from nodes, suits, obstacles and the hazard.
+// A spot on the outer ring of the arena that is away from nodes, suits, turrets, obstacles and the hazard.
 // The search is a fixed sequence, so the same wave offers the same sites.
 function farSite(sim, arena, salt, taken) {
   let fallback = null;
@@ -39,7 +39,7 @@ function farSite(sim, arena, salt, taken) {
     const suitGap = Math.min(...sim.activeSuits().map(({ player }) => Math.hypot(player.x - x, player.z - z)));
     const siteGap = Math.min(Infinity, ...taken.map(site => Math.hypot(site.x - x, site.z - z)));
     const blocked = [...sim.obstacles, ...(sim.suitScenery ?? [])].some(([ox, oz, size]) => Math.hypot(ox - x, oz - z) < size + 3) ||
-      inHazard(sim.organMission?.hazard, x, z);
+      (sim.turrets ?? []).some(turret => Math.hypot(turret.x - x, turret.z - z) < NEST.solid + 1) || inHazard(sim.organMission?.hazard, x, z);
     if (!blocked && siteGap >= SITE_SPACING && nodeGap > fallbackGap) {
       fallback = { x, z };
       fallbackGap = nodeGap;

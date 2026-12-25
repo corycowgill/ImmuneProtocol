@@ -1,7 +1,7 @@
 // How the scripted players decide what to do: aiming, steering, dodging hazards and boss attacks,
 // and going to objectives. Shared by the headless balance runs (balance-bot.mjs) and the browser
 // playthrough check (tools/performance/soak.mjs), which is why it has no Node-only imports.
-import { ARENA, withinHazard } from '../../dist/simulation.mjs';
+import { ARENA, TISSUE_SOLID_RADIUS, withinHazard } from '../../dist/simulation.mjs';
 import { HAZARD_CLEARANCE, groundHeight, terrainFor } from '../../dist/terrain.mjs';
 import { HEART_VALVES } from '../../dist/heart-chamber.mjs';
 import { grippedBy } from '../../dist/grip-phage.mjs';
@@ -11,12 +11,12 @@ import { clearSegment } from '../../dist/ai-navigation.mjs';
 let obstacles = [];
 export function setObstacles(list) { obstacles = list; }
 
-function steer(player, x, z, input, sprint) {
+function steer(player, x, z, input, sprint, solids = obstacles) {
   let dx = x - player.x;
   let dz = z - player.z;
   const distance = Math.hypot(dx, dz);
   if (distance < .3) return;
-  for (const [ox, oz, size] of obstacles) {
+  for (const [ox, oz, size] of solids) {
     const tx = ox - player.x;
     const tz = oz - player.z;
     const gap = Math.hypot(tx, tz);
@@ -180,6 +180,50 @@ function hiddenByTissue(sim, player, enemy) {
   return sim.traceRay(player, { x: dx / length, y: dy / length, z: dz / length }, true, sim.weapon).target !== enemy;
 }
 
+// The rules in think() weigh each moment afresh, so the last few pathogens can pull a bot back and
+// forth for good: towards a Shellback's back, off to the node under more pressure, and back again.
+// A player would pick one and finish it. After STALL seconds in which nothing in the field was hurt,
+// the bot does that: it walks to the nearest spot from which one pathogen can be hit, whatever the
+// other rules say, and stays on it until it is dead (or HUNT seconds have not been enough).
+const STALL = 15, HUNT = 25;
+const hittable = enemy => enemy.boss !== 'nanobot' && !(enemy.relayTo != null && !(enemy.relayScale > 0));
+const facedBy = (guard, spot) => guard.type === 'guard' &&
+  (spot.x - guard.x) * Math.sin(guard.heading) + (spot.z - guard.z) * Math.cos(guard.heading) > .5 * distance(guard, spot);
+const open = (sim, spot, enemy) => !facedBy(enemy, spot) && (enemy.boss ? clearSegment(obstacles, spot, enemy) : !hiddenByTissue(sim, spot, enemy));
+function hunt(sim, enemies, memory, clock, input) {
+  const { player } = sim;
+  // The heart's valves and the Mega Virus open on their own clock; think() waits for them.
+  if (sim.valve || (sim.boss && sim.boss.state !== 'defeated')) return false;
+  let sum = 0;
+  for (const enemy of sim.enemies) sum += enemy.health + 1000;
+  // Mending tissue is progress too, and there is nothing to finish while nothing is in the field.
+  if (sum !== memory.field || !enemies.length || sim.repairing) { memory.field = sum; memory.movedAt = clock; }
+  if (memory.hunted && (!sim.enemies.includes(memory.hunted) || memory.hunted.hidden || clock > memory.huntUntil)) memory.hunted = null;
+  if (!memory.hunted) {
+    if (clock - (memory.movedAt ??= clock) < STALL) return false;
+    const rested = enemies.filter(enemy => hittable(enemy) && enemy !== memory.lastHunted);
+    memory.hunted = memory.lastHunted = rested.sort((a, b) => distance(a, player) - distance(b, player))[0] ?? null;
+    if (!memory.hunted) return false;
+    memory.huntUntil = clock + HUNT;
+    memory.movedAt = clock;
+  }
+  const prey = memory.hunted, clear = open(sim, player, prey);
+  aim(player, prey, .03 + distance(prey, player) * .0012);
+  input.fire = clear && distance(prey, player) < 40;
+  if (clear && distance(prey, player) < 14) return true;
+  const reach = (prey.radius ?? 1) + 4, solids = [...obstacles, ...sim.nodes.map(node => [node.x, node.z, TISSUE_SOLID_RADIUS])];
+  let goal = null;
+  for (let k = 0; k < 16; k++) {
+    const angle = k / 16 * Math.PI * 2;
+    const spot = { x: prey.x + Math.cos(angle) * reach, y: player.y, z: prey.z + Math.sin(angle) * reach };
+    if (Math.hypot(spot.x / ARENA.x, spot.z / ARENA.z) > .97 || solids.some(([x, z, size]) => Math.hypot(spot.x - x, spot.z - z) < size + .3)) continue;
+    if (open(sim, spot, prey) && !(goal && distance(goal, player) <= distance(spot, player))) goal = spot;
+  }
+  goal ??= prey;
+  steer(player, goal.x, goal.z, input, distance(goal, player) > 8, solids);
+  return true;
+}
+
 export function think(sim, rover, memory, clock) {
   const { player } = sim;
   const input = {};
@@ -194,6 +238,7 @@ export function think(sim, rover, memory, clock) {
   // between its two bosses).
   const cache = !enemies.length && player.health < 90 ? sim.pickups?.[0] : null;
   if (cache) { steer(player, cache.x, cache.z, input, true); return input; }
+  if (hunt(sim, enemies, memory, clock, input)) return input;
   const pressure = node => enemies.filter(enemy => enemy.node === node && distance(enemy, node) < 14).length *
     (1 + (100 - node.health) / 50);
   const node = [...sim.nodes].sort(rover

@@ -82,6 +82,10 @@ export const TISSUE_BLOCK_RADIUS = 1.15;
 // lobes and shell at waist height) plus the suit itself. The low roots around it stay walkable.
 export const TISSUE_SOLID_RADIUS = 1.85;
 
+// How near a tissue node's centre a pathogen strikes it from: any nearer and the node's core, which
+// stops shots, would hide it from every side.
+const TISSUE_STRIKE = 1.3;
+
 // Puts whatever is inside a circle at the nearest place on its edge.
 function keepOff(actor, x, z, radius) {
   const dx = actor.x - x;
@@ -595,6 +599,10 @@ export class Simulation {
     })) return null;
     if (this.nodes.some(node => Math.hypot(point.x - node.x, point.z - node.z) < 1.9)) return null;
     if (this.gash && Math.hypot(point.x - this.gash.x, point.z - this.gash.z) < 1.6) return null;
+    // Nor inside what a suit walks up to and stops at (keepOffNodes): a brood nest, which would hide
+    // it, or the stomach's valves and lower passage.
+    if (this.enemies.some(enemy => enemy.nest && Math.hypot(point.x - enemy.x, point.z - enemy.z) < NEST.solid)) return null;
+    if (this.area === 'stomach' && GASTRIC_SOLIDS.some(([x, z, size]) => Math.hypot(point.x - x, point.z - z) < size)) return null;
     return point;
   }
 
@@ -2114,6 +2122,9 @@ export class Simulation {
       if (enemy.encounterOrder) fragment.encounterOrder = { ...enemy.encounterOrder,
         approach: { ...enemy.encounterOrder.approach }, reached: true, fragment: true };
       this.confineToRim(fragment);
+      // A splitter dies with its body against the tissue: neither half may be left inside, where no shot
+      // could reach it and the wave could not end.
+      for (const node of this.nodes) keepOff(fragment, node.x, node.z, TISSUE_STRIKE);
       this.enemies.push(fragment);
     }
   }
@@ -2439,7 +2450,8 @@ export class Simulation {
       const dx = enemy.x - target.x;
       const dz = enemy.z - target.z;
       const distance = Math.max(0.01, Math.hypot(dx, dz));
-      const offset = Math.min(distance, targetName === 'tissue' ? 1.3 : POUNCE.reach);
+      // One already inside the tissue comes back out to strike.
+      const offset = targetName === 'tissue' ? TISSUE_STRIKE : Math.min(distance, POUNCE.reach);
       enemy.attackPoint.x += dx * offset / distance;
       enemy.attackPoint.z += dz * offset / distance;
     }

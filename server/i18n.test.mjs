@@ -160,3 +160,17 @@ test('a callsign keeps its spelling and only the remark after it is translated',
   assert.equal(translate('Bertram (away)'), 'Bertram (away)');
   useLocale('en', null);
 });
+
+test('the count over a category of achievements is told in every language', () => {
+  const source = readFileSync(new URL('../dist/achievement-ui.mjs', import.meta.url), 'utf8');
+  assert.match(source, /' of ' \+ items\.length \+ ' unlocked'/);
+  for (const id of ['es', 'de', 'fr', 'zh', 'zh-TW', 'hi']) {
+    useLocale(id, JSON.parse(readFileSync(new URL('../dist/locales/' + id + '.json', import.meta.url))));
+    for (const name of ['Campaign', 'Combat', 'Bosses', 'Support', 'Mastery']) {
+      const text = translate(name + ' · 0 of 9 unlocked');
+      assert.doesNotMatch(text, /\b(of|unlocked)\b/, `${id}: ${text}`);
+      assert.match(text, /0.*9|9.*0/);
+    }
+  }
+  useLocale('en', null);
+});

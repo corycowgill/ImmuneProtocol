@@ -178,7 +178,9 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
     return { stat, row, number, change, fill, delta };
   });
   const fraction = (stat, value) => Math.max(0, Math.min(1, (value - stat.low) / (stat.high - stat.low)));
-  const format = (stat, value) => value.toFixed(stat.digits ?? 0) + (stat.unit ?? '');
+  // "rds" is an English short form; elsewhere the number beside "Magazine" says enough.
+  const unit = stat => stat.unit === ' rds' && language() !== 'en' ? '' : stat.unit ?? '';
+  const format = (stat, value) => value.toFixed(stat.digits ?? 0) + unit(stat);
 
   function drawStats() {
     const current = statsOf(edited());
@@ -214,7 +216,7 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
     for (const stat of statList_()) {
       const difference = Number((stat.value(next, capacity) - stat.value(current, capacity)).toFixed(stat.digits ?? 0));
       if (!difference) continue;
-      const text = (difference > 0 ? '+' : '−') + Math.abs(difference).toFixed(stat.digits ?? 0) + (stat.unit ?? '') + ' ' + (language() === 'en' ? stat.name.toLowerCase() : translate(stat.name));
+      const text = (difference > 0 ? '+' : '−') + Math.abs(difference).toFixed(stat.digits ?? 0) + unit(stat) + ' ' + (language() === 'en' ? stat.name.toLowerCase() : translate(stat.name));
       (difference * stat.better > 0 ? pros : cons).push(text);
     }
     return { pros, cons };

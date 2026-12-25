@@ -6,7 +6,8 @@ import { baseFloorHeight, floorHeight, setTerrainArea, wallMargin } from '../dis
 import { roofHeight } from '../dist/landmarks.mjs';
 import { createLevelProps } from '../dist/level-props.mjs';
 import { solidGround } from '../dist/solids.mjs';
-import { planFieldObjectives, stepFieldObjectives } from '../dist/field-objectives.mjs';
+import { NEST, planFieldObjectives, stepFieldObjectives } from '../dist/field-objectives.mjs';
+import { GASTRIC_SOLIDS } from '../dist/gastric.mjs';
 import * as THREE from '../dist/vendor/three.module.js';
 import { RIM, beyondRim } from '../dist/arena-scale.mjs';
 import { createOrganEnvironment } from '../dist/organ-world.mjs';
@@ -139,6 +140,35 @@ test('a turret is never set down inside a great vessel', () => {
     if ([[off, 0], [-off, 0], [0, off], [0, -off]].some(([dx, dz]) => sim.turretGround({ x: x + dx, z: z + dz + 2.2, yaw: 0 }))) clear++;
   }
   assert.ok(clear > 10, 'and still goes down beside one');
+});
+
+// Walks a suit straight at a point from every side until it stops, then asks where its turret would go.
+function turretBeside(sim, x, z) {
+  const { player } = sim, gaps = [];
+  for (let side = 0; side < 24; side++) {
+    const angle = side / 24 * Math.PI * 2;
+    Object.assign(player, { x: x + Math.cos(angle) * 9, z: z + Math.sin(angle) * 9, yaw: Math.atan2(Math.cos(angle), Math.sin(angle)) });
+    sim.ability = undefined;
+    for (let i = 0; i < 60; i++) sim.movePlayer(1 / 30, { moveZ: 1 });
+    const point = sim.turretGround(player);
+    gaps.push(point ? Math.hypot(point.x - x, point.z - z) : Infinity);
+  }
+  return gaps;
+}
+
+test('a turret is never set down inside a brood nest or the stomach\'s valves and passage', () => {
+  const sim = new Simulation('stomach', { ai: { seed: 2 } });
+  sim.start(); sim.tutorial = null; sim.phase = 'combat';
+  for (const [x, z, radius] of GASTRIC_SOLIDS) for (const gap of turretBeside(sim, x, z)) assert.ok(gap >= radius, `${gap.toFixed(2)} m from a valve at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+  const field = new Simulation('colon', { ai: { seed: 2 } });
+  field.start(); field.tutorial = null; field.phase = 'combat';
+  const nest = field.createEnemy(NEST.model, 0, 0, field.nodes[0], NEST);
+  field.enemies = [Object.assign(nest, { nest: true })];
+  for (const gap of turretBeside(field, nest.x, nest.z)) assert.ok(gap >= NEST.solid, `${gap.toFixed(2)} m from a nest`);
+  const onIt = { x: nest.x, z: nest.z + 2.2, yaw: 0 };
+  assert.equal(field.turretGround(onIt), null);
+  field.enemies = [];
+  assert.ok(field.turretGround(onIt), 'and that ground is free again once the nest is gone');
 });
 
 test('scenery is moved clear of the edge a suit can walk to, straight out and no further than it must', () => {
