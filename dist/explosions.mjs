@@ -1,68 +1,47 @@
-// Rocket flights and explosions: fireball, flash, smoke column, ground shockwave, sparks and light.
+// Rocket flights and explosions. A blast is built in layers, each on its own clock: a white-hot
+// core for two frames, a turbulent fireball that burns down to soot, smoke that rolls up out of it
+// and is lit from inside, sparks that arc and bounce, a skirt of dust racing out along the ground
+// behind the shock ring, clods of tissue thrown clear, and the light all of it casts. The soft
+// parts are one instanced draw (fx-sprites.mjs), which deaths, impacts and abilities share.
 import * as THREE from './vendor/three.module.js';
+import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { groundRing, layRing } from './ground-ring.mjs';
+import { CORE, GLOW, PUFF, SpriteBatch } from './fx-sprites.mjs';
 
-function radialTexture(stops, size = 128) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const context = canvas.getContext('2d');
-  const gradient = context.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  for (const [offset, color] of stops) gradient.addColorStop(offset, color);
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, size, size);
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  return map;
-}
+const TAU = Math.PI * 2;
+const SPRITES = 224;
+// A rocket clears the tube before it is drawn, and its flame burns clear of the visor.
+const ROCKET_CLEAR = 1.2, FLAME_CLEAR = 2, TRAIL_STEP = .75;
 
-// A smoke puff with real structure: value-noise fBm, domain-warped so it curls, with a ragged
-// edge and a denser core, instead of a soft round disc. Every puff is drawn at a random rotation.
-function smokeTexture(size = 256) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const context = canvas.getContext('2d');
-  let seed = 913;
-  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const grid = 32, lattice = Array.from({ length: grid * grid }, random);
-  const smooth = t => t * t * (3 - 2 * t);
-  const noise = (x, y) => {
-    const xi = Math.floor(x), yi = Math.floor(y), xf = smooth(x - xi), yf = smooth(y - yi);
-    const at = (i, j) => lattice[((j % grid + grid) % grid) * grid + ((i % grid + grid) % grid)];
-    const top = at(xi, yi) + (at(xi + 1, yi) - at(xi, yi)) * xf, bottom = at(xi, yi + 1) + (at(xi + 1, yi + 1) - at(xi, yi + 1)) * xf;
-    return top + (bottom - top) * yf;
-  };
-  const fbm = (x, y) => noise(x, y) * .5 + noise(x * 2.03, y * 2.03) * .27 + noise(x * 4.1, y * 4.1) * .15 + noise(x * 8.3, y * 8.3) * .08;
-  // Test stubs (node) provide a canvas without pixel access; the texture is then left blank.
-  if (!context.createImageData) return new THREE.CanvasTexture(canvas);
-  const image = context.createImageData(size, size);
-  for (let py = 0; py < size; py++) {
-    for (let px = 0; px < size; px++) {
-      const u = px / size * 2 - 1, v = py / size * 2 - 1;
-      const wx = fbm(u * 2.2 + 5.1, v * 2.2 + 1.7), wy = fbm(u * 2.2 - 3.3, v * 2.2 + 8.2);
-      const density = fbm(u * 2.6 + wx * 1.6, v * 2.6 + wy * 1.6);
-      const r = Math.hypot(u, v) + (wx - .5) * .5;
-      const falloff = Math.max(0, 1 - Math.pow(Math.max(0, r) / .92, 2.2));
-      const alpha = Math.max(0, Math.min(1, (density - .3) * 1.9)) * falloff;
-      const i = (py * size + px) * 4;
-      const shade = 200 + density * 55;
-      image.data[i] = image.data[i + 1] = image.data[i + 2] = shade;
-      image.data[i + 3] = Math.round(alpha * .62 * 255);
-    }
-  }
-  context.putImageData(image, 0, 0);
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  return map;
-}
+// What a blast burns with (linear colours): `ember` is its fire and the light its smoke catches.
+const BLASTS = {
+  fire: {
+    ember: [1, .29, .05], core: [1, .84, .6], soot: [.1, .076, .064], smoke: [.27, .22, .2],
+    light: 0xffa255, ring: 0xffd9a8, burst: [0xffd27a, 0xff6a2a], sparks: [[1, .66, .26], [1, .36, .08]],
+  },
+  // The antibody grenade: jade plasma, and a thin pale mist where a rocket leaves soot.
+  antibody: {
+    ember: [.04, .62, .3], core: [.6, 1, .84], soot: [.07, .2, .15], smoke: [.2, .36, .3],
+    light: 0x6dffc1, ring: 0x8dffd9, burst: [0xc8ffe8, 0x5affb4], sparks: [[.7, 1, .88], [.15, 1, .55]],
+  },
+};
+const COLOR = new THREE.Color();
+const POINT = new THREE.Vector3();
+const WHITE = [1, 1, 1];
 
 export class ExplosionFX {
-  constructor(scene, { floorHeight = () => 0, burst = () => {} } = {}) {
+  // burst: the round droplets (world.burst); spark: one bouncing streak (TracerPool.spark);
+  // debris: a clod thrown from a point (death-fx.mjs chunks).
+  constructor(scene, { floorHeight = () => 0, burst = () => {}, spark = () => {}, debris = () => {} } = {}) {
     this.scene = scene;
     this.floorHeight = floorHeight;
     this.burst = burst;
-    this.glow = radialTexture([[0, 'rgba(255,255,240,1)'], [.25, 'rgba(255,214,120,.95)'], [.6, 'rgba(255,110,40,.45)'], [1, 'rgba(255,60,20,0)']]);
-    this.flare = radialTexture([[0, 'rgba(255,255,255,1)'], [.2, 'rgba(255,240,200,.8)'], [1, 'rgba(255,200,120,0)']]);
-    this.smoke = smokeTexture();
+    this.spark = spark;
+    this.debris = debris;
+    // The kinds of sprite, by the names the other effects ask for them.
+    this.glow = GLOW;
+    this.flare = CORE;
+    this.smoke = PUFF;
     this.sprites = [];
     this.rings = [];
     this.rockets = [];
@@ -70,80 +49,58 @@ export class ExplosionFX {
     this.shake = 0;
     // The Camera shake option scales every jolt (1 is full strength).
     this.shakeScale = 1;
+    // Low quality draws the same blast from fewer puffs (World.setQuality).
+    this.low = false;
     for (let i = 0; i < 3; i++) {
       const light = new THREE.PointLight(0xffa255, 0, 26, 2);
-      light.userData.remaining = 0;
+      Object.assign(light.userData, { remaining: 0, life: 1, peak: 0, strength: 0, bright: 0, ember: WHITE });
       scene.add(light);
       this.lights.push(light);
     }
-    this.rocketGeometry = this.createRocketGeometry();
     // Fixed pools retain GPU resources between effects. A saturated pool drops only
     // decorative visuals; combat and damage remain authoritative in the simulation.
-    this.spritePool = Array.from({ length: 224 }, () => {
-      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.smoke, transparent: true, depthWrite: false }));
-      sprite.visible = false;
-      scene.add(sprite);
-      return { sprite };
-    });
+    this.batch = new SpriteBatch(scene, SPRITES);
+    this.spritePool = Array.from({ length: SPRITES }, () => ({}));
     // The ground shockwave follows the floor (ground-ring.mjs), so uneven ground never cuts it up.
     this.ringPool = Array.from({ length: 16 }, () => {
-      const ring = new THREE.Mesh(groundRing([[.72, 0], [.86, .9], [1, 0]]), new THREE.MeshBasicMaterial({
+      const ring = new THREE.Mesh(groundRing([[.72, 0], [.93, 1], [1, 0]]), new THREE.MeshBasicMaterial({
         color: 0xffd9a8, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
       ring.frustumCulled = false;
       ring.visible = false;
       scene.add(ring);
       return { ring };
     });
+    const rocket = createRocket();
     this.rocketPool = Array.from({ length: 12 }, () => {
-      const model = this.rocketGeometry.clone();
+      const model = rocket.clone();
       model.visible = false;
       scene.add(model);
-      return { model, start: new THREE.Vector3(), end: new THREE.Vector3() };
+      return { model, start: new THREE.Vector3(), end: new THREE.Vector3(), direction: new THREE.Vector3() };
     });
   }
 
-  createRocketGeometry() {
-    const group = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(.075, .075, .55, 14),
-      new THREE.MeshStandardMaterial({ color: 0xd8d2c2, metalness: .4, roughness: .4 }));
-    body.rotation.x = Math.PI / 2;
-    group.add(body);
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(.075, .2, 14),
-      new THREE.MeshStandardMaterial({ color: 0x75f1b4, emissive: 0x2f9b68, emissiveIntensity: .8, roughness: .3 }));
-    nose.rotation.x = -Math.PI / 2;
-    nose.position.z = -.37;
-    group.add(nose);
-    for (let i = 0; i < 4; i++) {
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(.012, .13, .14), new THREE.MeshStandardMaterial({ color: 0x2c2f33, roughness: .6 }));
-      fin.position.set(Math.cos(i * Math.PI / 2) * .08, Math.sin(i * Math.PI / 2) * .08, .22);
-      fin.rotation.z = i * Math.PI / 2;
-      group.add(fin);
-    }
-    const exhaust = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: this.glow, color: 0xffc070, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
-    }));
-    exhaust.position.z = .38;
-    exhaust.scale.setScalar(.7);
-    group.add(exhaust);
-    return group;
-  }
-
-  sprite(map, { x, y, z }, options) {
+  // One soft sprite. kind: this.glow, this.flare or this.smoke. Options: size and grow in metres
+  // across (per second), or `to`, a size it swells to at once and holds; life, delay and fadeIn (a
+  // share of its life); color, opacity and, for lights, power (past 1 blooms); vx, vy, vz with
+  // drag; fuel, how hot a puff starts out burning, in the `ember` colour; wisp, how torn and thin
+  // it already is when it appears (0 a solid ball, .5 a haze that can be seen through).
+  sprite(kind, { x, y, z }, options) {
     const item = this.spritePool.pop();
     if (!item) return null;
-    const { sprite } = item;
-    const material = sprite.material;
-    material.map = map;
-    material.color.set(options.color ?? 0xffffff);
-    material.blending = options.additive ? THREE.AdditiveBlending : THREE.NormalBlending;
-    material.opacity = options.opacity ?? 1;
-    material.rotation = Math.random() * Math.PI * 2;
-    sprite.visible = true;
-    sprite.position.set(x, y, z);
-    sprite.scale.setScalar(options.size);
-    Object.assign(item, { delay: 0, fadeIn: 0, cool: false, vx: undefined, vy: 0, vz: 0, additive: false, opacity: 1, grow: 0 }, options, { life: options.life, remaining: options.life });
+    Object.assign(item, {
+      delay: 0, fadeIn: 0, vx: 0, vy: 0, vz: 0, drag: 2.2, opacity: 1, grow: 0, to: 0, snap: 10, fuel: 0, cooling: 2.6, spin: .4, wisp: 0, rise: undefined,
+      ember: WHITE, color: 0xffffff, power: kind === PUFF ? 1 : kind === CORE ? 5 : 1.7,
+    }, options, { kind, x, y, z, remaining: options.life, age: options.wisp ?? 0, turn: Math.random() * TAU, seed: Math.random(), depth: 0 });
+    if (Array.isArray(item.color)) COLOR.setRGB(...item.color);
+    else COLOR.set(item.color);
+    item.r = COLOR.r * item.power; item.g = COLOR.g * item.power; item.b = COLOR.b * item.power;
+    item.radius = item.size / 2;
+    item.heat = item.fuel;
+    item.alpha = item.fadeIn ? 0 : item.opacity;
+    item.floor = kind === PUFF ? this.floorHeight(x, z, y) : -1e3;
+    if (Math.random() < .5) item.spin = -item.spin;
     this.sprites.push(item);
-    return sprite;
+    return item;
   }
 
   // A rocket that flies from `start` to `end` over `travel` seconds, trailing smoke.
@@ -151,73 +108,134 @@ export class ExplosionFX {
     const item = this.rocketPool.pop();
     if (!item) return;
     const { model } = item;
-    model.visible = true;
     model.position.copy(start);
     model.lookAt(end);
     model.rotateY(Math.PI);
+    model.visible = false;
     item.start.copy(start);
     item.end.copy(end);
-    Object.assign(item, { travel: Math.max(.03, travel), elapsed: 0, puff: 0, reduceMotion });
+    item.direction.subVectors(end, start);
+    const length = Math.max(.01, item.direction.length());
+    item.direction.divideScalar(length);
+    Object.assign(item, { travel: Math.max(.03, travel), length, elapsed: 0, laid: FLAME_CLEAR, reduceMotion, flame: null, tip: null });
     this.rockets.push(item);
+    if (reduceMotion) return;
+    // The backblast rolls away from the tube to both sides, clear of the line of fire.
+    const { x: dx, z: dz } = item.direction;
+    for (let i = 0; i < (this.low ? 2 : 6); i++) {
+      const side = i % 2 ? 1 : -1, push = 1.1 + Math.random() * 1.6;
+      this.sprite(PUFF, start, {
+        size: .16, to: .5 + Math.random() * .4, snap: 7, life: .55 + Math.random() * .35, opacity: .3, color: [.3, .27, .25], fuel: .55, ember: BLASTS.fire.ember, cooling: 7,
+        vx: -dz * side * push - dx * .8, vy: .25 + Math.random() * .5, vz: dx * side * push - dz * .8, drag: 4,
+      });
+    }
   }
 
-  explode(x, y, z, radius = 5, reduceMotion = false) {
-    const center = { x, y, z };
-    const scale = radius / 5;
-    this.sprite(this.flare, center, { size: 2, grow: 9 * scale, life: .16, additive: true, opacity: 1 });
-    const balls = reduceMotion ? 4 : 11;
-    for (let i = 0; i < balls; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const spread = Math.random() * .9 * scale;
-      this.sprite(this.glow, { x: x + Math.cos(angle) * spread, y: y + Math.random() * .8 * scale, z: z + Math.sin(angle) * spread }, {
-        size: 1.2 * scale, grow: (3.4 + Math.random() * 2.6) * scale, life: .45 + Math.random() * .35, additive: true,
-        color: new THREE.Color().setHSL(.07 + Math.random() * .05, 1, .6), cool: true,
-        vx: Math.cos(angle) * 2.4 * scale, vy: 1.4 + Math.random() * 2, vz: Math.sin(angle) * 2.4 * scale,
+  explode(x, y, z, radius = 5, reduceMotion = false, kind = 'fire') {
+    const blast = BLASTS[kind] ?? BLASTS.fire;
+    const { ember } = blast;
+    const scale = radius / 5, few = reduceMotion || this.low;
+    const ground = this.floorHeight(x, z, y), low = y - ground < radius * .5;
+    const random = Math.random;
+    // Two frames of white heat inside a wide, quick glow.
+    this.sprite(CORE, { x, y, z }, { size: 2.6 * scale, grow: 14 * scale, life: .085, color: blast.core, power: reduceMotion ? 3 : 9 });
+    this.sprite(GLOW, { x, y, z }, { size: 5.5 * scale, grow: 8 * scale, life: .24, color: ember, power: reduceMotion ? .5 : 1.1 });
+    // The fireball: lobes thrown out evenly that brake hard in the fluid, billow and burn down.
+    const lobes = reduceMotion ? 4 : this.low ? 5 : 9, first = random() * TAU;
+    for (let i = 0; i < lobes; i++) {
+      const turn = first + i * 2.4, lift = -.15 + 1.1 * (i + random() * .6) / lobes, flat = Math.sqrt(Math.max(0, 1 - lift * lift));
+      const speed = (6.5 + random() * 6) * scale, dx = Math.cos(turn) * flat, dz = Math.sin(turn) * flat;
+      this.sprite(PUFF, { x: x + dx * .35 * scale, y: Math.max(ground + .3 * scale, y + lift * .4 * scale), z: z + dz * .35 * scale }, {
+        size: .9 * scale, to: (2.1 + random() * 1.3) * scale, snap: 12, life: .6 + random() * .4, color: blast.soot, opacity: .96, fuel: 1 + random() * .28, cooling: 3, ember,
+        vx: dx * speed, vy: lift * speed + 1, vz: dz * speed, drag: 6.5, rise: 1.1,
       });
     }
-    const puffs = reduceMotion ? 5 : 14;
+    // Smoke boils up through the fire and is lit by it, then thins so nothing hides behind it.
+    const puffs = reduceMotion ? 4 : this.low ? 3 : 7;
     for (let i = 0; i < puffs; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const spread = Math.random() * 1.6 * scale;
-      this.sprite(this.smoke, { x: x + Math.cos(angle) * spread, y: y + Math.random() * scale, z: z + Math.sin(angle) * spread }, {
-        // Dark, warm smoke: pale grey read as a sheet over the dim, fogged arenas once drawn in HDR.
-        size: 1.6 * scale, grow: (2.4 + Math.random() * 2) * scale, life: 1.6 + Math.random() * 1.3, opacity: .7,
-        color: new THREE.Color().setHSL(.03, .4, .05 + Math.random() * .05), fadeIn: .15, delay: Math.random() * .12,
-        vx: Math.cos(angle) * .9, vy: 1.1 + Math.random() * 1.3, vz: Math.sin(angle) * .9,
+      const turn = first + i * 2.4 + 1, reach = (.25 + random() * .6) * scale;
+      this.sprite(PUFF, { x: x + Math.cos(turn) * reach, y: y + (.2 + i / puffs * .9) * scale, z: z + Math.sin(turn) * reach }, {
+        size: 1.4 * scale, to: (2.7 + random() * 1.2) * scale, snap: 3, life: 1.3 + random() * .9, delay: .05 + random() * .12, fadeIn: .1,
+        color: blast.smoke, opacity: .72, fuel: .72, cooling: 5.5, ember,
+        vx: Math.cos(turn) * 1.3 * scale, vy: 2.2 + random() * 1.2, vz: Math.sin(turn) * 1.3 * scale, drag: 1.6, rise: .5,
       });
     }
-    const item = this.ringPool.pop();
-    if (item) {
-      layRing(item.ring.geometry, x, z, .25, .06, this.floorHeight);
-      item.ring.material.opacity = 1;
-      item.ring.visible = true;
-      Object.assign(item, { life: .45, remaining: .45, size: radius * 2.8, x, z });
-      this.rings.push(item);
+    if (low) {
+      // The shock: a ring over the ground, and the dust it lifts chasing out behind it.
+      const item = this.ringPool.pop();
+      if (item) {
+        layRing(item.ring.geometry, x, z, .25, .06, this.floorHeight);
+        item.ring.material.color.set(blast.ring).multiplyScalar(1.6);
+        item.ring.material.opacity = 1;
+        item.ring.visible = true;
+        Object.assign(item, { life: .34, remaining: .34, size: radius * 2.6, x, z });
+        this.rings.push(item);
+      }
+      const skirt = few ? 0 : 9;
+      for (let i = 0; i < skirt; i++) {
+        const turn = first + (i + random() * .5) / skirt * TAU, speed = (9 + random() * 4) * scale;
+        const dx = Math.cos(turn), dz = Math.sin(turn), sx = x + dx * .5 * scale, sz = z + dz * .5 * scale;
+        this.sprite(PUFF, { x: sx, y: this.floorHeight(sx, sz, y) + .22 * scale, z: sz }, {
+          size: .6 * scale, to: (1.3 + random() * .7) * scale, snap: 6, life: .7 + random() * .45, opacity: .6, color: this.dust(), vx: dx * speed, vy: .5, vz: dz * speed, drag: 4.6,
+        });
+      }
+      for (let i = 0; i < (few ? 0 : 7); i++) this.debris({ x, y: ground + .25, z }, scale);
     }
-    const light = this.lights.reduce((low, item) => (item.userData.remaining < low.userData.remaining ? item : low));
-    light.position.set(x, y + .6, z);
-    light.userData.remaining = light.userData.life = .55;
-    light.userData.peak = 420 * scale;
-    this.burst(x, y, z, 0xffd27a, reduceMotion ? 18 : 70, 9 * scale);
-    this.burst(x, y, z, 0xff6a2a, reduceMotion ? 10 : 45, 6 * scale);
+    for (let i = 0; i < (reduceMotion ? 5 : this.low ? 10 : 26); i++) {
+      const turn = random() * TAU, lift = .1 + random() * 1.1, speed = (10 + random() * 16) * Math.sqrt(scale);
+      this.spark(x, y, z, Math.cos(turn) * speed, lift * speed * .75, Math.sin(turn) * speed, blast.sparks[i % 3 ? 0 : 1], .35 + random() * .75, .026);
+    }
+    this.burst(x, y, z, blast.burst[0], reduceMotion ? 8 : 26, 8 * scale);
+    this.burst(x, y, z, blast.burst[1], reduceMotion ? 6 : 14, 5 * scale);
+    const light = this.lights.reduce((least, item) => (item.userData.remaining < least.userData.remaining ? item : least));
+    light.position.set(x, Math.max(y, ground) + .6 * Math.min(1.5, scale), z);
+    light.color.set(blast.light);
+    Object.assign(light.userData, { remaining: .6, life: .6, peak: 420 * scale, bright: 3.4 * scale * scale, ember });
+    this.shine(light);
     if (!reduceMotion) this.shake = Math.min(1, this.shake + .55);
   }
 
-  update(dt, camera) {
+  // Ground dust in the arena's own colour, from its haze.
+  dust() {
+    const { r, g, b } = this.scene.fog?.color ?? COLOR.setRGB(.3, .2, .2), peak = Math.max(r, g, b, .001);
+    return [.16 + .3 * r / peak, .13 + .26 * g / peak, .13 + .26 * b / peak];
+  }
+
+  // A blast's light: a hard flash that is mostly gone in a tenth of a second, then firelight.
+  shine(light) {
+    const data = light.userData, left = data.remaining / data.life;
+    const level = data.remaining > 0 ? left * left * (.4 + .6 * left ** 6) : 0;
+    light.intensity = data.peak * level;
+    data.strength = data.remaining > 0 ? data.bright * left * left : 0;
+  }
+
+  update(dt, camera, shake = true) {
     let count = 0;
     for (const rocket of this.rockets) {
       rocket.elapsed += dt;
-      const t = Math.min(1, rocket.elapsed / rocket.travel);
-      rocket.model.position.lerpVectors(rocket.start, rocket.end, t);
+      const t = Math.min(1, rocket.elapsed / rocket.travel), flown = t * rocket.length;
+      const { position } = rocket.model;
+      position.lerpVectors(rocket.start, rocket.end, t);
       rocket.model.rotateZ(dt * 14);
-      rocket.puff -= dt;
-      if (rocket.puff <= 0 && !rocket.reduceMotion) {
-        rocket.puff = .012;
-        this.sprite(this.smoke, rocket.model.position, {
-          size: .35, grow: 1.6, life: .9 + Math.random() * .5, opacity: .5, color: 0xbfb6ad,
-          vx: (Math.random() - .5) * .3, vy: .25, vz: (Math.random() - .5) * .3,
+      rocket.model.visible = flown > ROCKET_CLEAR;
+      if (!rocket.flame && flown > FLAME_CLEAR) {
+        rocket.flame = this.sprite(GLOW, position, { size: 1.15, life: Infinity, color: BLASTS.fire.ember, power: rocket.reduceMotion ? .8 : 1.6 });
+        rocket.tip = this.sprite(CORE, position, { size: .5, life: Infinity, color: [1, .8, .5], power: rocket.reduceMotion ? 1.5 : 5 });
+      }
+      for (const flame of [rocket.flame, rocket.tip]) {
+        if (!flame) continue;
+        flame.x = position.x - rocket.direction.x * .42;
+        flame.y = position.y - rocket.direction.y * .42;
+        flame.z = position.z - rocket.direction.z * .42;
+        if (t >= 1) flame.remaining = 0;
+      }
+      // Laid by distance, not by frame, so the trail is even at any frame rate.
+      for (; rocket.laid < flown && !rocket.reduceMotion; rocket.laid += this.low ? TRAIL_STEP * 2 : TRAIL_STEP) {
+        const at = rocket.laid / rocket.length, drift = () => (Math.random() - .5) * .5;
+        this.sprite(PUFF, POINT.lerpVectors(rocket.start, rocket.end, at), {
+          size: .16, to: .5 + Math.random() * .25, snap: 5, life: .55 + Math.random() * .35, opacity: .42, color: [.34, .31, .29], fuel: .9, cooling: 14, ember: BLASTS.fire.ember,
+          vx: drift(), vy: .2 + drift(), vz: drift(),
         });
-        this.sprite(this.glow, rocket.model.position, { size: .5, grow: -.6, life: .12, additive: true, color: 0xffb060 });
       }
       if (t >= 1) {
         rocket.model.visible = false;
@@ -232,31 +250,31 @@ export class ExplosionFX {
     for (const item of this.sprites) {
       if (item.delay > 0) {
         item.delay -= dt;
-        item.sprite.material.opacity = 0;
         this.sprites[count++] = item;
         continue;
       }
       item.remaining -= dt;
       if (item.remaining <= 0) {
-        item.sprite.visible = false;
         this.spritePool.push(item);
         continue;
       }
-      const age = 1 - item.remaining / item.life;
-      const { sprite } = item;
-      sprite.scale.setScalar(Math.max(.05, sprite.scale.x + item.grow * dt * (1 - age * .6)));
-      if (item.vx !== undefined) {
-        const drag = Math.exp(-dt * 2.2);
-        item.vx *= drag;
-        item.vz *= drag;
-        sprite.position.x += item.vx * dt;
-        sprite.position.y += item.vy * dt;
-        sprite.position.z += item.vz * dt;
-      }
-      const fadeIn = item.fadeIn ? Math.min(1, age / item.fadeIn) : 1;
-      sprite.material.opacity = (item.opacity ?? 1) * fadeIn * (1 - age) ** (item.additive ? 1.4 : 1.1);
-      if (item.cool) sprite.material.color.offsetHSL(-dt * .05, 0, -dt * .45);
-      sprite.material.rotation += dt * .4;
+      const age = item.remaining === Infinity ? 0 : 1 - item.remaining / item.life;
+      item.age = item.wisp + (1 - item.wisp) * age;
+      if (item.to) item.radius += (item.to / 2 - item.radius) * (1 - Math.exp(-dt * item.snap));
+      else item.radius = Math.max(.025, item.radius + item.grow / 2 * dt * (1 - age * .6));
+      const drag = Math.exp(-dt * item.drag);
+      item.vx *= drag; item.vz *= drag;
+      // Held up by its own heat: `rise` is the speed it settles to once the throw is spent.
+      if (item.rise !== undefined) item.vy = item.rise + (item.vy - item.rise) * drag;
+      item.x += item.vx * dt;
+      item.y += item.vy * dt;
+      item.z += item.vz * dt;
+      if (item.kind === PUFF && item.y - item.radius < item.floor + .3) item.floor = this.floorHeight(item.x, item.z, item.y);
+      item.heat = item.fuel * Math.exp(-age * item.cooling);
+      // Puffs are eaten away by their own noise as they age; lights simply go out.
+      const fade = item.kind === PUFF || item.remaining === Infinity ? 1 : (1 - age) ** 1.4;
+      item.alpha = item.opacity * fade * (item.fadeIn ? Math.min(1, age / item.fadeIn) : 1);
+      item.turn += item.spin * dt;
       this.sprites[count++] = item;
     }
     this.sprites.length = count;
@@ -271,18 +289,17 @@ export class ExplosionFX {
       }
       const age = 1 - item.remaining / item.life;
       layRing(item.ring.geometry, item.x, item.z, (.5 + item.size * Math.sqrt(age)) / 2, .06, this.floorHeight);
-      item.ring.material.opacity = 1 - age;
+      item.ring.material.opacity = (1 - age) ** 1.5;
       this.rings[count++] = item;
     }
     this.rings.length = count;
 
     for (const light of this.lights) {
-      const data = light.userData;
-      data.remaining = Math.max(0, data.remaining - dt);
-      light.intensity = data.remaining > 0 ? data.peak * (data.remaining / data.life) ** 2 : 0;
+      light.userData.remaining = Math.max(0, light.userData.remaining - dt);
+      this.shine(light);
     }
     // Camera shake decays quickly; the caller adds the offset after positioning the camera.
-    if (camera && this.shake > .001) {
+    if (camera && shake && this.shake > .001) {
       const amount = this.shake * this.shake * .09 * this.shakeScale;
       camera.position.x += (Math.random() - .5) * amount;
       camera.position.y += (Math.random() - .5) * amount;
@@ -291,12 +308,36 @@ export class ExplosionFX {
     this.shake = Math.max(0, this.shake - dt * 2.4);
   }
 
+  // Hands the live sprites to the GPU: last thing before a frame is drawn, so what this frame's
+  // events set off is already in it.
+  draw(camera) {
+    this.batch.write(this.sprites, camera, this.lights);
+  }
+
   clear() {
-    for (const item of this.sprites) { item.sprite.visible = false; this.spritePool.push(item); }
+    for (const item of this.sprites) this.spritePool.push(item);
     for (const item of this.rings) { item.ring.visible = false; this.ringPool.push(item); }
     for (const rocket of this.rockets) { rocket.model.visible = false; this.rocketPool.push(rocket); }
-    for (const light of this.lights) { light.intensity = 0; light.userData.remaining = 0; }
+    for (const light of this.lights) { light.intensity = 0; Object.assign(light.userData, { remaining: 0, strength: 0 }); }
     this.sprites.length = this.rings.length = this.rockets.length = 0;
+    this.batch.write(this.sprites);
     this.shake = 0;
   }
+}
+
+// The rocket, nose along -z, in one mesh: its parts keep their colours as vertex colours.
+function createRocket() {
+  const parts = [];
+  const part = (geometry, hex) => {
+    const color = new THREE.Color(hex), colors = new Float32Array(geometry.attributes.position.count * 3);
+    for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);
+    parts.push(geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3)));
+  };
+  part(new THREE.CylinderGeometry(.075, .075, .55, 14).rotateX(Math.PI / 2), 0xb9b2a2);
+  part(new THREE.ConeGeometry(.075, .2, 14).rotateX(-Math.PI / 2).translate(0, 0, -.37), 0x5fdca0);
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2;
+    part(new THREE.BoxGeometry(.012, .13, .14).rotateZ(a).translate(Math.cos(a) * .08, Math.sin(a) * .08, .22), 0x2c2f33);
+  }
+  return new THREE.Mesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .35, roughness: .45 }));
 }

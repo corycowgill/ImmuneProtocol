@@ -415,7 +415,14 @@ function buildSphincter(parent, skin, size, length, flatten, shade) {
   const rows = 7;
   const membrane = airwaySurface(rows, segments, () => [0, 0, 0]);
   const opening = place(parent, membrane, tissue, 0, 0, 0);
-  opening.frustumCulled = false;
+  membrane.boundingSphere = new THREE.Sphere(new THREE.Vector3(), size * 1.3);
+  // Its idle quiver rebuilds the whole membrane, so it runs only where it can be seen: when the
+  // last frame drew it, within 40 m. Opening and closing always show.
+  let watched = false;
+  const centre = new THREE.Vector3();
+  opening.onBeforeRender = (renderer, scene, camera) => {
+    watched ||= centre.setFromMatrixPosition(opening.matrixWorld).distanceTo(camera.position) < 40;
+  };
   const vertices = membrane.attributes.position;
   let previous = Infinity;
   return (openness, time) => {
@@ -423,7 +430,8 @@ function buildSphincter(parent, skin, size, length, flatten, shade) {
     if (!opening.visible) return;
     const flex = Math.sin(time * 2.8) * .014 * (1 - openness);
     const shape = openness + flex;
-    if (Math.abs(previous - shape) < .003) return;
+    if (Math.abs(previous - shape) < (watched ? .003 : .03)) return;
+    watched = false;
     for (let index = 0; index < vertices.count; index++) {
       const ratio = Math.floor(index / (segments + 1)) / rows;
       const angle = index % (segments + 1) / segments * TAU;

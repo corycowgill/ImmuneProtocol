@@ -1,13 +1,16 @@
 // What the suit's abilities look like in the world: the antibody grenade and stun charge in flight
-// (models, spin, blinking cores, trails), the stun charge's shock (ring, column, arcs to every
-// pathogen it caught), crackling arcs on stunned pathogens, the antibody burst's jade flash, and
-// the bash's impact rings. The camera side (dash lean, landing dip, dodge flash) lives in world.mjs.
+// (models, spin, blinking cores, trails), the stun charge's shock (flash, ring, lightning to every
+// pathogen it caught), crackling arcs on stunned pathogens, the antibody burst's ring, and the
+// bash's impact rings. The camera side (dash lean, landing dip, dodge flash) lives in world.mjs.
 import * as THREE from './vendor/three.module.js';
 import { baseFloorHeight, floorHeight } from './arena-scene.mjs';
 import { groundRing, layRing, softRing } from './ground-ring.mjs';
+import { RibbonBatch } from './shot-fx.mjs';
 
 const JADE = 0x6dffc1;
 const VOLT = 0x7fd8ff;
+// How long a stun charge goes on striking.
+const SHOCK = .45;
 
 export function grenadeModel() {
   const group = new THREE.Group();
@@ -65,50 +68,85 @@ export function stunModel() {
   return group;
 }
 
-// A jagged bolt between two points, written into `positions` as line-segment pairs.
-function bolt(positions, offset, from, to, jitter, random, steps = 6) {
-  let px = from.x, py = from.y, pz = from.z;
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const wobble = i === steps ? 0 : jitter;
-    const x = from.x + (to.x - from.x) * t + (random() - .5) * wobble;
-    const y = from.y + (to.y - from.y) * t + (random() - .5) * wobble;
-    const z = from.z + (to.z - from.z) * t + (random() - .5) * wobble;
-    positions.set([px, py, pz, x, y, z], offset);
-    offset += 6;
-    px = x; py = y; pz = z;
+// Lightning, brightest in the channel (linear colours past 1, so it blooms).
+const CHANNEL = [3.4, 5.6, 7.5], HALO = [.12, .45, 1.1];
+const TAU = Math.PI * 2;
+// The most points along one bolt: midpoints are put in four times over.
+const JOINTS = 17;
+
+// Draws a bolt as a camera-facing ribbon. Its path is a line broken at its middle again and
+// again, each break half as far off as the last, which gives lightning its big bends with small
+// kinks in them. It thins toward its far end and throws off up to `branches` side bolts there.
+class Lightning {
+  constructor(scene, random) {
+    this.random = random;
+    this.batch = new RibbonBatch(scene, 1400);
+    this.batch.mesh.name = 'lightning';
+    this.batch.mesh.renderOrder = 6;
+    // One path per depth of branching, as a branch is drawn part way through its parent.
+    this.paths = Array.from({ length: 2 }, () => ({
+      points: Array.from({ length: JOINTS }, () => new THREE.Vector3()), edges: Array.from({ length: JOINTS }, () => new THREE.Vector3()),
+    }));
+    this.along = new THREE.Vector3();
+    this.tip = new THREE.Vector3();
   }
-  return offset;
+
+  bolt(from, to, width, level, branches = 0, steps = 16, depth = 0) {
+    const { random, batch, along } = this, { points, edges } = this.paths[depth];
+    points[0].copy(from); points[steps].copy(to);
+    let stray = from.distanceTo(to) * .2;
+    for (let span = steps; span > 1; span /= 2, stray *= .52) {
+      for (let i = span / 2; i < steps; i += span) {
+        const point = points[i].addVectors(points[i - span / 2], points[i + span / 2]).multiplyScalar(.5);
+        point.x += (random() - .5) * stray; point.y += (random() - .5) * stray; point.z += (random() - .5) * stray;
+      }
+    }
+    const thick = i => {
+      // Never thinner than a couple of pixels, or a distant bolt breaks up into dots.
+      const far = points[i].distanceTo(batch.eye);
+      return Math.max(width * (1 - .72 * i / steps), far * .0019);
+    };
+    // Each joint has one edge, shared by the pieces on both sides, so the ribbon never gapes.
+    for (let i = 0; i <= steps; i++) {
+      along.subVectors(points[Math.min(steps, i + 1)], points[Math.max(0, i - 1)]);
+      edges[i].copy(batch.edge(points[i], along, thick(i)));
+    }
+    const [r, g, b] = CHANNEL;
+    for (let i = 0; i < steps; i++) {
+      const fade = level * (1 - .55 * (i / steps) ** 2);
+      batch.quad(points[i], edges[i], points[i + 1], edges[i + 1], .9, .9, r * fade, g * fade, b * fade);
+    }
+    if (depth) return;
+    // The glow of the air around the main channel, in longer pieces.
+    for (let i = 0; i <= steps; i += 4) edges[i].multiplyScalar(5);
+    for (let i = 0; i < steps; i += 4) batch.quad(points[i], edges[i], points[i + 4], edges[i + 4], .9, .9, HALO[0] * level, HALO[1] * level, HALO[2] * level);
+    for (let i = 0; i < branches; i++) {
+      const at = 2 + Math.floor(random() * (steps - 5)), start = points[at], reach = from.distanceTo(to) * (.18 + random() * .22);
+      along.subVectors(points[at + 2], points[at - 2]).normalize();
+      this.tip.set(along.x + (random() - .5) * 1.7, along.y + (random() - .5) * 1.7, along.z + (random() - .5) * 1.7).normalize().multiplyScalar(reach).add(start);
+      this.bolt(start, this.tip, width * .5, level * .55, 0, 8, 1);
+    }
+  }
 }
 
 export class AbilityFX {
-  constructor(scene, glow, random = Math.random) {
+  // `fx` is the ExplosionFX whose soft sprites the flashes and trails share; `spark` throws one
+  // bouncing streak (TracerPool.spark).
+  constructor(scene, fx, random = Math.random, spark = () => {}) {
     this.scene = scene;
-    this.glow = glow;
+    this.fx = fx;
     this.random = random;
+    this.spark = spark;
     this.items = new Map();
     this.pools = { grenade: [], stun: [] };
-    this.trail = [];
-    this.trailMaterial = new THREE.SpriteMaterial({ map: glow, color: JADE, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
-    this.voltTrailMaterial = this.trailMaterial.clone();
-    this.voltTrailMaterial.color.setHex(VOLT);
-    this.trailPool = [];
     this.shocks = [];
     this.rings = [];
-    // Arcs: one buffer redrawn every few frames for stun blasts and stunned pathogens alike.
-    const MAX_SEGMENTS = 1400;
-    this.arcPositions = new Float32Array(MAX_SEGMENTS * 6);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(this.arcPositions, 3).setUsage(THREE.DynamicDrawUsage));
-    geometry.setDrawRange(0, 0);
-    this.arcs = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
-      color: 0xbfefff, transparent: true, opacity: .95, blending: THREE.AdditiveBlending, depthWrite: false,
-    }));
-    this.arcs.frustumCulled = false;
-    this.arcs.renderOrder = 6;
-    scene.add(this.arcs);
+    // Bolts of stun blasts and stunned pathogens alike, struck afresh every few frames.
+    this.lightning = new Lightning(scene, random);
     this.arcClock = 0;
     this.center = new THREE.Vector3();
+    this.from = new THREE.Vector3();
+    this.to = new THREE.Vector3();
     this.light = new THREE.PointLight(VOLT, 0, 16, 2);
     scene.add(this.light);
     this.lightLife = 0;
@@ -144,24 +182,34 @@ export class AbilityFX {
   flash(x, y, z, color, intensity, life) {
     this.light.color.setHex(color);
     this.light.position.set(x, y, z);
-    this.lightPeak = intensity;
+    this.lightPeak = this.light.intensity = intensity;
     this.lightLife = this.lightDuration = life;
   }
 
   // Called with each simulation event (and the camera position for facing rings).
   note(event, reduceMotion) {
+    if (event.type === 'melee' && !reduceMotion) this.strike(event);
     if (event.type === 'stun') {
       const ground = floorHeight(event.x, event.z) + .06;
       this.ring(event.x, ground, event.z, VOLT, event.radius, .55);
       // The inner flash: a pale tint of the charge's colour (pure white blew out under bloom).
       this.ring(event.x, ground + .02, event.z, 0xb8ecff, event.radius * .55, .3);
       this.flash(event.x, event.y + 1, event.z, VOLT, reduceMotion ? 18 : 60, .45);
-      this.shocks.push({ x: event.x, y: event.y, z: event.z, life: .45, targets: event.stunned ?? [] });
+      this.shocks.push({ x: event.x, y: event.y, z: event.z, life: SHOCK, targets: event.stunned ?? [] });
+      // The first bolts are in the very frame that sets them off.
+      this.arcClock = 0;
+      // The discharge: a blue-white flash that is gone in three frames, and the ozone glow after it.
+      const at = { x: event.x, y: ground + .45, z: event.z };
+      this.fx.sprite(this.fx.flare, at, { size: 1.7, grow: 9, life: .06, color: [.6, .85, 1], power: reduceMotion ? 1.5 : 7 });
+      this.fx.sprite(this.fx.glow, at, { size: 5, grow: 5, life: .32, color: [.1, .42, 1], power: reduceMotion ? .5 : 1.3 });
+      for (let i = 0; i < (reduceMotion ? 0 : 18); i++) {
+        const turn = this.random() * TAU, speed = 2.5 + this.random() * 7;
+        this.spark(at.x, at.y, at.z, Math.cos(turn) * speed, 1 + this.random() * 5, Math.sin(turn) * speed, [.45, .8, 1], .25 + this.random() * .5, .012);
+      }
     }
     if (event.type === 'explosion' && event.kind === 'antibody') {
       const ground = floorHeight(event.x, event.z) + .06;
       this.ring(event.x, ground, event.z, JADE, event.radius, .6);
-      this.flash(event.x, event.y + .6, event.z, JADE, reduceMotion ? 20 : 70, .4);
     }
     if (event.type === 'melee' && event.hits) {
       for (const target of event.targets ?? []) {
@@ -170,6 +218,17 @@ export class AbilityFX {
     }
     if (event.type === 'throw' && event.stage === 'bounce' && !reduceMotion) {
       this.ring(event.x, floorHeight(event.x, event.z) + .05, event.z, event.kind === 'stun' ? VOLT : JADE, .35, .18);
+    }
+  }
+
+  // A bash that connects: a hot spark-spitting flash where the butt met the body.
+  strike(event) {
+    for (const target of event.targets ?? []) {
+      this.fx.sprite(this.fx.flare, target, { size: .5, grow: 3, life: .05, color: [1, .82, .55], power: 3 });
+      for (let i = 0; i < 9; i++) {
+        const turn = this.random() * TAU, speed = 2 + this.random() * 4;
+        this.spark(target.x, target.y, target.z, Math.cos(turn) * speed, 1 + this.random() * 3, Math.sin(turn) * speed, [1, .72, .35], .2 + this.random() * .35, .01);
+      }
     }
   }
 
@@ -193,12 +252,7 @@ export class AbilityFX {
       view.trail -= dt;
       if (!reduceMotion && !item.rest && view.trail <= 0) {
         view.trail = .016;
-        const sprite = this.trailPool.pop() ?? new THREE.Sprite(this.trailMaterial);
-        sprite.material = item.kind === 'stun' ? this.voltTrailMaterial : this.trailMaterial;
-        sprite.position.copy(view.model.position);
-        sprite.visible = true;
-        this.scene.add(sprite);
-        this.trail.push({ sprite, life: .28 });
+        this.fx.sprite(this.fx.glow, view.model.position, { size: .3, grow: -.7, life: .28, color: item.kind === 'stun' ? [.1, .45, 1] : [.1, 1, .5], power: 1.1 });
       }
     }
     for (const [id, view] of this.items) {
@@ -207,19 +261,6 @@ export class AbilityFX {
       this.pools[view.kind].push(view.model);
       this.items.delete(id);
     }
-    let count = 0;
-    for (const puff of this.trail) {
-      puff.life -= dt;
-      if (puff.life <= 0) {
-        puff.sprite.visible = false;
-        this.trailPool.push(puff.sprite);
-        continue;
-      }
-      puff.sprite.scale.setScalar(.22 * (puff.life / .28) + .04);
-      this.trail[count++] = puff;
-    }
-    this.trail.length = count;
-
     for (const ring of this.rings) {
       if (ring.life <= 0) continue;
       ring.life -= dt;
@@ -233,51 +274,53 @@ export class AbilityFX {
     }
     this.lightLife = Math.max(0, this.lightLife - dt);
     this.light.intensity = this.lightLife > 0 ? this.lightPeak * (this.lightLife / this.lightDuration) ** 2 : 0;
+  }
 
-    // Arcs flicker: redraw the bolts about thirty times a second.
+  // Strikes this frame's bolts. Run once the frame's events are in and the pathogens are posed.
+  // Each set holds for a few frames, as real return strokes do, then strikes along new paths.
+  crackle(sim, camera, dt, reduceMotion, enemyViews) {
     this.arcClock -= dt;
-    this.shocks = this.shocks.filter(shock => (shock.life -= dt) > 0);
-    if (this.arcClock > 0) return;
-    this.arcClock = reduceMotion ? .12 : .033;
-    const random = this.random;
-    let offset = 0;
-    const limit = this.arcPositions.length - 60;
-    const from = new THREE.Vector3();
-    const to = new THREE.Vector3();
+    let shocks = 0;
     for (const shock of this.shocks) {
-      const base = floorHeight(shock.x, shock.z);
+      if (!shock.fresh) { shock.fresh = true; this.shocks[shocks++] = shock; continue; }
+      if ((shock.life -= dt) > 0) this.shocks[shocks++] = shock;
+    }
+    this.shocks.length = shocks;
+    if (this.arcClock > 0) return;
+    this.arcClock = reduceMotion ? .15 : .045;
+    const { random, from, to, lightning } = this;
+    const calm = reduceMotion ? .3 : 1;
+    lightning.batch.begin(camera);
+    for (const shock of this.shocks) {
+      const base = floorHeight(shock.x, shock.z), left = shock.life / SHOCK;
+      from.set(shock.x, base + .4, shock.z);
       for (const target of shock.targets) {
-        if (offset > limit) break;
-        from.set(shock.x, base + .4, shock.z);
+        // Reaches every pathogen at first; the later strokes find only some of them.
+        if (random() > .35 + left) continue;
         to.set(target.x, target.y, target.z);
-        offset = bolt(this.arcPositions, offset, from, to, .7, random, 8);
+        lightning.bolt(from, to, .075, calm * (.35 + .65 * left) * (.7 + random() * .5), reduceMotion ? 0 : 2);
       }
-      for (let i = 0; i < 10 && offset <= limit; i++) {
-        const angle = random() * Math.PI * 2;
-        const reach = 1 + random() * 4.5;
-        from.set(shock.x, base + .3, shock.z);
-        to.set(shock.x + Math.cos(angle) * reach, base + .05 + random() * .8, shock.z + Math.sin(angle) * reach);
-        offset = bolt(this.arcPositions, offset, from, to, .5, random, 5);
+      const strays = Math.round((reduceMotion ? 3 : 9) * (.3 + .7 * left));
+      for (let i = 0; i < strays; i++) {
+        const angle = (i + random()) / strays * TAU, reach = 1.2 + random() * 3.8;
+        const x = shock.x + Math.cos(angle) * reach, z = shock.z + Math.sin(angle) * reach;
+        to.set(x, floorHeight(x, z) + .04 + (random() < .3 ? random() * 1.4 : 0), z);
+        lightning.bolt(from, to, .05, calm * (.25 + .6 * left) * (.5 + random() * .6), i % 3 ? 0 : 1);
       }
     }
     for (const enemy of sim.enemies ?? []) {
-      if (!(enemy.stunRemaining > 0) || offset > limit) continue;
-      const view = enemyViews?.get(enemy.id);
-      const center = view?.model?.position ?? this.center.set(enemy.x, enemy.y, enemy.z);
-      const radius = (enemy.radius ?? .8) * 1.1;
-      for (let i = 0; i < 3 && offset <= limit; i++) {
-        const a = random() * Math.PI * 2;
-        const b = a + 1 + random() * 2;
-        const h1 = (random() - .5) * radius;
-        const h2 = (random() - .5) * radius;
-        from.set(center.x + Math.cos(a) * radius, center.y + h1, center.z + Math.sin(a) * radius);
-        to.set(center.x + Math.cos(b) * radius, center.y + h2, center.z + Math.sin(b) * radius);
-        offset = bolt(this.arcPositions, offset, from, to, .35, random, 4);
+      if (!(enemy.stunRemaining > 0)) continue;
+      const center = enemyViews?.get(enemy.id)?.model?.position ?? this.center.set(enemy.x, enemy.y, enemy.z);
+      const radius = (enemy.radius ?? .8) * 1.12;
+      for (let i = 0; i < (reduceMotion ? 1 : 3); i++) {
+        // Short bolts that hug the body, from one side of it to another.
+        const a = random() * TAU, b = a + .9 + random() * 1.4, low = (random() - .5) * 1.5, high = (random() - .5) * 1.5;
+        from.set(center.x + Math.cos(a) * radius * Math.cos(low), center.y + Math.sin(low) * radius, center.z + Math.sin(a) * radius * Math.cos(low));
+        to.set(center.x + Math.cos(b) * radius * Math.cos(high), center.y + Math.sin(high) * radius, center.z + Math.sin(b) * radius * Math.cos(high));
+        lightning.bolt(from, to, .028, calm * (.35 + random() * .5), i ? 0 : 1, 8);
       }
     }
-    this.arcs.geometry.setDrawRange(0, offset / 3);
-    this.arcs.geometry.attributes.position.needsUpdate = true;
-    this.arcs.geometry.attributes.position.clearUpdateRanges?.();
+    lightning.batch.end();
   }
 
   // Puts one of everything in front of the camera so preparation compiles its shaders.
@@ -290,8 +333,7 @@ export class AbilityFX {
     this.update(sim, { quaternion: new THREE.Quaternion() }, .016, false, null);
     this.note({ type: 'stun', x: at.x, y: at.y, z: at.z, radius: 3, stunned: [{ x: at.x, y: at.y + 1, z: at.z - 1 }] }, false);
     this.note({ type: 'melee', hits: 1, targets: [{ x: at.x, y: at.y, z: at.z }] }, false);
-    this.arcClock = 0;
-    this.update(sim, { quaternion: new THREE.Quaternion() }, .016, false, null);
+    this.crackle(sim, null, .016, false, null);
   }
 
   reset() {
@@ -300,11 +342,9 @@ export class AbilityFX {
       this.pools[view.kind].push(view.model);
     }
     this.items.clear();
-    for (const puff of this.trail) { puff.sprite.visible = false; this.trailPool.push(puff.sprite); }
-    this.trail.length = 0;
     for (const ring of this.rings) { ring.life = 0; ring.mesh.visible = false; }
     this.shocks.length = 0;
-    this.arcs.geometry.setDrawRange(0, 0);
+    this.lightning.batch.begin(); this.lightning.batch.end();
     this.light.intensity = 0;
     this.lightLife = 0;
   }

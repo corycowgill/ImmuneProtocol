@@ -16,9 +16,14 @@ import { createTerrainView } from './terrain-view.mjs';
 import { tissueLight } from './tissue-light.mjs';
 // How strongly the captured arena lights and reflects in its own surfaces.
 const ENVIRONMENT_LIGHT = .9;
-// Helmet lamp strength per arena (candela): brighter where the walls are dark or far.
-const HEADLAMP = { artery: 30, junction: 30, heart: 26, lungs: 24, stomach: 30, intestines: 30, colon: 34, lymph: 30, ear: 32, brain: 34 };
+// Helmet lamp strength per arena (candela): brighter where the walls are dark or far. Its light
+// falls off more gently than a bare bulb's, as a focused beam does: a pathogen at arm's length
+// keeps its colours instead of bleaching, and the far tissue still catches some.
+const HEADLAMP = { artery: 5.7, junction: 5.7, heart: 4.9, lungs: 4.6, stomach: 5.7, intestines: 5.7, colon: 6.5, lymph: 5.7, ear: 6.1, brain: 6.5 };
+const HEADLAMP_DECAY = 1.2;
 import { terrainFor, terrainFootprints } from './terrain.mjs';
+import { climbable, suitSolids, surfaceUnder } from './solids.mjs';
+import { groundLevel } from './arena-scene.mjs';
 import { AbilityFX } from './ability-fx.mjs';
 import { createTurret } from './turret.mjs';
 import { createOrganEnvironment, organProfile } from './organ-world.mjs';
@@ -59,12 +64,12 @@ import { roofScale } from './landmarks.mjs';
 import { noteBossEvent, noteNanobotEvent } from './boss-motion.mjs';
 import { enemyTemplate as enemyTemplateOf, dressGuardModel as dressGuardModelOf, updateEnemies as updateEnemiesOf, releaseEnemyView as releaseEnemyViewOf, poseEnemyAttack as poseEnemyAttackOf, updateTethers as updateTethersOf, updateProjectiles as updateProjectilesOf, blockShot, STRIKE_TIME } from './pathogen-views.mjs';
 import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
-import { TracerPool } from './shot-fx.mjs';
+import { CasingPool, MuzzleHeat, TracerPool } from './shot-fx.mjs';
 import { spectatePose } from './spectate.mjs';
 import { createThrowArm } from './throw-arm.mjs';
 import { BASH_TIME, SWAP_AT, bashPose } from './weapon-view.mjs';
 import { VisorGoo, VisorCracks, createVisorOverlay } from './visor-fx.mjs';
-import { updateWeapon as updateWeaponOf, updateRepairTool as updateRepairToolOf, addShot as addShotOf, addTracer as addTracerOf, addTeammateShot as addTeammateShotOf, addTurretShot as addTurretShotOf } from './weapon-view.mjs';
+import { updateWeapon as updateWeaponOf, updateRepairTool as updateRepairToolOf, addShot as addShotOf, addTracer as addTracerOf, addTeammateShot as addTeammateShotOf, addTurretShot as addTurretShotOf, fromWeapon } from './weapon-view.mjs';
 
 // Every lit pixel walks all of the arena's point lights, and most of them are out of range of
 // it or switched off (muzzle flash, explosion pool, indicators). Their contribution is exactly
@@ -210,11 +215,18 @@ export class World {
     // The suit's helmet lamp: the light a camera inside the body actually carries. Near tissue
     // catches it in hard wet glints and falls off into the dark beyond, the endoscope look. It
     // sits a hand above and right of the eye so folds throw short shadows toward the view.
-    this.headlamp = new THREE.SpotLight(0xfff1e2, 0, 42, .66, .9, 2);
+    this.headlamp = new THREE.SpotLight(0xfff1e2, 0, 42, .66, .9, HEADLAMP_DECAY);
     this.headlampOffset = new THREE.Vector3(.18, .2, .05);
     this.headlampAim = new THREE.Vector3();
     this.scene.add(this.headlamp, this.headlamp.target);
-    this.explosions = new ExplosionFX(this.scene, { floorHeight, burst: (...args) => this.burst(...args) });
+    // What small things in the air come down on (see groundUnder), and one hot fleck of a blast.
+    const ground = (x, z, y) => this.groundUnder(x, z, y);
+    const spark = this.spark = (...args) => this.tracers.spark(...args);
+    this.explosions = new ExplosionFX(this.scene, {
+      floorHeight: ground, burst: (...args) => this.burst(...args), spark,
+      // Clods of the arena's own tissue, torn up by the blast.
+      debris: (point, scale) => this.deaths.chunk(point, this.impacts.wound, { size: .17 * scale, speed: 5.5 * scale, up: 6.5 * scale, life: 1.6, stain: false }),
+    });
     this.deaths = new DeathFX(this);
     this.impacts = new ImpactFX(this);
     // The HDR finishing pipeline (bloom, mist, grade); Medium and above.
@@ -303,7 +315,7 @@ export class World {
     // One turret view per suit in the largest squad: every suit can place its own turret.
     this.turretViews = Array.from({ length: COOP_MAX_PLAYERS }, () => createTurret(this.glow));
     this.turretView = this.turretViews[0];
-    this.abilityFx = new AbilityFX(this.scene, this.glow, this.random);
+    this.abilityFx = new AbilityFX(this.scene, this.explosions, this.random, spark);
     this.bossFx = new BossFX(this);
     this.terrainViews = new Map();
     // How the suit's own moves feel through the camera and the weapon (see applyFeel).
@@ -338,12 +350,20 @@ export class World {
       this.enemyModels = models;
       this.dressGuardModel();
     });
-    this.sporeDroplet = texturedLobe(1, 18, 12, .11);
+    this.sporeDroplet = texturedLobe(1, 30, 20, .16);
     this.sporeTrail = new THREE.SphereGeometry(1, 9, 6);
-    this.sporeDropletMaterial = biologicalMaterial(0xca659e, normal, {
-      emissive: 0xd8329e, emissiveIntensity: 2.2, clearcoat: .96,
-      roughness: .36, clearcoatRoughness: .16,
+    this.sporeDropletMaterial = biologicalMaterial(0x8f2f6c, normal, {
+      emissive: 0xe02a9a, emissiveIntensity: 1, clearcoat: .96,
+      roughness: .3, clearcoatRoughness: .16,
     });
+    // A globule of venom, not a painted ball: light gathers at its thin edge and in its hot
+    // heart, and the folds between stay dark enough to show its shape.
+    this.sporeDropletMaterial.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+        float facing = saturate(dot(normal, normalize(vViewPosition)));
+        totalEmissiveRadiance *= .05 + 1.5 * pow(1. - facing, 3.) + .3 * pow(facing, 14.);`);
+    };
+    this.sporeDropletMaterial.customProgramCacheKey = () => 'spore-globule';
     this.sporeTrailMaterial = new THREE.MeshBasicMaterial({
       color: 0xe280bd, transparent: true, opacity: .25,
       depthWrite: false,
@@ -398,7 +418,10 @@ export class World {
     this.scene.add(this.particleCloud);
 
     // Tracer streaks for the suit's own fire, a teammate's and the turret's (shot-fx.mjs).
-    this.tracers = new TracerPool(this.scene, 96);
+    this.tracers = new TracerPool(this.scene, 96, 4.5, false, ground);
+    this.casings = new CasingPool(this.scene, ground);
+    this.muzzleHeat = new MuzzleHeat();
+    this.muzzlePoint = new THREE.Vector3();
     // Short stretched spurts of a pathogen's fluid when it is hit (impact-fx.mjs).
     this.sprays = new TracerPool(this.scene, 128, 1, true);
     this.shotMaterial = 0xd6ffc4;
@@ -612,11 +635,14 @@ export class World {
     this.weaponBounce.color.copy(this.scene.fog.color).lerp(new THREE.Color(0xffd8c7), .45);
     this.weaponBounce.intensity = 1.5;
     this.obstacles = arenaObstacles(this.area);
+    this.lowSolids = suitSolids(this.area, this.obstacles).filter(climbable);
     this.impacts?.setArea(this.area);
     this.updateEnemies([], 0);
     this.updateProjectiles([], false);
     this.tracers.clear();
     this.sprays.clear();
+    this.casings.clear();
+    this.muzzleHeat.reset();
     this.particles.length = 0;
     this.shotLight.intensity = 0;
     this.lastEvents = null;
@@ -991,6 +1017,7 @@ export class World {
       if (preset.shadow) shadow.mapSize.setScalar(preset.shadow);
     }
     if (low || this.post) this.screenSamples?.release();
+    this.explosions.low = low;
     this.renderer.shadowMap.enabled = !low;
     if (this.groundDetail) this.groundDetail.value = low ? 0 : 1;
     this.weaponKey.castShadow = !low;
@@ -1261,6 +1288,12 @@ export class World {
     return updateRepairToolOf(this, ...args);
   }
 
+  // The smoke that curls off a hot barrel between bursts (first person: there is a barrel to see).
+  updateMuzzle(dt, reduceMotion) {
+    if (reduceMotion || this.quality === 'low' || this.thirdPerson || !this.carbine.model.visible) return;
+    this.muzzleHeat.update(dt, this.explosions, () => fromWeapon(this, this.carbine.muzzle, this.muzzlePoint), this.weaponPose.aim);
+  }
+
   addShot(...args) {
     return addShotOf(this, ...args);
   }
@@ -1277,7 +1310,18 @@ export class World {
     return addTurretShotOf(this, ...args);
   }
 
+  // What something small at height y comes down on at a point: the floor, the ground raised on it
+  // (moving with it), or the low scenery it is over but not what it is passing under. Without y,
+  // the ground alone.
+  groundUnder(x, z, y = -Infinity) {
+    const base = baseFloorHeight(x, z);
+    return Math.max(groundLevel(x, z, this.groundClock), base + surfaceUnder(this.lowSolids ?? [], x, z, y - base));
+  }
+
   processEvents(events, dt, reduceMotion, flashStrength, playerId) {
+    // A shot fired this frame shows its light, tracer and spray at their full strength once
+    // before they start to fade.
+    this.shotLight.intensity *= Math.exp(-dt * 28);
     if (events !== this.lastEvents) {
       this.lastEvents = events;
       for (const event of events) {
@@ -1322,7 +1366,7 @@ export class World {
           else this.addTeammateShot(event, reduceMotion);
         }
         if (event.type === 'explosion') {
-          this.explosions.explode(event.x, event.y, event.z, event.radius, reduceMotion);
+          this.explosions.explode(event.x, event.y, event.z, event.radius, reduceMotion, event.kind);
           this.impacts.blast(new THREE.Vector3(event.x, event.y, event.z), event.radius);
           this.props?.react(event.x, event.y, event.z, event.radius ?? 5);
         }
@@ -1410,7 +1454,6 @@ export class World {
     }
     this.tracers.update(dt, this.camera);
     this.sprays.update(dt, this.camera);
-    this.shotLight.intensity *= Math.exp(-dt * 28);
   }
 
   // `draw: false` updates every object for this frame without drawing it, so preparation can
@@ -1483,12 +1526,13 @@ export class World {
     this.surfaceTime.value = reduceMotion ? 0 : this.clock;
     SHELL_TIME.value = this.surfaceTime.value;
     setVesselBeat(reduceMotion ? 0 : this.clock);
+    this.groundClock = sim.clock ?? 0;
     this.explosions.update(dt, reduceMotion ? null : this.camera);
     this.camera.updateMatrixWorld();
     this.headlamp.position.copy(this.headlampOffset).applyMatrix4(this.camera.matrixWorld);
     this.headlamp.target.position.copy(this.headlampAim.set(0, -.08, -10)).applyMatrix4(this.camera.matrixWorld);
     this.headlamp.target.updateMatrixWorld();
-    this.headlamp.intensity = HEADLAMP[this.area] ?? 30;
+    this.headlamp.intensity = HEADLAMP[this.area] ?? HEADLAMP.artery;
     this.updateAtmosphere(dt);
     this.organEnvironment?.update(sim.organ, this.clock, reduceMotion, sim.gastric, this.camera);
     this.organEnvironment?.updateAirways?.(sim, this.clock, dt, reduceMotion);
@@ -1541,6 +1585,10 @@ export class World {
     this.throwArm?.update(this.feel, reduceMotion);
     this.processEvents(sim.events, dt, reduceMotion, sim.weapon.muzzleFlash, player.id);
     this.updateParticles(dt);
+    this.updateMuzzle(dt, reduceMotion);
+    this.casings.update(dt);
+    this.abilityFx.crackle(sim, this.camera, dt, reduceMotion, this.enemyViews);
+    this.explosions.draw(this.camera);
     // The light stand-ins move first (they read world positions themselves), so this one pass
     // leaves every shown object's matrix current and the draw below need not walk the scene
     // again. Hidden branches are skipped until they are shown (shown-matrices.mjs).

@@ -166,7 +166,10 @@ test('a clear or only cracked visor skips the goo film, and each crack skips the
   // fwidth is taken before the skip, and the bound covers every ray, ring, the crush and halo.
   assert.match(fragment, /float px = fwidth\(r\) \* 1\.1;\s*\/\/[^\n]*\n[^\n]*\n\s*if \(r >= max\(1\., \.36 \+ px \* 1\.6\)\) continue;/);
   assert.match(fragment, /float reach = \.35 \+ hash\(vec2\(fk, c\.w \+ 1\.\)\) \* \.65;/, 'rays reach under 1');
-  assert.match(fragment, /float ring = \.16 \+ float\(k\) \* \.17 \+ \(mix\([^;]*- \.5\) \* \.05;/, 'rings lie within .355');
+  // The web is straight pieces from ray to ray now: a chord never reaches past the farther of its
+  // two ends, so bounding where the ends sit bounds the web as bounding the old rings did.
+  assert.match(fragment, /float web\(float n, float k, float seed\) \{ return \.07 \+ k \* \.17 \+ hash\([^;]*\) \* \.12; \}/, 'the web ends within .36');
+  assert.match(fragment, /float ring = r0 \* r1 \* sin\(span\) \/ \(r0 \* sin\(left\) \+ r1 \* sin\(span - left\)\);/);
   assert.match(fragment, /for \(int k = 0; k < 2; k\+\+\)/);
   assert.match(fragment, /smoothstep\(\.0, \.06, r\)/);
   assert.match(fragment, /smoothstep\(\.0, \.5, r\)\) \* \.06/);

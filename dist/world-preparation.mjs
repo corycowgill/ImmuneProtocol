@@ -223,6 +223,7 @@ export async function prepareArea(world, fixtures, warmTextures) {
   world.impacts?.warm(false);
   world.abilityFx?.warm(false);
   world.explosions.clear();
+  for (const _ of world.deaths?.skins() ?? []) await breathe();
   let first = true;
   for (const makeFixture of fixtures) await rehearseArea(world, makeFixture(), warmTextures, () => {
     const extras = first ? [...world.tracers.meshes, ...world.sprays.meshes] : [];

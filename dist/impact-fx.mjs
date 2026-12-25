@@ -100,6 +100,9 @@ export class ImpactFX {
     });
   }
 
+  // The colour of this arena's torn tissue.
+  get wound() { return WOUNDS[this.area] ?? WOUNDS.artery; }
+
   setArea(area) {
     this.area = area;
     this.clear();
@@ -207,7 +210,7 @@ export class ImpactFX {
     world.burst(hit.point.x, hit.point.y, hit.point.z, 0xffd0a0, reduceMotion ? 2 : pellet ? 3 : 7, 1.6);
     if (!pellet && world.explosions && !reduceMotion) {
       world.explosions.sprite(world.explosions.smoke, hit.point, {
-        size: .25, grow: 1.4, life: .7, opacity: .4, color: WOUNDS[this.area] ?? 0x6a2020,
+        size: .25, grow: 1.4, life: .7, opacity: .5, wisp: .2, color: WOUNDS[this.area] ?? 0x6a2020,
         vx: hit.normal.x * .6, vy: hit.normal.y * .6 + .25, vz: hit.normal.z * .6,
       });
       this.flash(hit.point.clone().addScaledVector(hit.normal, .3), 0xffc890, weapon === 'sniper' ? 40 : 14);
@@ -243,7 +246,7 @@ export class ImpactFX {
     // Mist out of the wound, back toward the shooter and out the far side.
     if (world.explosions && !reduceMotion) {
       world.explosions.sprite(world.explosions.smoke, impact, {
-        size: .3 + Math.min(.6, damage / 120), grow: 1.8, life: .55, opacity: .5, color: gore,
+        size: .3 + Math.min(.6, damage / 120), grow: 1.8, life: .5, opacity: .45, wisp: .35, color: gore, power: .6,
         vx: this.direction.x * 1.6, vy: .3, vz: this.direction.z * 1.6,
       });
     }

@@ -58,7 +58,7 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     pose.recoil = Math.min(1.24 * Math.max(1, kick * .8), pose.recoil + (reduceMotion ? .43 : 1) * kick);
     pose.flash = reduceMotion ? 0 : .037;
     flash.rotation.z = world.random() * TAU;
-    flash.userData.fire?.(world.random);
+    flash.userData.fire?.(world.random, world.carbine.weapon, pose.aim);
   }
   // Aiming down the sights eases in and out (slow-fast-slow) rather than sliding at an even rate,
   // and dips and rolls a little on the way, as Call of Duty's raise does.
@@ -197,6 +197,7 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   bolt.position.z = Math.max(pose.recoil * .033, rp.bolt);
   poseHands(reach, Math.min(pose.recoil,1));
   flash.visible = pose.flash > 0;
+  if (flash.visible) flash.userData.burn?.(pose.flash / .037);
   const flashStrength = sim.weapon.muzzleFlash;
   flash.scale.setScalar(Math.sqrt(flashStrength));
   // Looking through a rifle scope replaces the model with the scope overlay.
@@ -262,31 +263,60 @@ export function updateRepairTool(world, sim, idle, walk, reduceMotion) {
   world.toolStream.visible = true;
 }
 
+// Where a part of the first-person weapon appears in the arena: the weapon has its own camera, so
+// its place is matched on screen across the two fields of view.
+export function fromWeapon(world, part, point) {
+  const ratio = Math.tan(world.camera.fov * Math.PI / 360) / Math.tan(world.weaponCamera.fov * Math.PI / 360);
+  part.getWorldPosition(point);
+  point.x *= ratio;
+  point.y *= ratio;
+  return world.camera.localToWorld(point);
+}
+
+// Throws the spent case out of the action to the suit's right, up and a little ahead, where it is
+// seen. Asked for when the case leaves, which with a pump or bolt is some time after the shot.
+// A worked pump or bolt flicks it higher, clear of the bigger gun.
+function throwCase(world, weapon, position, velocity) {
+  const worked = weapon === 'shotgun' || weapon === 'sniper';
+  const across = .5 + Math.random() * .5, up = (worked ? 2.7 : 1.9) + Math.random() * .8, ahead = .5 + Math.random() * .8;
+  if (world.thirdPerson) {
+    position.copy(world.selfMuzzle).addScaledVector(velocity.set(0, 0, 1).applyQuaternion(world.camera.quaternion), .45);
+  } else {
+    if (!world.carbine.model.visible || world.weaponPose.lowered > .5) return false;
+    fromWeapon(world, world.carbine.bolt, position);
+  }
+  velocity.set(across, up, -ahead).applyQuaternion(world.camera.quaternion);
+  return true;
+}
+
 export function addShot(world, event, flashStrength, reduceMotion) {
   let start;
   if (world.thirdPerson && world.selfView.fire('self', reduceMotion, world.selfMuzzle)) {
     // Third person: the round leaves the suit's own rifle.
     start = world.selfMuzzle.clone();
   } else {
-    start = world.carbine.muzzle.getWorldPosition(new THREE.Vector3());
-    // Match the on-screen muzzle position across the two camera fields of view.
-    const ratio = Math.tan(world.camera.fov * Math.PI / 360) / Math.tan(world.weaponCamera.fov * Math.PI / 360);
-    start.x *= ratio;
-    start.y *= ratio;
-    world.camera.localToWorld(start);
+    start = fromWeapon(world, world.carbine.muzzle, new THREE.Vector3());
   }
   const end = Number.isFinite(event.x) && Number.isFinite(event.y) && Number.isFinite(event.z)
     ? new THREE.Vector3(event.x, event.y, event.z)
     : new THREE.Vector3(0, 0, -36).applyQuaternion(world.camera.quaternion).add(world.camera.position);
   if (event.rocket) world.explosions.launch(start, end, event.travel, reduceMotion);
   else if (!event.blast) {
-    const [life, width, tail] = event.weapon === 'sniper' ? [.2, .06, 40] : event.pellet ? [.08, .022, 3.5] : [.09, .036, 9];
+    const [life, width, tail] = event.weapon === 'sniper' ? [.2, .06, 40] : event.pellet ? [.08, .022, 3.5] : [.09, .05, 9];
     world.addTracer(start, end, world.shotMaterial, life, width, tail);
   }
   if (!event.pellet) {
     // Enough to flicker the tissue around the suit without bleaching a large pathogen up close.
     world.shotLight.intensity = (event.weapon === 'sniper' || event.weapon === 'shotgun' ? 16 : 9) * flashStrength;
     world.shotLight.position.copy(start);
+    // Low quality and reduced motion leave out the spent case and the smoke.
+    if (!event.blast && !reduceMotion && world.quality !== 'low') {
+      if (!event.rocket) {
+        const aim = world.thirdPerson ? 0 : world.weaponPose.aim;
+        world.muzzleHeat.shot(world.explosions, event.weapon, start, world.tempPosition.subVectors(end, start).normalize(), aim, world.spark);
+      }
+      world.casings.eject(event.weapon, (position, velocity) => throwCase(world, event.weapon, position, velocity));
+    }
   }
   if (event.hit) world.burst(end.x, end.y, end.z, event.crit ? 0xffc875 : 0xff765a, event.crit ? 18 : 9, 3);
   else if (!event.rocket && !event.blast) world.impacts?.shotMiss(start, end, event.weapon, reduceMotion, event.pellet);
