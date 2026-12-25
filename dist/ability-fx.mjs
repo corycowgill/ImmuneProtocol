@@ -135,7 +135,8 @@ export class AbilityFX {
     if (flat) ring.mesh.position.set(0, 0, 0);
     else ring.mesh.position.set(x, y, z);
     ring.mesh.rotation.set(0, 0, 0);
-    ring.mesh.scale.setScalar(1);
+    // The size the first update gives it: a facing ring drew one frame a metre wide, filling the view.
+    ring.mesh.scale.setScalar(flat ? 1 : radius * .15);
     Object.assign(ring, { life, duration: life, radius, flat, x, y, z, facing: false });
     return ring;
   }
@@ -164,7 +165,7 @@ export class AbilityFX {
     }
     if (event.type === 'melee' && event.hits) {
       for (const target of event.targets ?? []) {
-        this.ring(target.x, target.y, target.z, 0xffc98a, .65, .18, false).facing = true;
+        this.ring(target.x, target.y, target.z, 0xffc98a, .42, .18, false).facing = true;
       }
     }
     if (event.type === 'throw' && event.stage === 'bounce' && !reduceMotion) {
