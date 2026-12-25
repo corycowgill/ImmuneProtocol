@@ -6,7 +6,7 @@ import * as THREE from './vendor/three.module.js';
 
 export const CAUSTICS = Object.freeze({
   artery: [.35, 0xffc8b0], junction: [.32, 0xffc8b0], heart: [.32, 0xffb8a0],
-  lungs: [.12, 0xe8f0ff], stomach: [.38, 0xf4f0b0], intestines: [.32, 0xffd0b8], colon: [.3, 0xf0e4b0],
+  lungs: [.12, 0xe8f0ff], stomach: [.2, 0xf4f0b0], intestines: [.2, 0xffd0b8], colon: [.2, 0xf0e4b0],
   lymph: [.24, 0xd8e8ff], ear: [.22, 0xd0f0ff], brain: [.2, 0xe0c8ff],
 });
 
