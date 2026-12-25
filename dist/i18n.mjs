@@ -46,6 +46,8 @@ export function preferredLanguage(list = globalThis.navigator?.languages ?? [glo
 const CACHE_LIMIT = 6000;
 const MAX_DEPTH = 3;
 const SEPARATORS = [' · ', ' — ', ' – ', ' | ', '\n'];
+// How a name is set off from its value, where that is not ": ".
+const COLONS = { fr: '\u00a0: ', zh: '\uff1a', 'zh-TW': '\uff1a' };
 // Scripts drawn without per-letter spacing (letter spacing breaks joined Devanagari and looks wrong
 // in Chinese) and wrapped by character where there are no spaces.
 const NON_LATIN = /[ऀ-ॿ　-〿㐀-鿿豈-﫿＀-￯]/;
@@ -144,6 +146,12 @@ function lookup(text, depth = 0) {
     const parts = text.split(separator);
     const translated = parts.map((part, index) => lookup(part, depth + 1) ?? withMark(part, separator.trim(), index > 0, index < parts.length - 1, depth + 1));
     if (translated.some(part => part != null)) return parts.map((part, index) => translated[index] ?? part).join(separator);
+  }
+  // A name and its value ("Reload: R"), when the name is one the table knows.
+  const named = /^([^:]+): (.+)$/su.exec(text);
+  if (named) {
+    const name = table.strings.get(named[1]) ?? (caps ? table.upper.get(named[1]) : undefined);
+    if (name !== undefined) return name + (COLONS[table.id] ?? ': ') + (lookup(named[2], depth + 1) ?? named[2]);
   }
   // A capitalised label run into the text after it ("ASSAULT Accurate automatic fire…").
   const labelled = /^(\p{Lu}[\p{Lu}\d'’\- ]*?)\s+(\p{Lu}\p{Ll}.*)$/su.exec(text);

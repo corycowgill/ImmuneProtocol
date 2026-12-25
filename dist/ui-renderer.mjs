@@ -379,7 +379,9 @@ export class CanvasUiRenderer {
           this.image(item.src, { x: r.x + 5, y: r.y + 5, w: 42, h: r.h - 10 });
           const labelSize = Math.min(13, 13 * (r.w - 62) / Math.max(1, this.measure(item.text, 13, 600)));
           this.text(item.text, { x: r.x + 55, y: r.y + 12, w: r.w - 62, h: 20 }, labelSize, item.selected ? t.green : t.paper, 600, 'left', 1);
-          this.text(item.detail, { x: r.x + 55, y: r.y + 35, w: r.w - 62, h: r.h - 38 }, 10, t.muted, 500, 'left', 2);
+          // A long trade ("Schwere Sturmpanzerung") is sized to its longest word and may take a third line.
+          const tradeSize = fitSize(item.detail, r.w - 62, this.measure, 10, 500, 7.5), rows = lines(item.detail, r.w - 62, this.measure, tradeSize).length;
+          this.text(item.detail, { x: r.x + 55, y: r.y + (rows > 2 ? 32 : 35), w: r.w - 62, h: r.h - (rows > 2 ? 34 : 38) }, tradeSize, t.muted, 500, 'left', 3, rows > 2 ? 1.25 : 1.4);
           if (item.selected) this.box({ x: r.x, y: r.y, w: 3, h: r.h }, t.green, null, 0);
           return;
         }
@@ -843,7 +845,7 @@ export class CanvasUiRenderer {
       this.icon('lock', { x: art.x + side / 2 - 10, y: art.y + side / 2 - 10, w: 20, h: 20 }, '#dfe8ea');
     }
     const x = art.x + side + 14, w = r.x + r.w - 12 - x;
-    this.text(item.text, { x, y: r.y + 11, w, h: 22 }, 16, earned ? t.paper : '#c6d1d5', 700, 'left', 1, 1.25);
+    this.text(item.text, { x, y: r.y + 11, w, h: 22 }, fitLine(item.text, w, this.measure, 16, 700, 12), earned ? t.paper : '#c6d1d5', 700, 'left', 1, 1.25);
     const used = this.text(item.detail, { x, y: r.y + 34, w, h: 36 }, 12, earned ? '#b9c7cc' : t.faint, 500, 'left', 2, 1.4);
     if (item.reward) {
       // Under the description, which takes two lines in most languages.
@@ -864,7 +866,7 @@ export class CanvasUiRenderer {
       this.text(label, { x: rightX + bw + 6, y: by + 1, w: lw, h: 14 }, 10, t.muted, 600, 'left', 1, 1.3, 'mono');
     } else if (item.date && rightW > 60) {
       this.icon('check', { x: r.x + r.w - 26, y: by - 1, w: 15, h: 15 }, tier.color);
-      this.text(item.date, { x: rightX, y: by + 1, w: rightW - 22, h: 14 }, 10, t.muted, 600, 'right', 1, 1.3, 'mono');
+      this.text(item.date, { x: rightX, y: by + 1, w: rightW - 22, h: 14 }, fitLine(item.date, rightW - 22, (text, size, weight) => this.measure(text, size, weight, 'mono'), 10, 600, 6.5), t.muted, 600, 'right', 1, 1.3, 'mono');
     }
   }
   achievementSummary(item, r) {
@@ -880,7 +882,8 @@ export class CanvasUiRenderer {
     this.text('COMPLETE', { x: cx - rad, y: cy + 10, w: rad * 2, h: 12 }, 8, t.muted, 700, 'center', 1, 1.2, 'mono', .8);
     const x = r.x + ring + 34, w = r.x + r.w - 16 - x;
     this.text('ACHIEVEMENTS', { x, y: r.y + 18, w, h: 14 }, 10, '#a6ecff', 700, 'left', 1, 1.2, 'body', 1.6);
-    this.text(item.earned + ' / ' + item.total + ' EARNED', { x, y: r.y + 36, w: wide ? w * .55 : w, h: 34 }, wide ? 32 : 26, t.paper, 800, 'left', 1, 1.04);
+    const tally = item.earned + ' / ' + item.total + ' EARNED', tallyW = wide ? w * .55 : w;
+    this.text(tally, { x, y: r.y + 36, w: tallyW, h: 34 }, fitLine(tally, tallyW, this.measure, wide ? 32 : 26, 800, 15), t.paper, 800, 'left', 1, 1.04);
     this.text(item.points.toLocaleString() + ' / ' + item.totalPoints.toLocaleString() + ' G', { x, y: r.y + (wide ? 76 : 68), w, h: 20 }, 15, '#f4c94e', 700, 'left', 1, 1.25, 'mono');
     const tiers = Object.entries(item.tiers);
     if (wide) {

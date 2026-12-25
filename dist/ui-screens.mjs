@@ -150,7 +150,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   const { w, h } = size, { x, y: top } = area, short = h < 500, phone = w < 650;
   const titleWidth = area.w - (model.canBack === false ? 0 : 132), nominalSize = short ? 32 : phone ? 36 : 46;
   const widestWord = Math.max(1, ...upper(model.title).split(/\s+/).map(word => measure(word, nominalSize, 800)));
-  const titleSize = Math.max(24, Math.min(nominalSize, nominalSize * titleWidth / widestWord));
+  const titleSize = Math.max(18, Math.min(nominalSize, nominalSize * titleWidth / widestWord));
   const titleH = lines(model.title, titleWidth, measure, titleSize, 800).length * titleSize * 1.04;
   const kicker = upper(model.kicker || 'IMMUNE PROTOCOL / FIELD SYSTEMS');
   ui.add({ ...text(kicker, fitLine(kicker, area.w - 112, measure, 10, 500, 7.5, 1.2), T.muted), tracking: 1.2 }, { x, y: top + 1, w: area.w - 112, h: 15 });
@@ -290,7 +290,11 @@ function buildSquadLobby(ui, model, area, full, size) {
   }
   ui.add({ ...text('SQUAD READY', 10, T.muted), tracking: 1.4 }, { x, y: fy + 2, w: 140, h: 14 });
   ui.add({ ...heading(lobby.ready, 36), color: T.green }, { x, y: fy + 18, w: 140, h: 40 });
-  ui.add({ ...text(lobby.status, 13, T.muted), maxLines: 3 }, { x: x + 150, y: fy + 6, w: Math.max(80, bx - x - 170), h: 54 });
+  // The whole sentence, made a little smaller where the room beside the buttons is narrow.
+  const statusW = Math.max(80, bx - x - 170), statusH = 58;
+  let statusSize = 13;
+  while (statusSize > 10 && lines(lobby.status, statusW, ui.measure, statusSize).length * statusSize * 1.4 > statusH) statusSize -= .5;
+  ui.add({ ...text(lobby.status, statusSize, T.muted), maxLines: 4 }, { x: x + 150, y: fy + 4, w: statusW, h: statusH });
 
   // Settings and suits in side columns; on narrower screens the suits join the settings column.
   const colTop = top + 92, colBottom = fy - 22, colH = colBottom - colTop;
@@ -386,5 +390,8 @@ function buildArmory(ui, model, area, state) {
   const actions = [button('@armory-stats', state.pad ? padLabel(2) + '  Stats' : 'Stats'), ...model.footer.map(item =>
     item.id === 'dom:armory-reset' ? { ...item, text: 'Reset', variant: 'ghost' } : item)];
   if (narrow) actions.unshift(button(previewOnly ? '@view:build' : '@view:preview', previewOnly ? 'Edit' : 'View'));
-  row(actions.map(item => ({ ...item, align: 'center', size: narrow ? 13 : 15 })), 46, bottom);
+  // On a phone each button gets the share of the row its word needs ("ZURÜCKSETZEN" beside "WERTE").
+  const needs = actions.map(item => narrow ? ui.measure(upper(item.text), 12, 700) + 26 : 1), share = (w - gap * (actions.length - 1)) / needs.reduce((sum, need) => sum + need, 0);
+  let ax = x;
+  actions.forEach((item, i) => { ui.add({ ...item, align: 'center', size: narrow ? 13 : 15 }, { x: ax, y: bottom, w: needs[i] * share, h: 46 }); ax += needs[i] * share + gap; });
 }

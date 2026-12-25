@@ -383,7 +383,7 @@ export function createArmoryScreen({ document, dialog, art, cosmetics, cosmeticA
       card.type = 'button';
       card.setAttribute('aria-pressed', String(equipped));
       const candidate = () => loadoutInSlot(loadoutWithWeapon(getLoadout(), state.editing, weapon), state.editing);
-      const tag = equipped ? 'Equipped' : loadout.arsenal[other] === weapon ? translate('Carried as ' + other + ' · swaps') : '';
+      const tag = equipped ? 'Equipped' : loadout.arsenal[other] === weapon ? translate('Carried as ' + (language() === 'en' ? other : translate(other === 'primary' ? 'Primary' : 'Secondary').toLowerCase()) + ' · swaps') : '';
       card.append(element(document, 'span', 'gs-option-kind', type.role), element(document, 'strong', '', type.name),
         element(document, 'small', '', type.detail));
       if (tag) card.append(element(document, 'em', equipped ? 'gs-equipped' : '', tag));

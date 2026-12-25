@@ -155,7 +155,7 @@ test('desktop UI retains the host pixel density', () => {
 });
 
 test('a field upgrade on a phone is as tall as its words need', () => {
-  const card = detail => ({ kind: 'button', text: 'Cargador Ampliado', detail, selected: false, least: 80 }), ui = new UiLayout(measure);
+  const card = detail => ({ kind: 'button', text: 'Cargador Ampliado', detail, selected: false, variant: 'reward', least: 80 }), ui = new UiLayout(measure);
   assert.equal(ui.height(card('Añade 12 balas'), 240), 80);
   assert.ok(ui.height(card('Añade 12 balas de carabina, incluso con cargadores modificados, y algunas más de las que esperabas'), 240) > 90);
 });

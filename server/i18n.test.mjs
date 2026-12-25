@@ -143,3 +143,12 @@ test('a template slot does not swallow a list of parts', () => {
   assert.equal(translate('WAVE 01 CLEARED · 4 · Armory opens in'), 'WELLE 01 GESCHAFFT · 4 · Waffenkammer öffnet in');
   useLocale('en', null);
 });
+
+test('a named value ("Reload: R") translates by its name', () => {
+  useLocale('fr', { strings: { 'Move forward': 'Avancer', 'press a key…': 'appuie sur une touche…' }, templates: {} });
+  assert.equal(translate('Move forward: W'), 'Avancer\u00a0: W');
+  assert.equal(translate('MOVE FORWARD: W'), 'AVANCER\u00a0: W');
+  assert.equal(translate('Move forward: press a key…'), 'Avancer\u00a0: appuie sur une touche…');
+  assert.equal(translate('Someone: W'), 'Someone: W');
+  useLocale('en', null);
+});

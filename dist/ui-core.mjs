@@ -134,8 +134,8 @@ export class UiLayout {
       const size = fitSize(node.detail, width - 24, this.measure);
       return Math.max(66, 30 + lines(node.detail, width - 24, this.measure, size, 800).length * (size + 1) + (node.note ? lines(node.note, width - 24, this.measure, 12).length * 16 + 10 : 0));
     }
-    // `least`: a tight card (a phone's field upgrades), no lower than this but as tall as its words need.
-    const pad = node.kind === 'button' ? node.least ? 8 : 12 : 0;
+    // `least`: no lower than this, but as tall as the words need. A phone's field upgrades sit tighter.
+    const pad = node.kind === 'button' ? node.least && node.variant === 'reward' ? 8 : 12 : 0;
     let size = node.size ?? (node.kind === 'heading' ? 21 : 14);
     const inner = Math.max(20, width - pad * 2 - (node.src ? (node.thumbnail ?? 64) + 12 : 0) - (node.swatch ? 32 : 0) - (node.icon ? 32 : 0) - (node.badge ? 30 : 0) - (node.selected != null ? 20 : 0));
     if (node.kind === 'button' && node.detail) size = fitSize(node.text, inner, this.measure, size, 600, 11);
