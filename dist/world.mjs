@@ -21,6 +21,24 @@ const ENVIRONMENT_LIGHT = .9;
 // keeps its colours instead of bleaching, and the far tissue still catches some.
 const HEADLAMP = { artery: 5.7, junction: 5.7, heart: 4.9, lungs: 4.6, stomach: 5.7, intestines: 5.7, colon: 6.5, lymph: 5.7, ear: 6.1, brain: 6.5 };
 const HEADLAMP_DECAY = 1.2;
+// Light and air of the three bloodstream arenas, which share one shell (the organs have theirs in
+// organ-world.mjs). Nothing casts a shadow on the chamber, so what keeps its far side dark is the
+// tissue itself: walls and roof are darker and more violet than the floor, and the haze is a deep
+// violet the distance sinks into. Key light is warm, everything that fills its shadows is cool.
+const BLOOD = {
+  artery: {
+    background: 0x12060f, fog: 0x2c1030, density: .019, wall: 0xc48890, roof: 0x805060,
+    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 80,
+  },
+  junction: {
+    background: 0x0c060f, fog: 0x24102e, density: .020, wall: 0xa87c98, roof: 0x6a4460,
+    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 70,
+  },
+  heart: {
+    background: 0x12060c, fog: 0x2c1020, density: .017, wall: 0xa07894, roof: 0x704458,
+    sky: 0xc09aac, ground: 0x3a2238, ambient: .8, fill: 0x9a94ea, fillLight: .8, back: 0xf4b8ac, backLight: .95, warm: 47,
+  },
+};
 import { terrainFor, terrainFootprints } from './terrain.mjs';
 import { climbable, suitSolids, surfaceUnder } from './solids.mjs';
 import { groundLevel } from './arena-scene.mjs';
@@ -520,6 +538,7 @@ export class World {
     const heart = area === 'heart';
     const profile = organProfile(area);
     this.area = heart || junction || profile ? area : 'artery';
+    const blood = BLOOD[this.area];
     // Raised ground: the shared floor takes this arena's plaque mounds; shelves and ridges are
     // their own meshes. Set before any decor is placed, since placement reads floorHeight.
     if (this.terrainArea !== this.area) {
@@ -583,8 +602,8 @@ export class World {
         const [baseFloor, baseWall, baseCanopy] = this.baseShellMaterials;
         this.causticFloors.set(this.area, [
           this.dressGround(baseFloor.clone(), this.area),
-          patchShell(baseWall.clone(), { area: this.area, kind: 'wall', detail: this.groundDetail, sheenStrength: .2 }),
-          patchShell(baseCanopy.clone(), { area: this.area, kind: 'canopy', detail: this.groundDetail, sheenStrength: .15 }),
+          patchShell(Object.assign(baseWall.clone(), { color: new THREE.Color(blood.wall) }), { area: this.area, kind: 'wall', detail: this.groundDetail, sheenStrength: .2 }),
+          patchShell(Object.assign(baseCanopy.clone(), { color: new THREE.Color(blood.roof) }), { area: this.area, kind: 'canopy', detail: this.groundDetail, sheenStrength: .15 }),
         ]);
       }
       [floor.material, wall.material, canopy.material] = this.causticFloors.get(this.area);
@@ -600,22 +619,22 @@ export class World {
     canopy.scale.y = roofScale(this.area);
     // Flesh scatters light: every soft surface of this arena gets the subsurface terms.
     for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, tinyVessels, growths, cilia, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
-    this.scene.background.setHex(profile?.background ?? (heart ? 0x26181f : junction ? 0x1d1115 : 0x230f11));
-    this.scene.fog.color.setHex(profile?.fog ?? (heart ? 0x44222c : junction ? 0x3a2630 : 0x48262c));
+    this.scene.background.setHex(profile?.background ?? blood.background);
+    this.scene.fog.color.setHex(profile?.fog ?? blood.fog);
     // Larger arenas need thinner haze so the far side of the chamber still reads.
-    this.scene.fog.density = (profile?.density ?? (heart ? .024 : junction ? .029 : .030)) * .64;
+    this.scene.fog.density = profile ? profile.density * .64 : blood.density;
 
     const { ambient, backlight, fill, warm, side } = this.areaLights;
-    ambient.color.setHex(profile?.back ?? 0xf6d4ba);
-    ambient.groundColor.setHex(profile?.low ?? 0x6e4a5c);
-    // The bloodstream arenas get a strong cool fill so shadows separate from the red key light.
-    fill.color.setHex(profile?.key ?? 0x8fb8e8);
-    fill.intensity = profile ? .77 : 1.05;
-    backlight.color.setHex(profile?.back ?? (heart ? 0xeab5b9 : junction ? 0xd2a79e : 0xffbd9e));
-    backlight.intensity = heart ? .89 : junction ? 1.13 : 1.4;
+    ambient.color.setHex(profile?.back ?? blood.sky);
+    ambient.groundColor.setHex(profile?.low ?? blood.ground);
+    ambient.intensity = blood?.ambient ?? .93;
+    fill.color.setHex(profile?.key ?? blood.fill);
+    fill.intensity = blood?.fillLight ?? .77;
+    backlight.color.setHex(profile?.back ?? blood.back);
+    backlight.intensity = blood?.backLight ?? 1.4;
     setVesselRim(backlight.color);
     warm.color.setHex(profile?.accent ?? 0xff8969);
-    warm.intensity = profile ? 93 : heart ? 47 : junction ? 42 : 72;
+    warm.intensity = blood?.warm ?? 93;
     side.visible = !junction && !heart;
     side.color.setHex(profile?.key ?? 0xff7561);
     const { cells, motes } = this.atmosphere;
