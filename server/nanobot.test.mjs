@@ -81,6 +81,46 @@ test('destroying the pylons drops the shield: the brain takes damage, the hull b
   assert.equal(pylons(sim, boss).length, 3);
 });
 
+test('a shield broken in the middle of an attack starts nothing until it has done reeling, and the next warning is whole', () => {
+  for (const [index, attack] of ['salvo', 'sweep', 'drones', 'salvo', 'emp'].entries()) {
+    const { sim, boss } = arena();
+    settle(sim, boss);
+    boss.cooldown = 0; boss.attackIndex = index;
+    run(sim, .5);
+    assert.equal(boss.state, attack);
+    for (const pylon of pylons(sim, boss)) sim.hitEnemy(pylon, 1e4, false, pylon, 'carbine', sim);
+    let reeled = 0, warned = 0;
+    run(sim, NANOBOT_RULES.reel + 1.5, () => {
+      const abilities = sim.events.filter(event => event.type === 'levelBoss' && event.stage === 'ability').map(event => event.ability);
+      if (boss.reelUntil > sim.clock) {
+        reeled += DT;
+        assert.equal(boss.state, 'hover', `${attack}: it reels`);
+        assert.ok(!boss.telegraph && !boss.laser && abilities.every(ability => ability === 'shield-down'), `${attack}: ${abilities}`);
+      } else if (boss.telegraph?.remaining > DT) {
+        warned += DT;
+        // What is marked on the floor counts down with the attack it marks.
+        assert.ok(Math.abs(boss.telegraph.remaining - boss.timer) < DT * 1.5, `${attack}: the mark has ${boss.telegraph.remaining.toFixed(2)} s left, the blow ${boss.timer.toFixed(2)}`);
+      }
+    });
+    assert.ok(reeled > NANOBOT_RULES.reel - .1);
+    // (The drone bay, which follows the sweep, opens without a mark.)
+    assert.ok(warned > .9 || attack === 'sweep', `${attack}: the next one was marked for ${warned.toFixed(2)} s`);
+  }
+});
+
+test('it sinks as its shield falls and climbs back after, never from one step to the next', () => {
+  const { sim, boss } = arena();
+  let last = boss.y, most = 0, low = 99;
+  const watch = () => { most = Math.max(most, Math.abs(boss.y - last)); last = boss.y; };
+  run(sim, NANOBOT_RULES.enter + 2, () => { watch(); boss.cooldown = 1e9; });
+  for (const pylon of pylons(sim, boss)) sim.hitEnemy(pylon, 1e4, false, pylon, 'carbine', sim);
+  run(sim, NANOBOT_RULES.reel - .1, () => { watch(); low = Math.min(low, boss.y); });
+  assert.ok(low < NANOBOT.y - .8, 'it hangs low as it reels');
+  run(sim, 1.5, watch);
+  assert.ok(Math.abs(boss.y - NANOBOT.y) < .36, 'and is back at its height');
+  assert.ok(most < 7 * DT, `it moved ${most.toFixed(2)} m in a step`);
+});
+
 test('each new phase reboots the shield with tougher pylons and is announced', () => {
   const { sim, boss } = arena();
   settle(sim, boss);

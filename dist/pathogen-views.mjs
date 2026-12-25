@@ -116,7 +116,13 @@ function updateCrawlerView(world, enemy, view, dt, reduceMotion, charge) {
 const FRONT = { bacillus: .9 - .8, filovirus: .93 - .85, flagellate: -.55 };
 // Round bodies have no front: they roll slowly as they drift.
 const ROUND = new Set(['virus', 'splitter', 'spore', 'blister']);
-const TURN = { rate: 6, limit: 4.5, attackRate: 14, attackLimit: 14, grabLimit: 9 };
+const TURN = { rate: 6, limit: 4.5, attackRate: 14, attackLimit: 14, grabLimit: 9, shellRate: 30 };
+
+// Swings a Shellback's plates round to its heading, within eight frames of any turn.
+function turnShell(view, heading, dt) {
+  view.shell ??= heading;
+  view.shell = shortest(view.shell + clamp(shortest(heading - view.shell) * (1 - Math.exp(-TURN.shellRate * dt)), -TURN.attackLimit * dt, TURN.attackLimit * dt));
+}
 
 // Turns a body toward where it is going (or toward what it is attacking) at a rate a body of its
 // size could turn, and leans it into its travel and its turns. `dt` runs slow while it is stunned.
@@ -200,11 +206,29 @@ export function attackHeat(action, progress, reduceMotion = false) {
   }
 }
 
+// A light metres across that belongs to a body: an elite's halo, a wind-up's glow. A plain sprite of that
+// size is cut in a line along the floor, and through the body it stands in, half of it in front and half
+// behind. This one thins out as it nears the floor (`ground`) and lies `behind` metres past its middle.
+export function bodyGlow(world) {
+  const material = new THREE.SpriteMaterial({ map: world.glow, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const ground = { value: -1e3 }, behind = { value: 0 };
+  Object.assign(material.userData, { ground, behind });
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { glowGround: ground, glowBehind: behind });
+    shader.vertexShader = 'uniform float glowGround, glowBehind;\nvarying float vGlowAbove;\n' + shader.vertexShader.replace('mvPosition.xy += rotatedPosition;', `mvPosition.xy += rotatedPosition;
+      mvPosition.xyz *= 1.0 + glowBehind / max(.2, -mvPosition.z);
+      vGlowAbove = cameraPosition.y + dot(viewMatrix[1].xyz, mvPosition.xyz) - glowGround;`);
+    shader.fragmentShader = 'varying float vGlowAbove;\n' + shader.fragmentShader.replace('#include <alphamap_fragment>', `diffuseColor.a *= smoothstep(.05, 1.0, vGlowAbove);
+      #include <alphamap_fragment>`);
+  };
+  material.customProgramCacheKey = () => 'body-glow';
+  return new THREE.Sprite(material);
+}
+
 const tellColor = new THREE.Color(), away = new THREE.Vector3();
 // One soft additive glow per attacking body, made the first time it winds up and reused with it.
 function tellSprite(world, view) {
-  view.tell = new THREE.Sprite(new THREE.SpriteMaterial({ map: world.glow, color: 0xffffff, transparent: true,
-    depthWrite: false, blending: THREE.AdditiveBlending }));
+  view.tell = bodyGlow(world);
   view.tell.renderOrder = 1;
   world.scene.add(view.tell);
 }
@@ -253,6 +277,7 @@ function showHeat(world, enemy, view, heat) {
   const distance = away.length() || 1, far = smoothstep(distance, 5, 20);
   view.tell.position.copy(view.model.position).addScaledVector(away, radius * .7 / distance);
   view.tell.scale.setScalar(radius * lerp(3.1, 5.2, far) * (.55 + .45 * strength));
+  view.tell.material.userData.ground.value = groundLevel(enemy.x, enemy.z, world.clock);
   view.tell.material.color.copy(tellColor);
   view.tell.material.opacity = lerp(.4, 1, far) * strength;
 }
@@ -366,7 +391,7 @@ const COLONY_ROOT = .945 * 1.4 - .1;
 const ROOM = Object.freeze({ eye: .3, suit: .2, rate: 16, limit: 10, pace: 32, settle: 5, grip: 12 });
 // A soldier stands on its origin, and its rest pose holds its arms out.
 const SOLDIER = Object.freeze({ x: .4, y: .95, z: .4, middle: .92 });
-const bodies = new WeakMap(), bodyBox = new THREE.Box3(), bodyPoint = new THREE.Vector3(), toModel = new THREE.Matrix4();
+const footing = { x: 0, z: 0 }, bodies = new WeakMap(), bodyBox = new THREE.Box3(), bodyPoint = new THREE.Vector3(), toModel = new THREE.Matrix4();
 // The ellipsoid about a model's middle that holds its body (all but a hundredth of it, the tips of
 // its hairs), at the model's own unit size.
 export function bodyShape(view) {
@@ -398,8 +423,10 @@ export function bodyShape(view) {
   return shape;
 }
 
-// Draws one body clear of one point (the eye, or a drawn suit at the body's own height).
-function keepClear(view, slot, x, y, z, margin, dt, held) {
+// Draws one body clear of one point (the eye, or a drawn suit at the body's own height). It goes out
+// along the line to where it stands, not to where a lunge, a recoil or a shudder has it this frame:
+// from a hand's breadth off, those cross from one side of the eye to the other.
+function keepClear(view, slot, x, y, z, margin, dt, held, stands) {
   const { position, rotation, scale } = view.model, shape = bodyShape(view);
   const dx = position.x - x, dz = position.z - z, d = Math.hypot(dx, dz);
   const X = shape.x * scale.x + margin, Y = shape.y * scale.y + margin, Z = shape.z * scale.z + margin;
@@ -408,18 +435,21 @@ function keepClear(view, slot, x, y, z, margin, dt, held) {
   const high = (y - position.y - shape.middle * scale.y) / Y, slice = held ? 0 : Math.sqrt(Math.max(0, 1 - high * high));
   const need = bearing => slice / Math.hypot(Math.sin(bearing - rotation.y) / X, Math.cos(bearing - rotation.y) / Z);
   // From right on top of the point it goes out the way it faces away from it.
-  const bearing = d > .02 ? Math.atan2(dx, dz) : hold?.bearing ?? rotation.y + Math.PI;
+  const drawn = d > .02 ? Math.atan2(dx, dz) : hold?.bearing ?? rotation.y + Math.PI;
   if (!hold) {
-    const reach = need(bearing);
+    const reach = need(drawn);
     if (d >= reach) return;
-    hold = view.room[slot] = { bearing, reach };
+    hold = view.room[slot] = { bearing: drawn, reach };
   }
-  const most = Math.min(ROOM.limit, ROOM.pace / hold.reach) * dt;
-  hold.bearing += clamp(shortest(bearing - hold.bearing) * (1 - Math.exp(-ROOM.rate * dt)), -most, most);
+  // Well clear again it is drawn where it is at once, or it would trail its place for as long as it circles.
+  const free = clamp((d / hold.reach - 1) * 2, 0, 1), tx = lerp(stands.x, position.x, free) - x, tz = lerp(stands.z, position.z, free) - z;
+  const turn = Math.hypot(tx, tz) > .02 ? shortest(Math.atan2(tx, tz) - hold.bearing) : 0;
+  const most = Math.min(ROOM.limit, ROOM.pace / Math.max(d, hold.reach)) * dt;
+  hold.bearing += clamp(turn * (1 - Math.exp(-ROOM.rate * dt) * (1 - free)), -most, most);
   const reach = need(hold.bearing);
   // Out at once, back in gently, so a body that breathes or turns does not pump to and fro.
   hold.reach = reach > hold.reach ? reach : damp(hold.reach, reach, held ? ROOM.grip : ROOM.settle, dt);
-  if (d >= hold.reach && Math.abs(shortest(bearing - hold.bearing)) < .02) { view.room[slot] = null; return; }
+  if (d >= hold.reach && Math.abs(shortest(drawn - hold.bearing)) < .02) { view.room[slot] = null; return; }
   const out = Math.max(d, hold.reach);
   position.x = x + Math.sin(hold.bearing) * out;
   position.z = z + Math.cos(hold.bearing) * out;
@@ -434,14 +464,19 @@ export function keepArmsLength(world, enemy, view, dt) {
   const near = 9 + (enemy.scale ?? 1), x = position.x, z = position.z;
   view.room ??= [];
   const held = enemy.action === 'cling' && !view.dying;
+  // Where it stands, moved with each push. A dying body is thrown about: that is where it is.
+  const stands = view.dying ? position : footing;
+  footing.x = enemy.x; footing.z = enemy.z;
   let slot = 1;
   if (!held) for (const suit of world.drawnSuits ?? []) {
     const index = slot++;
     if (Math.abs(suit.x - x) > near || Math.abs(suit.z - z) > near) { view.room[index] = null; continue; }
-    keepClear(view, index, suit.x, clamp(position.y, suit.y - 1.5, suit.y + .1), suit.z, ROOM.suit, dt, false);
+    const wasX = position.x, wasZ = position.z;
+    keepClear(view, index, suit.x, clamp(position.y, suit.y - 1.5, suit.y + .1), suit.z, ROOM.suit, dt, false, stands);
+    footing.x += position.x - wasX; footing.z += position.z - wasZ;
   }
   if (Math.abs(eye.x - x) > near || Math.abs(eye.z - z) > near) view.room[0] = null;
-  else keepClear(view, 0, eye.x, eye.y, eye.z, ROOM.eye, dt, held);
+  else keepClear(view, 0, eye.x, eye.y, eye.z, ROOM.eye, dt, held, stands);
   const mx = position.x - x, mz = position.z - z;
   if (!mx && !mz) return;
   // Over the floor's swells as it would have stood there.
@@ -487,7 +522,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
         view.model.visible = view.shadow.visible = true;
         view.hit = view.strike = view.clench = 0;
         view.bossMotion = null;
-        view.lastPosition = view.facing = view.body = view.reel = null;
+        view.lastPosition = view.facing = view.body = view.reel = view.shell = null;
         view.block = view.heat = view.bank = 0;
         view.room = view.hold = null;
         view.model.scale.setScalar(1);
@@ -614,8 +649,12 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     view.hit = Math.max(0, view.hit - frameDt * 7);
     const pulse = 1 + (reduceMotion ? 0 : Math.sin(angle * 3) * .045 + view.hit * .13);
     view.model.scale.set(pulse, pulse - view.hit * .18, pulse);
-    // The Shellback's plates must face exactly where the simulation blocks shots from.
-    if (view.guard) view.model.rotation.set(reduceMotion ? 0 : Math.sin(angle * 3) * .042, enemy.heading, 0);
+    // The Shellback's plates face where the simulation blocks shots from: exactly, but for the few frames
+    // they take to swing round when its route turns it about in one step.
+    if (view.guard) {
+      turnShell(view, enemy.heading ?? 0, frameDt);
+      view.model.rotation.set(reduceMotion ? 0 : Math.sin(angle * 3) * .042, view.shell, 0);
+    }
     world.poseEnemyAttack(enemy, view, reduceMotion, dt);
     // A hit flashes the membrane white-hot for an instant.
     if (view.hit > 0 && view.attackMembrane) {
@@ -872,8 +911,7 @@ function dressElite(world, enemy, view, reduceMotion) {
     view.eliteKind = kind;
     view.eliteColor = kind ? new THREE.Color(ELITES[kind].color) : null;
     if (kind && !view.eliteHalo) {
-      view.eliteHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: world.glow, color: 0xffffff, transparent: true,
-        depthWrite: false, blending: THREE.AdditiveBlending }));
+      view.eliteHalo = bodyGlow(world);
       view.model.add(view.eliteHalo);
     }
     if (view.eliteHalo) {
@@ -906,6 +944,9 @@ function dressElite(world, enemy, view, reduceMotion) {
     view.eliteHalo.scale.set(2.2 * breathe, 3.2 * breathe, 1);
   } else view.eliteHalo.scale.setScalar((enemy.radius ?? 1) * 4.6 * breathe / Math.max(.2, view.model.scale.x));
   view.eliteHalo.material.opacity = .6 + (reduceMotion ? 0 : .12 * Math.sin(world.clock * 5 + view.phase));
+  const { ground, behind } = view.eliteHalo.material.userData;
+  ground.value = groundLevel(enemy.x, enemy.z, world.clock);
+  behind.value = (enemy.radius ?? 1) * 1.1;
   // An armoured elite is visibly bulkier.
   if (kind === 'armoured') view.model.scale.multiplyScalar(1.12);
 }
@@ -934,7 +975,7 @@ export function updateTethers(world, enemy, view, angle, reduceMotion, dt = 1 / 
   hold.yaw += clamp(shortest(Math.atan2(x, z) - hold.yaw) * (1 - Math.exp(-TURN.attackRate * dt)), -TURN.grabLimit * dt, TURN.grabLimit * dt);
   // Leaning in toward what it holds, about its own right axis (the order is yaw first).
   view.facing = shortest(hold.yaw);
-  if (view.guard) view.model.rotation.set(hold.lean, enemy.heading, 0);
+  if (view.guard) view.model.rotation.set(hold.lean, view.shell ?? enemy.heading, 0);
   else orient(view.model, hold.yaw, hold.lean, 0, FRONT[enemy.type]);
   view.model.position.x -= x * hold.draw;
   view.model.position.z -= z * hold.draw;

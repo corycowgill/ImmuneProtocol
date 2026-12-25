@@ -207,6 +207,19 @@ test('hits flash a boss white and events drive its acts', () => {
   assert.ok(view.model.position.y < enemy.y, 'starting below the floor');
 });
 
+test('a boss rises out of nothing: never drawn whole first', () => {
+  const world = fakeWorld(), view = bossView(), enemy = boss(), sizes = [];
+  // The view is posed before the event reaches it, in the same frame.
+  for (let i = 0; i < 60; i++) {
+    poseBoss(world, enemy, view, 1 / 60, false);
+    if (!i) noteBossEvent(view, { type: 'levelBoss', stage: 'arrive', boss: 'colossus' });
+    sizes.push(view.model.scale.y / enemy.scale);
+  }
+  assert.ok(sizes[0] < .01 && sizes[1] < .15, `it began at ${sizes[0].toFixed(2)}, ${sizes[1].toFixed(2)}`);
+  for (let i = 1; i < 16; i++) assert.ok(sizes[i] > sizes[i - 1], `it shrank at frame ${i}`);
+  assert.ok(Math.abs(sizes.at(-1) - 1) < .1);
+});
+
 test('reduced motion keeps a boss still', () => {
   const world = fakeWorld();
   const view = bossView();

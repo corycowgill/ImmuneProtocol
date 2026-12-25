@@ -65,7 +65,7 @@ function motionOf(view) {
   return view.bossMotion ??= {
     lean: 0, roll: 0, speed: 0, gait: 0, last: null, act: null, actTime: 0, tell: null, emerge: 0,
     hidden: false, yaw: null, turning: 0, shudder: new THREE.Vector3(), tip: new THREE.Vector2(), state: null, pump: 0,
-    tilt: new THREE.Vector2(), size: new THREE.Vector3(1, 1, 1), breath: 0, beat: 0,
+    tilt: new THREE.Vector2(), size: new THREE.Vector3(1, 1, 1), rise: 0, breath: 0, beat: 0,
   };
 }
 
@@ -75,6 +75,9 @@ export function noteBossEvent(view, event) {
   const motion = motionOf(view);
   const kind = event.stage === 'ability' ? event.ability : event.stage;
   if (kind in ACTS) start(motion, kind);
+  // It rises out of nothing: not from the size its view was made at, nor drawn at that for the frame
+  // that brought the news.
+  if (kind === 'arrive') { motion.size.setScalar(0); view.model.scale.setScalar(.001); }
 }
 
 function start(motion, kind) {
@@ -344,6 +347,8 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
 // Its pylons and brain are small targets (nanobot-boss.mjs) that the simulation holds level with its
 // hull, so it may never sway far enough to carry one off its hit sphere: SWAY caps the whole pose.
 export const SWAY = Object.freeze({ tilt: .11, lift: .3 });
+// How fast it may be thrown about within that (radians and metres a second).
+const JOLT = Object.freeze({ tilt: 4, lift: 6 });
 const jitter = (vector, amount) => vector.set(
   vector.x + (Math.random() - .5) * amount, vector.y + (Math.random() - .5) * amount, vector.z + (Math.random() - .5) * amount);
 const NANOBOT_ACTS = { salvo: .7, 'emp': .9, 'shield-down': 1.6, phase: 1.2, 'shield-up': .8, drones: .7 };
@@ -438,8 +443,12 @@ export function poseNanobot(world, enemy, view, dt, reduceMotion) {
   }
   if (!reduceMotion) { pitch += motion.tip.x; roll += motion.tip.y; }
 
-  lift = clamp(lift, -SWAY.lift, SWAY.lift);
-  view.model.position.set(enemy.x, enemy.y + lift, enemy.z).add(motion.shudder);
-  view.model.rotation.set(clamp(pitch, -SWAY.tilt, SWAY.tilt), heading, clamp(roll, -SWAY.tilt, SWAY.tilt));
+  // One act cuts another short, and a kick is at its full at once: seven metres of machine take two to
+  // four frames over it.
+  const { tilt } = motion, most = reduceMotion ? Infinity : dt;
+  motion.rise = toward(motion.rise, clamp(lift, -SWAY.lift, SWAY.lift), JOLT.lift * most);
+  tilt.set(toward(tilt.x, clamp(pitch, -SWAY.tilt, SWAY.tilt), JOLT.tilt * most), toward(tilt.y, clamp(roll, -SWAY.tilt, SWAY.tilt), JOLT.tilt * most));
+  view.model.position.set(enemy.x, enemy.y + motion.rise, enemy.z).add(motion.shudder);
+  view.model.rotation.set(tilt.x, heading, tilt.y);
   view.model.scale.setScalar(scale);
 }

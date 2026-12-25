@@ -138,6 +138,14 @@ export function prepareNanobot(sim, boss) {
   boss.strength = boss.maxHealth / NANOBOT.health;
 }
 
+// How far it hangs below its height as it reels: it drops with its shield and climbs back once it has its
+// bearings, neither of them between one step and the next.
+const smooth = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+function reelDip(boss, clock) {
+  const since = clock - (boss.reelUntil ?? -Infinity);
+  return 1.2 * smooth((since + NANOBOT_RULES.reel) / .35) * (1 - smooth(since / .9));
+}
+
 export function nanobotBehaviour(sim, boss, dt, helpers) {
   const rules = NANOBOT_RULES;
   if (boss.state === 'enter') {
@@ -171,14 +179,16 @@ export function nanobotBehaviour(sim, boss, dt, helpers) {
   const anchor = { x: Math.sin(boss.drift) * sim.constructor.arena.x * .32, z: -sim.constructor.arena.z * .12 + Math.cos(boss.drift * .7) * sim.constructor.arena.z * .14 };
   const reeling = (boss.reelUntil ?? 0) > sim.clock;
   if (boss.state === 'hover' && !reeling) helpers.approach(sim, boss, anchor.x, anchor.z, 3.2, dt, .5);
-  boss.y = NANOBOT.y + Math.sin(sim.clock * .8) * .35 - (reeling ? 1.2 : 0);
+  // Its float builds from where the descent left it.
+  boss.y = NANOBOT.y + Math.sin(sim.clock * .8) * .35 * Math.min(1, boss.drift * 6) - reelDip(boss, sim.clock);
   const suit = helpers.nearestSuit(sim, boss, 90);
   if (suit && boss.state !== 'sweep') turn(sim, boss, suit, dt);
   helpers.setNode(boss, helpers.weakestNode(sim));
   placeParts(sim, boss);
 
-  // The shield falls with its last pylon and comes back when the window closes.
-  if (boss.shielded && !sim.enemies.some(enemy => enemy.pylonOf === boss.id)) dropShield(sim, boss, helpers);
+  // The shield falls with its last pylon and comes back when the window closes. It reels from this very
+  // step: an attack begun now would have its warning run out while it hangs there.
+  if (boss.shielded && !sim.enemies.some(enemy => enemy.pylonOf === boss.id)) { dropShield(sim, boss, helpers); return; }
   if (!boss.shielded && sim.clock >= boss.exposedUntil) {
     helpers.warn(boss, '');
     raiseShield(sim, boss, helpers);

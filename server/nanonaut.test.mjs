@@ -6,6 +6,10 @@ import { AIWorld } from '../dist/tactical-ai.mjs';
 import { AI_PROFILES, SPECIES_AI } from '../dist/ai-profiles.mjs';
 import { NANONAUT_SPEC, RIFLE, SOLDIER, humanoidHit, lineOfFire } from '../dist/nanonaut.mjs';
 import { clearSegment } from '../dist/ai-navigation.mjs';
+import * as THREE from '../dist/vendor/three.module.js';
+import { GLTFLoader } from '../dist/vendor/GLTFLoader.js';
+import { MeshoptDecoder } from '../dist/vendor/meshopt_decoder.mjs';
+import { DEATHS } from '../dist/death-fx.mjs';
 
 const DT = 1 / 60;
 // A Nanonaut at the origin and a suit up the arena, looking away unless a test turns it round.
@@ -170,6 +174,39 @@ test('its model is a skinned, animated glTF with baked maps, and the guide has i
   assert.ok(json.skins[0].joints.some(i => json.nodes[i].name === 'LeftHandIndex1'), 'fingers');
   assert.ok(file.length < 5e6, 'under 5 MB');
   assert.ok(readFileSync(new URL('../dist/assets/enemies/portraits/nanonaut.webp', import.meta.url)).length > 1000);
+});
+
+// The model's skeleton and clips, without the pictures only a browser can read.
+async function skeleton(path) {
+  const file = readFileSync(new URL(path, import.meta.url)), length = file.readUInt32LE(12);
+  const json = JSON.parse(file.toString('utf8', 20, 20 + length));
+  for (const key of ['materials', 'textures', 'images', 'samplers']) delete json[key];
+  for (const mesh of json.meshes) for (const part of mesh.primitives) delete part.material;
+  const text = Buffer.from(JSON.stringify(json)), head = Buffer.alloc(20), pad = Buffer.alloc(-text.length & 3, ' ');
+  const rest = file.subarray(20 + length);
+  head.write('glTF');
+  [2, 20 + text.length + pad.length + rest.length, text.length + pad.length, 0x4e4f534a].forEach((n, i) => head.writeUInt32LE(n, 4 + i * 4));
+  const whole = Buffer.concat([head, text, pad, rest]);
+  await MeshoptDecoder.ready;
+  return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(whole.buffer.slice(whole.byteOffset, whole.byteOffset + whole.length), '');
+}
+
+test('a soldier shot dead goes down at once, whichever way the shot throws it', async () => {
+  const { scene, animations } = await skeleton('../dist/assets/enemies/nanonaut.glb');
+  const mixer = new THREE.AnimationMixer(scene), hips = scene.getObjectByName('Hips'), at = new THREE.Vector3();
+  for (const name of ['MDeathBack', 'MDeathFront', 'MDeathBlown']) {
+    const action = mixer.stopAllAction().clipAction(animations.find(clip => clip.name === name)).play();
+    const height = seconds => {
+      action.time = (DEATHS.nanonaut.from[name] ?? 0) + seconds;
+      mixer.update(0);
+      scene.updateMatrixWorld(true);
+      return hips.getWorldPosition(at).y;
+    };
+    const standing = height(0);
+    assert.ok(standing > .7, `${name} starts on its feet, hips at ${standing.toFixed(2)} m`);
+    assert.ok(height(.5) < standing - .1, `${name}: still upright half a second on, at ${height(.5).toFixed(2)} m`);
+    assert.ok(height(1.7) < .35, `${name}: not down after 1.7 s`);
+  }
 });
 
 test('the rigged co-op suits share the Nanonaut skeleton and clips', () => {
