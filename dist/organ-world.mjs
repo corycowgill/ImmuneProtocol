@@ -25,9 +25,10 @@ const PROFILES = {
   },
   stomach: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
-    seed: 12579, floor: 0xd9a173, wall: 0xe49a71, ceiling: 0xd97760,
-    background: 0x282119, fog: 0x584329, density: .029, back: 0xffb36e, key: 0xc4ed91,
-    low: 0x6a2728, accent: 0xc1755b, atmosphere: 0xdab77b, hazard: 0xd9e982,
+    seed: 12579, floor: 0xe0e068, wall: 0xc87858, ceiling: 0xa85848,
+    background: 0x14150a, fog: 0x33360e, density: .031, back: 0xffc070, key: 0xb8d45c,
+    low: 0x2c2c0c, accent: 0xffc060, atmosphere: 0xdab77b, hazard: 0xd9e982,
+    light: { sky: 0xe8b868, ambient: .6, backlight: 2.4, fill: .7, warm: 320, side: 110, anatomy: 0xe7c4b3 },
   },
   intestines: {
     surfaces: ['mucosa', 'mucosa', 'mucosa'],
@@ -374,8 +375,8 @@ function makeStomach(root, skin, lobe, random, glow) {
     return [Math.cos(angle) * radius, Math.sin(angle) * radius * .7, roll * .5 * (1 - t * .55) + pucker * .3 * t - t * t * 4.2 - Math.max(0, .12 - t) * 14];
   });
   place(root, throat, skin(0xc06a52, { side: THREE.DoubleSide, roughness: .4, clearcoat: .8 }), 0, 2.8, -34.4);
-  centerGlow(root, glow, -9, 3.5, -25, 0xfbb467, 190, 37);
-  centerGlow(root, glow, 9, 2.9, -25, 0xc0d681, 158, 31);
+  centerGlow(root, glow, -9, 3.5, -25, 0xffb858, 380, 37);
+  centerGlow(root, glow, 9, 2.9, -25, 0xc8d850, 300, 31);
   const droplets = instances(root, lobe.small, new THREE.MeshPhysicalMaterial({
     color: 0x89834d, roughness: .21, clearcoat: .95, transparent: true, opacity: .63,
   }), 87, index => {
