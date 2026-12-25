@@ -161,6 +161,20 @@ test('a ring laid again starts at its own blast, not where the last one lay', ()
   for (let i = 0; i < position.count; i++) assert.ok(Math.hypot(position.getX(i) - 20, position.getZ(i) - 9) < 1);
 });
 
+test('a spent rod topples flat on the floor, never left standing on its end', () => {
+  let seed = 3;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const deaths = new DeathFX({ scene: new THREE.Scene(), clock: 0, random, burst() {}, groundUnder: () => 1 });
+  for (let i = 0; i < 30; i++) deaths.chunk({ x: i, y: 3, z: 0 }, 0x803020, { shape: ['rod', 'blob', 'shard'][i % 3], life: 60, stain: false });
+  run(dt => deaths.updateChunks(dt), 5);
+  const up = new THREE.Vector3();
+  for (const { mesh, shape, size } of deaths.chunks) {
+    up.set(0, 1, 0).applyQuaternion(mesh.quaternion);
+    assert.ok(shape === 2 ? Math.abs(up.y) < .001 : up.y > .999, 'on its side');
+    assert.ok(mesh.position.y > 1 && mesh.position.y < 1 + (shape === 2 ? size.x : size.y) * .5, 'on the floor, not over it');
+  }
+});
+
 test('debris and puddles are one draw per shape, land on shelves and come back to their pools', () => {
   setTerrainArea('artery');
   const world = { scene: new THREE.Scene(), clock: 0, random: Math.random, burst() {}, groundUnder: (x, z, y = -Infinity) => (x > 1 && y > .9 ? 1 : 0) };
