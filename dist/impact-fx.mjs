@@ -314,7 +314,8 @@ export class ImpactFX {
         size: .25, grow: 1.4, life: .7, opacity: .5, wisp: .2, color: WOUNDS[this.area] ?? 0x6a2020,
         vx: hit.normal.x * .6, vy: hit.normal.y * .6 + .25, vz: hit.normal.z * .6,
       });
-      this.flash(hit.point.clone().addScaledVector(hit.normal, .3), 0xffc890, weapon === 'sniper' ? 40 : 14);
+      // Held off the surface: close to it, a single round burned a white disc onto the tissue.
+      this.flash(hit.point.clone().addScaledVector(hit.normal, .6), 0xffc890, weapon === 'sniper' ? 26 : 10);
     }
     if (weapon === 'sniper' && !reduceMotion) {
       for (let i = 0; i < 3; i++) world.deaths?.chunk(hit.point, WOUNDS[this.area] ?? 0x6a2020, { size: .08, speed: 2.4, up: 2.8, life: 1.2 });
