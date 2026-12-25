@@ -4,6 +4,9 @@ import * as THREE from '../dist/vendor/three.module.js';
 import { createLevelProps, lumpySphere, mergeGeometries, strand } from '../dist/level-props.mjs';
 import { crystalShard, roofHeight, roofScale } from '../dist/landmarks.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
+import { cullDecor } from '../dist/decor-chunks.mjs';
+import { Simulation } from '../dist/simulation.mjs';
+import { terrainFootprints, terrainFor } from '../dist/terrain.mjs';
 
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
 
@@ -164,20 +167,52 @@ test('a crystal is a solid prism with a point, and knows how far each spot lies 
   }
 });
 
-test('each arena dresses itself in few draws: its big props are batches, and none is left empty', () => {
-  // Meshes hung in an arena's dressing and landmarks (what the camera can see of them is drawn).
-  const most = { lungs: 380, ear: 390, brain: 360, lymph: 360 };
-  const obstacles = Array.from({ length: 8 }, (_, i) => [Math.cos(i) * 26, Math.sin(i) * 34, 3]);
-  for (const [area, limit] of Object.entries(most)) {
-    const { root } = createLevelProps(area, { glow: null, floorHeight: () => 0, obstacles, nodes: [] });
-    let meshes = 0;
+// What a suit standing in the chamber draws of its dressing: the batches in view, less those the fog
+// hides (cullDecor). Counted from where it starts, beside each tissue node and in the middle, all the
+// way round. The number of meshes hung says little: most are patches of floor that are culled.
+function drawnFrom(area) {
+  const sim = new Simulation(area), scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0, .019);
+  const { root } = createLevelProps(area, { glow: null, floorHeight: () => 0, obstacles: sim.obstacles, nodes: sim.nodes, keepOff: terrainFootprints(terrainFor(area)) });
+  scene.add(root);
+  scene.updateMatrixWorld(true);
+  const camera = new THREE.PerspectiveCamera(74, 16 / 9, .05, 220), frustum = new THREE.Frustum(), matrix = new THREE.Matrix4();
+  let draws = 0, triangles = 0;
+  for (const { x, z } of [sim.player, ...sim.nodes.map(node => ({ x: node.x * .75, z: node.z * .75 })), { x: 0, z: 0 }]) for (let turn = 0; turn < 8; turn++) {
+    camera.position.set(x, 1.6, z);
+    camera.rotation.y = turn * Math.PI / 4;
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    cullDecor(camera, scene.fog, 1080);
+    let count = 0, faces = 0;
+    scene.traverseVisible(object => {
+      if (!(object.isMesh || object.isPoints) || object.count === 0 || object.frustumCulled && !frustum.intersectsObject(object)) return;
+      count++;
+      faces += object.isMesh ? (object.geometry.index?.count ?? object.geometry.attributes.position.count) / 3 * (object.count ?? 1) : 0;
+    });
+    draws = Math.max(draws, count);
+    triangles = Math.max(triangles, faces);
+  }
+  scene.remove(root);
+  return { root, draws, triangles };
+}
+
+test('each arena dresses itself in few draws, none of them empty', () => {
+  // The busiest standing view: draws, and thousands of triangles. Measured 2026-12-25 plus about 5 %
+  // and 20 %. (The dressing before that release drew 5 to 34 % more in about twice the triangles.)
+  const most = {
+    artery: [298, 1020], junction: [244, 815], heart: [214, 735], lungs: [241, 1005], stomach: [305, 745],
+    intestines: [327, 1220], colon: [272, 1280], lymph: [238, 945], ear: [228, 760], brain: [210, 985],
+  };
+  for (const area of AREAS) {
+    const { root, draws, triangles } = drawnFrom(area), [mostDraws, mostTriangles] = most[area];
     root.traverse(object => {
       if (!object.isMesh) return;
-      meshes++;
-      assert.ok(object.geometry.attributes.position.count > 0, `${area}: ${object.name || 'a mesh'} has a shape`);
-      const { array } = object.geometry.attributes.position;
+      const { count, array } = object.geometry.attributes.position;
+      assert.ok(count > 0, `${area}: ${object.name || 'a mesh'} has a shape`);
       assert.ok(array.every(Number.isFinite), `${area}: ${object.name || 'a mesh'} is made of numbers`);
     });
-    assert.ok(meshes <= limit, `${area} hangs ${meshes} meshes`);
+    assert.ok(draws <= mostDraws, `${area} draws ${draws} batches of dressing in one view (limit ${mostDraws})`);
+    assert.ok(triangles <= mostTriangles * 1000, `${area} draws ${Math.round(triangles / 1000)}k triangles of dressing in one view (limit ${mostTriangles}k)`);
   }
 });
