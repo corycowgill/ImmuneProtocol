@@ -305,7 +305,7 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     if (membrane.coreHeat) {
       const ember = (EMBER[enemy.boss] ?? 0) * (reduceMotion ? 1 : 1 + .3 * Math.sin(clock * 2.1 + phase));
       membrane.coreHeat.value.copy(CORE).lerp(OPEN, motion.open)
-        .multiplyScalar(ember + (head ? 1.6 * windup ** 2 : 0) + roar + motion.open * (2.4 + 1.8 * beat));
+        .multiplyScalar(ember + (head ? 3 * windup ** 2 : 0) + roar + motion.open * (2.4 + 1.8 * beat));
     }
   }
 }
