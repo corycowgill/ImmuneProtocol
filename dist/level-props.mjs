@@ -8,7 +8,7 @@ const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
 import { bioTexture } from './bio-textures.mjs';
 import { addLevelDetails, placement } from './level-details.mjs';
-import { addLandmarks } from './landmarks.mjs';
+import { addLandmarks, crystalBurst, crystalStone, glassy, roofHeight, roofScale } from './landmarks.mjs';
 
 // Large-scale set dressing and ambient VFX for every arena: blood-cell rivers and a pumping valve
 // gate in the bloodstream, patrolling white blood cells, the villus forest of the small intestine,
@@ -102,25 +102,66 @@ export function addMembrane(material, time, reach, key) {
   return material;
 }
 
+// A ball blown up from a cube: six patches of even squares instead of a globe's meridians, so the
+// texture has no poles to pinch into stars at, no sliver triangles are spent there, and the outline
+// is round from every side. `n` squares along each cube edge (4n round its waist, 12n² triangles).
+// shape(x, y, z, gradient) returns how far the surface stands from the centre in that direction and
+// fills in the gradient of that distance, from which the normals are exact across the patches' seams.
+// The texture goes round the waist once and up from pole to pole once, as on a globe.
+const FACES = [[0, 0, 1, 1, 0, 0], [1, 0, 0, 0, 0, -1], [0, 0, -1, -1, 0, 0], [-1, 0, 0, 0, 0, 1], [0, 1, 0, 1, 0, 0], [0, -1, 0, 1, 0, 0]];
+export function quiltedBall(n, shape) {
+  const side = n + 1, count = 6 * side * side;
+  const position = new Float32Array(count * 3), normal = new Float32Array(count * 3), uv = new Float32Array(count * 2);
+  const index = new (count > 65535 ? Uint32Array : Uint16Array)(36 * n * n);
+  const gradient = [0, 0, 0];
+  let v = 0, k = 0;
+  FACES.forEach(([ox, oy, oz, rx, , rz], face) => {
+    // The patch's own up: the ball's y on the four sides, front to back on the caps.
+    const ux = 0, uy = face < 4 ? 1 : 0, uz = face < 4 ? 0 : -oy;
+    for (let j = 0; j <= n; j++) {
+      const t = Math.tan((j / n - .5) * Math.PI / 2);
+      for (let i = 0; i <= n; i++, v++) {
+        const s = Math.tan((i / n - .5) * Math.PI / 2);
+        const inverse = 1 / Math.sqrt(1 + s * s + t * t);
+        const x = (ox + rx * s + ux * t) * inverse, y = (oy + uy * t) * inverse, z = (oz + rz * s + uz * t) * inverse;
+        const reach = shape(x, y, z, gradient);
+        position[v * 3] = x * reach; position[v * 3 + 1] = y * reach; position[v * 3 + 2] = z * reach;
+        // The normal of a surface at distance `reach`: outward, tipped against the part of the gradient that lies along it.
+        const outward = gradient[0] * x + gradient[1] * y + gradient[2] * z;
+        const a = x * (reach + outward) - gradient[0], b = y * (reach + outward) - gradient[1], c = z * (reach + outward) - gradient[2];
+        const length = 1 / Math.sqrt(a * a + b * b + c * c);
+        normal[v * 3] = a * length; normal[v * 3 + 1] = b * length; normal[v * 3 + 2] = c * length;
+        uv[v * 2] = ((face < 4 ? face : 0) + i / n) / 4;
+        uv[v * 2 + 1] = (face === 4 ? .75 : face === 5 ? -.25 : .25) + j / n / 2;
+        if (!i || !j) continue;
+        index[k++] = v - side - 1; index[k++] = v - side; index[k++] = v;
+        index[k++] = v - side - 1; index[k++] = v; index[k++] = v - 1;
+      }
+    }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.setIndex(new THREE.BufferAttribute(index, 1));
+  return geometry;
+}
+
+// A lumpy cell, nodule or sac. detail 0 is a small far one, 1 to 2 a cell, 4 to 5 a mound to stand beside.
 export function lumpySphere(detail, strength, seed) {
-  // A UV sphere (not an icosphere) so tiled textures wrap without a zig-zag seam.
-  const segments = 8 * (detail + 1);
-  const geometry = new THREE.SphereGeometry(1, segments * 2, segments);
-  const p = geometry.attributes.position;
   const random = seeded(seed);
   const waves = Array.from({ length: 6 }, () => [random() * 4 + 1, random() * 4 + 1, random() * 4 + 1, random() * TAU]).flat();
-  const array = p.array;
-  for (let i = 0; i < p.count * 3; i += 3) {
-    const x = array[i], y = array[i + 1], z = array[i + 2];
-    let bump = 0;
-    for (let w = 0; w < 24; w += 4) bump += Math.sin(x * waves[w] + y * waves[w + 1] + z * waves[w + 2] + waves[w + 3]) / 6;
-    const scale = 1 + bump * strength;
-    array[i] = x * scale;
-    array[i + 1] = y * scale;
-    array[i + 2] = z * scale;
-  }
-  geometry.computeVertexNormals();
-  return geometry;
+  return quiltedBall(Math.max(3, Math.round(4 + detail * 3)), (x, y, z, gradient) => {
+    let bump = 0, gx = 0, gy = 0, gz = 0;
+    for (let w = 0; w < 24; w += 4) {
+      const phase = x * waves[w] + y * waves[w + 1] + z * waves[w + 2] + waves[w + 3], slope = Math.cos(phase);
+      bump += Math.sin(phase);
+      gx += waves[w] * slope; gy += waves[w + 1] * slope; gz += waves[w + 2] * slope;
+    }
+    const scale = strength / 6;
+    gradient[0] = gx * scale; gradient[1] = gy * scale; gradient[2] = gz * scale;
+    return 1 + bump * scale;
+  });
 }
 
 export function fingerGeometry(rows = 20, radial = 20) {
@@ -144,54 +185,36 @@ export function redCellGeometry() {
   return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 14);
 }
 
-// Concatenates the parts' positions, normals and uvs as one unindexed geometry. Indexed parts are
-// unrolled straight into the result, vertex by vertex in index order (what toNonIndexed would
-// produce, without building a throwaway copy of every part first).
-function unroll(data, offset, indices, source, itemSize) {
-  if (itemSize === 3) {
-    for (let i = 0; i < indices.length; i++, offset += 3) {
-      const from = indices[i] * 3;
-      data[offset] = source[from];
-      data[offset + 1] = source[from + 1];
-      data[offset + 2] = source[from + 2];
-    }
-  } else if (itemSize === 2) {
-    for (let i = 0; i < indices.length; i++, offset += 2) {
-      const from = indices[i] * 2;
-      data[offset] = source[from];
-      data[offset + 1] = source[from + 1];
-    }
-  } else {
-    for (let i = 0; i < indices.length; i++) {
-      const from = indices[i] * itemSize;
-      for (let k = 0; k < itemSize; k++) data[offset++] = source[from + k];
-    }
-  }
-  return offset;
-}
-
+// Joins parts into one indexed geometry, keeping every attribute any of them has (missing ones are
+// zero): one draw, and a vertex shared by several triangles is still worked out only once.
 export function mergeGeometries(parts) {
   const merged = new THREE.BufferGeometry();
-  for (const name of ['position', 'normal', 'uv']) {
-    const size = parts[0].attributes[name].itemSize;
-    const total = parts.reduce((sum, geometry) => sum + (geometry.index ? geometry.index.array.length * geometry.attributes[name].itemSize
-      : geometry.attributes[name].array.length), 0);
-    const data = new Float32Array(total);
+  const vertices = parts.reduce((sum, geometry) => sum + geometry.attributes.position.count, 0);
+  for (const name of new Set(parts.flatMap(geometry => Object.keys(geometry.attributes)))) {
+    const size = parts.find(geometry => geometry.attributes[name]).attributes[name].itemSize;
+    const data = new Float32Array(vertices * size);
     let offset = 0;
     for (const geometry of parts) {
-      const attribute = geometry.attributes[name];
-      if (!geometry.index) {
-        data.set(attribute.array, offset);
-        offset += attribute.array.length;
-      } else if (attribute.isInterleavedBufferAttribute) {
-        const flat = geometry.toNonIndexed().attributes[name].array;
-        data.set(flat, offset);
-        offset += flat.length;
-      } else {
-        offset = unroll(data, offset, geometry.index.array, attribute.array, attribute.itemSize);
-      }
+      const attribute = geometry.attributes[name], count = geometry.attributes.position.count;
+      if (attribute?.isInterleavedBufferAttribute) {
+        for (let i = 0; i < count; i++) for (let k = 0; k < size; k++) data[offset + i * size + k] = attribute.getComponent(i, k);
+      } else if (attribute) data.set(attribute.array, offset);
+      offset += count * size;
     }
     merged.setAttribute(name, new THREE.BufferAttribute(data, size));
+  }
+  // Parts that share no vertices at all need no index either.
+  if (parts.some(geometry => geometry.index)) {
+    const total = parts.reduce((sum, geometry) => sum + (geometry.index?.count ?? geometry.attributes.position.count), 0);
+    const index = new (vertices > 65535 ? Uint32Array : Uint16Array)(total);
+    let at = 0, base = 0;
+    for (const geometry of parts) {
+      const count = geometry.attributes.position.count;
+      if (geometry.index) for (const value of geometry.index.array) index[at++] = value + base;
+      else for (let i = 0; i < count; i++) index[at++] = i + base;
+      base += count;
+    }
+    merged.setIndex(new THREE.BufferAttribute(index, 1));
   }
   for (const geometry of parts) geometry.dispose();
   return merged;
@@ -282,29 +305,90 @@ export class SplineCurve extends THREE.CatmullRomCurve3 {
 }
 const tangentStart = new THREE.Vector3(), tangentEnd = new THREE.Vector3();
 
-export function tube(points, radius, segments = 24, radial = 7) {
-  return new THREE.TubeGeometry(new SplineCurve(points.map(point => new THREE.Vector3(...point))),
-    segments, radius, radial, false);
+// A strand of tissue along a curve: a fibre, a fold, a vessel, a limb. This is what most of the
+// scenery is made of, so its two old faults are dealt with here once:
+//   - it is closed. ends = [start, end] is how many metres each end takes to round off to a point:
+//     about its own radius for a blunt tip, much more for a long taper. 0 leaves it open, for an
+//     end that is buried in something;
+//   - its texture is not stretched. It tiles every `tile` metres along the strand and round it,
+//     however long or thick that is (tile 0: once along it and once round).
+// radius is a number, or a function of 0..1 along it. With `along` = [a, b] each vertex also carries
+// how many metres along it lies, running from a to b, and the strand's radius there. `flat` =
+// [direction, ratio] makes it a band: full width across that direction, ratio of it in thickness.
+const ROUND_CAP = [0, .06, .3, .62], COARSE_CAP = [0, .1, .5];
+export function strand(points, { radius = .1, segments = 24, radial = 8, ends = [0, 0], tile = 2.6, along = null, flat = null } = {}) {
+  const curve = Array.isArray(points) ? new SplineCurve(points.map(point => Array.isArray(point) ? new THREE.Vector3(...point) : point)) : points;
+  const length = curve.getLength(), radiusAt = typeof radius === 'function' ? radius : () => radius;
+  const cap = radial > 6 ? ROUND_CAP : COARSE_CAP;
+  const head = Math.min(ends[0], length * .5), tail = Math.min(ends[1], length * .5);
+  // The rings, in metres along it: bunched where an end rounds off, even in between.
+  const rings = [];
+  if (head) for (const step of cap) rings.push(step * head);
+  for (let i = 0; i <= segments; i++) rings.push(head + (length - head - tail) * i / segments);
+  if (tail) for (let i = cap.length - 1; i >= 0; i--) rings.push(length - cap[i] * tail);
+  const thickness = rings.map(at => {
+    const close = Math.min(head ? at / head : 1, tail ? (length - at) / tail : 1);
+    // Rounding can put the last ring a hair past the end, where a radius like (1 - t) ** 1.2 is no number.
+    return radiusAt(Math.min(1, at / length)) * (close < 1 ? Math.sqrt(Math.max(0, 1 - (1 - close) ** 2)) : 1);
+  });
+  let mean = 0;
+  for (let i = 0; i <= 8; i++) mean += radiusAt(i / 8) / 9;
+  const round = tile ? Math.max(1, Math.round(TAU * mean / tile)) : 1;
+  const width = radial + 1, count = rings.length * width;
+  const position = new Float32Array(count * 3), normal = new Float32Array(count * 3), uv = new Float32Array(count * 2);
+  const metres = along ? new Float32Array(count * 2) : null;
+  const index = [];
+  const at = new THREE.Vector3(), tangent = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3(), out = new THREE.Vector3();
+  curve.getTangentAt(0, tangent);
+  // Any direction across the first ring; each later ring carries it along, so the strand never twists.
+  if (flat) side.copy(flat[0]);
+  else side.set(Math.abs(tangent.x) < .6 ? 1 : 0, Math.abs(tangent.x) < .6 ? 0 : 1, 0);
+  const thin = flat?.[1] ?? 1;
+  rings.forEach((metre, ring) => {
+    const t = Math.min(1, metre / length);
+    curve.getPointAt(t, at);
+    curve.getTangentAt(t, tangent);
+    side.addScaledVector(tangent, -side.dot(tangent)).normalize();
+    up.crossVectors(tangent, side);
+    const before = Math.max(0, ring - 1), after = Math.min(rings.length - 1, ring + 1);
+    const slope = (thickness[after] - thickness[before]) / Math.max(1e-5, rings[after] - rings[before]);
+    const closed = (!ring && head) || (ring === rings.length - 1 && tail);
+    for (let k = 0; k <= radial; k++) {
+      const i = ring * width + k, angle = k / radial * TAU, c = Math.cos(angle), s = Math.sin(angle);
+      const across = c * thickness[ring], through = s * thickness[ring] * thin;
+      position[i * 3] = at.x + side.x * across + up.x * through;
+      position[i * 3 + 1] = at.y + side.y * across + up.y * through;
+      position[i * 3 + 2] = at.z + side.z * across + up.z * through;
+      out.copy(side).multiplyScalar(c * thin).addScaledVector(up, s);
+      if (flat) out.normalize();
+      if (closed) out.copy(tangent).multiplyScalar(ring ? 1 : -1);
+      else out.addScaledVector(tangent, -slope).normalize();
+      normal[i * 3] = out.x; normal[i * 3 + 1] = out.y; normal[i * 3 + 2] = out.z;
+      uv[i * 2] = metre / (tile || length); uv[i * 2 + 1] = k / radial * round;
+      if (metres) { metres[i * 2] = along[0] + (along[1] - along[0]) * t; metres[i * 2 + 1] = thickness[ring]; }
+      if (!ring || !k) continue;
+      const a = i - width - 1, b = i - 1, d = i - width;
+      if (ring > 1 || !head) index.push(a, d, b);
+      if (ring < rings.length - 1 || !tail) index.push(b, d, i);
+    }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (metres) geometry.setAttribute('along', new THREE.BufferAttribute(metres, 2));
+  geometry.setIndex(index);
+  return geometry;
 }
 
-// Tube whose radius tapers from r0 at the start to r1 at the end, like a dendrite or a villus.
+// The strands' plainer forms: a tube of one thickness, and one that thins from r0 to r1 like a
+// dendrite. Both ends are rounded off, and the texture runs once along and once round (their
+// materials set how often it repeats).
+export function tube(points, radius, segments = 24, radial = 7) {
+  return strand(points, { radius, segments: Math.max(4, segments - 4), radial, ends: [radius, radius], tile: 0 });
+}
 export function taperedTube(points, r0, r1, segments = 30, radial = 9) {
-  const curve = new SplineCurve(points.map(point => Array.isArray(point) ? new THREE.Vector3(...point) : point));
-  const geometry = new THREE.TubeGeometry(curve, segments, 1, radial, false);
-  const position = geometry.attributes.position;
-  const center = new THREE.Vector3();
-  for (let ring = 0; ring <= segments; ring++) {
-    const t = ring / segments;
-    curve.getPointAt(t, center);
-    const radius = THREE.MathUtils.lerp(r0, r1, t ** .8);
-    for (let k = 0; k <= radial; k++) {
-      const i = ring * (radial + 1) + k;
-      position.setXYZ(i, center.x + (position.getX(i) - center.x) * radius, center.y + (position.getY(i) - center.y) * radius,
-        center.z + (position.getZ(i) - center.z) * radius);
-    }
-  }
-  geometry.computeVertexNormals();
-  return geometry;
+  return strand(points, { radius: t => THREE.MathUtils.lerp(r0, r1, t ** .8), segments: Math.max(4, segments - 4), radial, ends: [r0, r1], tile: 0 });
 }
 
 function glowSprite(map, color, scale, opacity) {
@@ -313,6 +397,34 @@ function glowSprite(map, color, scale, opacity) {
   }));
   sprite.scale.set(scale, scale, 1);
   return sprite;
+}
+
+// Many soft additive glows in one draw: camera-facing cards whose `halo` attribute is each one's
+// width in metres and its brightness.
+function haloBatch(map, places, colorOf) {
+  const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1));
+  geometry.instanceCount = places.length;
+  const at = new Float32Array(places.length * 3), tint = new Float32Array(places.length * 3), color = new THREE.Color();
+  places.forEach((place, i) => { place.toArray(at, i * 3); color.set(colorOf(i)).toArray(tint, i * 3); });
+  geometry.setAttribute('at', new THREE.InstancedBufferAttribute(at, 3));
+  geometry.setAttribute('tint', new THREE.InstancedBufferAttribute(tint, 3));
+  geometry.setAttribute('halo', new THREE.InstancedBufferAttribute(new Float32Array(places.length * 2), 2).setUsage(THREE.DynamicDrawUsage));
+  const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    uniforms: { map: { value: map } },
+    vertexShader: `attribute vec3 at, tint; attribute vec2 halo; varying vec2 vUv; varying vec3 vTint;
+      void main() {
+        vUv = uv; vTint = tint * halo.y;
+        vec4 view = modelViewMatrix * vec4(at, 1.0);
+        view.xy += position.xy * halo.x;
+        gl_Position = projectionMatrix * view;
+      }`,
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
+      void main() { vec4 glow = texture2D(map, vUv); gl_FragColor = vec4(vTint * glow.rgb, glow.a); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  mesh.name = 'halos';
+  mesh.frustumCulled = false;
+  return mesh;
 }
 
 // Sampled spline so hundreds of cells can be placed each frame without arc-length searches.
@@ -660,7 +772,7 @@ function placeOnRing(patrol, ring, angle, random) {
 // ---------------------------------------------------------------- small intestine
 
 function villusForest(root, time, random, nodes, obstacles) {
-  const geometry = fingerGeometry(16, 14);
+  const geometry = fingerGeometry(16, 14), farther = fingerGeometry(9, 9);
   const tall = addSway(bioMaterial('mucosa', [2, 7], {
     color: 0xffd9d0, roughness: .46, clearcoat: .55, sheen: .7, sheenColor: 0xffc2b8, emissive: 0x3a0a10, emissiveIntensity: .18,
   }), time, .022, .8, 'villus-tall');
@@ -690,7 +802,7 @@ function villusForest(root, time, random, nodes, obstacles) {
     forest.setColorAt(index, new THREE.Color(tint, tint * (.86 + random() * .1), tint * (.88 + random() * .1)));
   });
   root.add(forest);
-  chunkInstances(forest);
+  chunkInstances(forest, { lod: farther, lodPixels: 110 });
   const grassCount = 2600;
   const meadow = new THREE.InstancedMesh(fingerGeometry(6, 7), grass, grassCount);
   for (let i = 0; i < grassCount; i++) {
@@ -710,7 +822,7 @@ function villusForest(root, time, random, nodes, obstacles) {
     meadow.setColorAt(i, new THREE.Color(tint, tint * .9, tint * .9));
   }
   root.add(meadow);
-  const patches = chunkInstances(meadow, { cell: 21 });
+  const patches = chunkInstances(meadow, { cell: 21, lod: fingerGeometry(3, 5) });
   return quality => patches.setFraction(quality ? 1 : 800 / grassCount);
 }
 
@@ -795,7 +907,9 @@ function microbiome(root, time, random, nodes, obstacles, glow, keepOff = []) {
     bacteria.setColorAt(i, color);
   }
   root.add(bacteria);
-  chunkInstances(bacteria, { cell: 21 });
+  const farRods = new THREE.CapsuleGeometry(.16, .62, 1, 4);
+  farRods.translate(0, .47, 0);
+  chunkInstances(bacteria, { cell: 21, lod: farRods });
   // Streptococcus chains draped over the floor.
   const cocci = new THREE.InstancedMesh(new THREE.SphereGeometry(.13, 9, 6), bioMaterial('leukocyte', [1, 1], {
     color: 0xd9c4e8, roughness: .3, clearcoat: 1, sheen: .5, sheenColor: 0xffffff }), 640);
@@ -815,21 +929,21 @@ function microbiome(root, time, random, nodes, obstacles, glow, keepOff = []) {
   root.add(cocci);
   chunkInstances(cocci);
   // Spirilla corkscrew through the air.
-  const spirals = [];
   const spiralSkin = new THREE.MeshPhysicalMaterial({ color: 0xc9e08a, roughness: .3, clearcoat: 1,
     emissive: 0x3c5212, emissiveIntensity: .35 });
-  for (let i = 0; i < 26; i++) {
-    const points = [];
-    for (let k = 0; k <= 40; k++) {
-      const t = k / 40;
-      points.push([Math.cos(t * TAU * 3) * .35, (t - .5) * 4, Math.sin(t * TAU * 3) * .35]);
-    }
-    const spiral = new THREE.Mesh(tube(points, .09, 80, 6), spiralSkin);
-    spiral.position.set((random() - .5) * 1.76 * FLOOR_X, 3 + random() * 9, (random() - .5) * 1.7 * FLOOR_Z);
-    spiral.rotation.set(random() * TAU, random() * TAU, 0);
-    root.add(spiral);
-    spirals.push({ spiral, speed: 2 + random() * 3, drift: random() * TAU });
-  }
+  const coil = [];
+  for (let k = 0; k <= 24; k++) coil.push([Math.cos(k / 24 * TAU * 3) * .35, (k / 24 - .5) * 4, Math.sin(k / 24 * TAU * 3) * .35]);
+  // Drawn as one batch, each turning on its own axis.
+  const spirilla = new THREE.InstancedMesh(strand(coil, { radius: t => .09 * Math.min(1, .35 + 4 * Math.min(t, 1 - t)), segments: 52, radial: 5, ends: [.1, .1] }), spiralSkin, 26);
+  spirilla.name = 'spirilla';
+  spirilla.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  spirilla.frustumCulled = false;
+  root.add(spirilla);
+  const spirals = Array.from({ length: 26 }, () => ({
+    at: new THREE.Vector3((random() - .5) * 1.76 * FLOOR_X, 3 + random() * 9, (random() - .5) * 1.7 * FLOOR_Z),
+    axis: new THREE.Quaternion().setFromEuler(new THREE.Euler(random() * TAU, random() * TAU, 0)),
+    turn: 0, speed: 2 + random() * 3, drift: random() * TAU,
+  }));
   // Undigested fibre: tangled cellulose strands.
   const fibres = [];
   for (let i = 0; i < 30; i++) {
@@ -845,16 +959,16 @@ function microbiome(root, time, random, nodes, obstacles, glow, keepOff = []) {
   root.add(new THREE.Mesh(mergeGeometries(fibres), bioMaterial('neural', [6, 1], { color: 0xe8d28a, roughness: .55 })));
   // Fermentation gas and the water being pulled out through the walls.
   const bubbleCount = 160;
-  const bubbles = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshPhysicalMaterial({
-    color: 0xe6f2d0, roughness: .05, clearcoat: 1, transparent: true, opacity: .28, depthWrite: false,
-    emissive: 0x2a3a10, emissiveIntensity: .3, side: THREE.DoubleSide }), bubbleCount);
+  // Clear in the middle and bright round the rim, each with its small window of mirrored light.
+  const bubbles = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 18, 10), glassy(time, { core: 0xdfe8b0, rim: 0xf0f6c8, opacity: .035, rimPower: 3.2,
+    film: .35, rimAlpha: .62, side: THREE.FrontSide, spot: 1.5 }), bubbleCount);
   bubbles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   bubbles.frustumCulled = false;
   bubbles.renderOrder = 4;
   root.add(bubbles);
   const bubbleState = Array.from({ length: bubbleCount }, () => {
     const [x, z, size] = colonies[Math.floor(random() * colonies.length)];
-    return { x: x + (random() - .5) * size, z: z + (random() - .5) * size, y: random() * 16, r: .12 + random() ** 2 * .7, speed: .8 + random() * 1.6 };
+    return { x: x + (random() - .5) * size, z: z + (random() - .5) * size, y: random() * 16, r: .12 + random() ** 2 * .38, speed: .8 + random() * 1.6 };
   });
   const water = new THREE.BufferGeometry();
   const waterCount = 700;
@@ -866,17 +980,21 @@ function microbiome(root, time, random, nodes, obstacles, glow, keepOff = []) {
   root.add(waterPoints);
   const droplets = Array.from({ length: waterCount }, () => ({ a: random() * TAU, r: random(), y: .3 + random() * 10 }));
   return (dt, timeValue, pressure) => {
-    for (const { spiral, speed, drift } of spirals) {
-      spiral.rotateY(speed * dt);
-      spiral.position.y += Math.sin(timeValue * .5 + drift) * dt * .3;
-    }
+    spirals.forEach((spiral, i) => {
+      spiral.turn = (spiral.turn + spiral.speed * dt) % TAU;
+      spiral.at.y += Math.sin(timeValue * .5 + spiral.drift) * dt * .3;
+      tempQ.setFromAxisAngle(tempA.set(0, 1, 0), spiral.turn).premultiply(spiral.axis);
+      spirilla.setMatrixAt(i, tempM.compose(spiral.at, tempQ, tempS.set(1, 1, 1)));
+    });
+    spirilla.instanceMatrix.needsUpdate = true;
     for (let i = 0; i < bubbleCount; i++) {
       const bubble = bubbleState[i];
       bubble.y += bubble.speed * dt * (1 + pressure * 2.5);
       if (bubble.y > 18) bubble.y = 0;
-      const wobble = Math.sin(timeValue * 3 + i) * .1;
-      tempM.compose(tempA.set(bubble.x + wobble, bubble.y, bubble.z), tempQ.identity(),
-        tempS.set(bubble.r * (1 + wobble), bubble.r * (1 - wobble), bubble.r));
+      // Each quivers on two axes as it rises, out of step with the rest.
+      const wobble = Math.sin(timeValue * 3 + i * 1.7) * .06, quiver = Math.sin(timeValue * 4.3 + i * 2.9) * .06;
+      tempM.compose(tempA.set(bubble.x + wobble * 1.6, bubble.y, bubble.z + quiver), tempQ.identity(),
+        tempS.set(bubble.r * (1 + wobble), bubble.r * (1 - wobble - quiver), bubble.r * (1 + quiver)));
       bubbles.setMatrixAt(i, tempM);
     }
     bubbles.instanceMatrix.needsUpdate = true;
@@ -905,15 +1023,19 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
   const somaSkin = bioMaterial('neural', [2, 2], { color: 0xcdb6c9, roughness: .36, clearcoat: .8, sheen: .8,
     sheenColor: 0xead6f4, emissive: 0x3a1a5a, emissiveIntensity: .22 });
   // Pyramidal neurons stand at the obstacles: a soma on the floor, an apical dendrite climbing into the
-  // web and basal dendrites rooting into the cortex.
+  // web and basal dendrites rooting into the cortex. Every body and dendrite is one mesh.
   const neuronParts = [];
+  const body = (position, scale, detail, lumps, seed) => {
+    const geometry = lumpySphere(detail, lumps, seed);
+    geometry.applyMatrix4(tempM.compose(position, tempQ.identity(), scale));
+    neuronParts.push(geometry);
+  };
   for (const [x, z, size] of obstacles) {
-    const soma = new THREE.Mesh(lumpySphere(3, .1, Math.round(x * 13 + z)), somaSkin);
-    soma.position.set(x, size * .75, z);
-    soma.scale.set(size * .7, size * 1.05, size * .7);
-    root.add(soma);
+    body(tempA.set(x, size * .75, z), tempS.set(size * .7, size * 1.05, size * .7), 3, .1, Math.round(x * 13 + z));
     const top = new THREE.Vector3(x + (random() - .5) * 3, 19, z + (random() - .5) * 3);
-    neuronParts.push(taperedTube([[x, size * 1.6, z], [x + .6, 7, z - .4], [x - .4, 13, z + .5], top], size * .42, .12, 40, 12));
+    // The soma draws up into it without a seam.
+    neuronParts.push(strand([[x, size * 1.1, z], [x + .3, 5.4, z - .3], [x + .6, 8, z - .4], [x - .4, 13, z + .5], top],
+      { radius: t => size * (.34 * (1 - t) ** 1.4 + .4 * Math.exp(-t * 11)) + .08, segments: 36, radial: 12, ends: [0, .3], tile: 0 }));
     for (let branch = 0; branch < 5; branch++) {
       const y = 6 + branch * 2.6;
       const angle = random() * TAU;
@@ -924,24 +1046,17 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
     for (let root2 = 0; root2 < 6; root2++) {
       const angle = root2 / 6 * TAU + random() * .5;
       const reach = size * 2 + random() * 3;
-      neuronParts.push(taperedTube([[x, size * .5, z], [x + Math.cos(angle) * size * 1.1, .3, z + Math.sin(angle) * size * 1.1],
-        [x + Math.cos(angle) * reach, .05, z + Math.sin(angle) * reach]], size * .2, .03, 20, 7));
+      neuronParts.push(strand([[x + Math.cos(angle) * size * .3, size * .5, z + Math.sin(angle) * size * .3], [x + Math.cos(angle) * size * 1.1, .3, z + Math.sin(angle) * size * 1.1],
+        [x + Math.cos(angle + .15) * reach, .05, z + Math.sin(angle + .15) * reach]],
+      { radius: t => size * (.2 * (1 - t) + .16 * Math.exp(-t * 7)) + .03, segments: 16, radial: 7, ends: [0, .2], tile: 0 }));
     }
     somas.push(new THREE.Vector3(x, size * .9, z), top);
   }
-  if (neuronParts.length) root.add(new THREE.Mesh(mergeGeometries(neuronParts), somaSkin));
-  const somaGlows = somas.map((position, index) => {
-    if (index < 30) {
-      const body = new THREE.Mesh(lumpySphere(2, .18, 400 + index), somaSkin);
-      body.position.copy(position);
-      body.scale.setScalar(.9 + random() * 1.3);
-      root.add(body);
-    }
-    const halo = glowSprite(glow, index % 3 ? 0x9fc6ff : 0xd5a6ff, 6, .12);
-    halo.position.copy(position);
-    root.add(halo);
-    return { halo, flash: 0 };
-  });
+  for (let i = 0; i < 30; i++) body(somas[i], tempS.setScalar(.9 + random() * 1.3), 1, .18, 400 + i);
+  // A halo round each body that flares when a signal reaches it.
+  const flashes = new Float32Array(somas.length);
+  const halos = haloBatch(glow, somas, index => index % 3 ? 0x9fc6ff : 0xd5a6ff);
+  root.add(halos);
   const fibres = [];
   const fibreParts = [];
   for (let a = 0; a < somas.length; a++) {
@@ -960,7 +1075,6 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
     }
   }
   // Ground-level dendrites meander across the floor from the walls.
-  const groundParts = [];
   for (let i = 0; i < 26; i++) {
     const angle = random() * TAU;
     const points = [new THREE.Vector3(Math.cos(angle) * (FLOOR_X + 4), .02, Math.sin(angle) * (FLOOR_Z + 5))];
@@ -973,9 +1087,9 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
     if (points.some(point => nodes.some(node => Math.hypot(node.x - point.x, node.z - point.z) < 4))) continue;
     const curve = new THREE.CatmullRomCurve3(points);
     fibres.push({ curve, from: -1, to: -1, length: curve.getLength() });
-    groundParts.push(taperedTube(points, .16, .03, 48, 6));
+    neuronParts.push(taperedTube(points, .16, .03, 48, 6));
   }
-  if (groundParts.length) root.add(new THREE.Mesh(mergeGeometries(groundParts), somaSkin));
+  root.add(new THREE.Mesh(mergeGeometries(neuronParts), somaSkin));
   const fibreMaterial = bioMaterial('neural', [20, 1], { color: 0xa892b4, roughness: .34, clearcoat: .9,
     emissive: 0x4a2a8a, emissiveIntensity: .3 });
   root.add(new THREE.Mesh(mergeGeometries(fibreParts), fibreMaterial));
@@ -1014,7 +1128,7 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
       const fibre = fibres[pulse.fibre];
       pulse.t += pulse.speed * rate * dt / fibre.length;
       if (pulse.t >= 1) {
-        if (fibre.to >= 0) somaGlows[fibre.to].flash = 1;
+        if (fibre.to >= 0) flashes[fibre.to] = 1;
         const next = fibres.map((item, index) => [item, index]).filter(([item]) => item.from === fibre.to && fibre.to >= 0);
         pulse.fibre = next.length ? next[Math.floor(Math.random() * next.length)][1] : Math.floor(Math.random() * fibres.length);
         pulse.t = 0;
@@ -1023,12 +1137,12 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
       point.toArray(pulsePositions, i * 3);
     }
     pulseGeometry.attributes.position.needsUpdate = true;
-    for (const glowState of somaGlows) {
-      glowState.flash = Math.max(0, glowState.flash - dt * 2.4);
-      glowState.halo.material.opacity = .08 + glowState.flash * .5;
-      const s = 5 + glowState.flash * 5;
-      glowState.halo.scale.set(s, s, 1);
+    const { halo } = halos.geometry.attributes;
+    for (let i = 0; i < flashes.length; i++) {
+      flashes[i] = Math.max(0, flashes[i] - dt * 2.4);
+      halo.setXY(i, 5 + flashes[i] * 5, .08 + flashes[i] * .5);
     }
+    halo.needsUpdate = true;
     fibreMaterial.emissiveIntensity = (active ? .7 : .3) + Math.sin(time.value * 7) * .04;
     for (const arc of arcs) {
       arc.life -= dt;
@@ -1044,6 +1158,7 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
         positions.needsUpdate = true;
         arc.life = .18;
       }
+      arc.line.visible = arc.life > 0;
       arc.line.material.opacity = Math.max(0, arc.life / .18) * .9;
     }
   };
@@ -1056,16 +1171,16 @@ function macrophage(root, glow, time) {
     body: 0xf0e6da, opacity: .8, emissive: 0x3a5a58, nucleus: 0x6b4ea0, lobes: 1, granules: 0xffe2a8, aura: 0xbff7e2,
   });
   // Phagocytic arms: ruffled pseudopods that reach for prey on every side.
-  const arms = new THREE.Group();
-  cell.group.add(arms);
   const armSkin = bioMaterial('leukocyte', [2, 1], { color: 0xe4d6c8, roughness: .4, clearcoat: .6, transparent: true,
     opacity: .7, sheen: 1, sheenColor: 0xffffff });
-  for (let i = 0; i < 9; i++) {
-    const angle = i / 9 * TAU;
-    const arm = new THREE.Mesh(tube([[0, 0, 0], [Math.cos(angle) * 3, -1.8, Math.sin(angle) * 3],
-      [Math.cos(angle + .2) * 6.4, -3.6, Math.sin(angle + .2) * 6.4]], .55, 20, 9), armSkin);
-    arms.add(arm);
-  }
+  const arms = new THREE.Mesh(mergeGeometries(Array.from({ length: 9 }, (_, i) => {
+    const angle = i / 9 * TAU, long = 1 + .22 * Math.sin(i * 2.7);
+    return strand([[0, 0, 0], [Math.cos(angle) * 3, -1.4 - .5 * long, Math.sin(angle) * 3],
+      [Math.cos(angle + .2) * 6.4 * long, -3.6, Math.sin(angle + .2) * 6.4 * long]],
+    // Broad at the body, pinched, then spread into a pad where it feels for prey.
+    { radius: t => .85 - .75 * t + .5 * Math.exp(-(((t - .97) / .12) ** 2)), segments: 16, radial: 9, ends: [0, .5] });
+  })), armSkin);
+  cell.group.add(arms);
   const light = new THREE.PointLight(0xbff7e2, 0, 18, 2);
   light.position.y = 2;
   cell.group.add(light);
@@ -1136,19 +1251,29 @@ function organPillars(root, area, obstacles, random) {
       root.add(new THREE.Mesh(mergeGeometries(strands), fibrin));
     }
   } else if (area === 'lungs') {
-    const skin = bioMaterial('leukocyte', [2, 2], { color: 0xffb8c2, roughness: .38, clearcoat: .85, sheen: .9, sheenColor: 0xffe6ec,
+    // Alveolar bunches: sacs budding off a bronchiole that climbs through the middle of them. All
+    // the sacs are one shape, turned every way, so no two look alike and each bunch is one draw.
+    const skin = bioMaterial('leukocyte', [2, 1], { color: 0xffb8c2, roughness: .38, clearcoat: .85, sheen: .9, sheenColor: 0xffe6ec,
       emissive: 0x5a1a2a, emissiveIntensity: .25 });
-    for (const [x, z, size] of obstacles) {
-      for (let i = 0; i < 26; i++) {
-        const sac = new THREE.Mesh(lumpySphere(1, .12, i * 13 + Math.round(x)), skin);
-        const angle = random() * TAU;
-        const r = random() * size * .6;
-        const y = random() * 11;
-        sac.position.set(x + Math.cos(angle) * r, y, z + Math.sin(angle) * r);
-        sac.scale.setScalar(size * (.45 - y * .018) * (.7 + random() * .5));
-        root.add(sac);
+    const sacs = new THREE.InstancedMesh(lumpySphere(1, .16, 13), skin, obstacles.length * 24);
+    const stems = [];
+    obstacles.forEach(([x, z, size], bunch) => {
+      const turn = random() * TAU;
+      const axis = y => tempB.set(x + Math.sin(y * .55 + turn) * size * .16, y, z + Math.cos(y * .47 + turn) * size * .16);
+      stems.push(strand([-.8, 2.5, 5.5, 8.5, 11.4].map(y => axis(y).toArray()), { radius: t => size * (.2 - .15 * t + .14 * Math.exp(-t * 12)), segments: 12, radial: 8, ends: [0, .3] }));
+      for (let i = 0; i < 24; i++) {
+        // Spiralling up the stem, biggest and widest spread at the foot.
+        const t = i / 23, y = .5 + t * 10.6 + (random() - .5) * .5, angle = i * 2.39996 + random() * .5;
+        const radius = size * (.44 - t * .24) * (.75 + random() * .4), reach = size * (.42 - t * .26) * (.8 + random() * .4);
+        axis(y);
+        tempM.compose(tempA.set(tempB.x + Math.cos(angle) * reach, y, tempB.z + Math.sin(angle) * reach),
+          tempQ.setFromEuler(tempE.set(random() * TAU, random() * TAU, random() * TAU)), tempS.set(radius, radius * (.88 + random() * .2), radius));
+        sacs.setMatrixAt(bunch * 24 + i, tempM);
       }
-    }
+    });
+    root.add(sacs, new THREE.Mesh(mergeGeometries(stems), skin));
+    // One patch to a bunch: they stand far apart.
+    chunkInstances(sacs, { cell: 14, pad: .2, lod: lumpySphere(0, .16, 13) });
   } else if (area === 'stomach') {
     // Gastric mounds: a mucosal swelling wrapped in thick rugal folds and glistening with mucus.
     const skin = bioMaterial('mucosa', [4, 3], { color: 0xe0a080, roughness: .3, clearcoat: 1, clearcoatRoughness: .1 });
@@ -1173,78 +1298,212 @@ function organPillars(root, area, obstacles, random) {
       root.add(new THREE.Mesh(mergeGeometries(rugae), fold));
     }
   } else if (area === 'ear') {
-    // Otoconia: calcite crystals of the vestibular organs, glassy and faceted.
-    const crystal = new THREE.MeshPhysicalMaterial({ color: 0xdff4ff, roughness: .06, metalness: 0, clearcoat: 1,
-      transparent: true, opacity: .55, ior: 1.6, iridescence: .6, emissive: 0x204060, emissiveIntensity: .3, side: THREE.DoubleSide });
-    const prism = new THREE.CylinderGeometry(.5, .5, 1, 6);
-    prism.translate(0, .5, 0);
+    // Otoconia: calcite crystals of the vestibular organs, burst from the floor in clusters.
+    const shards = [];
     for (const [x, z, size] of obstacles) {
-      for (let i = 0; i < 9; i++) {
-        const shard = new THREE.Mesh(prism, crystal);
-        const angle = random() * TAU;
-        const r = random() * size * .55;
-        shard.position.set(x + Math.cos(angle) * r, -.2, z + Math.sin(angle) * r);
-        shard.scale.set(size * (.25 + random() * .3), size * (1.2 + random() * 2.2), size * (.25 + random() * .3));
-        shard.rotation.set((random() - .5) * .6, random() * TAU, (random() - .5) * .6);
-        shard.renderOrder = 3;
-        root.add(shard);
-      }
+      crystalBurst(random, shards, { x, z, spread: size * .72, height: size * (2.4 + random() * .8), width: size * .3, count: 13 });
     }
+    const crystal = new THREE.Mesh(mergeGeometries(shards), crystalStone({ value: 0 }, { color: 0xb8dcf4, glow: 0x3f9ad8, strength: 1.1 }));
+    crystal.name = 'otoconia-clusters';
+    root.add(crystal);
   } else if (area === 'lymph') {
-    const fibre = bioMaterial('neural', [1, 6], { color: 0xefe2e6, roughness: .4, clearcoat: .7 });
+    // Fibre pillars: collagen cords wound together, splayed into roots at the floor and fanning out
+    // over the roof they hold up.
+    const fibre = bioMaterial('neural', [1, 1], { color: 0xefe2e6, roughness: .4, clearcoat: .7 });
+    const strands = [];
     for (const [x, z, size] of obstacles) {
-      const strands = [];
       for (let i = 0; i < 9; i++) {
-        const angle = i / 9 * TAU;
-        const points = [];
-        for (let k = 0; k <= 8; k++) {
-          const y = k * 2.2 - .4;
-          const twist = angle + k * .45;
-          const r = size * (.75 - Math.sin(k / 8 * Math.PI) * .3);
-          points.push([x + Math.cos(twist) * r, y, z + Math.sin(twist) * r]);
+        const angle = i / 9 * TAU, thick = size * (.15 + random() * .06), phase = random() * TAU;
+        const points = [], reach = 2.6 + random() * 2.2;
+        for (let k = 0; k <= 13; k++) {
+          const t = k / 13, twist = angle + t * 3.4, climb = Math.min(1, t * 1.36);
+          // Drawn in at the waist, thrown wide at both ends; the last quarter runs out along the roof.
+          const r = size * (.5 + .55 * Math.exp(-t * 9) + reach * Math.max(0, t - .55) ** 1.5 * 3.3);
+          const px = x + Math.cos(twist) * r, pz = z + Math.sin(twist) * r;
+          points.push([px, -.6 + climb ** .92 * (roofHeight(px, pz, roofScale(area)) + .5), pz]);
         }
-        strands.push(tube(points, size * .17, 40, 8));
+        strands.push(strand(points, { radius: t => thick * (1 + .1 * Math.sin(t * 24 + phase) + .5 * Math.exp(-t * 14) - 1.6 * Math.max(0, t - .55)), segments: 32, radial: 7, ends: [0, 1.5] }));
       }
-      root.add(new THREE.Mesh(mergeGeometries(strands), fibre));
+      // A cord wound round the waist binds them.
+      const wound = [];
+      for (let k = 0; k <= 24; k++) {
+        const turn = k / 24 * TAU * 2.4;
+        wound.push([x + Math.cos(turn) * size * .7, 5.6 + k * .06, z + Math.sin(turn) * size * .7]);
+      }
+      strands.push(strand(wound, { radius: size * .045, segments: 46, radial: 5, ends: [.4, .4] }));
     }
+    root.add(new THREE.Mesh(mergeGeometries(strands), fibre));
   }
 }
 
-// Soft volumetric light shafts from the tissue canopy.
-function lightShafts(root, color, count, random) {
-  const geometry = new THREE.CylinderGeometry(1.4, 4.2, 22, 24, 1, true);
-  geometry.translate(0, -11, 0);
-  const material = new THREE.ShaderMaterial({
-    uniforms: { tint: { value: new THREE.Color(color) }, time: { value: 0 } },
-    vertexShader: `varying float vHeight; varying vec3 vNormalView; varying vec3 vView;
-      void main() { vHeight = position.y; vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      vNormalView = normalize(normalMatrix * normal); vView = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform vec3 tint; uniform float time; varying float vHeight; varying vec3 vNormalView; varying vec3 vView;
-      float shaftHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float shaftNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-        return mix(mix(shaftHash(i), shaftHash(i + vec2(1, 0)), f.x), mix(shaftHash(i + vec2(0, 1)), shaftHash(i + vec2(1, 1)), f.x), f.y); }
-      void main() {
-        // Fades in from the canopy and out well before the floor, so no hard rim shows at either end.
-        float fall = smoothstep(-21.0, -9.0, vHeight) * (1.0 - smoothstep(-3.0, 0.0, vHeight));
-        // A steep falloff toward the silhouette feathers the cone's sides away.
-        float facing = abs(dot(vNormalView, vView));
-        float edge = pow(facing, 3.2);
-        // Drifting dust breaks the beam into soft vertical streaks.
-        float dust = .55 + .45 * shaftNoise(vec2(atan(vNormalView.x, vNormalView.z) * 3.0, vHeight * .12 - time * .15));
-        float flicker = 0.85 + 0.15 * sin(time * 0.7 + vHeight * 0.3);
-        gl_FragColor = vec4(tint, fall * edge * dust * 0.07 * flicker); }`,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-  });
-  for (let i = 0; i < count; i++) {
-    const shaft = new THREE.Mesh(geometry, material);
-    const angle = random() * TAU;
-    const r = .2 + random() * .65;
-    shaft.position.set(Math.cos(angle) * (FLOOR_X - 2) * r, 23, Math.sin(angle) * (FLOOR_Z - 3) * r);
-    shaft.rotation.set((random() - .5) * .3, 0, (random() - .5) * .3);
-    shaft.scale.set(.8 + random() * .8, 1, .8 + random() * .8);
-    root.add(shaft);
+// The tectorial membrane: gauzy sheets of fibre arching across the inner ear from wall to wall.
+// Each hangs from a cord along its crest and frays into threads along its lower edge, where the
+// light catches it; seen face on it all but disappears.
+export function tectorialMembrane(root, time, random) {
+  const sheets = [], across = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), tangent = new THREE.Vector3(), out = new THREE.Vector3();
+  const columns = 56, rows = 5;
+  for (let i = 0; i < 6; i++) {
+    const a = (i + random() * .6) / 6 * Math.PI, width = .62 + random() * .16, peak = 12 + random() * 3.5, lean = (random() - .5) * 1.2;
+    // Each passes to one side of the middle, so they do not all cross in a star.
+    const aside = (i % 2 ? 1 : -1) * (.12 + random() * .3);
+    const points = [];
+    for (let k = 0; k <= 12; k++) {
+      const t = k / 12 * 2 - 1;
+      points.push(new THREE.Vector3(FLOOR_X * (Math.cos(a) * width * t - Math.sin(a) * aside) - Math.sin(a) * Math.sin(t * 4 + i) * 3, (peak + 1.6) * (1 - t * t) - 1.4,
+        FLOOR_Z * (Math.sin(a) * width * t + Math.cos(a) * aside) + Math.cos(a) * Math.sin(t * 4 + i) * 3));
+    }
+    const curve = new SplineCurve(points), length = curve.getLength(), drop = 2.6 + random() * 1.2;
+    const position = [], normal = [], uv = [], index = [];
+    for (let column = 0; column <= columns; column++) {
+      const t = column / columns;
+      curve.getPointAt(t, at);
+      curve.getTangentAt(t, tangent);
+      across.crossVectors(tangent, up).normalize();
+      // It narrows to a cord where it meets the floor, and its fall sways along its length.
+      const hang = drop * Math.min(1, Math.min(t, 1 - t) * 5) ** .7 * (.8 + .3 * Math.sin(t * 17 + i)), sway = lean + Math.sin(t * 9 + i * 2) * .8;
+      for (let row = 0; row <= rows; row++) {
+        const v = row / rows;
+        out.copy(at).addScaledVector(across, Math.sin(v * 1.5) * sway * hang * .5);
+        out.y -= hang * v;
+        position.push(out.x, out.y, out.z);
+        normal.push(across.x, .25, across.z);
+        uv.push(t * length, v);
+        if (!column || !row) continue;
+        const k = column * (rows + 1) + row;
+        index.push(k - rows - 2, k - 1, k - rows - 1, k - rows - 1, k - 1, k);
+      }
+    }
+    const sheet = new THREE.BufferGeometry();
+    sheet.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    sheet.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    sheet.setIndex(index);
+    sheet.computeVertexNormals();
+    sheets.push(sheet);
   }
-  return material.uniforms.time;
+  const material = new THREE.ShaderMaterial({
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), time, fibre: { value: bioTexture('neural') } },
+    vertexShader: /* glsl */ `
+      uniform float time;
+      varying vec2 vSheet; varying vec3 vNormal; varying vec3 vEye;
+      #include <fog_pars_vertex>
+      void main() {
+        vSheet = uv;
+        vec3 p = position;
+        // The loose edge stirs in the fluid.
+        p += normal * sin(time * .7 + uv.x * .5) * uv.y * uv.y * .35;
+        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+        vNormal = normalMatrix * normal; vEye = -mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float time; uniform sampler2D fibre;
+      varying vec2 vSheet; varying vec3 vNormal; varying vec3 vEye;
+      #include <fog_pars_fragment>
+      void main() {
+        // Fibres run the length of the sheet, bundled coarsely and combed out finely.
+        float coarse = texture2D(fibre, vec2(vSheet.x * .03, vSheet.y * .34)).g;
+        float fine = texture2D(fibre, vec2(vSheet.x * .07, vSheet.y * .95 + .3)).g;
+        float strands = smoothstep(.09, .19, coarse) * smoothstep(.08, .17, fine);
+        // It thins downward and frays: how far each thread reaches depends on the fibre itself.
+        float frayed = 1.0 - smoothstep(.25, .8, vSheet.y + (.13 - fine) * 3.2 + (.13 - coarse) * 2.0);
+        float crest = 1.0 - smoothstep(.0, .07, vSheet.y);
+        float facing = abs(dot(normalize(vNormal), normalize(vEye)));
+        float turned = pow(1.0 - facing, 2.0);
+        float alpha = (.03 + .5 * strands * (.45 + .55 * turned) + .22 * turned) * frayed + crest * .35;
+        // A shimmer of sound runs along it now and then.
+        float wave = exp(-pow((fract(vSheet.x / 46.0 - time * .22) - .5) * 9.0, 2.0));
+        vec3 color = mix(vec3(.06, .15, .26), vec3(.42, .66, .86), strands * .75 + crest * .3) + vec3(.12, .42, .6) * wave * (strands + crest);
+        float thin = 1.0;
+        #ifdef USE_FOG
+          thin = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+        #endif
+        gl_FragColor = vec4(color, min(.85, alpha) * thin * smoothstep(1.0, 4.0, length(vEye)));
+      }
+    `,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
+  });
+  const mesh = new THREE.Mesh(mergeGeometries(sheets), material);
+  mesh.name = 'tectorial-membrane';
+  mesh.renderOrder = 2;
+  root.add(mesh);
+  return mesh;
+}
+
+// Light falling through the roof, all of it the same way: from the side the arena's back light
+// stands on, only steeper. Each beam is one card that turns about its own axis to face the eye, so
+// it has no surface to see: brightest down its middle, softening to nothing on every side, combed
+// into drifting rays. It thins away in the fog, close up, and when looked along. One draw for all.
+// Returns its clock and where each beam lands, for a glow on the floor there.
+const SUN_SLOPE = new THREE.Vector3(.36, -1, .48).normalize();
+function lightShafts(root, color, count, random, scale) {
+  const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1, 1, 6));
+  geometry.instanceCount = count;
+  const crown = new Float32Array(count * 4), beam = new Float32Array(count * 4), landings = [];
+  for (let i = 0; i < count; i++) {
+    const angle = random() * TAU, r = .3 + random() * .6;
+    const x = Math.cos(angle) * FLOOR_X * r, z = Math.sin(angle) * FLOOR_Z * r;
+    const top = roofHeight(x, z, scale), width = 2.2 + random() * 3, strength = .6 + random() * .4, length = top / -SUN_SLOPE.y;
+    crown.set([x, top, z, length], i * 4);
+    beam.set([width, strength, random() * 50, 0], i * 4);
+    landings.push({ x: x + SUN_SLOPE.x * length, z: z + SUN_SLOPE.z * length, radius: width * 1.5, strength });
+  }
+  geometry.setAttribute('crown', new THREE.InstancedBufferAttribute(crown, 4));
+  geometry.setAttribute('beam', new THREE.InstancedBufferAttribute(beam, 4));
+  const material = new THREE.ShaderMaterial({
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), tint: { value: new THREE.Color(color) }, time: { value: 0 } },
+    vertexShader: /* glsl */ `
+      attribute vec4 crown, beam;
+      varying vec2 vBeam; varying vec3 vRay; varying float vNear;
+      #include <fog_pars_vertex>
+      void main() {
+        const vec3 slope = vec3(${SUN_SLOPE.toArray().map(v => v.toFixed(5)).join(', ')});
+        float down = .5 - position.y;
+        vec3 axis = crown.xyz + slope * crown.w * down, sight = axis - cameraPosition;
+        vec3 across = cross(slope, sight);
+        // Looked along, the card would fold up: it fades out first.
+        float side = length(across) / max(length(sight), .001);
+        float wide = beam.x * (.55 + .75 * down);
+        vec4 mvPosition = viewMatrix * vec4(axis + across / max(length(across), .001) * position.x * 2.0 * wide, 1.0);
+        vBeam = vec2(position.x * 2.0, down);
+        vRay = vec3(beam.z, wide, beam.y * smoothstep(.12, .5, side));
+        vNear = length(sight);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 tint; uniform float time;
+      varying vec2 vBeam; varying vec3 vRay; varying float vNear;
+      #include <fog_pars_fragment>
+      float shaftHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float shaftNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+        return mix(mix(shaftHash(i), shaftHash(i + vec2(1, 0)), f.x), mix(shaftHash(i + vec2(0, 1)), shaftHash(i + vec2(1, 1)), f.x), f.y);
+      }
+      void main() {
+        float body = exp(-vBeam.x * vBeam.x * 4.5) - .011;
+        // Pale at the roof, fullest halfway, gone before the floor could cut it.
+        float fall = smoothstep(.0, .42, vBeam.y) * (1.0 - smoothstep(.45, .97, vBeam.y));
+        // Rays, wider apart as the beam spreads, that slide slowly past one another; dust in between.
+        float rays = shaftNoise(vec2(vBeam.x * 2.3 + vRay.x, time * .09 + vRay.x)) * .6 + shaftNoise(vec2(vBeam.x * 6.0 - time * .05, vRay.x * 3.0 + time * .06)) * .4;
+        float dust = .8 + .4 * shaftNoise(vec2(vBeam.x * vRay.y * .5 + vRay.x, vBeam.y * 9.0 - time * .12));
+        float light = max(0.0, body) * fall * smoothstep(.12, .85, rays) * dust * vRay.z * smoothstep(2.0, 11.0, vNear);
+        #ifdef USE_FOG
+          light *= exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+        #endif
+        gl_FragColor = vec4(tint, light * SHAFT_LIGHT);
+      }
+    `.replace('SHAFT_LIGHT', '.15'),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: true,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'light-shafts';
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 3;
+  root.add(mesh);
+  return { time: material.uniforms.time, landings };
 }
 
 // ---------------------------------------------------------------- per-area assembly
@@ -1261,7 +1520,8 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
   const time = { value: 0 };
   const updates = [];
   let quality = true;
-  const shaftTime = lightShafts(root, SHAFT_COLORS[area] ?? 0xffffff, area === 'brain' ? 4 : 7, random);
+  const shaftColor = SHAFT_COLORS[area] ?? 0xffffff;
+  const shafts = lightShafts(root, shaftColor, area === 'brain' ? 4 : 7, random, roofScale(area));
   const detailQuality = addLevelDetails(area, root, { random, time, nodes, obstacles, keepOff, floorHeight });
   const heartbeat = () => {
     const phase = (time.value / 1.15) % 1;
@@ -1342,7 +1602,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
   // The landmarks draw from their own seed so the rest of the layout stays as it was.
   const landmarks = addLandmarks(area, root, {
     random: seeded([...area].reduce((sum, char) => sum * 37 + char.charCodeAt(0), 11) >>> 0), time,
-    place: placement(seeded(91), nodes, obstacles, floorHeight, keepOff),
+    place: placement(seeded(91), nodes, obstacles, floorHeight, keepOff), light: { color: shaftColor, landings: shafts.landings },
   });
   updates.push((dt, sim) => landmarks.update(time.value, sim, dt));
 
@@ -1362,7 +1622,7 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
       const suit = sim?.player;
       if (suit && Number.isFinite(suit.x)) SWAY_PUSH.value.set(suit.x, suit.z, 2.8, reduced || suit.dead ? 0 : 1.1);
       time.value = reduced ? 0 : clock;
-      shaftTime.value = time.value;
+      shafts.time.value = time.value;
       for (const update of updates) update(step, sim, reduced);
     },
   };
