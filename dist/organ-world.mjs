@@ -765,9 +765,10 @@ function makeEar(root, skin, lobe, random, glow) {
   }
   tubes(root, canalArches, skin(0xae93ad));
   tubes(root, [at(lobe, [0, 5, -28.8], [2.6, 2.5, 2])], skin(0xb79db4));
-  // Cilia: fine hairs in rows along the walls, all combed the same way.
+  // Cilia: fine hairs in rows along the walls, all combed the same way. Plain skin: made of wall
+  // tissue (patchShell below), its vessels, blotches and wet foot turned them into black spears.
   const cilium = strand([[0, 0, 0], [.1, .5, .04], [.5, 1, .2]], { radius: t => .5 - .36 * t, segments: 4, radial: 5, ends: [0, .2], tile: 1 });
-  const cilia = chunkInstances(instances(root, cilium, skin(0xd2b4ae), 420, index => {
+  const cilia = chunkInstances(instances(root, cilium, skin(0xf0dcd4, { map: null, normalMap: null }), 420, index => {
     const side = index % 2 ? -1 : 1;
     const lane = Math.floor(index / 56);
     const z = -34 + random() * 51;
