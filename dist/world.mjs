@@ -1611,9 +1611,13 @@ export class World {
       this.environmentCube ??= new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
       this.environmentCamera ??= new THREE.CubeCamera(.3, 220, this.environmentCube);
       this.environmentCamera.position.set(0, 4.5, 0);
+      // Motes and bubbles are left out: a point sprite is sized in pixels for the screen, so on the
+      // cube's small faces each would be a blob metres wide, and everything wet would mirror
+      // pale blue light that is nowhere in the arena.
+      const hidden = [this.selfView.root].filter(object => object.visible);
+      this.scene.traverse(object => { if (object.isPoints && object.visible) hidden.push(object); });
       // The headlamp goes dark rather than hidden: removing a light changes every material's
       // light count, which would compile a second set of programs just for this capture.
-      const hidden = [this.selfView.root].filter(object => object.visible);
       for (const object of hidden) object.visible = false;
       const headlamp = this.headlamp.intensity;
       this.headlamp.intensity = 0;
