@@ -112,10 +112,11 @@ export class CanvasUiRenderer {
     text = translate(text);
     if (tracking && isNonLatin(text)) tracking = 0;
     const metric = value => this.measure(value, size, weight, face) + Math.max(0, value.length - 1) * tracking;
-    // A word wider than the button makes the label a little smaller instead of breaking in two.
-    if (!CJK.test(text)) for (const word of String(text).split(' ')) {
-      const wide = metric(word);
-      if (wide > r.w) size = Math.max(size * .75, size * r.w / wide - .1);
+    // A word wider than the button closes its letters up and makes the label a little smaller instead of breaking in two.
+    if (!CJK.test(text)) {
+      const words = String(text).split(' '), least = size * .7;
+      if (words.some(word => metric(word) > r.w)) tracking = 0;
+      for (const word of words) { const wide = metric(word); if (wide > r.w) size = Math.max(least, size * r.w / wide - .1); }
     }
     const list = lines(text, r.w, metric, size, weight, face), step = size * leading;
     const count = Math.min(list.length, Math.max(1, Math.floor(r.h / step + .12))), top = r.y + (r.h - count * step) / 2;
@@ -486,7 +487,10 @@ export class CanvasUiRenderer {
       if (item.swatch) { this.box({ x: r.x + r.w - 34, y: r.y + 10, w: 24, h: 24 }, item.swatch, '#ffffff60'); textRect.w -= 32; }
       if (item.selected != null && !tab) textRect.w -= 20;
       const size = item.size ?? 16, caps = !item.detail && !item.src && !item.swatch && String(item.text ?? '').length <= 26;
-      if (!item.detail) this.centred(caps ? upper(item.text) : item.text, { ...textRect, y: r.y + 4, h: r.h - 8 }, caps ? size - 1 : size, ink, caps ? 700 : 600, item.icon ? 'left' : item.align ?? 'left', { tracking: caps ? .5 : 0 });
+      // An arena's best endless run stands on a line of its own under the name.
+      const record = item.record ? 16 : 0;
+      if (record) this.label(item.record, { ...textRect, y: r.y + r.h - record - 7, h: record }, fitLine(item.record, textRect.w, this.measure, 12, 500, 9), t.muted, 500);
+      if (!item.detail) this.centred(caps ? upper(item.text) : item.text, { ...textRect, y: r.y + 4, h: r.h - 8 - record }, caps ? size - 1 : size, ink, caps ? 700 : 600, item.icon ? 'left' : item.align ?? 'left', { tracking: caps ? .5 : 0 });
       const th = item.detail ? this.text(item.text, textRect, size, ink, 600) : 0;
       if (item.detail) this.text(item.detail, { ...textRect, y: textRect.y + th + 5, h: r.h - padding * 2 - th - 5 }, 13, item.primary ? '#324631' : t.muted);
       if (item.selected && !tab) this.icon('check', { x: r.x + r.w - (item.swatch ? 58 : 27), y: r.y + (r.h - 15) / 2, w: 15, h: 15 }, t.green);

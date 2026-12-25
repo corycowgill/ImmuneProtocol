@@ -170,7 +170,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   if (model.tabs?.length) { const tabs = grid(model.tabs.map(b => ({ ...polish(b), variant: 'tab', detail: null, height: 44 })), 95, model.tabs.length); ui.flow([tabs], { x, y, w: area.w, h: 44 }, full); y += 56; }
   const bodyH = Math.max(40, h - (h - top - area.h) - footerH - y - 8), r = { x, y, w: area.w, h: bodyH };
   const compactOperators = node => ({ ...node, ...(short && node.variant === 'operator' ? { height: 74, compact: true } : {}), ...(node.children ? { children: node.children.map(compactOperators) } : {}) });
-  const body = model.body.map(polish).map(compactOperators), left = model.left?.map(polish), sidebar = model.sidebar?.map(b => ({ ...polish(b), src: model.id === 'guide-dialog' ? b.src : null, detail: b.disabled ? b.detail : null, size: 14, thumbnail: 40, height: b.disabled && b.detail ? undefined : model.id === 'guide-dialog' ? 56 : 48 }));
+  const body = model.body.map(polish).map(compactOperators), left = model.left?.map(polish), sidebar = model.sidebar?.map(b => ({ ...polish(b), src: model.id === 'guide-dialog' ? b.src : null, detail: b.disabled ? b.detail : null, size: 14, thumbnail: 40, height: b.disabled && b.detail ? undefined : b.record ? 64 : model.id === 'guide-dialog' ? 56 : 48 }));
   if (model.id === 'pause-dialog' && model.pauseActions) {
     if (phone) pane(ui, 'body', [...body, section('Mission controls'), ...model.pauseActions.map(polish)], r);
     else {

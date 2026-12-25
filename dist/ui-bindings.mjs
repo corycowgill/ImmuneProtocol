@@ -211,10 +211,11 @@ export class BrowserUiBindings {
     } else if (id === 'mission-dialog') {
       model.defaultFocus = this.id(this.get('deploy-practice'));
       model.sidebar = this.controls('#mission-gallery button').map(item => {
-        const number = item.text.match(/\s(\d{2})$/), card = this.actions.get(item.action);
-        if (number) return { ...item, text: item.text.slice(0, -3), badge: number[1] };
-        // A locked operation says under its name how to open it.
-        return { ...item, text: this.text(card.querySelector('.mission-card-title')) || item.text, detail: item.disabled ? this.text(card.querySelector('.mission-brief')) : '' };
+        const card = this.actions.get(item.action), part = name => this.text(card.querySelector('.mission-' + name));
+        const number = part('index');
+        // A locked operation says under its name how to open it, an endless one the best run there.
+        return { ...item, text: part('card-title') || item.text, badge: /^\d+$/.test(number) ? number : undefined,
+          detail: item.disabled ? part('brief') : '', record: root.dataset.mode === 'endless' ? part('status') : '' };
       });
       model.selection = model.sidebar.find(b => b.selected)?.text;
       model.body = [this.block(this.get('deploy-hero-art')), heading(this.value('mission-preview-title')), { kind: 'text', text: this.value('mission-preview-detail'), size: 14 }, this.block(this.get('deploy-intel')), heading('Expected pathogens'), this.block(this.get('deploy-threats')), this.block(this.get('deploy-difficulty')), heading(this.value('deploy-upgrade-title')), this.block(this.get('deploy-upgrades')), this.block(this.get('deploy-loadout')), this.block(this.get('mission-error'))].filter(Boolean);
