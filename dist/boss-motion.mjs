@@ -21,6 +21,8 @@ const ROAR = new THREE.Color(0xff3a1c), WINDUP = new THREE.Color(0xff9a48);
 // The heat at a boss's core, seen through its clefts (enemy-models.mjs coreHeat): barely there while
 // it is sealed, stoked through a wind-up, and pouring out of every split while it is open to fire.
 const CORE = new THREE.Color(0xff7a22), OPEN = new THREE.Color(0xffc04a);
+// Gold is lost on the Colossus, which is that colour already: it opens red-hot.
+const OPEN_ON = Object.freeze({ colossus: new THREE.Color(0xff3a1a) });
 const EMBER = Object.freeze({ thrombus: .55 });
 const { clamp, damp } = THREE.MathUtils;
 
@@ -290,7 +292,7 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
   if (membrane) {
     const beat = reduceMotion ? .5 : .5 + .5 * Math.sin(clock * 9);
     motion.open = damp(motion.open ?? 0, enemy.damageScale > 1 ? 1 : 0, 7, dt);
-    const exposed = motion.open * (.25 + .35 * beat);
+    const exposed = motion.open * (.25 + .35 * beat), bared = OPEN_ON[enemy.boss] ?? OPEN;
     if (view.membraneGlow) membrane.emissive.copy(view.membraneGlow);
     if (roar > 0) membrane.emissive.lerp(ROAR, Math.min(.85, roar * .8));
     if (view.hit > 0) membrane.emissive.lerp(HIT_FLASH, view.hit * .55);
@@ -301,10 +303,10 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     const rim = motion.open * (.35 + .8 * beat);
     if (view.membraneColor) membrane.color.copy(view.membraneColor).multiplyScalar(1 - .55 * motion.open);
     const heat = head ? windup ** 3 : 0;
-    membrane.attackHeat?.value.setRGB(WINDUP.r * heat + OPEN.r * rim, WINDUP.g * heat + OPEN.g * rim, WINDUP.b * heat + OPEN.b * rim);
+    membrane.attackHeat?.value.setRGB(WINDUP.r * heat + bared.r * rim, WINDUP.g * heat + bared.g * rim, WINDUP.b * heat + bared.b * rim);
     if (membrane.coreHeat) {
       const ember = (EMBER[enemy.boss] ?? 0) * (reduceMotion ? 1 : 1 + .3 * Math.sin(clock * 2.1 + phase));
-      membrane.coreHeat.value.copy(CORE).lerp(OPEN, motion.open)
+      membrane.coreHeat.value.copy(CORE).lerp(bared, motion.open)
         .multiplyScalar(ember + (head ? 3 * windup ** 2 : 0) + roar + motion.open * (2.4 + 1.8 * beat));
     }
   }
