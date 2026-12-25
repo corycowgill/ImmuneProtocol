@@ -3,14 +3,14 @@ import { ARTERY_VALVE } from './artery-vessels.mjs';
 import * as THREE from './vendor/three.module.js';
 import { chunkInstances, chunkParts, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
 import { floorLayout } from './floor-layout.mjs';
-import { ARENA_GROWTH } from './arena-scale.mjs';
+import { ARENA_GROWTH, beyondRim } from './arena-scale.mjs';
 
 // Half-extents of the playable floor, for scenery scattered across or around it.
 const FLOOR_X = 42 * ARENA_GROWTH;
 const FLOOR_Z = 59 * ARENA_GROWTH;
 import { bioTexture } from './bio-textures.mjs';
 import { addLevelDetails, placement } from './level-details.mjs';
-import { addLandmarks, crystalBurst, crystalStone, glassy, roofHeight, roofScale } from './landmarks.mjs';
+import { addLandmarks, crystalBurst, crystalStone, glassy, landmarkSeed, roofHeight, roofScale } from './landmarks.mjs';
 
 // Large-scale set dressing and ambient VFX for every arena: blood-cell rivers and a pumping valve
 // gate in the bloodstream, patrolling white blood cells, the villus forest of the small intestine,
@@ -109,7 +109,9 @@ export function addMembrane(material, time, reach, key) {
 // is round from every side. `n` squares along each cube edge (4n round its waist, 12n² triangles).
 // shape(x, y, z, gradient) returns how far the surface stands from the centre in that direction and
 // fills in the gradient of that distance, from which the normals are exact across the patches' seams.
-// The texture goes round the waist once and up from pole to pole once, as on a globe.
+// The texture is laid as on a globe, once round the waist and once from pole to pole, but it turns
+// back on itself at each of the waist's four corners, and each cap carries on from the nearest side.
+// So the two patches at an edge show the same thing along it, and no line runs round the ball.
 const FACES = [[0, 0, 1, 1, 0, 0], [1, 0, 0, 0, 0, -1], [0, 0, -1, -1, 0, 0], [-1, 0, 0, 0, 0, 1], [0, 1, 0, 1, 0, 0], [0, -1, 0, 1, 0, 0]];
 export function quiltedBall(n, shape) {
   const side = n + 1, count = 6 * side * side;
@@ -133,11 +135,21 @@ export function quiltedBall(n, shape) {
         const a = x * (reach + outward) - gradient[0], b = y * (reach + outward) - gradient[1], c = z * (reach + outward) - gradient[2];
         const length = 1 / Math.sqrt(a * a + b * b + c * c);
         normal[v * 3] = a * length; normal[v * 3 + 1] = b * length; normal[v * 3 + 2] = c * length;
-        uv[v * 2] = ((face < 4 ? face : 0) + i / n) / 4;
-        uv[v * 2 + 1] = (face === 4 ? .75 : face === 5 ? -.25 : .25) + j / n / 2;
+        // How far along the nearest side it lies, and how far in from that side's edge.
+        let near = face, along = i / n, rise = .25 + j / n / 2;
+        if (face > 3) {
+          const across = i / n, back = face === 4 ? j / n : 1 - j / n, inward = Math.min(back, 1 - across, 1 - back, across);
+          near = inward === back ? 0 : inward === 1 - across ? 1 : inward === 1 - back ? 2 : 3;
+          along = [across, back, 1 - across, 1 - back][near];
+          rise = face === 4 ? .75 + inward / 2 : .25 - inward / 2;
+        }
+        uv[v * 2] = (near % 2 ? 1 - along : along) / 4;
+        uv[v * 2 + 1] = rise;
         if (!i || !j) continue;
-        index[k++] = v - side - 1; index[k++] = v - side; index[k++] = v;
-        index[k++] = v - side - 1; index[k++] = v; index[k++] = v - 1;
+        // A cap's squares are cut along its diagonals, where the texture turns from one side's to the next.
+        const under = v - side, back = v - side - 1;
+        index.set(face > 3 && (2 * i - 1 - n) * (2 * j - 1 - n) < 0 ? [back, under, v - 1, under, v, v - 1] : [back, under, v, back, v, v - 1], k);
+        k += 6;
       }
     }
   });
@@ -189,6 +201,20 @@ const CLOT_CELL = Array.from({ length: 17 }, (_, i) => {
 });
 export function redCellGeometry(segments = 14, profile = DRIFT_CELL) {
   return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
+}
+
+// A rod-shaped bacterium standing up y, its texture laid by the metre from end to end. (three.js's
+// capsule gives every ring the same share of it, which smears a tenth of a tile down the shaft
+// and crowds the rest onto the two caps.)
+export function rodGeometry(radius, length, cap, sides) {
+  const geometry = new THREE.CapsuleGeometry(radius, length, cap, sides);
+  const { position, uv } = geometry.attributes, bend = radius * Math.PI / 2;
+  for (let i = 0; i < position.count; i++) {
+    const y = position.getY(i), past = Math.max(0, Math.abs(y) - length / 2);
+    const from = length / 2 + bend + Math.sign(y) * (Math.min(length / 2, Math.abs(y)) + radius * Math.asin(Math.min(1, past / radius)));
+    uv.setY(i, from / (length + 2 * bend));
+  }
+  return geometry;
 }
 
 // Joins parts into one indexed geometry, keeping every attribute any of them has (missing ones are
@@ -728,13 +754,13 @@ function cellImmersion(root, point) {
 }
 
 function bacteriumMaterial(color) {
-  return bioMaterial('biofilm', [1, 2], { color, roughness: .3, clearcoat: .9, emissive: 0x1a2a08, emissiveIntensity: .2 });
+  return bioMaterial('biofilm', [2, 2], { color, roughness: .3, clearcoat: .9, emissive: 0x1a2a08, emissiveIntensity: .2 });
 }
 
 // Neutrophils roam the outer ring of the arena, chase stray bacteria and swallow them whole.
 function immunePatrol(root, glow, time, count, random, ring) {
   const patrols = [];
-  const prey = new THREE.CapsuleGeometry(.32, 1.3, 6, 12);
+  const prey = rodGeometry(.32, 1.3, 6, 12);
   for (let i = 0; i < count; i++) {
     const radius = 3.1 + random() * 1.1;
     const cell = makeLeukocyte(root, glow, radius, time, 'patrol');
@@ -803,14 +829,16 @@ function villusForest(root, time, random, nodes, obstacles, { pathDistance }) {
     const count = Math.round(size * 3.2);
     for (let i = 0; i < count; i++) {
       const angle = random() * TAU;
-      const r = Math.sqrt(random()) * size * .85;
-      placements.push([x + Math.cos(angle) * r, z + Math.sin(angle) * r, .7 + random() * .6, 8 + (1 - r / size) * 9 + random() * 4]);
+      const reach = Math.sqrt(random()), width = .7 + random() * .6;
+      // None stands out past the wall a suit meets here (its shaft is about .56 of its width).
+      const r = Math.min(reach * size * .85, size - width * .56 - .22);
+      placements.push([x + Math.cos(angle) * r, z + Math.sin(angle) * r, width, 8 + (1 - r / size) * 9 + random() * 4]);
     }
   }
   for (let i = 0; i < 300; i++) {
     const angle = random() * TAU;
-    const scale = 1.0 + random() * .16;
-    placements.push([Math.cos(angle) * FLOOR_X * scale, Math.sin(angle) * FLOOR_Z * scale, .8 + random() * .7, 7 + random() * 11]);
+    const scale = 1.0 + random() * .16, width = .8 + random() * .7;
+    placements.push([...beyondRim(Math.cos(angle) * FLOOR_X * scale, Math.sin(angle) * FLOOR_Z * scale, width * .6 + .4), width, 7 + random() * 11]);
   }
   const forest = new THREE.InstancedMesh(geometry, tall, placements.length);
   placements.forEach(([x, z, width, height], index) => {
@@ -904,7 +932,7 @@ function microbiome(root, time, random, nodes, obstacles, glow, keepOff = []) {
     blob.position.set(x, size * .05, z);
     root.add(blob);
   }
-  const rods = new THREE.CapsuleGeometry(.16, .62, 2, 7);
+  const rods = rodGeometry(.16, .62, 2, 7);
   rods.translate(0, .47, 0);
   const rodMaterial = addSway(bioMaterial('biofilm', [1, 1], { color: 0xffffff, roughness: .32, clearcoat: 1,
     clearcoatRoughness: .12, sheen: .6, sheenColor: 0xfff4d8, normalScale: new THREE.Vector2(.4, .4) }), time, .5, 4.2, 'rods');
@@ -926,7 +954,7 @@ function microbiome(root, time, random, nodes, obstacles, glow, keepOff = []) {
     bacteria.setColorAt(i, color);
   }
   root.add(bacteria);
-  const farRods = new THREE.CapsuleGeometry(.16, .62, 1, 4);
+  const farRods = rodGeometry(.16, .62, 1, 4);
   farRods.translate(0, .47, 0);
   chunkInstances(bacteria, { cell: 21, lod: farRods });
   // Streptococcus chains draped over the floor.
@@ -1302,17 +1330,28 @@ function organPillars(root, area, obstacles, random) {
       mound.scale.set(size, size * .75, size);
       mound.position.set(x, -.2, z);
       root.add(mound);
+      // How far the lumpy body reaches in a direction (a unit vector in its own, unscaled space).
+      const body = mound.geometry.attributes.position, point = new THREE.Vector3(), out = new THREE.Vector3();
+      const reach = towards => {
+        let nearest = -1, length = 1;
+        for (let v = 0; v < body.count; v++) {
+          const r = point.fromBufferAttribute(body, v).length(), facing = point.dot(towards) / r;
+          if (facing > nearest) { nearest = facing; length = r; }
+        }
+        return length;
+      };
       const rugae = [];
       for (let i = 0; i < 7; i++) {
-        const tilt = (i / 7 - .5) * 1.6;
+        const tilt = (i / 7 - .5) * 1.6, thick = size * (.09 + random() * .04);
         const points = [];
         for (let k = 0; k <= 12; k++) {
-          const a = k / 12 * Math.PI;
-          const along = Math.cos(a) * size * 1.08;
-          const up = Math.sin(a) * size * .82;
-          points.push([x + along * Math.cos(tilt) + Math.sin(k * 1.7) * .15, up - .1, z + along * Math.sin(tilt) + (i - 3) * size * .12]);
+          // From under the floor on one side, over the top and under it on the other, each fold lying on the body.
+          const a = (k / 12 * 1.14 - .07) * Math.PI, along = Math.cos(a);
+          out.set(along * Math.cos(tilt) + Math.sin(k * 1.7) * .05, Math.sin(a) * 1.05, along * Math.sin(tilt) + (i - 3) * .12).normalize();
+          out.multiplyScalar(reach(out) * size + thick * .4);
+          points.push([x + out.x, out.y * .75 - .2, z + out.z]);
         }
-        rugae.push(tube(points, size * (.09 + random() * .04), 36, 8));
+        rugae.push(tube(points, thick, 36, 8));
       }
       root.add(new THREE.Mesh(mergeGeometries(rugae), fold));
     }
@@ -1620,9 +1659,8 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
     updates.push((dt, sim) => drift(dt, time.value, area === 'lungs' && sim?.organ?.phase === 'active' ? -3 : 0));
   }
 
-  // The landmarks draw from their own seed so the rest of the layout stays as it was.
   const landmarks = addLandmarks(area, root, {
-    random: seeded([...area].reduce((sum, char) => sum * 37 + char.charCodeAt(0), 11) >>> 0), time,
+    random: seeded(landmarkSeed(area)), time,
     place: placement(seeded(91), nodes, obstacles, floorHeight, keepOff), light: { color: shaftColor, landings: shafts.landings },
   });
   updates.push((dt, sim) => landmarks.update(time.value, sim, dt));

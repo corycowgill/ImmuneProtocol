@@ -54,25 +54,29 @@ function outline(piece) {
   return { depth: half, edge };
 }
 
-// What a shelf stands on: the tier beneath it in a terrace, otherwise the floor (0).
+// What a shelf stands on: the tier beneath it in a terrace, or null for the floor.
 function support(piece, pieces) {
-  let height = 0;
-  if (piece.kind !== 'shelf') return height;
+  let under = null;
+  if (piece.kind !== 'shelf') return under;
   for (const other of pieces) {
-    if (other === piece || other.kind !== 'shelf' || other.breathe || other.top >= piece.top) continue;
-    if (Math.hypot(other.x - piece.x, other.z - piece.z) + piece.radius < other.radius + .05) height = Math.max(height, other.top);
+    if (other === piece || other.kind !== 'shelf' || other.breathe || other.top >= piece.top || other.top <= (under?.top ?? 0)) continue;
+    if (Math.hypot(other.x - piece.x, other.z - piece.z) + piece.radius < other.radius + .05) under = other;
   }
-  return height;
+  return under;
 }
 
 // One piece, built in the arena's own space. `floorTint(color, x, z)` is the floor's vertex colour.
 function raisedGeometry(piece, pieces, area, baseFloor, floorTint) {
   const { depth, edge } = outline(piece);
-  const from = support(piece, pieces), rise = piece.top - from;
+  const under = support(piece, pieces), from = under?.top ?? 0, rise = piece.top - from;
   // One swelling curve: a hollow foot that rises out of the floor, then a round shoulder. At the
   // edge a suit can stand on, the shoulder is already nearly at the top.
   const flare = Math.min(.62, .2 + rise * .3), shoulder = Math.min(.42, rise * .46, depth * .5), beyond = shoulder * .42;
   const foot = rise * .4, crown = rise - foot;
+  // A tier's roots end on the level part of the ledge it stands on: any further and they would hang
+  // out over the step below (its toe is the furthest out, at 1.2 of the flare and .1 more).
+  const ledge = under ? under.radius - piece.radius - Math.hypot(under.x - piece.x, under.z - piece.z) : Infinity;
+  const spread = Math.min(.8, Math.max(.02, (ledge - beyond - .22) / 1.2));
   // Rings from the buried toe up to the middle of the top: [outward from the edge, height, how much
   // of the flare it takes, whether it belongs to the top].
   const rings = [[beyond + .1, from - .14, 1.2, 0], [beyond, from - .02, 1, 0]];
@@ -98,7 +102,7 @@ function raisedGeometry(piece, pieces, area, baseFloor, floorTint) {
     const unrolled = new Float32Array(rings.length);
     const place = rings.map(([out, height, share, top]) => {
       const up = (height - from) / rise;
-      return [out + Math.min(.8, flare * root) * share + (top ? 0 : pleat * .16 * Math.min(1, rise) * Math.max(0, 1 - up) * Math.max(0, Math.min(1, up * 4))), height];
+      return [out + Math.min(spread, flare * root) * share + (top ? 0 : pleat * .16 * Math.min(1, rise) * Math.max(0, 1 - up) * Math.max(0, Math.min(1, up * 4))), height];
     });
     for (let r = rings.length - 1; r >= 0; r--) {
       const [out, height] = place[r];

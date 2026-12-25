@@ -19,7 +19,7 @@
 // floats above head height. Pulses run in the shaders; the floaters move on the CPU, a few dozen
 // matrices a frame. Low quality hides the costliest pieces.
 import * as THREE from './vendor/three.module.js';
-import { ARENA_GROWTH, grow } from './arena-scale.mjs';
+import { ARENA_GROWTH, RIM, beyondRim, grow } from './arena-scale.mjs';
 import { arteryVesselFeet, arteryVesselFootprints } from './artery-vessels.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { JUNCTION_INLETS } from './simulation.mjs';
@@ -170,7 +170,7 @@ export function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0
       ...(cells ? { cellMap: { value: cells } } : {}) },
     vertexShader: /* glsl */ `
       varying vec3 vNormal; varying vec3 vView; varying vec3 vLocal;
-      ${cells ? 'varying vec2 vUv; varying vec3 vEye;' : ''}
+      ${cells ? 'varying vec2 vShift; varying vec3 vEye;' : ''}
       void main() {
         vLocal = position;
         #ifdef USE_INSTANCING
@@ -181,14 +181,20 @@ export function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0
         vec4 world = placed * vec4(position, 1.0);
         vNormal = normalize(mat3(placed) * normal);
         vView = normalize(cameraPosition - world.xyz);
-        ${cells ? 'vUv = uv + placed[3].xz * .37; vEye = transpose(mat3(placed)) * (cameraPosition - world.xyz);' : ''}
+        ${cells ? 'vShift = placed[3].xz * .37; vEye = transpose(mat3(placed)) * (cameraPosition - world.xyz);' : ''}
         gl_Position = projectionMatrix * viewMatrix * world;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float time, opacity; uniform vec3 core, rim;
       varying vec3 vNormal; varying vec3 vView; varying vec3 vLocal;
-      ${cells ? 'uniform sampler2D cellMap; varying vec2 vUv; varying vec3 vEye;' : ''}
+      ${cells ? `uniform sampler2D cellMap; varying vec2 vShift; varying vec3 vEye;
+      // The cells at a point in a ball of radius 1, from whichever sides it faces, so no seam shows.
+      float cellsAt(vec3 at, vec3 facing, float tiles, vec2 shift) {
+        vec3 side = pow(abs(facing), vec3(8.0));
+        return dot(vec3(texture2D(cellMap, at.zy * tiles + shift).g, texture2D(cellMap, at.xz * tiles + shift).g,
+          texture2D(cellMap, at.xy * tiles + shift).g), side / (side.x + side.y + side.z));
+      }` : ''}
       void main() {
         vec3 normal = normalize(vNormal), view = normalize(vView);
         float facing = abs(dot(normal, view));
@@ -198,11 +204,10 @@ export function glassy(time, { core, rim, opacity = .3, rimPower = 2.2, film = 0
         vec3 color = mix(core, edgeColor, edge);
         float alpha = opacity + edge * (${rimAlpha.toFixed(2)} - opacity);
         ${cells ? `
-        // Where the sight line passes two shells inside the ball, as shifts across its texture.
-        vec3 east = normalize(vec3(-vLocal.z, .0001, vLocal.x)), eye = normalize(vEye);
-        vec2 slant = vec2(dot(eye, east), dot(eye, cross(normalize(vLocal), east))) / (.35 + facing) * vec2(-.055, -.11);
-        float near = texture2D(cellMap, vUv * vec2(1.1, .55) + slant + time * vec2(.004, .002)).g;
-        float deep = texture2D(cellMap, vUv * vec2(1.7, .85) + slant * 2.6 - time * vec2(.003, .004) + .4).g;
+        // Two shells inside the ball, where the line of sight passes them.
+        vec3 around = normalize(vLocal), inward = normalize(vEye) / -(.35 + facing);
+        float near = cellsAt(around + inward * .34, around, .175, vShift + time * vec2(.004, .002));
+        float deep = cellsAt(around + inward * .53, around, .27, vShift - time * vec2(.003, .004) + .4);
         float crowd = smoothstep(.10, .25, near) * .75 + smoothstep(.10, .25, deep) * .45;
         color = mix(core * (.25 + 1.5 * crowd * crowd), edgeColor, edge);
         // Deepest in the middle, where the line of sight crosses the most of it.
@@ -1204,14 +1209,49 @@ function lungs(root, random, time) {
   return updates;
 }
 
+// Where the stomach's landmarks stand, past the edge of the floor a suit can reach: its vents,
+// and the geodes of acid crystal between them.
+function gastricStands(random) {
+  const vents = wallSpots(random, 'stomach', 6, { min: .88, max: .93 });
+  for (const vent of vents) {
+    vent.height = 6 + random() * 5; vent.base = 2.2 + random(); vent.lean = (random() - .5) * .25;
+    [vent.x, vent.z] = beyondRim(vent.x, vent.z, vent.base * 1.08 + .5);
+  }
+  const geodes = wallSpots(random, 'stomach', 7, { min: .97, max: 1.02, avoid: [...vents.map(vent => [vent.x, vent.z, 10]), [0, -FLOOR_Z, 16]] });
+  // (A burst stands 1.5 m out from its spot, and its outer crystals lean 2.6 m further.)
+  for (const geode of geodes) [geode.x, geode.z] = beyondRim(geode.x, geode.z, 4.4);
+  return { vents, geodes };
+}
+
+// The folds of the stomach's lining part round them, and round the pylorus in its far wall: a point
+// (metres) on a fold of that thickness at height y, moved back to pass behind whatever stands there.
+export const PYLORUS_Z = -(RIM.z + 1.9);
+let stands;
+export function behindStands(x, z, y, thick) {
+  if (!stands) {
+    const { vents, geodes } = standsOf('stomach');
+    stands = [...vents.map(({ x, z, inward, base }) => ({ x, z, inward, wide: base, deep: base * .5, top: 99 })),
+      ...geodes.map(({ x, z, inward }) => ({ x: x + inward.x * 1.5, z: z + inward.z * 1.5, inward, wide: 1.8, deep: .9, top: 5 })),
+      { x: 0, z: PYLORUS_Z, inward: { x: 0, z: 1 }, wide: 7, deep: 10, top: 9 }];
+  }
+  let push = 0, away;
+  for (const { x: standX, z: standZ, inward, wide, deep, top } of stands) {
+    const dx = x - standX, dz = z - standZ, behind = -dx * inward.x - dz * inward.z, aside = Math.abs(dx * inward.z - dz * inward.x);
+    if (behind < -15) continue;
+    const near = (1 - THREE.MathUtils.smoothstep(aside, wide, wide + thick + 4.5)) * (1 - THREE.MathUtils.smoothstep(y - thick, top, top + 2));
+    if (near * (deep + thick - behind) > push) { push = near * (deep + thick - behind); away = inward; }
+  }
+  return push ? [x - away.x * push, z - away.z * push] : [x, z];
+}
+
 function stomach(root, random, time, place) {
   const updates = [];
-  const spots = wallSpots(random, 'stomach', 6, { min: .88, max: .93 });
-  focus.push(...spots.map(spot => [spot.x, 5, spot.z]));
+  const { vents: spots, geodes } = gastricStands(random);
   // Gastric vents: rough chimneys venting glowing acid plumes.
   const vents = [], mouths = [];
   for (const spot of spots) {
-    const height = 6 + random() * 5, base = 2.2 + random() * 1;
+    const { height, base, lean } = spot;
+    focus.push([spot.x, 5, spot.z]);
     const profile = [];
     for (let i = 0; i <= 12; i++) {
       const t = i / 12;
@@ -1221,7 +1261,6 @@ function stomach(root, random, time, place) {
     // Turned down into the throat so the mouth reads as hollow.
     profile.push(new THREE.Vector2(base * .3, height - .6));
     const chimney = new THREE.LatheGeometry(profile, 14);
-    const lean = (random() - .5) * .25;
     const y = floorAt(place, spot.x, spot.z) - .4;
     chimney.rotateZ(lean);
     chimney.translate(spot.x, y, spot.z);
@@ -1247,7 +1286,6 @@ function stomach(root, random, time, place) {
     return [x + (random() - .5) * 1.6, y, z + (random() - .5) * 1.6];
   }, { rise: 1, height: 9, size: .5, speed: .1, color: 0xeaff9a, style: 'bubble', opacity: .8 });
   // Acid crystal geodes between the vents.
-  const geodes = wallSpots(random, 'stomach', 7, { min: .97, max: 1.02, avoid: spots.map(spot => [spot.x, spot.z, 8]) });
   for (const spot of geodes) spot.y = floorAt(place, spot.x, spot.z);
   crystals(root, random, geodes, { color: 0xc8ff8a, glow: 0x7ad62a, size: [1.6, 4.8], strength: .75 });
   for (const spot of spots) pool(spot.x + spot.inward.x * 3, spot.z + spot.inward.z * 3, 8, 0xb8ff4a, 1);
@@ -1370,6 +1408,7 @@ function phageGeometry(random) {
   // The baseplate, its short pins biting into the wall of the gut, and the long jointed legs.
   const plate = [[.38, 1.78], [.7, 1.72], [.86, 1.55], [.82, 1.38], [.5, 1.3], [.16, 1.12], [0, .95]];
   parts.push(stamp(new THREE.LatheGeometry(plate.map(([r, y]) => new THREE.Vector2(r, y)), 6), 0));
+  const shins = [];
   for (let k = 0; k < 6; k++) {
     const angle = k / 6 * TAU + .3, reach = 2.7 + random() * .5, turn = (random() - .5) * .3;
     parts.push(stamp(strand([point3(.66, angle + .5, 1.45), point3(.95, angle + .5, .9), point3(1.05, angle + .5, .1)],
@@ -1377,14 +1416,32 @@ function phageGeometry(random) {
     const hip = point3(.74, angle, 1.55), knee = point3(reach * .62, angle + turn, 3.1 + random() * .5), foot = point3(reach, angle + turn * .5, -.1);
     // Thigh and shin, thick at the hip and drawn out to a claw, either side of a knuckle.
     parts.push(stamp(strand([hip, hip.clone().lerp(knee, .5).add(point3(.06, angle, -.08)), knee], { radius: t => .15 - .05 * t + .06 * Math.exp(-t * 9), segments: 5, radial: 6 }), 0));
+    const start = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
     parts.push(stamp(strand([knee, knee.clone().lerp(foot, .5).add(point3(.1, angle, .06)), foot], { radius: t => .1 - .05 * t, segments: 6, radial: 6, ends: [0, .45] }), 0));
+    shins.push({ knee, foot, start, end: start + parts.at(-1).attributes.position.count });
     const knuckle = lumpySphere(-2 / 3, 0, 1);
     knuckle.scale(.16, .16, .16);
     knuckle.translate(knee.x, knee.y, knee.z);
     parts.push(stamp(knuckle, 0));
   }
   for (const part of parts) part.deleteAttribute('uv');
-  return mergeGeometries(parts);
+  const phage = mergeGeometries(parts);
+  phage.userData.shins = shins;
+  return phage;
+}
+
+// Bends the shins of a phage, so that every foot that would come down where a suit can walk stands
+// just past the edge of that instead; the knees stay out over the room.
+function drawInFeet({ attributes: { position, normal } }, shins) {
+  for (const { knee, foot, start, end } of shins) {
+    const [toX, toZ] = beyondRim(foot.x, foot.z, .45), stepX = toX - foot.x, stepZ = toZ - foot.z, height = knee.y - foot.y;
+    for (let i = start; i < end; i++) {
+      const up = THREE.MathUtils.clamp((position.getY(i) - foot.y) / height, 0, 1), share = 1 - up ** 4;
+      position.setXYZ(i, position.getX(i) + stepX * share, position.getY(i), position.getZ(i) + stepZ * share);
+      const nx = normal.getX(i), nz = normal.getZ(i), ny = normal.getY(i) + (stepX * nx + stepZ * nz) * 4 * up ** 3 / height, length = Math.hypot(nx, ny, nz);
+      normal.setXYZ(i, nx / length, ny / length, nz / length);
+    }
+  }
 }
 
 // The phages' shells. The head is dark glass over the coiled genome that glows inside it: a lattice
@@ -1507,19 +1564,32 @@ function toadstoolSkin(time) {
   return reactive(material, time, 'caps');
 }
 
+// Where the colon's landmarks stand: its bacteriophages, and colonies of toadstools between them.
+function colonStands(random) {
+  const phages = wallSpots(random, 'colon', 5, { min: .87, max: .92 });
+  for (const phage of phages) {
+    phage.size = 1.5 + random() * .5;
+    // A suit can walk under the arch of the legs, not into the baseplate and its pins.
+    [phage.x, phage.z] = beyondRim(phage.x, phage.z, phage.size * 1.2 + .5);
+  }
+  return { phages, colonies: wallSpots(random, 'colon', 9, { min: 1, max: 1.05, avoid: phages.map(({ x, z }) => [x, z, 9]) }) };
+}
+
 function colon(root, random, time, place) {
   const updates = [];
+  const { phages: spots, colonies } = colonStands(random);
   // Bacteriophages landed against the walls, heads glowing with their payload.
-  const spots = wallSpots(random, 'colon', 5, { min: .87, max: .92 });
-  focus.push(...spots.map(spot => [spot.x, 5, spot.z]));
   const parts = [];
   for (const spot of spots) {
-    const geometry = phageGeometry(random);
-    const size = 1.5 + random() * .5;
-    geometry.scale(size, size, size);
-    geometry.rotateZ((random() - .5) * .2);
-    geometry.rotateY(random() * TAU);
-    geometry.translate(spot.x, floorAt(place, spot.x, spot.z) - .1, spot.z);
+    const geometry = phageGeometry(random), { size } = spot, { shins } = geometry.userData, floor = floorAt(place, spot.x, spot.z) - .1;
+    focus.push([spot.x, 5, spot.z]);
+    const put = new THREE.Matrix4().makeScale(size, size, size);
+    put.premultiply(matrix.makeRotationZ((random() - .5) * .2)).premultiply(matrix.makeRotationY(random() * TAU));
+    // Its feet flat on the floor, the rest leaning out over the room, clear of the wall as that arches in.
+    put.premultiply(matrix.set(1, spot.inward.x * .42, 0, spot.x, 0, 1, 0, floor, 0, spot.inward.z * .42, 1, spot.z, 0, 0, 0, 1));
+    geometry.applyMatrix4(put);
+    for (const { knee, foot } of shins) { knee.applyMatrix4(put); foot.applyMatrix4(put); }
+    drawInFeet(geometry, shins);
     parts.push(geometry);
     contact(spot.x, spot.z, 4.6 * size, .55);
   }
@@ -1527,7 +1597,6 @@ function colon(root, random, time, place) {
   phages.name = 'phages';
   root.add(phages);
   // Colonies of glowing toadstools.
-  const colonies = wallSpots(random, 'colon', 9, { min: 1, max: 1.05, avoid: spots.map(spot => [spot.x, spot.z, 9]) });
   const fungi = [];
   for (const spot of colonies) {
     contact(spot.x + spot.inward.x, spot.z + spot.inward.z, 3.4, .45);
@@ -1538,7 +1607,9 @@ function colon(root, random, time, place) {
       const height = i ? 3.6 * (1 - i / count) * (.75 + random() * .3) + .7 : 3.6 + random() * .8, width = .16 + height * .062;
       for (let tries = 0; tries < 12; tries++) {
         const angle = random() * TAU, reach = i ? .9 + random() * 2.1 : 0;
-        const x = spot.x - spot.inward.x * .4 + Math.cos(angle) * reach, z = spot.z - spot.inward.z * .4 + Math.sin(angle) * reach;
+        // Out of a suit's way: the stalk, and the cap too of one no higher than its head.
+        const [x, z] = beyondRim(spot.x - spot.inward.x * .4 + Math.cos(angle) * reach, spot.z - spot.inward.z * .4 + Math.sin(angle) * reach,
+          width * (height < 3.7 ? 3 : 1.4) + .5);
         if (grown.some(other => Math.hypot(x - other.x, z - other.z) < other.width * 1.4 + width * 2.8)) continue;
         grown.push({ x, z, width });
         toadstool(random, fungi, x, floorAt(place, x, z), z, height, width);
@@ -1699,6 +1770,15 @@ const MIST = {
 };
 
 const AREAS = { artery: bloodstream, junction: bloodstream, heart: bloodstream, lungs, stomach, intestines, colon, lymph, ear, brain };
+
+// The landmarks draw from their own seed, whatever else an arena is dressed in.
+export function landmarkSeed(area) {
+  return [...area].reduce((sum, char) => sum * 37 + char.charCodeAt(0), 11) >>> 0;
+}
+// So an arena's other builders can tell where they stand and leave them room.
+export function standsOf(area) {
+  return (area === 'colon' ? colonStands : gastricStands)(seeded(landmarkSeed(area)));
+}
 
 // Adds an arena's landmarks to `root`. Returns { update(time, sim, dt), setQuality(high) }.
 let sharedTime = { value: 0 };

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Simulation, TISSUE_SOLID_RADIUS } from '../dist/simulation.mjs';
+import { GASTRIC_SOLIDS } from '../dist/gastric.mjs';
 import { CAMPAIGN_AREAS } from '../dist/coop-protocol.mjs';
 
 const DT = 1 / 60;
@@ -82,4 +83,34 @@ test('nodes the arena is not showing are not solid', () => {
   Object.assign(airway.player, { x: node.x, z: node.z + .2 });
   airway.keepOffNodes(airway.player);
   assert.ok(distanceTo(airway, node) < 1, 'nodes are hidden during the airway objective');
+});
+
+test("the stomach's valves and its lower passage are solid too, and a valve is worked from its edge", () => {
+  const sim = field('stomach');
+  // (A shelf stands close by each valve: its side may press the suit a hand's breadth in.)
+  const clear = () => GASTRIC_SOLIDS.every(([x, z, radius]) => Math.hypot(sim.player.x - x, sim.player.z - z) >= radius - .2);
+  assert.ok(clear(), 'the suit starts outside them');
+  for (const [x, z] of GASTRIC_SOLIDS) {
+    for (let k = 0; k < 8; k++) {
+      const angle = k / 8 * Math.PI * 2;
+      let most = 0;
+      for (let way = 0; way < 4; way++) {
+        Object.assign(sim.player, { x: x + Math.sin(angle) * 6, z: z + Math.cos(angle) * 6, yaw: angle, pitch: 0 });
+        Object.assign(sim.ability ?? {}, { feet: 2, airborne: true, vy: 0, mantle: null });
+        walk(sim, .8, {});
+        walk(sim, 1.5, { moveZ: 1, sprint: true });
+        assert.ok(clear(), `walked in at ${sim.player.x.toFixed(1)}, ${sim.player.z.toFixed(1)}`);
+        const { x: fromX, z: fromZ } = sim.player;
+        sim.player.yaw = way / 4 * Math.PI * 2;
+        walk(sim, 1.5, { moveZ: 1 });
+        most = Math.max(most, Math.hypot(sim.player.x - fromX, sim.player.z - fromZ));
+      }
+      assert.ok(most > 3, `held at ${sim.player.x.toFixed(1)}, ${sim.player.z.toFixed(1)}`);
+    }
+  }
+  for (const [x, z, radius] of GASTRIC_SOLIDS.slice(0, 2)) {
+    Object.assign(sim.player, { x: x + radius, z, yaw: Math.PI / 2 });
+    sim.updateRepair(DT, false);
+    assert.ok(sim.nearGastricValve, 'the sealer reaches it from there');
+  }
 });

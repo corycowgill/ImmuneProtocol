@@ -93,6 +93,23 @@ test('a sweeping squeeze leans the way it is going, and says so before it sets o
   }
 });
 
+test('the skin of a squeeze faces up out of the floor, whichever way it lies and travels', () => {
+  for (const area of ['intestines', 'colon']) {
+    const root = new THREE.Group();
+    createHazardFX(area, root, floorHeight);
+    const source = shaders(root).find(text => text.includes('vec3 roll(vec2 l'));
+    // The shader's own words for where a point of the flat roll lies, and for its normal.
+    const place = source.match(/vec2 w = vec2\((.+), (.+)\);/), sign = source.match(/vNormal = normalize\(cross\(over, beside\)\) \* (-?travel);/);
+    assert.ok(place && sign, area);
+    const at = new Function('l', 'travel', `const halfSize = { x: 5, y: 5 }, forward = travel * l.y; return [${place[1]}, ${place[2]}];`);
+    for (const travel of [1, -1]) {
+      const step = (x, y) => { const [u, v] = at({ x, y }, travel); return new THREE.Vector3(u, 0, v); };
+      const normal = step(0, .03).cross(step(.004, 0)).multiplyScalar(new Function('travel', `return ${sign[1]};`)(travel));
+      assert.ok(normal.y > 0, `${area}, travelling ${travel}: the normal points ${normal.y > 0 ? 'up' : 'down'}`);
+    }
+  }
+});
+
 test('the acid seeps up through the warning rather than arriving all at once', () => {
   const root = new THREE.Group(), update = createHazardFX('stomach', root, floorHeight);
   const { level } = root.children[0].children.find(child => child.material?.uniforms?.level).material.uniforms;

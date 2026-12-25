@@ -6,7 +6,7 @@ import { arenaObstacles, TISSUE_NODES } from '../dist/simulation.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 import { chunkInstances, cullDecor, TAPER } from '../dist/decor-chunks.mjs';
 import { presets } from '../dist/graphics-presets.mjs';
-import { floorHeight } from '../dist/arena-scene.mjs';
+import { floorHeight, wallMargin } from '../dist/arena-scene.mjs';
 import { colony } from '../dist/ground-growth.mjs';
 
 const nodesOf = area => TISSUE_NODES[area] ?? ORGAN_MISSIONS[area]?.nodes ?? [];
@@ -162,4 +162,62 @@ test('the larger forms are one relief at every detail: low, facing up, and run o
       assert.ok(top > .4 && top < 1.12 && top < finest + .12, `${relief} at ${rings} rings stands ${top.toFixed(2)}`);
     }
   }
+});
+
+test('no air sac hangs loose: each touches another on the way down to one that stands on the floor', () => {
+  const props = createLevelProps('lungs', { glow: null, floorHeight, nodes: nodesOf('lungs'), obstacles: arenaObstacles('lungs') });
+  const matrix = new THREE.Matrix4(), sacs = [];
+  props.root.getObjectByName('alveoli').traverse(mesh => {
+    for (let i = 0; mesh.isInstancedMesh && i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      const { elements } = matrix;
+      sacs.push({ at: new THREE.Vector3().setFromMatrixPosition(matrix), r: Math.hypot(elements[0], elements[1], elements[2]), held: false });
+    }
+  });
+  assert.ok(sacs.length > 340);
+  const held = sacs.filter(sac => sac.held = sac.at.y < sac.r * .9);
+  // (Their skins bulge and dip by .07 of their size, so a hair's touch is not enough.)
+  for (const sac of held) {
+    for (const other of sacs) if (!other.held && other.at.distanceTo(sac.at) < (other.r + sac.r) * .86) { other.held = true; held.push(other); }
+  }
+  assert.equal(sacs.filter(sac => !sac.held).length, 0);
+});
+
+test('the folds along the stomach wall run out of the wall and back into it', () => {
+  const { root } = createLevelProps('stomach', { glow: null, floorHeight });
+  let folds;
+  root.traverse(object => { if (object.material?.color?.getHex() === 0xd47a60) folds = object.geometry.attributes.position; });
+  const size = folds.count / 16;
+  for (let fold = 0; fold < 16; fold++) {
+    // The tip's own vertices, at either end of the strand.
+    for (let i = 0; i < 9; i++) for (const vertex of [fold * size + i, (fold + 1) * size - 1 - i]) {
+      const margin = wallMargin(folds.getX(vertex), folds.getY(vertex), folds.getZ(vertex));
+      assert.ok(margin < 0, `an end of fold ${fold} hangs ${(margin * 55).toFixed(1)} m short of the wall`);
+    }
+  }
+});
+
+test('the folds over a gastric mound lie on its body all the way across', () => {
+  const obstacles = arenaObstacles('stomach'), { root } = createLevelProps('stomach', { glow: null, floorHeight, obstacles });
+  const wearing = colour => root.children.filter(child => child.isMesh && child.material.color?.getHex() === colour);
+  const bodies = wearing(0xe0a080), coats = wearing(0xc87a62), sides = 8, folds = 7;
+  assert.deepEqual([bodies.length, coats.length], [obstacles.length, obstacles.length]);
+  const point = new THREE.Vector3(), middle = new THREE.Vector3();
+  obstacles.forEach(([x, z, size], index) => {
+    const body = bodies[index].geometry.attributes.position, coat = coats[index].geometry.attributes.position, length = coat.count / folds;
+    for (let fold = 0; fold < folds; fold++) for (let ring = fold * length + sides + 1; ring + sides < (fold + 1) * length - sides; ring += (sides + 1) * 5) {
+      middle.set(0, 0, 0);
+      for (let i = 0; i < sides; i++) middle.addScaledVector(point.fromBufferAttribute(coat, ring + i), 1 / sides);
+      if (middle.y < 0) continue;
+      middle.set((middle.x - x) / size, (middle.y + .2) / (size * .75), (middle.z - z) / size);
+      const away = middle.length();
+      let nearest = -1, reach = 1;
+      for (let v = 0; v < body.count; v++) {
+        const r = point.fromBufferAttribute(body, v).length(), facing = point.dot(middle) / r / away;
+        if (facing > nearest) { nearest = facing; reach = r; }
+      }
+      // A fold is at least .09 of the mound's size thick.
+      assert.ok(away - reach < .09, `a fold on the mound at ${x}, ${z} stands ${((away - reach) * size).toFixed(2)} m off it`);
+    }
+  });
 });

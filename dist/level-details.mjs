@@ -11,8 +11,9 @@
 // split into cullable patches (decor-chunks.mjs), and each preset selects a density.
 import * as THREE from './vendor/three.module.js';
 import { TAPER, chunkInstances, chunkParts } from './decor-chunks.mjs';
-import { ARENA_GROWTH, grow } from './arena-scale.mjs';
-import { roofScale } from './landmarks.mjs';
+import { ARENA_GROWTH, beyondRim, grow } from './arena-scale.mjs';
+import { wallMargin } from './arena-scene.mjs';
+import { behindStands, roofScale } from './landmarks.mjs';
 import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
 import { colony, crater, films, papillae, rooted, spreadPlatelet, swell, withRoot } from './ground-growth.mjs';
 import { floorLayout } from './floor-layout.mjs';
@@ -353,13 +354,25 @@ function lungs(root, random, place, time) {
   const sacs = [];
   for (let bunch = 0; bunch < 34; bunch++) {
     const [cx, cz] = place.rim(.96, 1.08);
-    const count = 10 + Math.floor(random() * 10);
+    const count = 10 + Math.floor(random() * 10), grown = [];
     for (let i = 0; i < count; i++) {
-      const a = random() * TAU, r = random() * 2.6;
-      const y = random() * 9;
-      const s = (.7 + random() * 1.1) * (1 - y / 16);
-      sacs.push({ x: cx + Math.cos(a) * r, y, z: cz + Math.sin(a) * r, ry: random() * TAU, sx: s, sy: s * (.9 + random() * .2), color: tint(random, 1, .22) });
+      let angle = random() * TAU;
+      const stray = random(), pick = random(), climb = 10 * Math.max(0, i - 2) / count;
+      const s = (.7 + random() * 1.1) * (1 - climb / 16);
+      let x = 0, y = s * .6, z = 0;
+      if (i) {
+        // Three sit on the floor. Each buds off one of the last few, sunk a quarter into it, and
+        // climbs toward its height in the bunch; one that has strayed from the middle turns back.
+        const from = grown[Math.max(0, i - 1 - Math.floor(pick * 3))], reach = (from.sx + s) * .74;
+        if (Math.hypot(from.x, from.z) > 1.9 * (1 - climb / 14)) angle = Math.atan2(-from.z, -from.x) + (stray - .5) * 1.6;
+        const up = THREE.MathUtils.clamp(climb + s * .6 - from.y, -.2 * reach, .85 * reach), out = Math.sqrt(reach * reach - up * up);
+        x = from.x + Math.cos(angle) * out; y = from.y + up; z = from.z + Math.sin(angle) * out;
+      }
+      grown.push({ x, y, z, ry: random() * TAU, sx: s, sy: s * (.9 + random() * .2), color: tint(random, 1, .22) });
     }
+    // Against the wall, all of it past the edge of the floor a suit can reach.
+    const [bx, bz] = beyondRim(cx, cz, Math.max(...grown.map(({ x, z, sx }) => Math.hypot(x, z) + sx * 1.07)) + .4);
+    for (const one of grown) sacs.push({ ...one, x: bx + one.x, z: bz + one.z });
   }
   instanced(root, [[lumpySphere(1, .07, 31), 90], [lumpySphere(.5, .07, 31), 40], [lumpySphere(0, .07, 31), 0]], sac, sacs, { name: 'alveoli', cell: 30 });
   // Cilia carpets: patches of fine brushes that beat in waves.
@@ -424,13 +437,22 @@ function stomach(root, random, place, time) {
   // Rugae: thick folds running along the walls.
   const folds = [];
   for (let i = 0; i < 16; i++) {
-    const start = random() * TAU, span = .35 + random() * .4, ring = 1 + random() * .06, height = random() * 5;
+    const start = random() * TAU, span = .35 + random() * .4, ring = 1 + random() * .06, height = random() * 5, thick = 1 + random() * .9;
+    // Just past the edge of the floor a suit can reach, and behind what stands there; each end runs
+    // on into the wall, however far off that is.
+    const at = (k, further) => {
+      const a = start + span * k / 10, y = height + Math.sin(k * 1.3 + i) * .8;
+      const [x, z] = behindStands(...beyondRim(Math.cos(a) * FLOOR_X * ring, Math.sin(a) * FLOOR_Z * ring, thick + .5 + further), y, thick);
+      return [x, y, z];
+    };
+    const reach = [0, 10].map(k => {
+      let further = 0;
+      while (further < 30 && wallMargin(...at(k, further)) * FLOOR_X > -thick - 1) further += .5;
+      return further;
+    });
     const points = [];
-    for (let k = 0; k <= 10; k++) {
-      const a = start + span * k / 10;
-      points.push([Math.cos(a) * FLOOR_X * ring, height + Math.sin(k * 1.3 + i) * .8, Math.sin(a) * FLOOR_Z * ring]);
-    }
-    folds.push(tube(points, 1 + random() * .9, 40, 9));
+    for (let k = 0; k <= 10; k++) points.push(at(k, reach[k < 5 ? 0 : 1] * ([1, .42, .1][Math.min(k, 10 - k)] ?? 0)));
+    folds.push(tube(points, thick, 40, 9));
   }
   root.add(new THREE.Mesh(mergeGeometries(folds), bioMaterial('mucosa', [8, 1], { color: 0xd47a60, roughness: .3, clearcoat: .95 })));
   hangingStrands(root, random, 22, new THREE.MeshPhysicalMaterial(mucus), { drop: [4, 9] });

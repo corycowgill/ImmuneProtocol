@@ -4,6 +4,7 @@ import { Simulation } from '../dist/simulation.mjs';
 import { HAZARD_CLEARANCE, RESONANCE_CLEARANCE, STEP_HEIGHT, TERRAIN, groundHeight, pieceTop, terrainFootprints } from '../dist/terrain.mjs';
 import { ARENA, ENTRANCES, TISSUE_NODES, arenaObstacles } from '../dist/simulation.mjs';
 import { updateThrowables } from '../dist/abilities.mjs';
+import { createTerrainView } from '../dist/terrain-view.mjs';
 
 const DT = 1 / 60;
 const shelf = TERRAIN.artery.find(piece => piece.kind === 'shelf');
@@ -102,6 +103,23 @@ test('stairs (terraces and the cochlea) are walkable step by step, without a jum
   const eye = ear.player.y;
   for (const step of spiral) walk(ear, step, .9);
   assert.ok(ear.player.y - eye > 2.4, 'climbed the cochlea to its perch');
+});
+
+test('the drawn foot of a tier ends on the ledge it stands on, never out over the step below', () => {
+  let tiers = 0;
+  for (const [area, pieces] of Object.entries(TERRAIN)) for (const piece of pieces) {
+    const under = pieces.filter(other => other.kind === 'shelf' && piece.kind === 'shelf' && other.top < piece.top &&
+      Math.hypot(other.x - piece.x, other.z - piece.z) + piece.radius < other.radius).sort((a, b) => b.top - a.top)[0];
+    if (!under) continue;
+    tiers++;
+    const { position } = createTerrainView([under, piece], () => 0, area).children[0].geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      if (position.getY(i) < under.top - .1) continue;
+      const out = Math.hypot(position.getX(i) - under.x, position.getZ(i) - under.z) - under.radius;
+      assert.ok(out < .04, `${area}: the tier at ${piece.x}, ${piece.z} hangs ${out.toFixed(2)} m past the one below`);
+    }
+  }
+  assert.ok(tiers > 50, 'the terraces were found');
 });
 
 test('breathing platforms rise and fall, and carry a suit standing on them', () => {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
-import { createLevelProps, lumpySphere, mergeGeometries, strand } from '../dist/level-props.mjs';
-import { crystalShard, roofHeight, roofScale } from '../dist/landmarks.mjs';
+import { createLevelProps, lumpySphere, mergeGeometries, rodGeometry, strand } from '../dist/level-props.mjs';
+import { behindStands, crystalShard, roofHeight, roofScale } from '../dist/landmarks.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 import { cullDecor } from '../dist/decor-chunks.mjs';
 import { Simulation } from '../dist/simulation.mjs';
@@ -143,6 +143,32 @@ test('lumpy bodies are closed and evenly faceted, with nothing pinched at a pole
   }
 });
 
+test('the texture on a lumpy body meets itself at every edge between its patches', () => {
+  for (const detail of [-1 / 3, 0, 1, 4]) {
+    const { position, uv } = lumpySphere(detail, .2, 9).attributes, places = new Map();
+    let shared = 0;
+    for (let i = 0; i < position.count; i++) {
+      const place = [position.getX(i), position.getY(i), position.getZ(i)].map(value => value.toFixed(4) * 1 || 0).join();
+      const there = places.get(place);
+      if (!there) { places.set(place, [uv.getX(i), uv.getY(i)]); continue; }
+      shared++;
+      assert.ok(Math.hypot(uv.getX(i) - there[0], uv.getY(i) - there[1]) < 1e-6, `at ${place} one patch shows ${there}, the next ${uv.getX(i)}, ${uv.getY(i)}`);
+    }
+    assert.ok(shared > 12 * Math.round(3 + detail * 3), 'the edges were found');
+  }
+});
+
+test('a rod carries its texture evenly over shaft and caps', () => {
+  for (const [radius, length, cap, sides] of [[.16, .62, 2, 7], [.16, .62, 1, 4], [.32, 1.3, 6, 12]]) {
+    const { position, uv } = rodGeometry(radius, length, cap, sides).attributes, rings = new Map();
+    for (let i = 0; i < position.count; i++) rings.set(uv.getY(i).toFixed(3), [uv.getY(i), position.getY(i), Math.hypot(position.getX(i), position.getZ(i))]);
+    const path = [...rings.values()].sort((a, b) => a[0] - b[0]);
+    assert.ok(Math.abs(path[0][0]) < 1e-3 && Math.abs(path.at(-1)[0] - 1) < 1e-3, 'one tile from end to end');
+    const pace = path.slice(1).map(([v, y, r], i) => (v - path[i][0]) / Math.hypot(y - path[i][1], r - path[i][2]));
+    assert.ok(Math.max(...pace) < Math.min(...pace) * 1.13, `it runs at ${Math.min(...pace).toFixed(2)} to ${Math.max(...pace).toFixed(2)} tiles a metre`);
+  }
+});
+
 test('merged parts share vertices and keep every attribute', () => {
   const ball = lumpySphere(0, .1, 1), limb = strand([[0, 0, 0], [0, 2, 0], [0, 4, 1]], { along: [1, 5] });
   const vertices = ball.attributes.position.count + limb.attributes.position.count, corners = ball.index.count + limb.index.count;
@@ -216,4 +242,14 @@ test('each arena dresses itself in few draws, none of them empty', () => {
     assert.ok(draws <= mostDraws, `${area} draws ${draws} batches of dressing in one view (limit ${mostDraws})`);
     assert.ok(triangles <= mostTriangles * 1000, `${area} draws ${Math.round(triangles / 1000)}k triangles of dressing in one view (limit ${mostTriangles}k)`);
   }
+});
+
+test('the folds of the stomach pass behind its vents, wherever those stand', () => {
+  const vents = createLevelProps('stomach', { glow: null, floorHeight: () => 0 }).root.getObjectByName('landmarks-stomach').userData.focus;
+  assert.equal(vents.length, 6);
+  for (const [x, , z] of vents) {
+    const [backX, backZ] = behindStands(x, z, 2, 1.5);
+    assert.ok(Math.hypot(backX, backZ) > Math.hypot(x, z) && Math.hypot(backX - x, backZ - z) > 2.4, `a fold crosses the vent at ${x}, ${z}`);
+  }
+  assert.deepEqual(behindStands(30, 0, 2, 1.5), [30, 0], 'one out over the floor stays where it is');
 });
