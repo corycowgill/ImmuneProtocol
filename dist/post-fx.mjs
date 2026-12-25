@@ -92,12 +92,12 @@ export const LOOKS = Object.freeze({
   intestines: { ...BASE, exposure: 1.04, saturation: .9, contrast: 1.62, tint: [1, 1.03, 1], lift: [.001, .0005, .001], gain: [.967, .953, .962], shade: [.5, .15, .75, .5], mist: [.34, .16, .42], mistDensity: .011, lampHaze: .22, shadowTone: [0, .0008, .002] },
   // Copper ground, murky olive behind it, and mint lights.
   colon: { ...BASE, exposure: 1.05, saturation: .96, contrast: 1.62, tint: [1, 1.02, .93], lift: [.001, .001, 0], gain: [.962, .962, .913], shade: [.3, .5, .25, .5], mist: [.2, .25, .09], mistDensity: .012, lampHaze: .25, shadowTone: [.0002, .0012, .0004] },
-  // Clear cool blue around ivory, against brain's violet and ear's teal.
-  lymph: { ...BASE, exposure: .9, saturation: 1.02, contrast: 1.42, tint: [.9, .99, 1.13], lift: [0, .001, .0045], gain: [.98, 1, 1.06], mist: [.5, .56, .7], mistDensity: 0.016, mistHeight: 1.6, shadowTone: [0, .001, .0055] },
-  // Cold teal and slate.
-  ear: { ...BASE, exposure: .9, saturation: 1.14, contrast: 1.42, tint: [.89, 1.05, 1.01], lift: [0, .0014, .004], gain: [.98, 1.02, 1.01], mist: [.46, .58, .66], mistDensity: 0.016, shadowTone: [0, .0018, .005] },
-  // Violet, held back a little so the pathogens' own colours stand out from it.
-  brain: { ...BASE, contrast: 1.3, bloom: .68, saturation: .98, tint: [1, .97, 1.07], lift: [.001, .0003, .0025], gain: [1.02, .97, 1.05], mist: [.34, .38, .62], mistDensity: 0.017, shadowTone: [.0003, .0004, .003] },
+  // Navy and ivory: a pale floor under warm light in a night-blue chamber.
+  lymph: { ...BASE, exposure: 1, saturation: 1.02, contrast: 1.45, tint: [.97, 1, 1.04], lift: [0, 0, .0015], gain: [1, 1, 1.02], mist: [.12, .18, .36], mistDensity: .013, mistHeight: 1.6, lampHaze: .25, shadowTone: [0, .0006, .004], highlightTone: [.014, .007, -.01] },
+  // Cold teal and slate: a deep-sea cave with one pale pool of light.
+  ear: { ...BASE, exposure: .9, saturation: 1.08, contrast: 1.5, tint: [.92, 1.02, 1.04], lift: [0, .0005, .001], gain: [.98, 1.01, .92], mist: [.09, .22, .28], mistDensity: .013, lampHaze: .25, shadowTone: [0, .0014, .003], highlightTone: [.014, .007, -.01] },
+  // Deep violet and blue, lit warm: the floor is the bright stage, the far side sinks into night.
+  brain: { ...BASE, exposure: 1.05, contrast: 1.45, bloom: .68, saturation: 1, tint: [.96, .98, 1.06], lift: [0, 0, .001], gain: [1.02, .98, 1.05], mist: [.14, .15, .4], mistDensity: .012, lampHaze: .25, shadowTone: [0, .0005, .004], highlightTone: [.02, .008, -.012] },
 });
 
 // The reflection march: Ultra takes finer steps.

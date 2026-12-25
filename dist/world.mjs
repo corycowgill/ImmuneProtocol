@@ -25,19 +25,18 @@ const HEADLAMP_DECAY = 1.2;
 // organ-world.mjs). Nothing casts a shadow on the chamber, so what keeps its far side dark is the
 // tissue itself: walls and roof are darker and more violet than the floor, and the haze is a deep
 // violet the distance sinks into. Key light is warm, everything that fills its shadows is cool.
-// Against that dark the pathogens carry a stronger, icy rim than the brighter organs need.
 const BLOOD = {
   artery: {
     background: 0x12060f, fog: 0x2c1030, density: .019, wall: 0xc48890, roof: 0x805060,
-    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 80, rim: [0xc8e4ff, .72],
+    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 80,
   },
   junction: {
     background: 0x0c060f, fog: 0x24102e, density: .020, wall: 0xa87c98, roof: 0x6a4460,
-    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 70, rim: [0xc8e4ff, .72],
+    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 70,
   },
   heart: {
     background: 0x12060c, fog: 0x280e24, density: .018, wall: 0xa87488, roof: 0x6c4054,
-    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 60, rim: [0xc8e4ff, .65],
+    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 60,
   },
 };
 import { terrainFor, terrainFootprints } from './terrain.mjs';
@@ -59,10 +58,13 @@ import { DEFAULT_WEAPON_LOADOUT, WEAPON_ORDER, WEAPON_SLOTS, loadoutWithWeapon }
 import { Simulation, arenaObstacles, JUNCTION_GASH_SITES, JUNCTION_INLETS, OBJECTIVE, SPECIES, TISSUE_NODES } from './simulation.mjs';
 import { ENEMY_MODELS, animatePathogen, loadEnemyModels, pathogenMotion, setMachineGrime, setPathogenRim } from './enemy-models.mjs';
 
-// The pathogen rim light per arena: a colour that contrasts with the arena's dominant hue.
-const PATHOGEN_RIMS = {
-  artery: [0xb8d8f0, .42], junction: [0xb8d8f0, .4], heart: [0xb8d4f0, .4], lungs: [0xfff0e0, .35], stomach: [0xb0e0f0, .35],
-  intestines: [0xb8e0f0, .38], colon: [0xc0e0f0, .35], lymph: [0xffe0b8, .3], ear: [0xffdcc0, .3], brain: [0xd8f8c0, .32],
+// The rim light per arena, on pathogens and on the weapon in hand: a colour neither the arena's lit
+// ground nor its shadow has, so both outlines stand clear of whatever is behind them. Ice in the
+// red and amber organs, lilac in the green colon, candlelight in the blue ones. The number is its
+// strength on pathogens.
+const RIM_LIGHTS = {
+  artery: [0xc8e4ff, .72], junction: [0xc8e4ff, .72], heart: [0xc8e4ff, .65], lungs: [0xc8f0ff, .7], stomach: [0xa8e8ff, .75],
+  intestines: [0xa8e8ff, .75], colon: [0xd8c8ff, .75], lymph: [0xffd09c, .65], ear: [0xffd0a0, .75], brain: [0xffdca4, .75],
 };
 import { presets, qualityFor } from './graphics-presets.mjs';
 import { RenderScale } from './render-scale.mjs';
@@ -285,14 +287,15 @@ export class World {
     this.weaponKey.shadow.camera = new THREE.OrthographicCamera(-.87, .87, .87, -.87, .05, 5);
     this.weaponKey.shadow.bias = -.00025;
     this.weaponKey.shadow.normalBias = .003;
-    this.weaponRim = new THREE.DirectionalLight(0xaed5db, 2.4);
+    // The rim draws the bright line along the top of the weapon; setArea gives it the arena's rim colour.
+    this.weaponRim = new THREE.DirectionalLight(0xaed5db, 4.5);
     this.weaponRim.position.set(.7, .8, -.6);
     const weaponBounce = this.weaponBounce = new THREE.DirectionalLight(0xffd8c7, 1.24);
     weaponBounce.position.set(-.95, .28, .8);
     this.weaponFlash = new THREE.PointLight(0xffc776, 0, 2.3, 2);
     // A soft fill from the eye, so faces turned toward the camera (the back of the receiver in
     // aim-down-sights) read as gunmetal instead of black.
-    const weaponFill = new THREE.DirectionalLight(0xdfe6ea, 1.4);
+    const weaponFill = new THREE.DirectionalLight(0xdfe6ea, 1.1);
     weaponFill.position.set(.1, .25, 1);
     this.weaponScene.add(this.weaponKey, this.weaponKey.target, this.weaponRim, weaponBounce, weaponFill, this.weaponFlash);
     this.weaponPose = {
@@ -547,7 +550,6 @@ export class World {
       setTerrainArea(this.area);
       shapeFloor(this.room.floor.geometry);
     }
-    this.areaLights.ambient.intensity = .93; // Unless the arena sets its own, below.
     const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels, growths, cilia } = this.room;
     arteryDetails.visible = this.area === 'artery';
     junctionDetails.visible = junction;
@@ -639,6 +641,7 @@ export class World {
     warm.intensity = blood?.warm ?? 93;
     side.visible = !junction && !heart;
     side.color.setHex(profile?.key ?? 0xff7561);
+    side.intensity = 53;
     const { cells, motes } = this.atmosphere;
     cells.visible = !profile;
     motes.material.color.setHex(profile?.atmosphere ?? 0xffffff);
@@ -651,7 +654,9 @@ export class World {
     this.deaths?.clear();
     this.post?.setArea(this.area);
     this.renderScale?.newScene();
-    setPathogenRim(...(blood?.rim ?? PATHOGEN_RIMS[this.area] ?? PATHOGEN_RIMS.artery));
+    const [rimColor, rimStrength] = RIM_LIGHTS[this.area] ?? RIM_LIGHTS.artery;
+    setPathogenRim(rimColor, rimStrength);
+    this.weaponRim.color.setHex(rimColor);
     // Drone grime takes on the arena's own fluid: a darker, more saturated cut of its fog.
     { const fog = this.scene.fog.color, hsl = {}; fog.getHSL(hsl); setMachineGrime(new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 1.4 + .15), .1).getHex()); }
     // The weapon picks up the arena: sky from its mist, ground and bounce from its fog and floor,
