@@ -374,7 +374,7 @@ function syncMusic() {
 function displayBest() {
   const best = byId('high-score');
   best.hidden = bestScore === 0;
-  setText(byId('high-score-value'), bestScore.toLocaleString());
+  setText(byId('high-score-value'), Math.round(bestScore).toLocaleString());
 }
 
 function displayMissionAccess() {
@@ -877,7 +877,7 @@ function pause() {
   suspendCombat();
   setText(byId('pause-mission'), missionName(session.sim.area) + difficultyTag());
   setText(byId('pause-wave'), session.sim.endless ? 'Wave ' + session.sim.wave : Math.min(session.sim.wave, session.sim.waves) + ' / ' + session.sim.waves);
-  setText(byId('pause-score'), session.sim.score.toLocaleString());
+  setText(byId('pause-score'), Math.round(session.sim.score).toLocaleString());
   setText(byId('pause-tissue'), Math.round(session.sim.tissue) + '%');
   setText(byId('pause-objective'), practice?.bossPractice
     ? 'Follow the pulse to the core about to open and shoot the exposed tissue.' : session.sim.endless
@@ -1302,7 +1302,7 @@ function finish() {
   byId('result-detail').textContent = detail;
   const result = missionResult();
   const results = complete ? (session.onlineRun ? coopClient.room.results : [...campaign.results, result]) : [result];
-  byId('result-score').textContent = results.reduce((sum, result) => sum + result.score, 0).toLocaleString();
+  byId('result-score').textContent = Math.round(results.reduce((sum, result) => sum + result.score, 0)).toLocaleString();
   byId('result-kills').textContent = results.reduce((sum, result) => sum + result.kills, 0).toLocaleString();
   byId('result-tissue').textContent = Math.round(result.tissue) + '%';
   resultTissueStat.hidden = complete;
