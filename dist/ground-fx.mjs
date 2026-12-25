@@ -21,7 +21,7 @@
 //   - a fine detail normal that fades in only within a few metres of the camera;
 //   - the floor caustics (surface-fx.mjs) and, in the brain and inner ear, faintly glowing veins.
 import * as THREE from './vendor/three.module.js';
-import { allAtOnce, rest } from './background-work.mjs';
+import { allAtOnce, breath } from './background-work.mjs';
 import { CAUSTIC_GLSL, causticTerm, causticUniforms } from './surface-fx.mjs';
 import { floorHeight, baseFloorHeight, VESSEL_BEAT } from './arena-scene.mjs';
 import { edgeDistance, terrainFootprints } from './terrain.mjs';
@@ -110,8 +110,7 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
     const shade = .66 + random() * .66;
     const hue = [shade * (1 + (random() - .5) * .1), shade * (1 + (random() - .5) * .1), shade * (1 + (random() - .5) * .1)];
     blob(color, size, x, z, 3 + random() * 14, hue, .45);
-    // The canvas only paints what it was told once the task ends: a real rest, not just a place for one.
-    if (i % 40 === 39) yield rest();
+    if (i % 40 === 39) yield breath();
   }
   // Stains and bruises: clusters of the stain colour.
   for (let i = 0; i < 46; i++) {
@@ -119,7 +118,7 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
     for (let k = 0; k < 6; k++) {
       blob(color, size, x + (random() - .5) * 5, z + (random() - .5) * 5, 1 + random() * 3.5, palette.stain, .55);
     }
-    if (i % 16 === 15) yield rest();
+    if (i % 16 === 15) yield breath();
   }
   // Worn tracks from the wall toward every node, where the pathogens come in.
   color.lineCap = color.lineJoin = 'round';
@@ -148,7 +147,7 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
       color.stroke();
     }
   }
-  yield;
+  yield breath();
   // The ways between the mission's start and its nodes, trodden smooth and a little paler, between
   // the larger forms that grow beside them.
   const layout = floorLayout(area, { nodes, obstacles, keepOff: terrainFootprints(pieces) });
@@ -162,7 +161,7 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
     }
   }
   for (const site of layout.sites) halo(color, size, site.x, site.z, site.r, palette.stain, .34);
-  yield;
+  yield breath();
   // Vein networks: branching vessels, densest around the nodes.
   const [veinCanvas, veinMask] = canvas(size / 2);
   veinMask.fillStyle = '#000';
@@ -196,15 +195,15 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
     for (let i = 0; i < 7; i++) {
       const a = i / 7 * TAU + random() * .5;
       vein(node.x + Math.cos(a) * 3.5, node.z + Math.sin(a) * 3.5, a, .32, 9 + random() * 6, 4);
-      yield;
+      yield breath();
     }
   }
   for (let i = 0; i < palette.veins; i++) {
     const [x, z] = inFloor();
     vein(x, z, random() * TAU, .12 + random() * .2, 4 + random() * 8, 3);
-    if (i % 20 === 19) yield rest();
+    if (i % 20 === 19) yield breath();
   }
-  yield;
+  yield breath();
   // Healed scars along the wall base.
   for (let i = 0; i < 40; i++) {
     const a = random() * TAU, r = .9 + random() * .08;
@@ -231,12 +230,12 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
       const a = spread() * TAU, r = Math.sqrt(spread()) * .9;
       blob(pool, width, Math.cos(a) * CHAMBER[0] * r, Math.sin(a) * CHAMBER[1] * r, 9 + spread() * 12, `rgba(255,255,255,${.45 + spread() * .4})`);
     }
-    yield rest();
+    yield breath();
     color.globalCompositeOperation = 'multiply';
     color.drawImage(poolCanvas, 0, 0, size, size);
   }
 
-  yield;
+  yield breath();
   // ---- Masks (half resolution) ----
   const half = size / 2;
   const [aoCanvas, ao] = canvas(half);
@@ -266,11 +265,11 @@ export function* groundSteps(area, { nodes = [], obstacles = [], pieces = [], si
   }
   for (const node of nodes) blob(wet, half, node.x, node.z, 6, 'rgba(255,255,255,.45)');
 
-  yield;
+  yield breath();
   // Combine the masks, adding the wall's contact shadow and wetness that pools in low ground.
   const read = c => c.getContext('2d').getImageData(0, 0, half, half).data;
   const aoData = read(aoCanvas), blendData = read(blendCanvas);
-  yield;
+  yield breath();
   const wetData = read(wetCanvas), veinData = read(veinCanvas);
   const data = new Uint8Array(half * half * 4);
   for (let j = 0; j < half; j++) {

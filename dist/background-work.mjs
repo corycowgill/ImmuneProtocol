@@ -20,7 +20,11 @@ export async function quiet(poll = 300) {
 
 // Hands the main thread back if this piece has gone on long enough.
 export async function rest() {
-  if (performance.now() - sliceStart < SLICE_MS && !playing()) return;
+  if (performance.now() - sliceStart >= SLICE_MS || playing()) await breath();
+}
+// The same however short the piece was. For drawing on a canvas: that only notes what to paint, and
+// does the painting when the task ends.
+export async function breath() {
   await nextTask();
   await quiet();
   sliceStart = performance.now();
