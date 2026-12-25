@@ -14,7 +14,7 @@ import { LEVEL_BOSSES, spawnLevelBoss, stepBossArrival, stepLevelBoss } from './
 import { NANOBOT } from './nanobot-boss.mjs';
 import { createBrainBoss, stepBrainBoss, traceBrainBoss, hitBrainBoss } from './brain-boss.mjs';
 import { FIELD_UPGRADES } from './loadouts.mjs';
-import { suitSolids, climbable, solidTopAt, raySolids } from './solids.mjs';
+import { suitSolids, climbable, solidSpan, solidTopAt, raySolids } from './solids.mjs';
 import { HAZARD_CLEARANCE, RESONANCE_CLEARANCE, groundHeight, onMovingGround, terrainFor, terrainFootprints } from './terrain.mjs';
 import { companionOf, createDrone, stepDrones, toggleDrone } from './companions.mjs';
 import { CROUCH, abilityState, dodges, knockBack, moveAbilities, settleOnTerrain, restockThrowables, throwItems, updateThrowables, useMelee } from './abilities.mjs';
@@ -576,6 +576,11 @@ export class Simulation {
     }
     if (chamberRadius(point.x, point.z) > .975) return null;
     if (this.obstacles.some(([x, z, size]) => Math.hypot(point.x - x, point.z - z) < size)) return null;
+    // Nor inside a great vessel or the valve's ring, where it could neither be seen nor see out.
+    if (this.solids.some(solid => {
+      const span = solid.kind === 'tube' && solidSpan(solid, point.x, point.z, .45);
+      return span && span[0] < point.y + 1.5 && span[1] > point.y + .15;
+    })) return null;
     if (this.nodes.some(node => Math.hypot(point.x - node.x, point.z - node.z) < 1.9)) return null;
     if (this.gash && Math.hypot(point.x - this.gash.x, point.z - this.gash.z) < 1.6) return null;
     return point;

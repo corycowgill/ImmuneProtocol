@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Simulation } from '../dist/simulation.mjs';
+import { ARENA, Simulation } from '../dist/simulation.mjs';
 import { abilityState } from '../dist/abilities.mjs';
 import { clearSegment } from '../dist/ai-navigation.mjs';
-import { solidSpan, suitSolids } from '../dist/solids.mjs';
+import { solidGround, solidSpan, suitSolids } from '../dist/solids.mjs';
 import { arenaObstacles } from '../dist/simulation.mjs';
 
 const DT = 1 / 30;
@@ -75,15 +75,19 @@ test('pillars stay walls: no standing on them and no climbing them', () => {
   assert.equal(sim.player.feet, 0);
 });
 
+// The stretches of vessel a suit can get to: some come up out of the wall's foot, outside its floor.
+const withinReach = solid => solid.kind === 'tube' && Math.hypot(solid.x / ARENA.x, solid.z / ARENA.z) < 1;
+
 test('the artery vessels: climb onto a low run, walk under a high one', () => {
   const sim = field('artery');
-  const tubes = sim.solids.filter(solid => solid.kind === 'tube');
+  const tubes = sim.solids.filter(withinReach);
   const low = tubes.find(tube => tube.c + tube.half > .9 && tube.c + tube.half < 1.3 && tube.r > 2);
   faceSolid(sim, low, 1);
   const events = [...go(sim, DT, { moveZ: 1, jump: true }), ...go(sim, 1.2, { moveZ: 1 })];
   assert.ok(events.some(event => event.type === 'mantle'), 'it climbs onto the low vessel');
   // A stretch whose underside clears the suit's head is walked straight under.
-  const high = tubes.find(tube => tube.c - tube.half > 2.2 && tube.r > 1);
+  // (One the suit comes at from the side, rather than along its own low end.)
+  const high = tubes.find(tube => tube.c - tube.half > 3.4 && tube.c - tube.half < 4 && tube.r > 1 && solidGround(sim.solids, tube.x, tube.z + tube.r + 1, 0) === 0);
   assert.ok(solidSpan(high, high.x, high.z), 'it is over that spot');
   faceSolid(sim, high, 1);
   go(sim, 1, { moveZ: 1 });
@@ -166,7 +170,7 @@ test('a suit walks up a rising vessel only as far as the climbing ceiling', asyn
   sim.enemies = [];
   sim.spawnIndex = 1e9;
   // The run of tube samples that climbs from the floor; stand on its low end facing up it.
-  const tubes = sim.solids.filter(solid => solid.kind === 'tube');
+  const tubes = sim.solids.filter(withinReach);
   const top = tube => tube.c + tube.half;
   const start = tubes.findIndex(tube => top(tube) < 1.6 && top(tube) > .6 && tube.r > 2);
   assert.ok(start >= 0);

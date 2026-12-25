@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.js';
+import { closedNormals } from './arena-scene.mjs';
 import { HEART_VALVES, VALVE_CENTER_Y, VALVE_RIM, apertureRadius } from './heart-chamber.mjs';
 
 const TAU = Math.PI * 2;
@@ -69,34 +70,45 @@ function cuspShape(cusp, index, openness) {
   cusp.computeVertexNormals();
 }
 
-function sleeve() {
-  const rows = 54;
-  const columns = 92;
+// A valve's sleeve: a folded tube of muscle, open at the leaflets and gathered shut at its far end
+// like the neck of a purse, so it is one closed skin from outside and in.
+const SLEEVE_ROWS = 56, SLEEVE_COLUMNS = 92, GATHER = 13;
+const SLEEVE_REACH = 13.52, GATHER_DEPTH = 2.1;
+// How far down its length a row lies (0 to 1), and how far into the gathered end (0 to 1).
+function sleeveRow(row) {
+  const gather = Math.max(0, (row - (SLEEVE_ROWS - GATHER)) / GATHER);
+  const tube = Math.min(1, row / (SLEEVE_ROWS - GATHER)) * (1 - GATHER_DEPTH / SLEEVE_REACH);
+  return { v: tube + Math.sin(gather * Math.PI / 2) * GATHER_DEPTH / SLEEVE_REACH, gather };
+}
+export function sleeve() {
+  const rows = SLEEVE_ROWS;
+  const columns = SLEEVE_COLUMNS;
   const base = new THREE.Color(0x87505b);
   const rib = new THREE.Color(0xd1847b);
-  const geometry = surface(rows, columns, (u, v, color) => {
-    const theta = u * TAU;
+  const geometry = surface(rows, columns, (u, share, color) => {
+    const theta = u * TAU, { v, gather } = sleeveRow(Math.round(share * rows));
     const ridge = (.5 + .5 * Math.cos(theta * 7 + Math.sin(v * 9) * .7)) ** 3;
     const light = .14 + ridge * .53 + .14 * Math.sin(v * 28 + theta * 2);
-    return color.copy(base).lerp(rib, light);
+    // Darker toward the end, so a look through the open valve finds a dark chamber behind it.
+    return color.copy(base).lerp(rib, light).multiplyScalar(1 - .5 * gather);
   });
   const { position: positions, uv } = geometry.attributes;
   for (let row = 0; row <= rows; row++) {
-    const v = row / rows;
-    const z = .72 - v * 13.52;
+    const { v, gather } = sleeveRow(row);
+    const z = .72 - v * SLEEVE_REACH, drawn = Math.cos(gather * Math.PI / 2) ** .8;
     const choke = Math.exp(-(((z + .06) / 3.6) ** 2));
     for (let column = 0; column <= columns; column++) {
       const theta = column / columns * TAU;
       const folds = Math.cos(theta * 7 + Math.sin(v * 9) * .7) ** 2;
-      const r = 6.75 - choke * 2.82 + (.10 + .43 * (1 - choke)) * folds
-        + .17 * Math.sin(theta * 4 - v * 5) * (1 - choke);
+      // (The folds deepen as the end is drawn in.)
+      const r = (6.75 - choke * 2.82 + (.10 + (.43 + .5 * Math.sin(gather * Math.PI)) * (1 - choke)) * folds
+        + .17 * Math.sin(theta * 4 - v * 5) * (1 - choke)) * drawn;
       const index = row * (columns + 1) + column;
       positions.setXYZ(index, r * Math.cos(theta), r * Math.sin(theta), z);
       uv.setXY(index, 4 * column / columns, 3 * v);
     }
   }
-  geometry.computeVertexNormals();
-  return geometry;
+  return closedNormals(geometry, columns);
 }
 
 function shapedRim(radius, width, depth, side) {
@@ -108,12 +120,11 @@ function shapedRim(radius, width, depth, side) {
     positions.setXYZ(i, positions.getX(i) * (1 + ridge),
       positions.getY(i) * (1 + ridge), positions.getZ(i) + depth + Math.sin(theta * 3) * .17);
   }
-  geometry.computeVertexNormals();
-  return geometry;
+  return closedNormals(geometry, 92, true);
 }
 
 // All four valves of the chamber. Each is a muscular sleeve lying in the floor with its mouth to the
-// middle of the chamber, three leaflets that open and close on that valve's own beat, a capped
+// middle of the chamber, three leaflets that open and close on that valve's own beat, a gathered
 // far end, a light in its throat, and blood cells pouring through while it is open.
 export function createHeartValve(scene, maps, redCell, random) {
   const group = new THREE.Group();
@@ -131,10 +142,6 @@ export function createHeartValve(scene, maps, redCell, random) {
   });
   const rimAccent = rim.clone();
   rimAccent.color.set(0x9f535e);
-  const throat = new THREE.MeshPhysicalMaterial({
-    ...maps, color: 0x5a2630, roughness: .7, clearcoat: .4, sheen: .3, sheenColor: 0xb05a66,
-    emissive: 0x2a0a10, emissiveIntensity: .35, side: THREE.DoubleSide,
-  });
   const sheet = new THREE.MeshPhysicalMaterial({
     ...maps, vertexColors: true, color: 0xffc8b9,
     roughness: .52, clearcoat: .76, clearcoatRoughness: .25,
@@ -147,10 +154,6 @@ export function createHeartValve(scene, maps, redCell, random) {
   });
   const sleeveGeometry = sleeve();
   const rims = [shapedRim(3.82, .25, .25, .4), shapedRim(3.95, .13, .62, 1.2), shapedRim(3.99, .22, -.63, 2.8)];
-  // The far end of the sleeve is closed off, so a look through the valve finds the colonies'
-  // dark chamber rather than the arena beyond.
-  const cap = new THREE.CircleGeometry(7.1, 40);
-  cap.translate(0, 0, -12.7);
   const lip = new THREE.Color(0xe2959a);
   const vein = new THREE.Color(0x823d50);
   const transform = new THREE.Object3D();
@@ -164,7 +167,6 @@ export function createHeartValve(scene, maps, redCell, random) {
     mesh(root, rims[0], rim);
     mesh(root, rims[1], rimAccent);
     mesh(root, rims[2], rimAccent);
-    mesh(root, cap, throat);
     const cusps = [];
     for (let index = 0; index < CUSPS; index++) {
       const geometry = surface(CUSP_WIDTH, CUSP_SPAN, (u, v, color) => {

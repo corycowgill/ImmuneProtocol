@@ -6,7 +6,7 @@
 // centred at height c with half-height `half`. At a distance d from its centre its cross-section
 // spans c ± half·√(1 − (d/r)²): a dome on the floor (c below the floor, half its height), a tube
 // lying across the arena (c its centre line), or a pillar too tall to climb (half huge).
-import { ARTERY_VESSELS, ARTERY_VESSEL_SCALE, VESSEL_TIP, curvePoint } from './artery-vessels.mjs';
+import { ARTERY_VALVE, ARTERY_VESSELS, ARTERY_VESSEL_SCALE, curvePoint, vesselRadius } from './artery-vessels.mjs';
 
 // The suit's footprint and height: it stands on the highest point under its footprint, and a
 // solid whose underside clears its head is walked under.
@@ -43,8 +43,8 @@ function arteryVesselSolids() {
   const [sx, sy, sz] = ARTERY_VESSEL_SCALE;
   const across = Math.max(sx, sz);
   const solids = [];
-  for (const { points, radius } of ARTERY_VESSELS) {
-    const samples = Array.from({ length: 241 }, (_, i) => curvePoint(points, i / 240));
+  for (const vessel of ARTERY_VESSELS) {
+    const samples = Array.from({ length: 241 }, (_, i) => curvePoint(vessel.points, i / 240));
     const lengths = [0];
     for (let i = 1; i < samples.length; i++) {
       const [a, b] = [samples[i - 1], samples[i]];
@@ -53,7 +53,7 @@ function arteryVesselSolids() {
     const total = lengths[lengths.length - 1];
     let last = null;
     samples.forEach((point, i) => {
-      const r = radius * (1 - Math.pow(lengths[i] / total, 1.6) * (1 - VESSEL_TIP)) * 1.045;
+      const r = vesselRadius(vessel, lengths[i] / total, total) * 1.045;
       const c = point[1] * sy, half = r * sy;
       // Only the stretches that come down into a suit's reach matter.
       if (c - half > SUIT_HEAD + 2.6 || c + half < 0) return;
@@ -65,14 +65,28 @@ function arteryVesselSolids() {
   }
   return solids;
 }
-const ARTERY_VESSEL_SOLIDS = Object.freeze(arteryVesselSolids().map(Object.freeze));
+// Where the great valve's two rings come down to the floor: the feet block a suit, and the low
+// saddle between them can be climbed onto.
+function arteryValveSolids() {
+  const solids = [];
+  for (const { radius, tube, z } of ARTERY_VALVE.rings) {
+    const turn = tube * .8 / radius;
+    for (let step = -Math.floor(Math.PI / turn); step * turn < Math.PI; step++) {
+      const c = ARTERY_VALVE.y - Math.cos(step * turn) * radius;
+      if (c - tube > SUIT_HEAD + .6 || c + tube < .2) continue;
+      solids.push({ x: ARTERY_VALVE.x + Math.sin(step * turn) * radius, z: ARTERY_VALVE.z + z, r: tube, c, half: tube, kind: 'tube' });
+    }
+  }
+  return solids;
+}
+const ARTERY_SCENERY_SOLIDS = Object.freeze([...arteryVesselSolids(), ...arteryValveSolids()].map(Object.freeze));
 
 // Everything solid a suit meets in an arena: its obstacles (climbable where the shape allows,
-// pillars elsewhere) and, in the artery, the vessels.
+// pillars elsewhere) and, in the artery, the vessels and the feet of the great valve.
 export function suitSolids(area, obstacles) {
   const shape = OBSTACLE_SHAPES[area];
   const solids = obstacles.map((obstacle, index) => shape ? shape(obstacle, index) : pillar(...obstacle));
-  if (area === 'artery') solids.push(...ARTERY_VESSEL_SOLIDS);
+  if (area === 'artery') solids.push(...ARTERY_SCENERY_SOLIDS);
   return Object.freeze(solids.map(Object.freeze));
 }
 

@@ -1,6 +1,7 @@
 import { arteryClotHeight } from './solids.mjs';
+import { ARTERY_VALVE } from './artery-vessels.mjs';
 import * as THREE from './vendor/three.module.js';
-import { chunkInstances, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
+import { chunkInstances, chunkParts, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
 import { floorLayout } from './floor-layout.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 
@@ -180,9 +181,13 @@ export function fingerGeometry(rows = 20, radial = 20) {
 
 // The rivers carry hundreds of cells overhead and beyond the walls, each a few pixels wide, so
 // the biconcave disc keeps its silhouette with a coarse profile.
-export function redCellGeometry(segments = 14) {
-  const profile = [[0, -.085], [.4, -.125], [.74, -.215], [.97, -.11], [1, 0],
-    [.97, .11], [.74, .215], [.4, .125], [0, .085]];
+const DRIFT_CELL = [[0, -.085], [.4, -.125], [.74, -.215], [.97, -.11], [1, 0], [.97, .11], [.74, .215], [.4, .125], [0, .085]];
+// The same disc for the cells packed in a clot, a metre across and met at arm's length.
+const CLOT_CELL = Array.from({ length: 17 }, (_, i) => {
+  const r = [0, .22, .42, .58, .72, .84, .93, .985, 1][i > 8 ? 16 - i : i], rim = Math.sqrt(1 - Math.max(0, (r - .72) / .28) ** 2);
+  return [r, (i > 8 ? 1 : -1) * (.085 + .13 * Math.sin(Math.min(1, r / .72) * Math.PI / 2) ** 2.4) * rim];
+});
+export function redCellGeometry(segments = 14, profile = DRIFT_CELL) {
   return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
 }
 
@@ -400,6 +405,18 @@ function glowSprite(map, color, scale, opacity) {
   return sprite;
 }
 
+// A glow many metres wide is one flat card: close to, it would cut through whatever stands about it
+// in a hard line. So it thins out as the eye comes near, from `far` metres to a trace at `near`.
+export function thinUpClose(glow, near, far) {
+  const at = new THREE.Vector3(), eye = new THREE.Vector3();
+  glow.userData.opacity = glow.material.opacity;
+  glow.onBeforeRender = (renderer, scene, camera) => {
+    const distance = at.setFromMatrixPosition(glow.matrixWorld).distanceTo(eye.setFromMatrixPosition(camera.matrixWorld));
+    glow.material.opacity = glow.userData.opacity * THREE.MathUtils.lerp(.08, 1, THREE.MathUtils.smoothstep(distance, near, far));
+  };
+  return glow;
+}
+
 // Many soft additive glows in one draw: camera-facing cards whose `halo` attribute is each one's
 // width in metres and its brightness.
 function haloBatch(map, places, colorOf) {
@@ -581,6 +598,7 @@ function vesselSheath(root, flow, color) {
   };
   material.customProgramCacheKey = () => 'vessel-sheath';
   const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 160, flow.radius * 1.35, 18, flow.path.closed), material);
+  mesh.name = 'river-sheath';
   mesh.renderOrder = 2;
   root.add(mesh);
   return mesh;
@@ -597,45 +615,38 @@ function valveGate(root, glow, position, radius, facing) {
     color: 0xf0b8b0, roughness: .36, clearcoat: .9, side: THREE.DoubleSide, transparent: true, opacity: .9,
     sheen: .8, sheenColor: 0xffe0d8, emissive: 0x4a0d10, emissiveIntensity: .2,
   });
-  const annulus = new THREE.Mesh(new THREE.TorusGeometry(radius, radius * .17, 20, 72), muscle);
-  gate.add(annulus);
-  const outer = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.22, radius * .26, 20, 72), muscle);
-  outer.position.z = -radius * .25;
-  gate.add(outer);
-  const leaflets = [];
-  for (let k = 0; k < 3; k++) {
-    const center = k * TAU / 3 + Math.PI / 2;
-    const pivot = new THREE.Group();
-    pivot.position.set(Math.cos(center) * radius, Math.sin(center) * radius, 0);
-    gate.add(pivot);
-    const rows = 14, columns = 18;
+  // The two rings it hangs in stand on the floor, where they are solid (solids.mjs).
+  for (const ring of ARTERY_VALVE.rings) gate.add(new THREE.Mesh(new THREE.TorusGeometry(ring.radius, ring.tube, 20, 72).translate(0, 0, ring.z), muscle));
+  // Three leaflets, held in the ring all along their rims: they fold back from there as the valve
+  // opens, least where one meets the next. (Swung whole, they came out through the ring's far side.)
+  const rows = 14, columns = 18, uvs = [], indices = [];
+  const pose = open => {
     const positions = [];
-    const uvs = [];
-    const indices = [];
-    for (let row = 0; row <= rows; row++) {
-      const u = row / rows;
-      for (let column = 0; column <= columns; column++) {
-        const v = column / columns;
-        const angle = center + (v - .5) * TAU / 3;
-        const rim = [Math.cos(angle) * radius, Math.sin(angle) * radius];
-        const belly = Math.sin(Math.PI * u) * Math.sin(Math.PI * v) * radius * .32;
-        positions.push(rim[0] * (1 - u) - pivot.position.x, rim[1] * (1 - u) - pivot.position.y, -belly);
-        uvs.push(v, u);
-        if (row && column) {
-          const a = row * (columns + 1) + column;
-          indices.push(a - columns - 2, a - columns - 1, a - 1, a - columns - 1, a, a - 1);
-        }
-      }
+    for (let k = 0; k < 3; k++) for (let row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++) {
+      const u = row / rows, v = column / columns, angle = (k + v - .5) * TAU / 3 + Math.PI / 2;
+      const fold = open * 1.35 * (.45 + .55 * Math.sin(Math.PI * v)) * u ** .3, inward = radius * (1 - u * Math.cos(fold));
+      const belly = Math.sin(Math.PI * u) * Math.sin(Math.PI * v) * radius * .32 * (1 - open * .6);
+      positions.push(Math.cos(angle) * inward, Math.sin(angle) * inward, -belly - u * radius * Math.sin(fold) * .8);
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
-    const leaflet = new THREE.Mesh(geometry, leafletSkin);
-    pivot.add(leaflet);
-    leaflets.push({ pivot, axis: new THREE.Vector3(-Math.sin(center), Math.cos(center), 0) });
+    return geometry;
+  };
+  for (let k = 0; k < 3; k++) for (let row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++) {
+    uvs.push(column / columns, row / rows);
+    if (row && column) {
+      const a = (k * (rows + 1) + row) * (columns + 1) + column;
+      indices.push(a - columns - 2, a - columns - 1, a - 1, a - columns - 1, a, a - 1);
+    }
   }
+  const closed = pose(0), open = pose(1).attributes;
+  closed.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  closed.morphAttributes = { position: [open.position], normal: [open.normal] };
+  const leaflets = new THREE.Mesh(closed, leafletSkin);
+  leaflets.name = 'valve-leaflets';
+  gate.add(leaflets);
   const chords = [];
   for (let i = 0; i < 12; i++) {
     const angle = i / 12 * TAU;
@@ -646,13 +657,13 @@ function valveGate(root, glow, position, radius, facing) {
   const light = new THREE.PointLight(0xff5a48, 0, radius * 6, 2);
   light.position.set(0, 0, -radius * .8);
   gate.add(light);
-  const haze = glowSprite(glow, 0xff6a50, radius * 3.4, 0);
+  const haze = thinUpClose(glowSprite(glow, 0xff6a50, radius * 3.4, 0), 9, 24);
   haze.position.z = -radius * .5;
   gate.add(haze);
   return openness => {
-    for (const { pivot, axis } of leaflets) pivot.quaternion.setFromAxisAngle(axis, -openness * 1.2);
+    leaflets.morphTargetInfluences[0] = openness;
     light.intensity = 40 + openness * 260;
-    haze.material.opacity = .08 + openness * .3;
+    haze.userData.opacity = .08 + openness * .3;
   };
 }
 
@@ -1219,8 +1230,8 @@ function organPillars(root, area, obstacles, random) {
       emissive: 0x2a0406, emissiveIntensity: .3 });
     const cell = bioMaterial('red-cell', [1, 1], { color: 0xc23a36, roughness: .34, clearcoat: .7, sheen: .6, sheenColor: 0xff9c8a,
       emissive: 0x3a0306, emissiveIntensity: .3 });
-    const fibrin = bioMaterial('neural', [1, 5], { color: 0xf0d2c0, roughness: .45, clearcoat: .5 });
-    const disc = redCellGeometry();
+    const fibrin = bioMaterial('neural', [1, 1], { color: 0xf0d2c0, roughness: .45, clearcoat: .5 });
+    const cells = new THREE.InstancedMesh(redCellGeometry(32, CLOT_CELL), cell, obstacles.length * 22), strands = [];
     for (const [index, [x, z, size]] of obstacles.entries()) {
       const mound = new THREE.Mesh(lumpySphere(4, .24, Math.round(x * 5 + z * 3)), clot);
       // Its height is shared with the simulation (solids.mjs), which lets a suit climb onto it.
@@ -1230,21 +1241,16 @@ function organPillars(root, area, obstacles, random) {
       mound.rotation.y = random() * TAU;
       root.add(mound);
       const height = mound.scale.y;
-      const cells = [];
       for (let i = 0; i < 22; i++) {
         const angle = random() * TAU;
         const lift = random() ** .7;
         const ring = Math.sqrt(Math.max(0, 1 - lift * lift)) * size * .97;
-        const piece = disc.clone();
         const scale = size * (.2 + random() * .14);
         tempE.set(random() * TAU, random() * TAU, random() * TAU);
         tempM.compose(tempA.set(x + Math.cos(angle) * ring, lift * height * .92 - .15, z + Math.sin(angle) * ring),
           tempQ.setFromEuler(tempE), tempS.set(scale, scale, scale));
-        piece.applyMatrix4(tempM);
-        cells.push(piece);
+        cells.setMatrixAt(index * 22 + i, tempM);
       }
-      root.add(new THREE.Mesh(mergeGeometries(cells), cell));
-      const strands = [];
       for (let i = 0; i < 8; i++) {
         const tilt = i / 8 * Math.PI + random() * .3;
         const points = [];
@@ -1254,10 +1260,15 @@ function organPillars(root, area, obstacles, random) {
           points.push([x + along * Math.cos(tilt) + Math.sin(k * 2.1 + i) * .2, Math.sin(a) * height * 1.04 - .1,
             z + along * Math.sin(tilt) + Math.cos(k * 1.7 + i) * .2]);
         }
-        strands.push(tube(points, .05 + random() * .04, 30, 5));
+        const thick = .05 + random() * .04, knots = random() * TAU;
+        // Thickest where it is stuck to the floor, drawn out thin over the top.
+        strands.push({ x, z, points, radius: t => thick * (1.25 - .5 * Math.sin(t * Math.PI) + .12 * Math.sin(t * 40 + knots)) });
       }
-      root.add(new THREE.Mesh(mergeGeometries(strands), fibrin));
     }
+    root.add(cells);
+    // Fine up close, coarse across the chamber. One patch to a clot: they stand far apart.
+    chunkInstances(cells, { cell: 12, pad: .1, lod: [[cells.geometry, 90], [redCellGeometry(22), 40], [redCellGeometry(), 0]] });
+    chunkParts(root, strands, parts => mergeGeometries(parts.map(({ points, radius }) => strand(points, { radius, segments: 56, radial: 6, ends: [.05, .05], tile: .7 }))), fibrin, { cell: 12, name: 'clot-fibrin' });
   } else if (area === 'lungs') {
     // Alveolar bunches: sacs budding off a bronchiole that climbs through the middle of them. All
     // the sacs are one shape, turned every way, so no two look alike and each bunch is one draw.
@@ -1543,20 +1554,22 @@ export function createLevelProps(area, { glow, floorHeight, nodes = [], obstacle
     } else if (area === 'junction') {
       rivers.push(river(spread([[-48, 9, -40], [-24, 12, -30], [0, 13, -36], [24, 12, -30], [48, 9, -40]]), 3.2, 13, .5, 2));
     } else {
-      // The heart's roof is low: its river runs just under it, corner to corner between the valves.
-      rivers.push(river([[-44, 9.5, 46], [-20, 10.8, 22], [0, 11.2, 0], [20, 10.8, -22], [44, 9.5, -46]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), 3, 16, .5, 2));
+      // The heart's roof is low: its river runs just under it, corner to corner between the valves,
+      // out of one wall and into the other.
+      rivers.push(river([[-60, 8.2, 63.5], [-44, 9.5, 46], [-20, 10.8, 22], [0, 11.2, 0], [20, 10.8, -22], [44, 9.5, -46], [60, 8.2, -63.5]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), 3, 16, .5, 2));
     }
+    for (const flow of rivers) vesselSheath(root, flow, 0xffc2bc);
     // Ground-level torrents race along both walls just outside the playable floor. The heart's
-    // valve sleeves sit there instead.
+    // valve sleeves sit there instead. They have no sheath of their own: the chamber's wall is their
+    // bank, and a film round them would cut in and out of it in a hard line.
     if (area !== 'heart') {
       rivers.push(river(spread([[-46, 2, -62], [-49, 2.4, -30], [-50, 2.6, 0], [-49, 2.4, 30], [-44, 2, 62]]), 2.6, 18, .45, 2.2));
       rivers.push(river(spread([[44, 2, 62], [49, 2.4, 30], [50, 2.6, 0], [49, 2.4, -30], [46, 2, -62]]), 2.6, 18, .45, 2.2));
     }
-    for (const flow of rivers) vesselSheath(root, flow, 0xffc2bc);
     const total = 820;
     const cells = bloodRiver(root, rivers, total, time, random);
     const plasma = rivers.map(flow => plasmaHaze(root, flow, glow, 0xff9a8a, 90, random));
-    const gate = area === 'artery' ? valveGate(root, glow, spread([[0, 9, -57]])[0], 8.5, 0) : null;
+    const gate = area === 'artery' ? valveGate(root, glow, [ARTERY_VALVE.x, ARTERY_VALVE.y, ARTERY_VALVE.z], ARTERY_VALVE.radius, 0) : null;
     updates.push((dt, sim, reduced) => {
       const beat = reduced ? .3 : heartbeat();
       gate?.(beat);
