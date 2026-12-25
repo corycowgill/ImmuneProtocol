@@ -28,15 +28,15 @@ const HEADLAMP_DECAY = 1.2;
 const BLOOD = {
   artery: {
     background: 0x12060f, fog: 0x2c1030, density: .019, wall: 0xc48890, roof: 0x805060,
-    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 80,
+    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 68,
   },
   junction: {
     background: 0x0c060f, fog: 0x24102e, density: .020, wall: 0xa87c98, roof: 0x6a4460,
-    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 70,
+    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 60,
   },
   heart: {
     background: 0x12060c, fog: 0x280e24, density: .018, wall: 0xa87488, roof: 0x6c4054,
-    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 60,
+    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 51,
   },
 };
 import { terrainFor, terrainFootprints } from './terrain.mjs';
@@ -224,7 +224,8 @@ export class World {
     fill.position.set(5, 9, 14);
     this.scene.add(fill);
     const warm = new THREE.PointLight(0xff8969, 72, 24, 2);
-    warm.position.set(-9, 3.2, 9);
+    // Well above any head: a suit or a creature right beside a lamp this strong burns out to white.
+    warm.position.set(-9, 8, 9);
     this.scene.add(warm);
     const side = new THREE.PointLight(0xff7561, 53, 24, 2);
     side.position.set(11, 4.6, -11);
