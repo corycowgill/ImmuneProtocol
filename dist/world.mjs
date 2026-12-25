@@ -25,18 +25,19 @@ const HEADLAMP_DECAY = 1.2;
 // organ-world.mjs). Nothing casts a shadow on the chamber, so what keeps its far side dark is the
 // tissue itself: walls and roof are darker and more violet than the floor, and the haze is a deep
 // violet the distance sinks into. Key light is warm, everything that fills its shadows is cool.
+// Against that dark the pathogens carry a stronger, icy rim than the brighter organs need.
 const BLOOD = {
   artery: {
     background: 0x12060f, fog: 0x2c1030, density: .019, wall: 0xc48890, roof: 0x805060,
-    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 80,
+    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 80, rim: [0xc8e4ff, .9],
   },
   junction: {
     background: 0x0c060f, fog: 0x24102e, density: .020, wall: 0xa87c98, roof: 0x6a4460,
-    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 70,
+    sky: 0xb09ac0, ground: 0x32224a, ambient: .75, fill: 0x8f9cf4, fillLight: .8, back: 0xf0b49e, backLight: 1.15, warm: 70, rim: [0xc8e4ff, .9],
   },
   heart: {
     background: 0x12060c, fog: 0x280e24, density: .018, wall: 0xa87488, roof: 0x6c4054,
-    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 60,
+    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 60, rim: [0xc8e4ff, .8],
   },
 };
 import { terrainFor, terrainFootprints } from './terrain.mjs';
@@ -643,7 +644,7 @@ export class World {
     this.deaths?.clear();
     this.post?.setArea(this.area);
     this.renderScale?.newScene();
-    setPathogenRim(...(PATHOGEN_RIMS[this.area] ?? PATHOGEN_RIMS.artery));
+    setPathogenRim(...(blood?.rim ?? PATHOGEN_RIMS[this.area] ?? PATHOGEN_RIMS.artery));
     // Drone grime takes on the arena's own fluid: a darker, more saturated cut of its fog.
     { const fog = this.scene.fog.color, hsl = {}; fog.getHSL(hsl); setMachineGrime(new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 1.4 + .15), .1).getHex()); }
     // The weapon picks up the arena: sky from its mist, ground and bounce from its fog and floor,

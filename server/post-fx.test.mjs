@@ -212,6 +212,19 @@ test('see-through effects are marked in the scene, once, between the solid and t
   assert.equal(scene.children.length, 0);
 });
 
+test('the hue deep shadow turns to changes its colour, never its brightness', () => {
+  const fx = new PostFX(fakeRenderer());
+  const scene = new THREE.Scene(), weapon = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  for (const area of AREAS) {
+    fx.setArea(area);
+    fx.render(scene, camera, weapon, camera, 0, false);
+    const { x, y, z, w } = fx.finish.uniforms.shade.value;
+    assert.ok(Math.abs(.2126 * x + .7152 * y + .0722 * z - 1) < 1e-9 && w >= 0 && w <= 1, area);
+    if (['artery', 'junction', 'heart'].includes(area)) assert.ok(w > 0, area + ' is one hue without it');
+  }
+  fx.dispose();
+});
+
 // The finish pass's tone curve, as in the shader, for a grey of brightness `v` in the scene.
 function shown(look, v) {
   const mat = (m, c) => m.map(row => row[0] * c[0] + row[1] * c[1] + row[2] * c[2]);
