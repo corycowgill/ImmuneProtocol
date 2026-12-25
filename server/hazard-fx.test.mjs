@@ -4,6 +4,7 @@ import * as THREE from '../dist/vendor/three.module.js';
 import { createHazardFX, HAZARD_AREAS } from '../dist/hazard-fx.mjs';
 import { ORGAN_MISSIONS } from '../dist/organs.mjs';
 import { floorHeight } from '../dist/arena-scene.mjs';
+import { groundHeight, terrainFor } from '../dist/terrain.mjs';
 
 // Words GLSL ES 3.0 reserves; using one as an identifier stops the whole shader compiling.
 const RESERVED = ['active', 'input', 'output', 'filter', 'sample', 'common', 'partition', 'superp', 'fixed', 'half', 'cast',
@@ -131,4 +132,19 @@ test('a round curtain thins out where it is seen edge on, and no shader squares 
     assert.ok(walls.length, area + ' raises a curtain');
     if (['stomach', 'ear', 'brain', 'lymph'].includes(area)) for (const wall of walls) assert.match(wall, /alpha \*= smoothstep\(\.05, \.85, abs\(dot\(normalize\(vLocal\)/, area);
   }
+});
+
+test('a hazard\'s light passes well over a terrace, and rises to it without a jump', () => {
+  const root = new THREE.Group(), update = createHazardFX('intestines', root, floorHeight), camera = new THREE.PerspectiveCamera();
+  const light = root.children[0].children.find(child => child.isPointLight), raised = terrainFor('intestines').filter(piece => piece.kind !== 'mound');
+  const { width, depth } = ORGAN_MISSIONS.intestines.hazard;
+  let time = 0, last = null, over = 0;
+  for (let z = -60; z < 60; z += .2) {
+    update({ phase: 'active', x: 0, z, width, depth, remaining: 1 }, time += 1 / 60, false, null, camera);
+    const { x: atX, y, z: atZ } = light.position, ground = groundHeight(raised, atX, atZ);
+    if (ground > 1.5) { over++; assert.ok(y - ground > 1.8, `${(y - ground).toFixed(2)} m over the terrace at ${atZ.toFixed(1)}`); }
+    if (last !== null) assert.ok(Math.abs(y - last) < .25, `the light jumps ${(y - last).toFixed(2)} m at ${atZ.toFixed(1)}`);
+    last = y;
+  }
+  assert.ok(over > 20, 'it does pass over some');
 });

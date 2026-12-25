@@ -13,7 +13,7 @@
 import * as THREE from './vendor/three.module.js';
 import { SHEET, SHEET_FLOOR, SHEET_GLSL } from './ground-sheet.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
-import { terrainFor } from './terrain.mjs';
+import { edgeDistance, pieceTop, terrainFor } from './terrain.mjs';
 import { leavesCover } from './post-fx.mjs';
 
 const TAU = Math.PI * 2;
@@ -822,6 +822,11 @@ export function createHazardFX(area, root, floorHeight) {
   `, { additive: !spec.lightFloor });
   const light = new THREE.PointLight(fx.light?.[0] ?? spec.tint, 0, 26, 2);
   group.add(light);
+  // What stands on the floor for a suit to climb: the light rises over it as it comes near, or it
+  // would pass a hand's breadth above and burn the top white.
+  const raised = terrainFor(area).filter(piece => piece.kind !== 'mound');
+  const lightRise = (x, z, time) => raised.reduce((rise, piece) =>
+    Math.max(rise, pieceTop(piece, time) * (1 - THREE.MathUtils.smoothstep(edgeDistance(piece, x, z), .3, 5))), 0);
   const circle = CIRCLES.has(area);
   let lastTime = 0, held = false, visibleBefore = false, warned = 0, seep = 0;
   group.visible = false;
@@ -878,7 +883,8 @@ export function createHazardFX(area, root, floorHeight) {
     }
     fx.update?.(dt, state ?? {}, u.live.value, floorHeight, camera, reduced);
     const flicker = fx.flicker && !reduced ? .55 + Math.random() * .9 : 1;
-    light.position.set(u.center.value.x, floorHeight(u.center.value.x, u.center.value.y) + (fx.height ?? 2), u.center.value.y);
+    const { x: lightX, y: lightZ } = u.center.value;
+    light.position.set(lightX, floorHeight(lightX, lightZ) + lightRise(lightX, lightZ, time) + (fx.height ?? 2), lightZ);
     // A chamber-wide hazard still only lights its surroundings: the reach is capped.
     light.distance = Math.min(40, Math.max(u.halfSize.value.x, u.halfSize.value.y) * 2.4 + 6);
     light.intensity = (fx.light?.[1] ?? 1) * 40 * (u.live.value + u.warn.value * .3) * flicker;
