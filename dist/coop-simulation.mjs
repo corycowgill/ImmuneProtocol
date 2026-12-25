@@ -546,7 +546,7 @@ export class CoopSimulation extends Simulation {
       projectiles: this.projectiles.map(({ owner, ...projectile }) => ({ ...projectile, ownerId: owner.id })),
       pickups: this.pickups.map(pickup => ({ ...pickup })),
       encounter: this.encounter ? { ...this.encounter, approaches: this.encounter.approaches.map(p => ({ ...p })) } : null,
-      events: this.events,
+      lull: this.lull, events: this.events,
       tutorial: null, settling: this.settling,
       valve: this.valve, boss: this.boss, airway: this.airway, gastric: this.gastric,
       organ: this.organ, organWave: this.organWave, outro: this.outro,

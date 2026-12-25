@@ -1121,7 +1121,7 @@
   "Once it lands it clings to your visor, smears it, slows you and drains your suit. Bash it off, shoot it point-blank or stun it. It lets go by itself after a few seconds.": "Une fois posé, il s'accroche à ta visière, la souille, te ralentit et vide ta combinaison. Arrache-le d'un coup, tire à bout portant ou étourdis-le. Il lâche prise de lui-même au bout de quelques secondes.",
   "Once locked, the tail contracts and drives a needle through the cell wall in a fraction of a second.": "Une fois verrouillée, la queue se contracte et enfonce une aiguille à travers la paroi cellulaire en une fraction de seconde.",
   "One auto-turret placement per mission": "Un placement de tourelle auto par mission",
-  "One extra pathogen for every seven (none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "Un pathogène de plus tous les sept (aucun dans la Chambre gastrique, le Coude intestinal, le Réservoir colique ou le Ganglion lymphatique), arrivant 10% plus vite",
+  "One extra pathogen for every seven (every three in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "Un pathogène de plus tous les sept (tous les trois dans la première mission, aucun dans la Chambre gastrique, le Coude intestinal, le Réservoir colique ou le Ganglion lymphatique), arrivant 10% plus vite",
   "One in three pathogens removed from each wave, the rest arriving 30% more slowly": "Un pathogène sur trois retiré de chaque vague, les autres arrivant 30% plus lentement",
   "One Shot, One Cure": "Un tir, un remède",
   "Online co-op": "Coop en ligne",
@@ -1414,7 +1414,7 @@
   "Saves on this device": "Sauvegardes sur cet appareil",
   "Score": "Score",
   "Score 100,000 in a single mission.": "Marque 100 000 points en une seule mission.",
-  "Score 75,000 in a single mission.": "Marque 75 000 points en une seule mission.",
+  "Score 50,000 in a single mission.": "Marque 50 000 points en une seule mission.",
   "Score by player": "Score par joueur",
   "Screamer": "Hurleur",
   "SCRIPT": "SCRIPT",
@@ -2006,7 +2006,9 @@
   "Lysozyme dash": "Ruée de lysozyme",
   "Phagocyte": "Phagocyte",
   "Reloading an empty magazine stuns everything around you.": "Recharger un chargeur vide paralyse tout ce qui t’entoure.",
-  "Right": "Droite"
+  "Right": "Droite",
+  "Next surge": "Prochain assaut",
+  "Reload and repair": "Recharge et répare"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} SUR 4 OUVERTES",

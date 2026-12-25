@@ -1,5 +1,8 @@
 // Recompose the authored wave roster into readable encounters. Never adds enemies or stats.
 export const ENCOUNTER_RULES = Object.freeze({ warning: 4, minimumGap: .55, safeSuit: 18, safeNode: 18, maxActive: 44, orderSeconds: 24 });
+// A wave marked `surges` (the first mission's) comes as three surges, the last the biggest, with a breath
+// before the next: it sets in once few pathogens are left, or after `longest` seconds whatever is left.
+export const SURGES = Object.freeze({ shares: Object.freeze([.27, .31, .42]), rush: .5, few: 3, breath: 5, longest: 15 });
 const mobile = ['virus', 'phage', 'flagellate', 'splitter', 'latcher'];
 const ranged = ['spore', 'blister'];
 const tissue = ['bacillus', 'filovirus', 'amoeba', 'rogue'];
@@ -33,7 +36,7 @@ function choose(pattern, pool) {
 }
 
 export function planEncounters(sim) {
-  sim.encounter = null; sim.encounterPlan = null;
+  sim.encounter = null; sim.encounterPlan = null; sim.lull = null;
   const mission = sim.missions[sim.wave - 1];
   if (!mission || mission.boss || mission.arrivals || sim.valve || sim.area === 'junction' ||
       (sim.hasTutorial && sim.wave === 1) || mission.species.length < 16) return;
@@ -65,10 +68,17 @@ export function planEncounters(sim) {
     packs.push(pack);
   }
   const first = sim.wave === 1 ? .8 : .65;
+  // Which surge each arrival belongs to. A pack is never split between two.
+  if (mission.surges) for (const [i, slot] of slots.entries()) {
+    let share = 0;
+    slot.surge = slot.member > 0 ? slots[i - 1].surge : SURGES.shares.findIndex(part => i + .5 < (share += part) * slots.length);
+    if (slot.surge < 0) slot.surge = SURGES.shares.length - 1;
+  }
   let previous = -base;
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i], pack = packs[slot.pack];
     let at = first + i * base;
+    if (mission.surges) at = i === 0 ? first : previous + (slot.surge > slots[i - 1].surge ? SURGES.longest : base * SURGES.rush);
     if (pack) {
       if (slot.member === 0) pack.at = Math.max(at, ENCOUNTER_RULES.warning, previous + ENCOUNTER_RULES.minimumGap);
       const compressed = Math.max(ENCOUNTER_RULES.minimumGap, Math.min(1.1, base * .65));
@@ -166,7 +176,7 @@ function publish(sim) {
 export function stepEncounters(sim, dt) {
   const plan = sim.encounterPlan;
   if (!plan) return false;
-  if (sim.phase !== 'combat' || sim.airway || sim.tutorial || sim.bossArrived || sim.boss) { sim.encounter = null; return true; }
+  if (sim.phase !== 'combat' || sim.airway || sim.tutorial || sim.bossArrived || sim.boss) { sim.encounter = sim.lull = null; return true; }
   const elapsed = sim.clock - sim.waveStartedAt;
   for (const pack of plan.packs) {
     if (pack.stage === 'planned' && elapsed >= pack.at + plan.delay - ENCOUNTER_RULES.warning) {
@@ -177,7 +187,16 @@ export function stepEncounters(sim, dt) {
     }
   }
   const slot = plan.slots[sim.spawnIndex];
+  sim.lull = null;
   if (!slot) { publish(sim); return true; }
+  if (slot.surge > plan.slots[sim.spawnIndex - 1]?.surge) {
+    // Between two surges. Whoever has cleared the field waits only as long as a reload and a repair take.
+    let left = slot.at + plan.delay - elapsed;
+    if (left > SURGES.breath && sim.enemies.filter(e => !e.nest && !e.boss).length <= SURGES.few) {
+      plan.delay -= left - SURGES.breath; left = SURGES.breath;
+    }
+    if (left <= SURGES.breath) sim.lull = Math.max(0, left);
+  }
   const pack = plan.packs[slot.pack];
   if (elapsed >= slot.at + plan.delay && sim.clock - plan.lastSpawn >= ENCOUNTER_RULES.minimumGap) {
     const pressured = sim.enemies.length >= ENCOUNTER_RULES.maxActive ||

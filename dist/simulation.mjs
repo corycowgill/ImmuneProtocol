@@ -137,9 +137,11 @@ const TUTORIAL_ATTACKER_HEALTH = 34;
 const GUARD_FRONT_THRESHOLD = .55;
 
 // Every wave fields five times its authored roster, so the field is nearly overrun; encounters can
-// regroup ordinary arrivals.
+// regroup ordinary arrivals. The first mission fields three: five made it the campaign's longest by far,
+// and lost to it most of those who had never played.
 export const WAVE_SCALE = 5;
-export const extendRoster = roster => Array.from({ length: WAVE_SCALE }, () => roster).flat();
+export const FIRST_MISSION_SCALE = 3;
+export const extendRoster = (roster, times = WAVE_SCALE) => Array.from({ length: times }, () => roster).flat();
 // The Grip Phage is authored once per wave, but a wave fields its roster five times over: only
 // the first GRIP_PER_WAVE stay Grip Phages and the rest are ordinary viruses, so a wave brings a
 // couple of them rather than a swarm.
@@ -149,7 +151,7 @@ export function thinGrips(species) {
   return species.map(type => type === 'latcher' && ++grips > GRIP_PER_WAVE ? 'virus' : type);
 }
 
-const MISSIONS = [
+const ARTERY_WAVES = [
   { cadence: 1.55, species: ['virus', 'virus', 'virus', 'spore', 'virus', 'virus', 'spore', 'virus', 'virus'] },
   { cadence: 1.30, species: ['virus', 'spore', 'virus', 'bacillus', 'virus', 'nanonaut', 'bacillus', 'virus', 'virus', 'spore', 'virus', 'bacillus', 'spore'] },
   { cadence: 1.05, species: ['spore', 'virus', 'bacillus', 'latcher', 'rogue-bot', 'nanonaut', 'bacillus', 'virus', 'bacillus', 'spore', 'virus', 'bacillus', 'virus', 'spore', 'virus', 'bacillus'] },
@@ -157,7 +159,10 @@ const MISSIONS = [
   { cadence: 0.76, species: ['bacillus', 'spore', 'virus', 'filovirus', 'nanonaut', 'phage', 'bacillus', 'rogue-bot', 'bacillus', 'latcher', 'spore', 'filovirus', 'spore', 'bacillus', 'phage', 'spore', 'crawler', 'bacillus', 'virus', 'blister', 'bacillus', 'virus'] },
 ];
 
-for (const mission of MISSIONS) mission.species = thinGrips(extendRoster(mission.species));
+// They arrive in surges with a breath between them (SURGES in encounters.mjs).
+const MISSIONS = ARTERY_WAVES.map(wave => ({ ...wave, species: thinGrips(extendRoster(wave.species, FIRST_MISSION_SCALE)), surges: true }));
+// Endless keeps the artery's full field, in one stream: a run there is meant to end in being overrun.
+export const ENDLESS_ARTERY = ARTERY_WAVES.map(wave => ({ ...wave, species: thinGrips(extendRoster(wave.species)) }));
 
 const SURGE_SPACING = .68;
 const JUNCTION_NODE_INDEX = { left: 0, right: 1 };
@@ -749,7 +754,7 @@ export class Simulation {
     this.kills = 0;
     this.pickups = [];
     this.field = null;
-    this.encounter = null;
+    this.encounter = this.lull = null;
     this.encounterPlan = null;
     this.nextPickupId = 1;
     this.bossArrived = false;
@@ -885,7 +890,7 @@ export class Simulation {
   }
 
   clearWave() {
-    this.encounter = null;
+    this.encounter = this.lull = null;
     this.encounterPlan = null;
     this.projectiles.length = 0;
     this.pickups = [];
@@ -1030,7 +1035,7 @@ export class Simulation {
   }
 
   endMission(outcome, reason) {
-    this.encounter = null;
+    this.encounter = this.lull = null;
     this.encounterPlan = null;
     if (outcome === 'won' && this.overtime && !this.overtimeBonus) {
       this.overtimeBonus = JUNCTION_OVERTIME.bonus;

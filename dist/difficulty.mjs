@@ -30,7 +30,7 @@ export const DIFFICULTIES = Object.freeze({
     name: 'Hard',
     summary: 'For veterans. Bigger, tougher waves arrive faster and hit harder, and repairs are slower.',
     changes: [
-      'One extra pathogen for every seven (none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster',
+      'One extra pathogen for every seven (every three in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster',
       'Pathogens and the Mega Virus have 15% more health',
       'Tissue takes 10% more damage in two-node arenas, your suit 15% more everywhere (hazards included)',
       'Repair pulses restore 15% less tissue',
@@ -69,7 +69,8 @@ export const MISSION_TUNING = Object.freeze({
   hard: Object.freeze({
     // The drained basin already sends six flankers and two counterattacks into the final wave.
     // The opening arena's waves are the densest for their size; Hard's extra suit damage overwhelmed it.
-    artery: Object.freeze({ suitDamage: 1 }),
+    // It also keeps more of its pathogens than Medium does: one more for every three.
+    artery: Object.freeze({ suitDamage: 1, extra: 3 }),
     stomach: Object.freeze({ extra: 0, tissueDamage: 1, cadence: 1.15 }),
     // Pressure waves sweep the bend while the five-fold waves pile onto its nodes.
     intestines: Object.freeze({ extra: 0, tissueDamage: .78, cadence: 1.2, suitDamage: 1 }),

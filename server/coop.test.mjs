@@ -705,9 +705,9 @@ test('two carried weapons: loadouts, swapping, spread, pellets, rockets and char
   assert.equal(coop.snapshotFor('alpha').weaponLoadout.arsenal.builds, undefined);
 });
 
-test('waves field five times their roster and score is kept per player', () => {
+test('waves field five times their roster, the first mission three, and score is kept per player', () => {
   const artery = new Simulation('artery');
-  assert.deepEqual(artery.missions.map(wave => wave.species.length), [45, 65, 80, 95, 110]);
+  assert.deepEqual(artery.missions.map(wave => wave.species.length), [27, 39, 48, 57, 66]);
   assert.equal(artery.missions[0].species.slice(0, 9).join(), artery.missions[0].species.slice(9, 18).join());
   const lungs = new Simulation('lungs');
   assert.equal(lungs.missions[0].species.length, 55);

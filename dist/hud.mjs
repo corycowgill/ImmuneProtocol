@@ -287,7 +287,7 @@ export function drawTurretHud() {
 
 // Timed dangers, most urgent first: the organ's own hazard and the junction's next surge.
 function drawThreats() {
-  const { organ, boss, phase, junctionSurge: surge, area, boostOffer } = session.sim, list = hudFeed.threats = [];
+  const { organ, boss, phase, junctionSurge: surge, area, boostOffer, lull } = session.sim, list = hudFeed.threats = [];
   // Their clocks wait while there is a boost to choose, and the panel needs the room.
   if (boostOffer) return;
   if (organ && boss?.state !== 'defeated' && (phase === 'combat' || phase === 'intermission')) {
@@ -299,6 +299,8 @@ function drawThreats() {
   }
   if (surge) list.push({ id: 'surge', label: surge.nodeName, detail: surge.threat, seconds: seconds(surge.remaining),
     fraction: drained('surge', surge.at + surge.branch, surge.remaining), color: LANE_COLORS[surge.branch], quiet: surge.remaining > 8, urgent: surge.remaining <= 3 });
+  // The breath between two surges of the first mission, which is the time to reload and repair.
+  if (lull != null) list.push({ id: 'lull', label: 'Next surge', detail: 'Reload and repair', seconds: seconds(lull), fraction: drained('lull', session.sim.wave, lull), color: '#ffca96', quiet: true, urgent: false });
   if (list.length > 1) list.sort((a, b) => a.quiet - b.quiet);
 }
 

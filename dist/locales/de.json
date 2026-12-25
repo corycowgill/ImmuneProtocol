@@ -1121,7 +1121,7 @@
   "Once it lands it clings to your visor, smears it, slows you and drains your suit. Bash it off, shoot it point-blank or stun it. It lets go by itself after a few seconds.": "Sobald sie landet, klammert sie sich an dein Visier, verschmiert es, bremst dich und saugt deinen Anzug aus. Schlag sie weg, schieß aus nächster Nähe oder betäube sie. Nach ein paar Sekunden lässt sie von selbst los.",
   "Once locked, the tail contracts and drives a needle through the cell wall in a fraction of a second.": "Ist sie eingerastet, zieht sich der Schwanz zusammen und treibt in Sekundenbruchteilen eine Nadel durch die Zellwand.",
   "One auto-turret placement per mission": "Ein Auto-Geschütz-Einsatz pro Mission",
-  "One extra pathogen for every seven (none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "Ein zusätzlicher Erreger pro sieben (nicht in Magenkammer, Darmschlinge, Kolonreservoir oder Lymphknoten), 10 % schneller",
+  "One extra pathogen for every seven (every three in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "Ein zusätzlicher Erreger pro sieben (in der ersten Mission pro drei, nicht in Magenkammer, Darmschlinge, Kolonreservoir oder Lymphknoten), 10 % schneller",
   "One in three pathogens removed from each wave, the rest arriving 30% more slowly": "Jeder dritte Erreger fällt pro Welle weg, der Rest kommt 30 % langsamer",
   "One Shot, One Cure": "Ein Schuss, eine Heilung",
   "Online co-op": "Online-Koop",
@@ -1414,7 +1414,7 @@
   "Saves on this device": "Spielstände auf diesem Gerät",
   "Score": "Punkte",
   "Score 100,000 in a single mission.": "Hol 100.000 Punkte in einer einzigen Mission.",
-  "Score 75,000 in a single mission.": "Hol 75.000 Punkte in einer einzigen Mission.",
+  "Score 50,000 in a single mission.": "Hol 50.000 Punkte in einer einzigen Mission.",
   "Score by player": "Punkte pro Spieler",
   "Screamer": "Kreischer",
   "SCRIPT": "SCRIPT",
@@ -2006,7 +2006,9 @@
   "Lysozyme dash": "Lysozym-Dash",
   "Phagocyte": "Phagozyt",
   "Reloading an empty magazine stuns everything around you.": "Das Nachladen eines leeren Magazins betäubt alles um dich herum.",
-  "Right": "Rechts"
+  "Right": "Rechts",
+  "Next surge": "Nächster Ansturm",
+  "Reload and repair": "Nachladen und reparieren"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} VON 4 OFFEN",

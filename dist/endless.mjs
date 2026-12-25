@@ -8,6 +8,7 @@
 //   - and the arena's boss joins every fifth wave, tougher each time it comes back.
 // The run ends only when a tissue node or the suit fails. There are no wave checkpoints.
 import { LEVEL_BOSSES, spawnLevelBoss } from './level-bosses.mjs';
+import { ENDLESS_ARTERY } from './simulation.mjs';
 
 // Arenas whose waves are plain rosters with a level boss and no staged objective. Capillary
 // Junction (timed surges), Heart Valve (rooted colonies), Gastric Chamber (intake and drain) and
@@ -88,7 +89,7 @@ export function endlessWave(base, wave) {
 // Turns a freshly constructed solo Simulation into an endless run. Call before start().
 export function applyEndless(sim) {
   if (!isEndlessArea(sim.area)) throw new Error('Endless mode is not available in ' + sim.area);
-  const base = sim.missions.filter(mission => !mission.boss && Array.isArray(mission.species) && mission.species.length);
+  const base = (sim.area === 'artery' ? ENDLESS_ARTERY : sim.missions).filter(mission => !mission.boss && Array.isArray(mission.species) && mission.species.length);
   const state = { base, bossSpawnedWave: 0, backlog: [], bestTissue: 100 };
   sim.endless = state;
 
