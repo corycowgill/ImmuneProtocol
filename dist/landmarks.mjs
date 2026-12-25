@@ -1052,17 +1052,22 @@ function bloodstream(root, random, time, place, area) {
   }
   if (area === 'junction') for (const z of [-grow(17), grow(17)]) stentArch(root, time, z, place);
   if (heart) {
-    // The pacemaker: a knot of tissue at the top of the roof that flashes with every beat.
-    const node = lumpySphere(1, .2, 7);
+    // The pacemaker: a knot of wound fibres at the top of the roof that lights up with every beat,
+    // hottest in the middle and along its strands, dark again in between.
+    const node = lumpySphere(2, .24, 7);
     node.scale(3.6, 2, 3.6);
     node.translate(PACEMAKER[0], roofHeight(...PACEMAKER) - 1.4, PACEMAKER[1]);
     // It shines through the haze like the light it is.
-    const material = new THREE.MeshStandardMaterial({ color: 0xffd8b0, emissive: 0xffa040, emissiveIntensity: 1, roughness: .4, fog: false });
+    const material = bioMaterial('neural', [3, 2], { color: 0xa85a48, emissive: 0xff7a30, emissiveIntensity: 1, roughness: .4, clearcoat: .6, fog: false });
+    material.normalScale.set(1.6, 1.6);
     material.onBeforeCompile = shader => {
       shader.uniforms.beatTime = time;
       shader.fragmentShader = 'uniform float beatTime;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   float beatPhase = fract(beatTime / 1.15);
-  totalEmissiveRadiance *= .7 + 4.0 * (beatPhase < .38 ? sin(beatPhase / .38 * 3.14159) : 0.0);`);
+  float beat = beatPhase < .38 ? sin(beatPhase / .38 * 3.14159) : 0.0;
+  float wound = smoothstep(.08, .2, texture2D(map, vMapUv).g), heart = saturate(dot(normal, normalize(vViewPosition)));
+  totalEmissiveRadiance = (emissive * (.2 + 1.3 * wound) * (.25 + .75 * heart * heart) * (.8 + 3.0 * beat)
+    + vec3(1.0, .72, .34) * beat * wound * heart * heart * heart * 2.5);`);
     };
     material.customProgramCacheKey = () => 'landmark-pacemaker';
     root.add(new THREE.Mesh(node, material));
