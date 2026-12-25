@@ -700,7 +700,9 @@ function waveGlsl(wave, at, time) {
 
 // Rings of light rolling out across the whole floor (a sound wave, a heartbeat, a neural storm).
 function ripples(root, time, place, wave) {
-  const geometry = floorPatch(place, 0, 0, FLOOR_X * 1.02, FLOOR_Z * 1.02, 2);
+  // Every square of the floor's grid: with fewer, the floor's bumps rise through the sheet and cut
+  // dark, straight-edged holes in a passing ring.
+  const geometry = floorPatch(place, 0, 0, FLOOR_X * 1.02, FLOOR_Z * 1.02);
   const material = new THREE.ShaderMaterial({
     uniforms: { time },
     vertexShader: /* glsl */ `
@@ -796,10 +798,10 @@ function contact(x, z, radius, strength = .55) { shadows.push({ x, z, radius, st
 // A round piece of the arena floor to lay light or shade on, uv 0..1 across it. It is cut along the
 // floor mesh's own grid (arena-scene.mjs floorGeometry), so it lies in the floor and not over it:
 // a sheet hung even a few centimetres above would show as a pale band round the foot of everything
-// that stands in it. `step` takes every so many squares of that grid.
+// that stands in it.
 const GRID_X = (2 * ROOF_X + 8) / 190, GRID_Z = (2 * ROOF_Z + 8) / 240;
-function floorPatch(place, x, z, radiusX, radiusZ = radiusX, step = 1) {
-  const dx = GRID_X * step, dz = GRID_Z * step, half = 95 / step, deep = 120 / step;
+function floorPatch(place, x, z, radiusX, radiusZ = radiusX) {
+  const dx = GRID_X, dz = GRID_Z, half = 95, deep = 120;
   const position = [], uv = [], index = [], seen = new Map();
   const vertex = (i, j) => {
     const key = i * 4096 + j;
