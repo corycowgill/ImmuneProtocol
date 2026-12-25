@@ -1,12 +1,15 @@
 // Local-only: a scripted player plays a whole mission through the real view code (pathogens, bosses,
 // effects, weapon, camera, HUD) and reports anything that looks wrong to a program: a transform or
 // colour that is not a number, a pathogen drawn away from where the simulation has it, a pathogen
-// with no body, a camera under the floor, scenery or materials that pile up, and the frame's CPU
-// cost. Frames are updated but not drawn, so a mission takes about a minute even without a graphics
+// with no body, a camera under the floor, a fight that has stalled (a minute of combat in which
+// nothing is hit or killed), scenery or materials that pile up, and the frame's CPU cost, with every
+// step over 50 ms. Frames are updated but not drawn, so a mission takes about a minute even without a graphics
 // card; `draw` photographs none but does draw one frame every so many seconds, for shader checks.
 // Serve with `npm run profile`; open /__soak?area=artery&seconds=600&budget=55
 //   difficulty=medium  player=rover|anchor  mortal (let the mission be lost)  quality=high
 //   endless            draw=20  third (third-person camera)   hud=0 (skip the interface)
+//   prepared           go through the loading screen's work first, so first-use costs that the game
+//                      pays there do not show up as slow steps in play (adds a few minutes without a GPU)
 import { World } from './world.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { Simulation } from './simulation.mjs';
@@ -49,7 +52,8 @@ function inspect(world, sim) {
   }
   for (const enemy of sim.enemies) {
     const view = world.enemyViews.get(enemy.id);
-    if (enemy.hidden) continue;
+    // (A boss's separate hit volumes have no body of their own: they are drawn with the boss.)
+    if (enemy.hidden || enemy.noView) continue;
     if (!view) { problem('pathogen with no body: ' + (enemy.boss ?? enemy.type)); continue; }
     const at = view.model?.position;
     if (!at) continue;
@@ -71,6 +75,7 @@ try {
   const { applyEndless } = query.has('endless') ? await import('./endless.mjs') : {};
   let sim = applyDifficulty(new Simulation(area, { ai: { seed: 31 }, encounterSeed: 31 }), query.get('difficulty') ?? 'medium');
   if (applyEndless) sim = applyEndless(sim) ?? sim;
+  if (query.has('prepared')) { await world.prepareAll([area]); await world.prepareMission(sim); }
   world.setArea(area); world.setWeaponLoadout(sim.weaponLoadout); world.resize(true);
   sim.start(); sim.tutorial = null;
   Object.assign(session, { sim, world, running: true, ready: true, paused: false, options: {}, audio: { play() {}, update() {} } });
@@ -79,7 +84,7 @@ try {
   const memory = { misses: 0, blocked: new Map() }, rover = query.get('player') !== 'anchor';
   const dt = 1 / 30, times = { sim: [], view: [], hud: [] }, history = [], slow = [];
   const began = performance.now();
-  let deployed = false, last = { x: sim.player.x, z: sim.player.z, at: 0 }, step = 0;
+  let deployed = false, last = { x: sim.player.x, z: sim.player.z, at: 0 }, step = 0, foughtAt = 0;
   while (['combat', 'intermission'].includes(sim.phase) && sim.clock < seconds && performance.now() - began < budget) {
     if (sim.extractionPending) sim.chooseExtraction('extract');
     const input = { moveX: 0, moveZ: 0, lookX: 0, lookY: 0, ...think(sim, rover, memory, sim.clock) };
@@ -101,17 +106,29 @@ try {
     let t = performance.now();
     try { sim.step(dt, input); } catch (error) { problem('simulation: ' + error.message, error.stack?.split('\n').slice(1, 4).join(' ')); }
     times.sim.push(performance.now() - t);
-    for (const event of sim.events) { report.seen[event.type] = (report.seen[event.type] ?? 0) + 1; if (event.type === 'shot') memory.misses = event.hit ? 0 : memory.misses + 1; }
+    const took = { sim: times.sim.at(-1) };
+    if (sim.phase !== 'combat' || !sim.enemies.length) foughtAt = sim.clock;
+    for (const event of sim.events) {
+      report.seen[event.type] = (report.seen[event.type] ?? 0) + 1;
+      if (event.type === 'shot') memory.misses = event.hit ? 0 : memory.misses + 1;
+      if (event.type === 'kill' || event.type === 'damage' || (event.type === 'shot' && event.hit)) foughtAt = sim.clock;
+    }
+    if (sim.clock - foughtAt > 60) {
+      problem('the fight stalled for a minute', sim.enemies.slice(0, 5).map(enemy => `${enemy.boss ?? enemy.type} ${enemy.action ?? enemy.state ?? ''} at ${enemy.x.toFixed(1)}, ${enemy.z.toFixed(1)}`).join('; '));
+      foughtAt = sim.clock;
+    }
     const drawn = drawEvery && step % Math.round(drawEvery / dt) === 0;
     t = performance.now();
     try { world.render(sim, dt, input, false, false, !!drawn); world.takeCues(); } catch (error) { problem('view: ' + error.message, error.stack?.split('\n').slice(1, 4).join(' ')); }
-    const view = performance.now() - t;
-    if (!drawn) { times.view.push(view); if (view > 25) slow.push({ at: +sim.clock.toFixed(1), ms: +view.toFixed(0), enemies: sim.enemies.length, events: [...new Set(sim.events.map(event => event.type))].join() }); }
+    took.view = performance.now() - t;
+    if (!drawn) times.view.push(took.view); else took.view = 0;
     if (hud) {
       t = performance.now();
       try { applyEvents(); drawHud(); drawCombatFeedback(!!input.aim); drawMarkers(); drawAttackers(); drawBranches(); } catch (error) { problem('interface: ' + error.message, error.stack?.split('\n').slice(1, 4).join(' ')); }
-      times.hud.push(performance.now() - t);
+      times.hud.push(took.hud = performance.now() - t);
     }
+    const ms = took.sim + took.view + (took.hud ?? 0);
+    if (ms > 25) slow.push({ at: +sim.clock.toFixed(1), ms: Math.round(ms), ...Object.fromEntries(Object.entries(took).map(([part, cost]) => [part, Math.round(cost)])), enemies: sim.enemies.length, events: [...new Set(sim.events.map(event => event.type))].join() });
     if (!mortal) { sim.player.health = Math.max(sim.player.health, 55); for (const node of sim.nodes) node.health = Math.max(node.health, 35); }
     if (step % 15 === 0) {
       const count = inspect(world, sim);
@@ -121,6 +138,6 @@ try {
   }
   const cost = list => { const sorted = [...list].sort((a, b) => a - b); return { mean: +(list.reduce((a, b) => a + b, 0) / list.length).toFixed(2), p50: percentile(sorted, .5), p95: percentile(sorted, .95), p99: percentile(sorted, .99), max: percentile(sorted, 1) }; };
   Object.assign(report, { phase: sim.phase, wave: sim.wave, waves: sim.waves, clock: Math.round(sim.clock), steps: step, wall: Math.round((performance.now() - began) / 1000),
-    cpu: { sim: cost(times.sim), view: cost(times.view), hud: hud ? cost(times.hud) : null }, slow: slow.sort((a, b) => b.ms - a.ms).slice(0, 8), history });
+    cpu: { sim: cost(times.sim), view: cost(times.view), hud: hud ? cost(times.hud) : null }, over50ms: slow.filter(entry => entry.ms > 50).length, slow: slow.sort((a, b) => b.ms - a.ms).slice(0, 8), history });
 } catch (error) { problem('check failed: ' + error.message, error.stack); }
 report.done = true;
