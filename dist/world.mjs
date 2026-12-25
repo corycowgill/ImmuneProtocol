@@ -42,11 +42,11 @@ import { ENEMY_MODELS, animatePathogen, loadEnemyModels, pathogenMotion, setMach
 
 // The rim light per arena, on pathogens and on the weapon in hand: a colour neither the arena's lit
 // ground nor its shadow has, so both outlines stand clear of whatever is behind them. Ice in the
-// red and amber organs (their shadows turn violet), candlelight in the blue ones. The number is its
+// red and amber organs, lilac in the green colon, candlelight in the blue ones. The number is its
 // strength on pathogens.
 const RIM_LIGHTS = {
-  artery: [0xc8e4ff, .9], junction: [0xc8e4ff, .9], heart: [0xc8e4ff, .8], lungs: [0xc8f0ff, .5], stomach: [0xa8e8ff, .6],
-  intestines: [0xa8e8ff, .55], colon: [0xa8e0ff, .6], lymph: [0xffd09c, .55], ear: [0xffd0a0, .55], brain: [0xffdca4, .6],
+  artery: [0xc8e4ff, .9], junction: [0xc8e4ff, .9], heart: [0xc8e4ff, .8], lungs: [0xc8f0ff, .8], stomach: [0xa8e8ff, .9],
+  intestines: [0xa8e8ff, .9], colon: [0xd8c8ff, .9], lymph: [0xffd09c, .7], ear: [0xffd0a0, .85], brain: [0xffdca4, .85],
 };
 import { presets, qualityFor } from './graphics-presets.mjs';
 import { RenderScale } from './render-scale.mjs';
