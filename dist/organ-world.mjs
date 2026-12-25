@@ -869,7 +869,7 @@ export function createOrganEnvironment(area, { membraneMaps, floorHeight, glow, 
     const material = object.material;
     if (!material?.isMeshPhysicalMaterial || !material.map || patched.has(material) || material.transparent) return;
     patched.add(material);
-    patchShell(material, { area, kind: 'wall', detail, sheenTint, sheenStrength: .18 });
+    patchShell(material, { area, kind: 'wall', detail, sheenTint, sheenStrength: .18, foot: .9 });
   });
   return {
     root, maps, updateAirways, updateGastric,

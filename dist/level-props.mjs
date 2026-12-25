@@ -572,6 +572,12 @@ function vesselSheath(root, flow, color) {
     color, transparent: true, opacity: .26, roughness: .2, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false,
     emissive: 0x5a0a10, emissiveIntensity: .3,
   });
+  // It thins to nothing where it turns edge-on: a constant film ends in a ruled line across the sky.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',
+      'diffuseColor.a *= 1.35 * smoothstep(0., .75, abs(dot(nonPerturbedNormal, normalize(vViewPosition))));\n#include <opaque_fragment>');
+  };
+  material.customProgramCacheKey = () => 'vessel-sheath';
   const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 160, flow.radius * 1.35, 18, flow.path.closed), material);
   mesh.renderOrder = 2;
   root.add(mesh);

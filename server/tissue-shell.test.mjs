@@ -3,8 +3,10 @@ import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { baseFloorHeight, floorTint, setTerrainArea, wallGeometry } from '../dist/arena-scene.mjs';
 import { replaceTexture } from '../dist/arena-textures.mjs';
-import { FLOOR_GLSL, GroundShadowMaterial, groundRing, layRing } from '../dist/ground-ring.mjs';
-import { TERRAIN, edgeDistance, pieceTop, terrainFor } from '../dist/terrain.mjs';
+import { FLOOR_GLSL, FLOOR_PADS, GroundShadowMaterial, groundRing, layRing } from '../dist/ground-ring.mjs';
+import { FORM_HEIGHT, NODE_CLEAR, PATH_CLEAR, floorLayout } from '../dist/floor-layout.mjs';
+import { TISSUE_NODES, arenaObstacles } from '../dist/simulation.mjs';
+import { STEP_HEIGHT, TERRAIN, edgeDistance, floorTerrainHeight, pieceTop, terrainFootprints, terrainFor } from '../dist/terrain.mjs';
 import { createTerrainView } from '../dist/terrain-view.mjs';
 
 test('a tissue tile that arrives late reaches every material that already wears it', () => {
@@ -40,14 +42,59 @@ test('contact shadows and node rings follow the floor the suit walks on', () => 
     const x = -60 + i * 3.1, z = 80 - i * 4.3;
     assert.ok(Math.abs(layFloor(x, z) - baseFloorHeight(x, z)) < 1e-9);
   }
-  const shader = { vertexShader: THREE.ShaderLib.basic.vertexShader };
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.basic.vertexShader };
   new GroundShadowMaterial({}).clone().onBeforeCompile(shader);
+  assert.equal(shader.uniforms.floorPads, FLOOR_PADS);
   assert.match(shader.vertexShader, /laid\.y \+= layFloor\(laid\.xz\) - layFloor\(modelMatrix\[3\]\.xz\)/);
 
   const ring = groundRing([[.9, 1], [1, 1]]), position = ring.attributes.position;
   layRing(ring, 12, -30, 2.4, .05, baseFloorHeight);
   for (let i = 0; i < position.count; i++) {
     assert.ok(Math.abs(position.getY(i) - baseFloorHeight(position.getX(i), position.getZ(i)) - .05) < 1e-5);
+  }
+});
+
+test('the floor lies level under every tissue node, for the shaders as for the simulation, and runs back into its swells', () => {
+  for (const area of Object.keys(TISSUE_NODES)) {
+    setTerrainArea(area);
+    const pads = FLOOR_PADS.value.filter(pad => pad.w > 0);
+    assert.equal(pads.length, TISSUE_NODES[area].length, area);
+    TISSUE_NODES[area].forEach(({ x, z }, n) => {
+      const level = baseFloorHeight(x, z);
+      assert.deepEqual([pads[n].x, pads[n].z], [x, z]);
+      assert.equal(pads[n].y, level);
+      let last = level;
+      for (let i = 0; i < 48; i++) {
+        const angle = i / 48 * Math.PI * 2;
+        // The health ring, and the node's roots inside it.
+        for (const reach of [1, 2.5, 3.05, 3.5]) assert.ok(Math.abs(baseFloorHeight(x + Math.cos(angle) * reach, z + Math.sin(angle) * reach) - level) < 1e-9);
+        assert.ok(floorTerrainHeight(terrainFor(area), x + Math.cos(angle) * 3.5, z + Math.sin(angle) * 3.5) < 1e-9, `${area}: no raised ground under the ring`);
+      }
+      // No step anywhere on the way out.
+      for (let reach = 0; reach < 9; reach += .1) {
+        const here = baseFloorHeight(x + reach, z);
+        assert.ok(Math.abs(here - last) < .035, `${area}: a step ${reach.toFixed(1)} m from the node`);
+        last = here;
+      }
+    });
+  }
+  setTerrainArea('artery');
+});
+
+test('the larger forms leave the paths, the node rings and everything solid clear, and are too low to be cover', () => {
+  for (const area of Object.keys(TISSUE_NODES)) {
+    const nodes = TISSUE_NODES[area], obstacles = arenaObstacles(area), keepOff = terrainFootprints(terrainFor(area));
+    const { entry, sites, paths, pathDistance } = floorLayout(area, { nodes, obstacles, keepOff });
+    assert.ok(paths.length >= nodes.length);
+    assert.ok(sites.filter(site => site.big).length > 60, `${area}: large forms`);
+    assert.ok(sites.filter(site => !site.big).length > 200, `${area}: smaller ones`);
+    assert.ok(sites.some(site => site.big && Math.hypot(site.x - entry[0], site.z - entry[1]) < 9), `${area}: something large near the start`);
+    for (const { x, z, r, height } of sites) {
+      assert.ok(height <= FORM_HEIGHT && FORM_HEIGHT < STEP_HEIGHT, 'lower than a step');
+      assert.ok(pathDistance(x, z) >= PATH_CLEAR, `${area}: a form on a path`);
+      for (const node of nodes) assert.ok(Math.hypot(node.x - x, node.z - z) >= NODE_CLEAR + r);
+      for (const [ox, oz, radius] of [...obstacles, ...keepOff]) assert.ok(Math.hypot(ox - x, oz - z) >= radius + r);
+    }
   }
 });
 

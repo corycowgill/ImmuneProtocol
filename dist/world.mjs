@@ -527,12 +527,12 @@ export class World {
       setTerrainArea(this.area);
       shapeFloor(this.room.floor.geometry);
     }
-    const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels, growths, cilia } = this.room;
+    const { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy, tinyVessels } = this.room;
     arteryDetails.visible = this.area === 'artery';
     junctionDetails.visible = junction;
     heartDetails.visible = heart;
-    // The bloodstream's own wall vessels and floor growths; every organ dresses itself.
-    tinyVessels.visible = growths.visible = cilia.visible = !profile;
+    // The bloodstream's own wall vessels; every organ dresses itself.
+    tinyVessels.visible = !profile;
     if (heart && !this.heart) this.heart = this.makeHeart();
     if (this.heart) this.heart.group.visible = heart;
     if (profile && !this.organEnvironments.has(area)) {
@@ -586,6 +586,10 @@ export class World {
           patchShell(baseWall.clone(), { area: this.area, kind: 'wall', detail: this.groundDetail, sheenStrength: .2 }),
           patchShell(baseCanopy.clone(), { area: this.area, kind: 'canopy', detail: this.groundDetail, sheenStrength: .15 }),
         ]);
+        // The heart's ridges and pillars and the junction's lips are the wall's own muscle.
+        for (const root of heart ? [heartDetails] : junction ? [junctionDetails] : []) root.traverse(({ material }) => {
+          if (material?.userData.flesh && !material.userData.shell) patchShell(material, { area: this.area, kind: 'wall', detail: this.groundDetail, sheenStrength: .2, foot: .9 });
+        });
       }
       [floor.material, wall.material, canopy.material] = this.causticFloors.get(this.area);
     }
@@ -599,7 +603,7 @@ export class World {
     this.scene.add(this.terrainView);
     canopy.scale.y = roofScale(this.area);
     // Flesh scatters light: every soft surface of this arena gets the subsurface terms.
-    for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, tinyVessels, growths, cilia, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
+    for (const root of [this.room.floor, this.room.wall, this.room.canopy, arteryDetails, junctionDetails, heartDetails, tinyVessels, this.heart?.group, this.props?.root, this.organEnvironment?.root, this.terrainView]) tissueLight(root);
     this.scene.background.setHex(profile?.background ?? (heart ? 0x26181f : junction ? 0x1d1115 : 0x230f11));
     this.scene.fog.color.setHex(profile?.fog ?? (heart ? 0x44222c : junction ? 0x3a2630 : 0x48262c));
     // Larger arenas need thinner haze so the far side of the chamber still reads.
@@ -1022,9 +1026,6 @@ export class World {
     if (this.groundDetail) this.groundDetail.value = low ? 0 : 1;
     this.weaponKey.castShadow = !low;
     this.weaponKey.shadow.needsUpdate = !low;
-    const { growths, cilia } = this.room;
-    growths.setFraction(low ? 330 / growths.total : preset.detail);
-    cilia.setFraction(low ? 170 / cilia.total : preset.detail);
     const { cells, cellPath, motes } = this.atmosphere;
     this.cellBudget = low ? 35 : Math.round(cellPath.length * preset.particles);
     cells.count = this.cellBudget;

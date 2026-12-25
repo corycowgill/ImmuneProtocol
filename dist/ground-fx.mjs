@@ -3,8 +3,9 @@
 // paintGround() paints two unique textures for each arena as it loads, stretched once over the
 // whole floor so nothing in them repeats:
 //   macro  RGB colour variation: broad blotches, stains and bruises, branching vein networks
-//          (densest around the tissue nodes), worn tracks from the walls to every node, and
-//          healed scars along the walls. 0.5 is neutral; the shader multiplies by twice it.
+//          (densest around the tissue nodes), worn tracks from the walls to every node, the paths
+//          the dressing leaves clear (floor-layout.mjs), and healed scars along the walls. 0.5 is
+//          neutral; the shader multiplies by twice it.
 //   mask   R contact shadow (around obstacles, nodes and the wall base), G where the second
 //          tissue material shows through, B wetness (low ground, puddles, around the nodes),
 //          A a vein mask for the arenas whose vessels glow.
@@ -22,7 +23,8 @@
 import * as THREE from './vendor/three.module.js';
 import { CAUSTIC_GLSL, causticTerm, causticUniforms } from './surface-fx.mjs';
 import { floorHeight, baseFloorHeight, VESSEL_BEAT } from './arena-scene.mjs';
-import { edgeDistance } from './terrain.mjs';
+import { edgeDistance, terrainFootprints } from './terrain.mjs';
+import { floorLayout } from './floor-layout.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 import { bioTexture } from './bio-textures.mjs';
 
@@ -78,6 +80,17 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
     ctx.ellipse(cx, cz, r, r * hx / hz, 0, 0, TAU);
     ctx.fill();
   };
+  // The same, but only round the foot of something: what grows on the floor takes its colour from the
+  // paint beneath it (ground-growth.mjs), so the shade it casts must not lie under its body.
+  const halo = (ctx, width, x, z, radius, color, alpha) => {
+    const cx = px(x, width), cz = pz(z, width), r = Math.max(1, radius * 1.6 * mx(width));
+    const gradient = ctx.createRadialGradient(cx, cz, r * .38, cx, cz, r);
+    gradient.addColorStop(0, rgb(color, 0)); gradient.addColorStop(.36, rgb(color, alpha)); gradient.addColorStop(1, rgb(color, 0));
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.ellipse(cx, cz, r, r * hx / hz, 0, 0, TAU);
+    ctx.fill();
+  };
   const inFloor = () => {
     const a = random() * TAU, r = Math.sqrt(random()) * .97;
     return [Math.cos(a) * CHAMBER[0] * r, Math.sin(a) * CHAMBER[1] * r];
@@ -127,6 +140,19 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
       color.stroke();
     }
   }
+  // The ways between the mission's start and its nodes, trodden smooth and a little paler, between
+  // the larger forms that grow beside them.
+  const layout = floorLayout(area, { nodes, obstacles, keepOff: terrainFootprints(pieces) });
+  for (const [width, alpha] of [[3.2, .1], [2.2, .14], [1.2, .14]]) {
+    color.lineWidth = width * mx(size);
+    color.strokeStyle = rgb([1.34, 1.26, 1.24], alpha);
+    for (const points of layout.paths) {
+      color.beginPath();
+      points.forEach(([x, z], index) => (index ? color.lineTo : color.moveTo).call(color, px(x, size), pz(z, size)));
+      color.stroke();
+    }
+  }
+  for (const site of layout.sites) halo(color, size, site.x, site.z, site.r, palette.stain, .34);
   // Vein networks: branching vessels, densest around the nodes.
   const [veinCanvas, veinMask] = canvas(size / 2);
   veinMask.fillStyle = '#000';
@@ -190,6 +216,8 @@ export function paintGround(area, { nodes = [], obstacles = [], pieces = [], siz
     blob(ao, half, x, z, radius + 1.1, 'rgba(0,0,0,.5)');
   }
   for (const node of nodes) blob(ao, half, node.x, node.z, 4.2, 'rgba(0,0,0,.42)');
+  // The larger forms on the floor sit in their own shade.
+  for (const site of layout.sites) halo(ao, half, site.x, site.z, site.r, [0, 0, 0], .5);
   const [blendCanvas, blend] = canvas(half);
   blend.fillStyle = '#000';
   blend.fillRect(0, 0, half, half);
@@ -337,7 +365,10 @@ const MAP_FRAGMENT = /* glsl */ `
   float groundWet = 0., groundShade = 1., groundBlend = 0., groundFilm = 0.;
   vec4 groundMaskValue = vec4(1., 0., 0., 0.);
   #ifdef USE_MAP
-    vec2 macroUv = (vGroundWorld.xz + groundExtent) / (2. * groundExtent);
+    // On the side of raised ground the paint is laid outward with height: straight down, one line of
+    // it would be drawn out into stripes from the lip to the foot.
+    vec2 macroAt = vGroundWorld.xz + inverseTransformDirection(normalize(vNormal), viewMatrix).xz * vGroundWorld.y;
+    vec2 macroUv = (macroAt + groundExtent) / (2. * groundExtent);
     vec4 macroValue = groundOn > .5 ? texture2D(groundMacro, macroUv) : vec4(.5);
     groundMaskValue = groundOn > .5 ? texture2D(groundMask, macroUv) : vec4(1., 0., 0., 0.);
     float noTileMapIndex = noTileIndex(vMapUv);
@@ -511,7 +542,7 @@ const SHELL_GLSL = NO_TILE_GLSL + /* glsl */ `
   uniform highp sampler3D shellNoiseMap;
   #define NOISE_SIZE ${NOISE_SIZE.toFixed(1)}
   uniform vec3 shellSecond, shellVein, shellGlow, shellInner, sheenTint;
-  uniform float shellWall, shellDetail, sheenStrength, shellTime, shellBeat;
+  uniform float shellWall, shellFoot, shellDetail, sheenStrength, shellTime, shellBeat;
   ${SHELL_HASH}
   // Value noise from a baked lattice (bakeShellNoise): one filtered read in place of eight hashes.
   // The smoothstep between lattice points is applied to the coordinate before the hardware blends.
@@ -590,9 +621,9 @@ const SHELL_MAP = /* glsl */ `
         float bead = (1. - smoothstep(.05, .14, length(vec2(across, (sw.y - head) * 2.2))));
         shellWet = max(shellWet, min(1., rivulet + bead) * smoothstep(-.5, 2.5, sw.y));
       }
-      // Where the wall meets the floor it sits in shadow.
-      albedo *= mix(.45, 1., smoothstep(-.3, 3.2, sw.y));
-      shellThin *= smoothstep(.2, 6., sw.y) * mix(1., .4, smoothstep(9., 20., sw.y));
+      // Where it meets the floor it sits in shadow, over a height of shellFoot metres.
+      albedo *= mix(.45, 1., smoothstep(-.3, shellFoot, sw.y));
+      shellThin *= smoothstep(.06, 1.9, sw.y / shellFoot) * mix(1., .4, smoothstep(9., 20., sw.y));
     } else {
       // Moisture gathers in drips across the canopy.
       shellWet = smoothstep(.62, .82, shellNoise(sw * vec3(.3, .3, .3) + 9.)) * .8;
@@ -648,13 +679,15 @@ const SHELL_FOG = /* glsl */ `
 // Shared clock for the running fluid on every wall (world.mjs advances it).
 export const SHELL_TIME = { value: 0 };
 
-export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4, sheenStrength = .2 }) {
+// `foot`: how high the floor's shadow climbs. The chamber's own wall stands in it to head height;
+// a fold or a hair standing on the floor would be black from end to end.
+export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4, sheenStrength = .2, foot = 3.2 }) {
   const palette = GROUND[area] ?? GROUND.artery;
   const second = typeof document === 'undefined' ? null : bioTexture(palette.surface ?? 'neural', [1, 1]);
   if (second) second.wrapS = second.wrapT = THREE.RepeatWrapping;
   const uniforms = {
     shellSecondMap: { value: second }, shellNoiseMap: { value: noiseTarget?.texture ?? null }, shellDetail: detail,
-    shellWall: { value: kind === 'wall' ? 1 : 0 }, shellTime: SHELL_TIME,
+    shellWall: { value: kind === 'wall' ? 1 : 0 }, shellFoot: { value: foot }, shellTime: SHELL_TIME,
     shellSecond: { value: new THREE.Vector3(...palette.second) },
     shellVein: { value: new THREE.Vector3(...palette.vein) },
     shellGlow: { value: new THREE.Vector3(...(palette.glow ?? [0, 0, 0])) },

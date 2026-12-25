@@ -2,16 +2,16 @@
 // atmosphere, the Capillary Junction inlets and the Heart Valve chamber's dressing, and the tissue nodes with
 // their wounds. World (world.mjs) creates these once and shows the parts each mission needs.
 import * as THREE from './vendor/three.module.js';
-import { JUNCTION_GASH_SITES, JUNCTION_INLETS } from './simulation.mjs';
+import { JUNCTION_GASH_SITES, JUNCTION_INLETS, TISSUE_NODES } from './simulation.mjs';
 import { HEART_OBSTACLES, HEART_VALVES } from './heart-chamber.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 import { ARTERY_VESSELS, ARTERY_VESSEL_SCALE, VESSEL_TIP } from './artery-vessels.mjs';
-import { chunkInstances } from './decor-chunks.mjs';
 import { membraneMaps } from './arena-textures.mjs';
 import { floorTerrainHeight, groundHeight, terrainFor } from './terrain.mjs';
 import { PLAQUE_TINTS } from './terrain-view.mjs';
 import { LOW_MEMORY } from './asset-loading.mjs';
-import { GroundShadowMaterial, groundRing, layRing, shadowGrid } from './ground-ring.mjs';
+import { strand } from './level-props.mjs';
+import { FLOOR_PADS, GroundShadowMaterial, PAD_INNER, PAD_OUTER, groundRing, layRing, shadowGrid } from './ground-ring.mjs';
 
 // A full turn, and the world's up axis.
 export const TAU = Math.PI * 2;
@@ -26,9 +26,23 @@ const LAYOUT_SCALE = 1.45 * ARENA_GROWTH;
 const WALL_HEIGHT = 22;
 
 // The gentle undulation of the tissue floor itself.
-export function baseFloorHeight(x, z) {
+function floorSwell(x, z) {
   return .115 * Math.sin(x * .67 + z * .16) * Math.cos(z * .46)
     + .075 * Math.cos(z * .98 - x * .24) + .035 * Math.sin(x * 2.8 + z * 1.7);
+}
+
+// The same, settling into a level pad under each of the current arena's tissue nodes
+// (ground-ring.mjs FLOOR_GLSL is this formula for shaders).
+let pads = [];
+export function baseFloorHeight(x, z) {
+  let level = floorSwell(x, z);
+  for (const pad of pads) {
+    const dx = x - pad.x, dz = z - pad.z, square = dx * dx + dz * dz;
+    if (square >= PAD_OUTER * PAD_OUTER) continue;
+    const t = Math.max(0, (Math.sqrt(square) - PAD_INNER) / (PAD_OUTER - PAD_INNER));
+    level += (pad.y - level) * (1 - t * t * (3 - 2 * t));
+  }
+  return level;
 }
 
 // The arena whose raised ground (terrain.mjs) the floor currently carries.
@@ -36,6 +50,8 @@ let activeTerrain = [];
 let plaqueTint = PLAQUE_TINTS.artery;
 export function setTerrainArea(area) {
   activeTerrain = terrainFor(area);
+  pads = (TISSUE_NODES[area] ?? []).map(({ x, z }) => ({ x, z, y: floorSwell(x, z) }));
+  FLOOR_PADS.value.forEach((pad, i) => (pads[i] ? pad.set(pads[i].x, pads[i].y, pads[i].z, 1) : pad.set(0, 0, 0, 0)));
   plaqueTint = PLAQUE_TINTS[area] ?? PLAQUE_TINTS.artery;
 }
 
@@ -67,8 +83,10 @@ function wallPosition(angle, height) {
   const ripple = 1 + Math.sin(angle * 7 + height * .23) * .044
     + Math.cos(angle * 13 - height * .28) * .018
     + Math.sin(angle * 3 + height * .18) * .023
-    - wallColumn(angle, height) * .013;
-  const arch = 1 - .22 * (height / 20) ** 3 - .03 * Math.cos(height * 1.12 + angle * 5);
+    - wallColumn(angle, height) * .02;
+  // (Any swell that runs level round the wall reads as a blurred stripe at eye level from across
+  // the chamber, so the wall's own unevenness runs aslant and stays shallow.)
+  const arch = 1 - .22 * (height / 20) ** 3 - .007 * Math.cos(height * .55 + angle * 17 + 2 * Math.sin(angle * 5));
   return new THREE.Vector3(Math.cos(angle) * CHAMBER_WIDTH * ripple * arch, height,
     Math.sin(angle) * CHAMBER_DEPTH * ripple * arch);
 }
@@ -304,6 +322,14 @@ function capillaryTunnel(side, offset) {
   return { geometry, lips };
 }
 
+// Thick muscle is not black in its own shade: blood behind the surface lets a deep red through, as in
+// the walls round it (ground-fx.mjs SHELL_LIGHT). World.setArea gives `flesh` that wall shader too.
+const living = (skin, options) => {
+  const material = skin({ emissive: 0x30080a, ...options });
+  material.userData.flesh = true;
+  return material;
+};
+
 function makeJunction(scene, skin, glow) {
   const junction = new THREE.Group();
   scene.add(junction);
@@ -311,8 +337,8 @@ function makeJunction(scene, skin, glow) {
     color: 0xe1bdb3, side: THREE.DoubleSide, vertexColors: true, roughness: .48,
     clearcoat: .66, clearcoatRoughness: .37, normalScale: new THREE.Vector2(.9, .9),
   });
-  const lip = skin({ color: 0xcd9587, roughness: .43, clearcoat: .61 });
-  const vein = skin({ color: 0xc16662, roughness: .41, clearcoat: .69 });
+  const lip = living(skin, { color: 0xd8a094, roughness: .43, clearcoat: .61 });
+  const vein = living(skin, { color: 0xcf7a72, roughness: .41, clearcoat: .69 });
   const veins = [];
 
   const entrances = [
@@ -370,38 +396,35 @@ function makeJunction(scene, skin, glow) {
 function makeHeartChamber(scene, skin, glow, random) {
   const chamber = new THREE.Group();
   scene.add(chamber);
-  const muscle = skin({ color: 0xad707e, roughness: .58, clearcoat: .62, sheen: .42,
-    sheenColor: 0xed8c87 });
-  const papillary = skin({ color: 0xc07c86, roughness: .52, clearcoat: .66, sheen: .4,
-    sheenColor: 0xf09a92 });
+  const muscle = living(skin, { color: 0xc88890, roughness: .52, clearcoat: .66, sheen: .42, sheenColor: 0xed8c87 });
+  const papillary = living(skin, { color: 0xd08e94, roughness: .5, clearcoat: .66, sheen: .4, sheenColor: 0xf09a92 });
   const tendon = skin({ color: 0xe6b0a8, roughness: .44, clearcoat: .72 });
-  const clot = skin({ color: 0x7a2f3a, roughness: .38, clearcoat: .82, clearcoatRoughness: .2 });
+  const clot = living(skin, { color: 0xa04650, roughness: .38, clearcoat: .82, clearcoatRoughness: .2 });
   const lobe = texturedLobe(1, 31, 19, .20);
   const valveAngles = HEART_VALVES.map(valve => Math.atan2(valve.z / CHAMBER_DEPTH, valve.x / CHAMBER_WIDTH));
-  const nearValve = angle => valveAngles.some(a => Math.abs(Math.atan2(Math.sin(angle - a), Math.cos(angle - a))) < .2);
+  const nearValve = (angle, reach = .2) => valveAngles.some(a => Math.abs(Math.atan2(Math.sin(angle - a), Math.cos(angle - a))) < reach);
 
-  // Trabeculae: heavy muscle ridges round the foot of the wall, just outside the playable floor.
+  // Trabeculae: ridges of muscle that rise out of the floor at the foot of the wall, lean into it
+  // and are lost in it higher up, tied to their neighbours by shorter bridges. Just outside the
+  // playable floor.
   const ridges = [];
-  for (let i = 0; i < 34; i++) {
-    const angle = i / 34 * TAU + (random() - .5) * .08;
-    if (nearValve(angle)) continue;
-    const base = wallPosition(angle, 1);
-    const inset = .86 + random() * .05;
-    const rib = addMesh(chamber, lobe, muscle, new THREE.Vector3(base.x * inset, .4 + random() * 1.2, base.z * inset),
-      [2.2 + random() * 1.4, 2.6 + random() * 2.6, 4.5 + random() * 3]);
-    rib.rotation.set(.08, Math.PI / 2 - angle + (random() - .5) * .4, (random() - .5) * .3);
-    // A trabecular cord climbs the wall above most ribs.
-    if (random() < .7) {
-      const points = [];
-      for (let j = 0; j < 5; j++) {
-        const p = wallPosition(angle + (j - 2) * .02 * (random() - .5), 1.5 + j * 2.4);
-        p.x *= .9 + j * .012;
-        p.z *= .9 + j * .012;
-        points.push(p);
-      }
-      ridges.push(tubeGeometry(points, .45 + random() * .35, .4, 24, 8));
-    }
-  }
+  const onWall = (angle, height, inset) => {
+    const point = wallPosition(angle, Math.max(0, height));
+    return new THREE.Vector3(point.x * inset, height, point.z * inset);
+  };
+  const columns = Array.from({ length: 46 }, (_, i) => ({ angle: (i + (random() - .5) * .5) / 46 * TAU, tall: 6 + random() * 7, foot: 1 + random() * .9, lean: (random() - .5) * .09 }));
+  const columnAt = ({ angle, tall, lean }, t) => onWall(angle + lean * t * t + .006 * Math.sin(t * 6 + angle * 9), -1.4 + (tall + 1.4) * t, .945 + .055 * t ** .6 + (t > .85 ? .03 : 0));
+  columns.forEach((column, i) => {
+    if (nearValve(column.angle)) return;
+    ridges.push(strand([0, .16, .33, .52, .72, .9, 1].map(t => columnAt(column, t)), {
+      radius: t => column.foot * (1.25 - .85 * t) * (1 + .1 * Math.sin(t * 11 + i)), segments: 18, radial: 10, ends: [0, .8], tile: 4.6 }));
+    const next = columns[(i + 1) % columns.length];
+    if (nearValve(next.angle) || random() < .35) return;
+    const from = .28 + random() * .4, to = Math.min(.9, Math.max(.2, from + (random() - .5) * .5));
+    const a = columnAt(column, from), b = columnAt(next, to), middle = a.clone().lerp(b, .5);
+    middle.multiplyScalar(.985).setY(Math.min(a.y, b.y) * .55 + Math.max(a.y, b.y) * .45);
+    ridges.push(strand([a, middle, b], { radius: t => .34 + .5 * Math.abs(t - .5) ** 1.5, segments: 9, radial: 8, tile: 4.6 }));
+  });
   addMesh(chamber, joinTubes(ridges), muscle);
 
   // Papillary muscles: thick fleshy pillars (solid in the simulation) with chordae to the roof.
@@ -485,8 +508,6 @@ export function makeRoom(scene, tile, normal, glow, random) {
 
   const vesselMaterial = addVesselRim(skin({ color: 0xdb7f82, roughness: .4, clearcoat: .78, clearcoatRoughness: .45 }));
   const tinyVesselMaterial = addVesselRim(skin({ color: 0xdf9193, roughness: .32, clearcoat: .68 }));
-  const transform = new THREE.Object3D();
-
   // The great vessels (artery-vessels.mjs, shared with the simulation, which makes the stretches
   // that come down to the floor solid).
   addMesh(arteryDetails, joinTubes(ARTERY_VESSELS.map(greatVessel)), vesselMaterial);
@@ -508,41 +529,6 @@ export function makeRoom(scene, tile, normal, glow, random) {
   }
   const tinyVesselMesh = addMesh(scene, joinTubes(tinyVessels), tinyVesselMaterial);
 
-  const growthMaterial = skin({ color: 0xc88d8f, roughness: .37, clearcoat: .6 });
-  const growths = instanceMesh(scene, texturedLobe(1, 12, 8, .32), growthMaterial, 1700);
-  const patch = new THREE.Vector3();
-  const ciliaGeometry = tubeGeometry([
-    new THREE.Vector3(0, -.2, 0), new THREE.Vector3(.02, .1, .02),
-    new THREE.Vector3(.02, .45, .09), new THREE.Vector3(.12, .69, .16),
-  ], .068, .22, 7, 5);
-  const cilia = instanceMesh(scene, ciliaGeometry, tinyVesselMaterial, 1150);
-
-  for (let i = 0; i < growths.count; i++) {
-    const angle = random() * TAU;
-    const radial = .21 + Math.sqrt(random()) * .76;
-    const x = Math.cos(angle) * (CHAMBER_WIDTH - 2) * radial;
-    const z = Math.sin(angle) * (CHAMBER_DEPTH - 2) * radial;
-    const edge = Math.hypot(x / (CHAMBER_WIDTH - 3), z / (CHAMBER_DEPTH - 3));
-    const size = .035 + random() ** 3 * (edge > .73 ? .92 : .22);
-    patch.set(x, floorHeight(x, z) - size * .24, z);
-    transform.rotation.set(.1, random() * TAU, (random() - .5) * .4);
-    setInstance(growths, i, transform, patch, [size, size * (.48 + random()), size * (.7 + random() * .4)]);
-    growths.setColorAt(i, new THREE.Color().setRGB(.55 + random() * .45, .29 + random() * .61, .33 + random() * .45));
-  }
-
-  for (let i = 0; i < cilia.count; i++) {
-    const angle = random() * TAU;
-    const radial = .27 + Math.sqrt(random()) * .72;
-    const x = Math.cos(angle) * (CHAMBER_WIDTH - 2) * radial;
-    const z = Math.sin(angle) * (CHAMBER_DEPTH - 2) * radial;
-    const edge = Math.hypot(x / (CHAMBER_WIDTH - 3), z / (CHAMBER_DEPTH - 3));
-    const size = .13 + random() ** 2 * (edge > .8 ? 2.35 : .57);
-    patch.set(x, floorHeight(x, z), z);
-    transform.rotation.set((random() - .5) * .5, random() * TAU, (random() - .5) * .58);
-    setInstance(cilia, i, transform, patch, [size, size, size]);
-    cilia.setColorAt(i, new THREE.Color().setRGB(.57 + random() * .42, .46 + random() * .38, .41 + random() * .38));
-  }
-
   const bulb = new THREE.PointLight(0xffb07c, 200, 34, 2);
   bulb.position.set(3.5, 3.8, -30.5);
   arteryDetails.add(bulb);
@@ -558,8 +544,7 @@ export function makeRoom(scene, tile, normal, glow, random) {
   const junctionDetails = makeJunction(scene, skin, glow);
   const heartDetails = makeHeartChamber(scene, skin, glow, random);
   return { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy,
-    tinyVessels: tinyVesselMesh,
-    growths: chunkInstances(growths, { pad: 0 }), cilia: chunkInstances(cilia, { pad: 0 }) };
+    tinyVessels: tinyVesselMesh };
 }
 
 export function makeAtmosphere(scene, glow, random) {
@@ -875,7 +860,7 @@ export function makeTissue(scene, glow, floorNormal, random, secondary = false) 
 // world.mjs updateTissue sets the colour, fill and critical pulse, and `lay` (setArea) drapes the
 // ring over the ground where the node stands: a buried arc would give a wrong reading.
 const RING_RADIUS = 3.05;
-const RING_WIDTH = .16;
+const RING_WIDTH = .16, RING_HALO = .5;
 export function makeHealthRing() {
   const uniforms = {
     ringColor: { value: new THREE.Color(0xc8f794) },
@@ -897,7 +882,7 @@ void main() {
     fragmentShader: `uniform vec3 ringColor;
 uniform float ringFill, ringStrength;
 varying vec2 vPlane;
-const float RADIUS = ${RING_RADIUS.toFixed(3)}, WIDTH = ${RING_WIDTH.toFixed(3)}, CELLS = 40.;
+const float RADIUS = ${RING_RADIUS.toFixed(3)}, WIDTH = ${RING_WIDTH.toFixed(3)}, HALO = ${RING_HALO.toFixed(3)}, CELLS = 40.;
 void main() {
   float distanceOut = abs(length(vPlane) - RADIUS);
   float edge = fwidth(distanceOut) * 1.5;
@@ -909,17 +894,18 @@ void main() {
   float gap = smoothstep(.0, cellEdge + .06, cell) * (1. - smoothstep(.94 - cellEdge, 1., cell));
   float lit = step(turn, ringFill);
   float glow = mix(.13, 1.35, lit) * ringStrength;
-  if (band * gap <= 0.) discard;
-  gl_FragColor = vec4(ringColor * glow * band * gap, 1.);
+  // A soft spill of its light on the tissue either side.
+  float spill = max(0., 1. - distanceOut / HALO);
+  gl_FragColor = vec4(ringColor * glow * (band * gap + .15 * spill * spill), 1.);
 }`,
   });
-  const inner = 1 - 2.4 * RING_WIDTH / RING_RADIUS;
+  const outer = RING_RADIUS + RING_HALO, inner = (RING_RADIUS - RING_HALO) / outer;
   const mesh = new THREE.Mesh(groundRing([[inner, 1], [(1 + inner) / 2, 1], [1, 1]]), material);
   mesh.renderOrder = 1;
   // `root`: the node's group, already placed and turned.
   const lay = root => {
     const c = Math.cos(root.rotation.y), s = Math.sin(root.rotation.y), { x, y, z } = root.position;
-    layRing(mesh.geometry, 0, 0, RING_RADIUS + 1.2 * RING_WIDTH, .06, (px, pz) => floorHeight(x + px * c + pz * s, z - px * s + pz * c) - y);
+    layRing(mesh.geometry, 0, 0, outer, .04, (px, pz) => floorHeight(x + px * c + pz * s, z - px * s + pz * c) - y);
   };
   return { mesh, uniforms, lay };
 }
