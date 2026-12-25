@@ -676,7 +676,8 @@ function makeColon(root, skin, lobe, random, glow) {
   });
   pouches.frustumCulled = false;
   const { phages, colonies } = standsOf('colon');
-  const residue = instances(root, lobe, skin(0xa07c48, { roughness: .78, clearcoat: .2 }), 46, () => {
+  // (Some are 7 m long and met at arm's length: the finer lump.)
+  const residue = instances(root, lobe.large, skin(0xa07c48, { roughness: .78, clearcoat: .2 }), 46, () => {
     const angle = random() * TAU;
     const radial = .86 + random() * .1;
     const size = .5 + random() ** 2 * 2.2;
