@@ -26,6 +26,15 @@ export function configureTile(texture, anisotropy, color = false) {
   return texture;
 }
 
+// Puts another picture into a texture that is already in use, at whatever size it has: every
+// material that wears it, clones included, then shows the new one, with nothing to recompile.
+export function replaceTexture(texture, next) {
+  texture.dispose();
+  texture.copy(next);
+  next.dispose();
+  return texture;
+}
+
 export function glowTexture() {
   return canvasTexture(128, (context, size) => {
     const middle = size / 2;
@@ -54,38 +63,40 @@ export function contactShadowTexture() {
   });
 }
 
-export function cloudTexture() {
-  return canvasTexture(256, (context, size) => {
-    const random = randomSource(506);
-    for (let i = 0; i < 58; i++) {
-      const angle = random() * TAU;
-      const spread = Math.sqrt(random()) * 71;
-      const x = size / 2 + Math.cos(angle) * spread;
-      const y = size / 2 + Math.sin(angle) * spread * 0.83;
-      const radius = 11 + random() * 34;
-      const gradient = context.createRadialGradient(x, y, 0, x, y, radius);
-      gradient.addColorStop(0, 'rgba(255,255,255,.18)');
-      gradient.addColorStop(0.44, 'rgba(255,255,255,.09)');
-      gradient.addColorStop(1, 'rgba(255,255,255,0)');
-      context.fillStyle = gradient;
-      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-    }
-  });
+// Periodic value noise on an n by n lattice, read at (x, y) in tile units (0..1).
+function tileNoise(random, n) {
+  const lattice = Float32Array.from({ length: n * n }, () => random());
+  return (x, y) => {
+    const fx = (x - Math.floor(x)) * n, fy = (y - Math.floor(y)) * n;
+    const x0 = Math.floor(fx) % n, y0 = Math.floor(fy) % n, x1 = (x0 + 1) % n, y1 = (y0 + 1) % n;
+    let tx = fx - Math.floor(fx), ty = fy - Math.floor(fy);
+    tx *= tx * (3 - 2 * tx);
+    ty *= ty * (3 - 2 * ty);
+    const top = lattice[y0 * n + x0] * (1 - tx) + lattice[y0 * n + x1] * tx;
+    return top * (1 - ty) + (lattice[y1 * n + x0] * (1 - tx) + lattice[y1 * n + x1] * tx) * ty;
+  };
 }
 
+// Stands in until the photographed tissue has loaded (and if it never does): matted, folded
+// fibre in the photograph's own colours. The noise is bent by itself, so nothing lines up into
+// rows (a plain sine here once read as wood grain).
 export function fallbackTissue() {
   return canvasTexture(256, (context, size) => {
     const random = randomSource(146);
+    const [bend, sway, body, strand, fine, grain] = [4, 4, 5, 13, 29, 61].map(n => tileNoise(random, n));
     const data = context.createImageData(size, size);
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const folds = Math.sin(TAU * x / size * 4 + Math.sin(TAU * y / size * 3) * 2.2);
-        const fibers = Math.sin(TAU * y / size * 31 + folds * 5 + Math.sin(TAU * x / size * 2));
-        const value = (folds * 0.2 + fibers * 0.23 + random() * 0.46 + 0.26);
+        const u = x / size, v = y / size;
+        const du = (bend(u, v) - .5) * .34, dv = (sway(u, v) - .5) * .34;
+        const folds = body(u + du, v + dv);
+        const crest = 1 - Math.abs(strand(u + dv * 1.6, v + du * 1.6) * 2 - 1);
+        const hairs = 1 - Math.abs(fine(u + du * 2.2, v + dv * 2.2) * 2 - 1);
+        const value = folds * .42 + crest * crest * .3 + hairs * hairs * .16 + grain(u, v) * .12;
         const offset = (y * size + x) * 4;
-        data.data[offset] = 79 + value * 83;
-        data.data[offset + 1] = 24 + value * 39;
-        data.data[offset + 2] = 27 + value * 34;
+        data.data[offset] = 42 + value * 124;
+        data.data[offset + 1] = 6 + value * value * 74;
+        data.data[offset + 2] = 9 + value * value * 68;
         data.data[offset + 3] = 255;
       }
     }
@@ -93,32 +104,50 @@ export function fallbackTissue() {
   });
 }
 
-export function normalFromImage(image, anisotropy) {
+// A tangent-space normal map worked out from a picture's brightness, with the height it was
+// worked out from kept in alpha (the ground reads it as how deep in a crevice a point lies).
+// `size`: 1024 keeps the fibres of the photographed tissue; the generated tile needs only 512.
+export function normalFromImage(image, anisotropy, size = 512) {
   const source = document.createElement('canvas');
-  source.width = source.height = 512;
+  source.width = source.height = size;
   const context = source.getContext('2d', { willReadFrequently: true });
-  context.drawImage(image, 0, 0, 512, 512);
-  const data = context.getImageData(0, 0, 512, 512).data;
-  return configureTile(canvasTexture(512, (target, size) => {
-    const imageData = target.createImageData(size, size);
-    const luminance = (x, y) => {
-      const index = ((y & 511) * size + (x & 511)) * 4;
-      return (data[index] * .55 + data[index + 1] * .32 + data[index + 2] * .13) / 255;
-    };
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const dx = (luminance(x - 2, y) - luminance(x + 2, y)) * 3.8;
-        const dy = (luminance(x, y + 2) - luminance(x, y - 2)) * 3.8;
-        const length = Math.hypot(dx, dy, 1);
-        const index = (y * size + x) * 4;
-        imageData.data[index] = 127.5 * (1 + dx / length);
-        imageData.data[index + 1] = 127.5 * (1 + dy / length);
-        imageData.data[index + 2] = 127.5 * (1 + 1 / length);
-        imageData.data[index + 3] = 255;
-      }
+  // Row 0 of a data texture is its bottom edge; a picture's is its top.
+  context.translate(0, size);
+  context.scale(1, -1);
+  context.drawImage(image, 0, 0, size, size);
+  const data = context.getImageData(0, 0, size, size).data;
+  const height = new Float32Array(size * size);
+  let mean = 0;
+  for (let i = 0; i < height.length; i++) {
+    height[i] = (data[i * 4] * .55 + data[i * 4 + 1] * .32 + data[i * 4 + 2] * .13) / 255;
+    mean += height[i] / height.length;
+  }
+  const mask = size - 1;
+  // The slope over the same stretch of tissue whatever the size, half of it from close
+  // neighbours so a larger map also holds finer relief.
+  const wide = size / 256, near = Math.max(1, wide / 4), spread = 3.8 / 2, close = spread * wide / near;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const row = y * size, up = ((y + wide) & mask) * size, down = ((y - wide) & mask) * size;
+    const nearUp = ((y + near) & mask) * size, nearDown = ((y - near) & mask) * size;
+    for (let x = 0; x < size; x++) {
+      const left = (x - wide) & mask, right = (x + wide) & mask, nearLeft = (x - near) & mask, nearRight = (x + near) & mask;
+      const dx = (height[row + left] - height[row + right]) * spread + (height[row + nearLeft] - height[row + nearRight]) * close;
+      const dy = (height[down + x] - height[up + x]) * spread + (height[nearDown + x] - height[nearUp + x]) * close;
+      const length = Math.sqrt(dx * dx + dy * dy + 1);
+      const index = (row + x) * 4;
+      pixels[index] = 127.5 * (1 + dx / length);
+      pixels[index + 1] = 127.5 * (1 + dy / length);
+      pixels[index + 2] = 127.5 * (1 + 1 / length);
+      pixels[index + 3] = Math.min(255, Math.max(0, 127.5 + (height[row + x] - mean) * 510));
     }
-    target.putImageData(imageData, 0, 0);
-  }), anisotropy);
+  }
+  const texture = configureTile(new THREE.DataTexture(pixels, size, size), anisotropy);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 export function membraneMaps(seed, tint) {
@@ -182,7 +211,7 @@ export function membraneMaps(seed, tint) {
       normals[index] = 127.5 * (1 + dx / length);
       normals[index + 1] = 127.5 * (1 + dy / length);
       normals[index + 2] = 127.5 * (1 + 1 / length);
-      normals[index + 3] = 255;
+      normals[index + 3] = Math.min(255, height[index / 4] * 235);
     }
   }
 

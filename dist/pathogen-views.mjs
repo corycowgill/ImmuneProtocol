@@ -22,7 +22,7 @@ const LASER_FROM = new THREE.Vector3(), LASER_TO = new THREE.Vector3(), LASER_DI
 // Grounds a pathogen with a contact shadow on the floor beneath it. The shadow spreads and fades
 // as the model rises, so height above the floor reads at a glance and hovering species no longer
 // look composited in.
-function placeShadow(world, enemy, view, spread, lift = .1) {
+function placeShadow(world, enemy, view, spread, lift = .045) {
   const radius = enemy.radius || .9;
   const ground = groundLevel(enemy.x, enemy.z, world.clock);
   const height = Math.max(0, view.model.position.y - radius * .8 - ground);
@@ -237,7 +237,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     if (view.rig) {
       updateNanonautView(world, enemy, view, frameDt, reduceMotion, baseFloorHeight(enemy.x, enemy.z));
       dressElite(world, enemy, view, reduceMotion);
-      placeShadow(world, enemy, view, 1.05, .06);
+      placeShadow(world, enemy, view, 1.05);
       continue;
     }
     if (enemy.type === 'colony') {
@@ -252,7 +252,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       view.model.scale.set(1 + throb + view.hit * .07 - view.clench * .03, stretch, 1 + throb + view.hit * .07 - view.clench * .03);
       if (view.attackMembrane) view.attackMembrane.emissiveIntensity = view.membraneIntensity + view.clench * .9 + view.hit * .5;
       if (!reduceMotion) animatePathogen(view.motion, dt, view.clench);
-      placeShadow(world, enemy, view, 1.6, .06);
+      placeShadow(world, enemy, view, 1.6);
       continue;
     }
     if ((enemy.boss || enemy.segmentOf) && enemy.boss !== 'nanobot') {

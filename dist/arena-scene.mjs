@@ -7,9 +7,10 @@ import { HEART_OBSTACLES, HEART_VALVES } from './heart-chamber.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 import { ARTERY_VESSELS, ARTERY_VESSEL_SCALE, VESSEL_TIP } from './artery-vessels.mjs';
 import { chunkInstances } from './decor-chunks.mjs';
-import { cloudTexture, membraneMaps } from './arena-textures.mjs';
+import { membraneMaps } from './arena-textures.mjs';
 import { floorTerrainHeight, groundHeight, terrainFor } from './terrain.mjs';
 import { TERRAIN_LOOKS } from './terrain-view.mjs';
+import { GroundShadowMaterial, groundRing, layRing, shadowGrid } from './ground-ring.mjs';
 
 // A full turn, and the world's up axis.
 export const TAU = Math.PI * 2;
@@ -214,9 +215,18 @@ export function addMesh(group, geometry, material, position, scale) {
   return mesh;
 }
 
-function addVessel(group, material, coordinates, radius, tip = .3) {
-  const points = coordinates.map((point) => new THREE.Vector3(...point));
-  return addMesh(group, tubeGeometry(points, radius, tip), material);
+// One great vessel (artery-vessels.mjs), before the group's stretch. Cut finely enough for its
+// size that a bend runs smoothly and the section reads round, with the tissue laid round it at
+// the floor's own scale.
+function greatVessel({ points, radius }) {
+  const across = Math.max(ARTERY_VESSEL_SCALE[0], ARTERY_VESSEL_SCALE[2]);
+  const path = points.map(point => new THREE.Vector3(...point));
+  const length = path.reduce((sum, point, i) => sum + (i ? point.distanceTo(path[i - 1]) : 0), 0);
+  const geometry = tubeGeometry(path, radius, VESSEL_TIP, THREE.MathUtils.clamp(Math.ceil(length / (radius * 1.2)), 28, 110), radius > .5 ? 16 : 12);
+  const uv = geometry.attributes.uv;
+  const around = Math.max(1, Math.round(TAU * radius * across / 5.2));
+  for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * around);
+  return geometry;
 }
 
 function capillaryTunnel(side, offset) {
@@ -416,23 +426,18 @@ function makeHeartChamber(scene, skin, glow, random) {
 }
 
 export function makeRoom(scene, tile, normal, glow, random) {
-  const surfaces = [];
   const arteryDetails = new THREE.Group();
   scene.add(arteryDetails);
-  const skin = (options) => {
-    const material = new THREE.MeshPhysicalMaterial({
-      map: tile,
-      normalMap: normal,
-      normalScale: new THREE.Vector2(1.1, 1.1),
-      color: 0xffffff,
-      roughness: .47,
-      clearcoat: .54,
-      clearcoatRoughness: .33,
-      ...options,
-    });
-    surfaces.push(material);
-    return material;
-  };
+  const skin = options => new THREE.MeshPhysicalMaterial({
+    map: tile,
+    normalMap: normal,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    color: 0xffffff,
+    roughness: .47,
+    clearcoat: .54,
+    clearcoatRoughness: .33,
+    ...options,
+  });
 
   // A rougher coat on the floor breaks the bulb's reflection into wet sheen instead of a white pool.
   const floor = addMesh(scene, floorGeometry(), skin({ vertexColors: true, roughness: .56, clearcoatRoughness: .52 }));
@@ -473,7 +478,7 @@ export function makeRoom(scene, tile, normal, glow, random) {
 
   // The great vessels (artery-vessels.mjs, shared with the simulation, which makes the stretches
   // that come down to the floor solid).
-  for (const { points, radius } of ARTERY_VESSELS) addVessel(arteryDetails, vesselMaterial, points, radius, VESSEL_TIP);
+  addMesh(arteryDetails, joinTubes(ARTERY_VESSELS.map(greatVessel)), vesselMaterial);
 
   // Seventy small vessels on the walls share one material, so they are drawn as one mesh.
   const tinyVessels = [];
@@ -490,7 +495,7 @@ export function makeRoom(scene, tile, normal, glow, random) {
     }
     tinyVessels.push(tubeGeometry(points, .054 + random() * .1, .15, 15, 5));
   }
-  addMesh(scene, joinTubes(tinyVessels), tinyVesselMaterial);
+  const tinyVesselMesh = addMesh(scene, joinTubes(tinyVessels), tinyVesselMaterial);
 
   const growthMaterial = skin({ color: 0xc88d8f, roughness: .37, clearcoat: .6 });
   const growths = instanceMesh(scene, texturedLobe(1, 12, 8, .32), growthMaterial, 1700);
@@ -541,8 +546,8 @@ export function makeRoom(scene, tile, normal, glow, random) {
 
   const junctionDetails = makeJunction(scene, skin, glow);
   const heartDetails = makeHeartChamber(scene, skin, glow, random);
-  chunkInstances(folds, { pad: 0 });
-  return { surfaces, arteryDetails, junctionDetails, heartDetails, floor, wall, canopy,
+  return { arteryDetails, junctionDetails, heartDetails, floor, wall, canopy,
+    folds: chunkInstances(folds, { pad: 0 }), tinyVessels: tinyVesselMesh,
     growths: chunkInstances(growths, { pad: 0 }), cilia: chunkInstances(cilia, { pad: 0 }) };
 }
 
@@ -609,26 +614,7 @@ export function makeAtmosphere(scene, glow, random) {
   motes.material.customProgramCacheKey = () => 'motes-lamp';
   scene.add(motes);
 
-  const haze = cloudTexture();
-  const clouds = [];
-  const cloudPoints = [
-    [-13, 3.5, -12, 15], [11, 4.3, -19, 12], [4, 3, -26, 20],
-    [7, 4.5, -30, 15], [-4, 3.5, -28, 16], [11, 2.2, -5, 12],
-    [-17, 2.5, 6, 15], [15, 5.1, 11, 15], [-6, 1.6, -11, 10],
-  ];
-  for (let index = 0; index < cloudPoints.length; index++) {
-    const [baseX, y, baseZ, baseSize] = cloudPoints[index];
-    const x = baseX * LAYOUT_SCALE;
-    const z = baseZ * LAYOUT_SCALE;
-    const size = baseSize * 1.3;
-    const cloud = sprite(haze, index > 4 ? 0xb77266 : 0xfac597, size, index > 4 ? .115 : .26);
-    cloud.position.set(x, y, z);
-    cloud.scale.y *= .66;
-    scene.add(cloud);
-    clouds.push({ cloud, x, y, z });
-  }
-
-  return { cells, cellPath, motes, clouds };
+  return { cells, cellPath, motes };
 }
 
 function woundGeometry() {
@@ -738,7 +724,10 @@ function addVesselRim(material) {
       .replace('void main() {', 'uniform vec3 vesselRim;\nuniform float vesselRimStrength, vesselBeat;\nvoid main() {')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float vesselFacing = 1. - saturate(dot(normalize(normal), normalize(vViewPosition)));
-        totalEmissiveRadiance += vesselRim * vesselRimStrength * (.7 + .5 * vesselBeat) * vesselFacing * vesselFacing * vesselFacing;`);
+        // On a vessel only a few pixels across the rim would be a bright dotted line: it fades out.
+        float vesselTurn = dot(normalize(vNormal), normalize(vViewPosition));
+        float vesselThin = 1. - smoothstep(.16, .5, fwidth(vesselTurn));
+        totalEmissiveRadiance += vesselRim * vesselRimStrength * vesselThin * (.7 + .5 * vesselBeat) * vesselFacing * vesselFacing * vesselFacing;`);
   };
   const key = material.customProgramCacheKey?.bind(material);
   material.customProgramCacheKey = () => (key ? key() : '') + '|vessel-rim';
@@ -749,7 +738,7 @@ export function makeTissue(scene, glow, floorNormal, random, secondary = false) 
   const root = new THREE.Group();
   scene.add(root);
   const maps = secondary ? membraneMaps(64939, [224, 189, 180]) : membraneMaps(42618, [235, 182, 165]);
-  const lobe = texturedLobe(1, 40, 29, .14);
+  const lobe = texturedLobe(1, 28, 20, .14);
   const membrane = new THREE.MeshPhysicalMaterial({
     ...maps, color: secondary ? 0xb98489 : 0xbf8175, emissive: 0x5c1e1c, emissiveIntensity: .17,
     roughness: .61, clearcoat: .63, clearcoatRoughness: .28,
@@ -781,8 +770,16 @@ export function makeTissue(scene, glow, floorNormal, random, secondary = false) 
   core.rotation.set(-.18, -.09, secondary ? .23 : -.13);
   const channel = addMesh(core, wound.channel, channelMaterial);
   channel.visible = false;
-  const upper = addMesh(organ, lobe, membrane, new THREE.Vector3(.51, -.08, -.27), [.57, .71, .49]);
-  upper.rotation.set(.18, .2, -.55);
+  // Nothing moves a single lobe, so each node's sacs are one mesh and its scutes and roots another.
+  const place = new THREE.Object3D();
+  const placed = (position, scale) => {
+    place.position.copy(position);
+    place.scale.set(...scale);
+    place.updateMatrix();
+    return lobe.clone().applyMatrix4(place.matrix);
+  };
+  place.rotation.set(.18, .2, -.55);
+  const sacs = [placed(new THREE.Vector3(.51, -.08, -.27), [.57, .71, .49])];
   const glowOrb = sprite(glow, 0x66ffb5, 2.45, .09);
   glowOrb.position.set(-.04, .2, -.25);
   organ.add(glowOrb);
@@ -795,13 +792,12 @@ export function makeTissue(scene, glow, floorNormal, random, secondary = false) 
     const x = Math.cos(angle);
     const z = Math.sin(angle);
     const spread = .58 + random() * .25;
-    const sac = addMesh(organ, lobe, membrane, new THREE.Vector3(x * spread, -.44 + random() * .31, z * spread),
-      [.26 + random() * .18, .42 + random() * .32, .27 + random() * .16]);
-    sac.quaternion.setFromUnitVectors(UP, new THREE.Vector3(x * .8 + z * .19, .67, z * .8 - x * .19).normalize());
-
-    const scute = addMesh(root, lobe, shell, new THREE.Vector3(x * 1.04, -.98 + random() * .12, z * 1.04),
-      [.52 + random() * .27, .22 + random() * .17, .51 + random() * .21]);
-    scute.rotation.y = -angle;
+    place.quaternion.setFromUnitVectors(UP, new THREE.Vector3(x * .8 + z * .19, .67, z * .8 - x * .19).normalize());
+    sacs.push(placed(new THREE.Vector3(x * spread, -.44 + random() * .31, z * spread),
+      [.26 + random() * .18, .42 + random() * .32, .27 + random() * .16]));
+    place.rotation.set(0, -angle, 0);
+    roots.push(placed(new THREE.Vector3(x * 1.04, -.98 + random() * .12, z * 1.04),
+      [.52 + random() * .27, .22 + random() * .17, .51 + random() * .21]));
     const bend = (random() - .5) * .41;
     const reach = 2.04 + random() * .87;
     roots.push(tubeGeometry([
@@ -831,6 +827,8 @@ export function makeTissue(scene, glow, floorNormal, random, secondary = false) 
   addMesh(root, joinTubes(roots), shell);
   addMesh(root, joinTubes(capillaries), membrane);
   addMesh(organ, joinTubes(glowingVeins), fiber);
+  addMesh(organ, joinTubes(sacs), membrane);
+  lobe.dispose();
 
   const polyps = instanceMesh(organ, texturedLobe(1, 8, 6, .27), membrane, 49);
   const transform = new THREE.Object3D();
@@ -850,14 +848,11 @@ export function makeTissue(scene, glow, floorNormal, random, secondary = false) 
   light.position.set(-.8, 1.48, 1.48);
   root.add(light);
 
-  const contact = new THREE.Mesh(new THREE.PlaneGeometry(5.3, 5.3), new THREE.MeshBasicMaterial({
-    color: 0x070101, map: glow, transparent: true, depthWrite: false, opacity: .76,
-  }));
+  const contact = new THREE.Mesh(shadowGrid(5.3, 8), new GroundShadowMaterial({ map: glow, opacity: .76 }));
   contact.rotation.x = -Math.PI / 2;
   contact.position.y = -1.13;
   root.add(contact);
   const ring = makeHealthRing();
-  ring.mesh.position.y = -1.09;
   root.add(ring.mesh);
 
   return { root, organ, core, membrane, fiber, glowOrb, light, channel, wound, ring, opening: 0 };
@@ -865,7 +860,8 @@ export function makeTissue(scene, glow, floorNormal, random, secondary = false) 
 
 // A segmented ring on the floor around a tissue node, lit in the node's HUD colour for the share
 // of integrity it has left, so a node's health reads in the world, not only in the HUD panel.
-// world.mjs updateTissue sets the colour, fill and critical pulse.
+// world.mjs updateTissue sets the colour, fill and critical pulse, and `lay` (setArea) drapes the
+// ring over the ground where the node stands: a buried arc would give a wrong reading.
 const RING_RADIUS = 3.05;
 const RING_WIDTH = .16;
 export function makeHealthRing() {
@@ -874,7 +870,6 @@ export function makeHealthRing() {
     ringFill: { value: 1 },
     ringStrength: { value: 1 },
   };
-  const size = (RING_RADIUS + RING_WIDTH) * 2.2;
   const material = new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
@@ -884,7 +879,7 @@ export function makeHealthRing() {
     polygonOffsetFactor: -3,
     vertexShader: `varying vec2 vPlane;
 void main() {
-  vPlane = position.xy;
+  vPlane = vec2(position.x, -position.z);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
 }`,
     fragmentShader: `uniform vec3 ringColor;
@@ -906,10 +901,15 @@ void main() {
   gl_FragColor = vec4(ringColor * glow * band * gap, 1.);
 }`,
   });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), material);
-  mesh.rotation.x = -Math.PI / 2;
+  const inner = 1 - 2.4 * RING_WIDTH / RING_RADIUS;
+  const mesh = new THREE.Mesh(groundRing([[inner, 1], [(1 + inner) / 2, 1], [1, 1]]), material);
   mesh.renderOrder = 1;
-  return { mesh, uniforms };
+  // `root`: the node's group, already placed and turned.
+  const lay = root => {
+    const c = Math.cos(root.rotation.y), s = Math.sin(root.rotation.y), { x, y, z } = root.position;
+    layRing(mesh.geometry, 0, 0, RING_RADIUS + 1.2 * RING_WIDTH, .06, (px, pz) => floorHeight(x + px * c + pz * s, z - px * s + pz * c) - y);
+  };
+  return { mesh, uniforms, lay };
 }
 
 export function makeJunctionField(group, tissue, glow) {
@@ -924,9 +924,7 @@ export function makeJunctionField(group, tissue, glow) {
   const vessel = tissue.fiber.clone();
   vessel.color.setHex(0x743435);
   const lobe = texturedLobe(1, 24, 14, .17);
-  const contact = new THREE.MeshBasicMaterial({
-    color: 0x100204, map: glow, transparent: true, depthWrite: false, opacity: .59,
-  });
+  const contact = new GroundShadowMaterial({ color: 0x100204, map: glow, opacity: .59 });
   const anchor = new THREE.MeshStandardMaterial({ color: 0x486462, metalness: .58, roughness: .46 });
   const meshWire = new THREE.MeshStandardMaterial({
     color: 0x82b9a4, emissive: 0x4ea58b, emissiveIntensity: .36, metalness: .36, roughness: .49,
@@ -953,8 +951,8 @@ export function makeJunctionField(group, tissue, glow) {
     const sheen = sprite(glow, 0xff4d2b, 1.25, .0);
     sheen.position.set(.03, .01, .49);
     root.add(sheen);
-    const dark = addMesh(root, new THREE.PlaneGeometry(3.3, 2.55), contact,
-      new THREE.Vector3(0, floorHeight(site.x, site.z) - site.y + .018, 0));
+    const dark = addMesh(root, new THREE.PlaneGeometry(3.3, 2.55, 6, 5), contact,
+      new THREE.Vector3(0, floorHeight(site.x, site.z) - site.y + .03, 0));
     dark.rotation.x = -Math.PI / 2;
 
     // The smaller wound bed runs toward the defended node on its side of the chamber.

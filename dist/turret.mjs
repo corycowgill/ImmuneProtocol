@@ -2,6 +2,7 @@ import * as THREE from './vendor/three.module.js';
 import { WEAPON_ACCENTS, WEAPON_FINISHES, normalizeTurretBuild } from './weapon-mods.mjs';
 import { decalTexture, dressShell, makeSkinnable } from './weapon-skins.mjs';
 import { createCharms, stickerTexture } from './arsenal-models.mjs';
+import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 
 const Y = new THREE.Vector3(0, 1, 0);
 
@@ -88,10 +89,7 @@ export function createTurret(glow) {
   const model = new THREE.Group();
   model.visible = false;
 
-  const contact = part(model, new THREE.PlaneGeometry(2.8, 2.8), new THREE.MeshBasicMaterial({
-    color: 0x0c0307, map: glow, opacity: .85, transparent: true, depthWrite: false,
-    polygonOffset: true, polygonOffsetFactor: -2,
-  }), 0, .035, 0);
+  const contact = part(model, shadowGrid(2.8), new GroundShadowMaterial({ map: glow, opacity: .85 }), 0, .045, 0);
   contact.rotation.x = -Math.PI / 2;
   const legs = [];
   for (let i = 0; i < 3; i++) {

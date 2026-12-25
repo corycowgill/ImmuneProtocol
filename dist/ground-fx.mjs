@@ -351,8 +351,12 @@ const NORMAL_FRAGMENT = /* glsl */ `
     vec2 detailDx = dFdx(vNormalMapUv) * 9.4, detailDy = dFdy(vNormalMapUv) * 9.4;
     if (detailFade > .01) {
       vec2 detailUv = vNormalMapUv * 4.7 + .31;
-      vec3 detailN = textureGrad(normalMap, detailUv, detailDx, detailDy).xyz * 2. - 1.;
-      mapN.xy += detailN.xy * .7 * detailFade;
+      vec4 detail = textureGrad(normalMap, detailUv, detailDx, detailDy);
+      mapN.xy += (detail.xy * 2. - 1.) * .7 * detailFade;
+      // The same sample's height (alpha): fine crevices are darker and rougher than the crests, so
+      // the ground stays sharp at the player's feet, where the colour map alone runs out of detail.
+      diffuseColor.rgb *= mix(1., .62 + .76 * detail.a, detailFade);
+      roughnessFactor = clamp(roughnessFactor + (.5 - detail.a) * .22 * detailFade, .05, 1.);
     }
     // Relief varies across the floor (smooth glossy sheets beside rough ridged tissue), and the
     // second tissue and puddles are smoother than the first, so no stretch reads as one pattern.
@@ -568,8 +572,9 @@ const SHELL_NORMAL = /* glsl */ `
     vec2 detailDx = dFdx(vNormalMapUv) * 10.6, detailDy = dFdy(vNormalMapUv) * 10.6;
     if (shellNear > .01) {
       vec2 detailUv = vNormalMapUv * 5.3 + .47;
-      vec3 detailN = textureGrad(normalMap, detailUv, detailDx, detailDy).xyz * 2. - 1.;
-      mapN.xy += detailN.xy * .6 * shellNear;
+      vec4 detail = textureGrad(normalMap, detailUv, detailDx, detailDy);
+      mapN.xy += (detail.xy * 2. - 1.) * .6 * shellNear;
+      diffuseColor.rgb *= mix(1., .62 + .76 * detail.a, shellNear);
     }
     float relief = mix(.35, 1.3, shellNoise(vShellWorld * .05 + 7.)) * mix(1., .5, shellBlend) * mix(1., .45, shellWet);
     mapN.xy *= normalScale * relief;
