@@ -115,6 +115,8 @@ test('the lungs airway, the drained stomach and junction overtime resume where t
   const stomach = new Simulation('stomach');
   stomach.start();
   finishWave(stomach);
+  while (stomach.boostOffer) stomach.step(STEP, {});
+  assert.equal(stomach.gastric.stage, 'intake');
   stomach.gastric.intake.points = stomach.gastric.sealPoints;
   stomach.gastric.stage = 'drain';
   stomach.gastric.drain.points = stomach.gastric.sealPoints;

@@ -131,8 +131,9 @@ function layout(ui, model, view) {
     compact ? { x: x + 8 + i * (cell + 9), y: nodeTop + 5, w: cell, h: 23 } : { x: x + 12, y: nodeTop + 32 + i * 33, w: nodeW - 24, h: 28 });
   });
 
-  // In portrait the tracker sits under the node bars as well.
-  const radar = d.radar ? block({ x: w - right - radarSize - (beside ? 100 : 0), y: compact && portrait ? nodeTop + nodeH + 6 : top + (buttonsShown && !beside ? 52 : 0), w: radarSize, h: radarSize }) : null;
+  // In portrait the tracker sits under the node bars as well. A short phone gives its place to the boosts
+  // while there is one to choose: under both, the cards would reach the crosshair.
+  const radar = d.radar && !(portrait && h < 800 && d.boost && d.supply?.length) ? block({ x: w - right - radarSize - (beside ? 100 : 0), y: compact && portrait ? nodeTop + nodeH + 6 : top + (buttonsShown && !beside ? 52 : 0), w: radarSize, h: radarSize }) : null;
   if (radar) ui.add({ kind: 'radar', ...d.radar, compact }, radar);
   if (!compact && d.score) {
     // One line alone; a squad's scores stand under each other, the team's total last.
@@ -143,7 +144,7 @@ function layout(ui, model, view) {
   }
 
   // ---- under the wave: timed dangers, the most urgent first.
-  // On a wide phone the supply choice needs that room, and it says what is coming itself.
+  // On a wide phone the choice between waves needs that room, and it says what is coming itself.
   const strips = (d.dangers ?? []).slice(0, !compact || portrait ? 2 : d.supply?.length ? 0 : 1);
   const stripW = portrait ? (radar ? radar.x - 10 : w - right) - x : compact ? Math.min(300, w * .36, middle) : 300;
   let y = portrait ? nodeTop + nodeH + 6 : centre.y + centre.h + 6;
@@ -197,7 +198,11 @@ function layout(ui, model, view) {
   }
 
   // ---- the supply choice between waves, or the centre announcement. Never both.
-  if (d.supply?.length) supplyPanel(ui, d, view, { portrait, area, y: portrait ? midY : stackBottom + 2, end: controls && !portrait ? controls.x - 8 : w - right, block });
+  const choiceAt = { portrait, area, y: portrait ? midY : stackBottom + 2, end: controls && !portrait ? controls.x - 8 : w - right, block };
+  // The boosts stand between the panels at the sides; a phone has no room beside them, so there they go under.
+  if (d.supply?.length && d.boost) boostPanel(ui, d, view, { ...choiceAt, y: Math.max(choiceAt.y, compact && squad.length ? leftY : 0),
+    ...!compact && { from: leftY > choiceAt.y ? x + nodeW + 8 : x, end: radar ? radar.x - 8 : choiceAt.end } });
+  else if (d.supply?.length) supplyPanel(ui, d, view, choiceAt);
   else {
     const outro = d.outro, say = outro ?? d.banner;
     const shown = outro ? 1 : say ? bannerEase(d.announcement ?? say.duration, say.duration, state.still) : 0;
@@ -239,6 +244,12 @@ function layout(ui, model, view) {
   }
   ui.add({ ...big(health + '%', compact ? 28 : 46, critical ? '#ffb3a4' : suitColor, { outline: true, pulse: critical }), alpha: suitAlpha }, { x: x + 12, y: h - bottom - (compact ? 40 : 68), w: suitW - 18, h: 48 });
   ui.add({ kind: 'meter', value: health, trail: trail(state, 'suit', health), color: suitColor, text: '', detail: '', segments: compact ? 10 : 20, thick: compact ? 3 : 5, alpha: suitAlpha }, { x: x + 12, y: h - bottom - (compact ? 10 : 14), w: suitW - 24, h: 11 });
+  // The specials it holds, as small marks beside it that light up when one goes off.
+  const marks = d.boosts ?? [], markSize = compact ? 20 : 26;
+  marks.forEach((mark, i) => {
+    const row = compact ? { x: x + suitW + 6 + i % 3 * (markSize + 3), y: h - bottom - markSize - Math.floor(i / 3) * (markSize + 3) } : { x: x + suitW + 8 + Math.floor(i / 3) * (markSize + 4), y: h - bottom - markSize - i % 3 * (markSize + 4) };
+    ui.add({ kind: 'boost', text: '', label: mark.name, icon: mark.icon, color: mark.color, rank: mark.rank, pulse: mark.pulse }, block({ ...row, w: markSize, h: markSize }, 2));
+  });
   const stick = touch ? block({ x: x + 5, y: h - bottom - 141, w: 92, h: 92 }) : null;
   if (d.abilities && !(touch && act.grenade)) abilityTiles(ui, d.abilities, { compact, x, y: suit.y - (compact ? 30 : 54), w: suitW, block, presence });
   if (touch) {
@@ -426,6 +437,40 @@ function supplyPanel(ui, d, { compact, w }, { portrait, area, y, end, block }) {
   if (!noteBeside && !slim) { ui.add(text(note, compact ? 11 : 12, T.muted, { weight: 500, maxLines: 2 }), { x, y: row + 6, w: inner, h: 32 }); row += 6 + Math.min(2, lines(note, inner, measure, compact ? 11 : 12, 500).length) * 16; }
   r.h = row + pad - y;
   ui.draw.splice(start, 0, { ...panel('#ffc888'), rect: block(r) });
+}
+
+// The boosts on offer: three cards, each with its key, its mark, its name and what it does. Side by
+// side, or one under another on an upright phone. It always ends above the crosshair: on a small screen
+// the heading goes first, then the words get smaller. A low window is set as tightly as a phone.
+function boostPanel(ui, d, { compact: phone, w, h }, { portrait, area, y, end, block, from = area.x }) {
+  const compact = phone || h < 660;
+  const { measure } = ui, slim = compact && !portrait, pad = slim ? 6 : compact ? 8 : 14, gap = compact ? 5 : 8;
+  const width = portrait ? area.w : Math.min(phone ? 520 : 640, end - from), inner = width - pad * 2;
+  const across = portrait ? 1 : d.supply.length, cell = (inner - gap * (across - 1)) / across, rows = Math.ceil(d.supply.length / across);
+  const inset = compact ? 9 : 12, mark = compact ? 18 : 24, side = portrait ? 34 : 0, wordsW = cell - inset * 2 - side;
+  const plan = (heading, detailSize) => {
+    const nameSize = Math.min(compact ? 13 : 16, detailSize + 3), cards = d.supply.map((option, i) => {
+      const card = d.boost.cards[i], key = option.key ? 26 : 0, lead = portrait ? 0 : mark + 8, fitted = fitLine(upper(option.text), wordsW - lead - (portrait ? 0 : key), measure, nameSize, 800, 9.5, .3);
+      return { ...card, ...option, detail: card.detail, nameSize: fitted, rows: Math.min(portrait ? 2 : 4, lines(card.detail, wordsW, measure, detailSize, 500).length) };
+    });
+    const top = portrait ? nameSize * 1.2 : Math.max(mark, nameSize * 1.2), most = Math.max(...cards.map(card => card.rows));
+    const high = Math.max(44, (compact ? 7 : 11) + top + (portrait ? 1 : compact ? 3 : 7) + most * detailSize * 1.32 + (compact ? 6 : 11)), head = heading ? compact ? 15 : 22 : 0;
+    return { cards, top, high, head, heading, detailSize, h: pad * 2 + head + rows * high + (rows - 1) * gap + 5 };
+  };
+  const room = h / 2 - (compact ? 16 : 40) - y, sizes = compact ? [11.5, 11, 10.5, 10, 9.5, 9] : [13, 12.5, 12, 11];
+  const tries = [plan(true, sizes[0]), ...sizes.map(size => plan(false, size))], fit = tries.find(item => item.h <= room) ?? tries.at(-1);
+  const r = { x: portrait ? area.x : clamp((w - width) / 2, from, end - width), y, w: width, h: fit.h }, x = r.x + pad;
+  ui.add(panel(T.green), block(r));
+  if (fit.heading) {
+    const size = compact ? 10 : 11, heading = upper('Choose a boost'), headingW = measure(heading, size, 700) + heading.length * 1.4 + 20;
+    ui.add(text(heading, size, T.green, { weight: 700, tracking: 1.4 }), { x, y: y + pad, w: inner, h: 15 });
+    if (measure(d.supplyNote ?? '', size, 500) < inner - headingW) ui.add(text(d.supplyNote, size, T.muted, { weight: 500, align: 'right' }), { x, y: y + pad, w: inner, h: 15 });
+  }
+  const top = y + pad + fit.head;
+  fit.cards.forEach((card, i) => ui.add({ ...card, variant: 'boost', inset, mark, side, top: fit.top, detailSize: fit.detailSize, compact },
+    { x: x + i % across * (cell + gap), y: top + Math.floor(i / across) * (fit.high + gap), w: cell, h: fit.high }));
+  // How long is left to choose. Once it is chosen there is nothing to wait for.
+  if (!d.boost.taken) ui.add({ kind: 'meter', text: '', detail: '', value: d.boost.left, max: 1, color: T.green, thick: 2 }, { x, y: r.y + r.h - pad - 1, w: inner, h: 6 });
 }
 
 const smooth = (value, from, to) => { const t = clamp((value - from) / (to - from), 0, 1); return t * t * (3 - 2 * t); };

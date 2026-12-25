@@ -1521,7 +1521,7 @@ export class World {
           this.impacts.blast(new THREE.Vector3(event.x, event.y, event.z), event.radius);
           this.props?.react(event.x, event.y, event.z, event.radius ?? 5);
         }
-        if (['stun', 'melee', 'throw'].includes(event.type)) this.abilityFx.note(event, reduceMotion);
+        if (['stun', 'melee', 'throw', 'boost'].includes(event.type)) this.abilityFx.note(event, reduceMotion);
         if (event.type === 'turret' && event.stage === 'fire') this.addTurretShot(event, reduceMotion);
         if (event.type === 'turret' && (event.stage === 'deployed' || event.stage === 'redeployed') && !reduceMotion) {
           this.burst(event.x, floorHeight(event.x, event.z) + .11, event.z, 0xb78079, 15, 1.2);

@@ -101,7 +101,7 @@ export const ACHIEVEMENTS = Object.freeze([
   a('no-backup-needed', 'No Backup Needed', 'Win a mission without deploying your auto-turret.', 'silver', 15, 'mastery'),
   a('second-opinion', 'Second Opinion', 'Win a mission after retrying it from a checkpoint.', 'bronze', 10, 'mastery'),
   a('overtime-hero', 'Overtime Hero', 'Hold the Capillary Junction through Overtime.', 'silver', 15, 'mastery'),
-  a('vital-signs', 'Vital Signs', 'Score 75,000 in a single mission.', 'silver', 15, 'mastery'),
+  a('vital-signs', 'Vital Signs', 'Score 50,000 in a single mission.', 'silver', 15, 'mastery'),
   a('off-the-charts', 'Off the Charts', 'Score 100,000 in a single mission.', 'gold', 55, 'mastery', { hidden: true }),
   a('field-tested', 'Field Tested', 'Win a mission with each of the four field upgrades.', 'silver', 15, 'mastery', count('upgrades', FIELD_UPGRADE_IDS.length)),
   a('immune-protocol', 'Immune Protocol', 'Earn every other achievement.', 'platinum', 0, 'mastery'),
@@ -291,7 +291,7 @@ export class AchievementTracker {
             if (run.segments >= 7) this.unlock('worm-has-turned');
           }
           if (event.source === 'turret') { this.add('turretKills'); break; }
-          if (!local || !['player', 'melee', 'grenade', 'stun'].includes(event.source)) break;
+          if (!local || !['player', 'melee', 'grenade', 'stun', 'boost'].includes(event.source)) break;
           this.add('kills');
           if (event.source === 'player' && WEAPON_KILLS[weapon]) this.add('kills:' + weapon);
           if (event.source === 'melee') this.add('kills:melee');
@@ -394,7 +394,7 @@ export class AchievementTracker {
       if (overtimeBonus > 0) this.unlock('overtime-hero');
       if (FIELD_UPGRADE_IDS.includes(upgrade)) this.include('upgrades', upgrade);
     }
-    if (!bossPractice && score >= 75000) this.unlock('vital-signs');
+    if (!bossPractice && score >= 50000) this.unlock('vital-signs');
     if (!bossPractice && score >= 100000) this.unlock('off-the-charts');
     this.flush();
   }

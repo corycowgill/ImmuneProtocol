@@ -560,7 +560,8 @@ function scaledChange(stat, delta, base) {
   return delta;
 }
 
-export function weaponStats(loadout) {
+// `extra`: buffs on top of the charm's, in the same terms (boosts.mjs).
+export function weaponStats(loadout, extra = {}) {
   const selection = normalizeWeaponLoadout(loadout);
   const type = WEAPON_TYPES[selection.weapon];
   const base = type.stats;
@@ -581,17 +582,20 @@ export function weaponStats(loadout) {
     }
   }
   if (base.splashDamage) stats.splashDamage = base.splashDamage * stats.bodyDamage / base.bodyDamage;
-  const buffs = WEAPON_CHARMS[selection.charm].buffs;
+  const buffs = { ...WEAPON_CHARMS[selection.charm].buffs };
+  for (const [stat, amount] of Object.entries(extra)) buffs[stat] = (buffs[stat] ?? 0) + amount;
   const damage = 1 + (buffs.damageScale ?? 0);
   stats.bodyDamage *= damage;
   stats.criticalDamage *= damage;
   stats.splashDamage *= damage;
-  stats.aimCritical *= 1 + (buffs.critScale ?? 0);
-  stats.hipCritical *= 1 + (buffs.critScale ?? 0);
-  stats.reloadSeconds *= 1 + (buffs.reloadScale ?? 0);
-  stats.switchSeconds *= 1 + (buffs.switchScale ?? 0);
+  // Boosts add up over an endless run: a critical zone never covers the whole body, and nothing reloads
+  // or swaps in less than a third of its time.
+  stats.aimCritical = Math.min(Math.max(.7, stats.aimCritical), stats.aimCritical * (1 + (buffs.critScale ?? 0)));
+  stats.hipCritical = Math.min(Math.max(.7, stats.hipCritical), stats.hipCritical * (1 + (buffs.critScale ?? 0)));
+  stats.reloadSeconds *= Math.max(.35, 1 + (buffs.reloadScale ?? 0));
+  stats.switchSeconds *= Math.max(.35, 1 + (buffs.switchScale ?? 0));
   stats.moveSpeed *= 1 + (buffs.moveScale ?? 0);
-  spread *= 1 + (buffs.spreadScale ?? 0);
+  spread *= Math.max(.3, 1 + (buffs.spreadScale ?? 0));
   stats.hipSpread *= Math.max(.2, spread * hipSpread);
   stats.aimSpread *= Math.max(.2, spread * aimSpread);
   stats.magazineScale = 1 + (buffs.magazineScale ?? 0);

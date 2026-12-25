@@ -8,6 +8,7 @@
 // Serve with `npm run profile`; open /__soak?area=artery&seconds=600&budget=55
 //   difficulty=medium  player=rover|anchor  mortal (let the mission be lost)  quality=high
 //   endless            draw=20  third (third-person camera)   hud=0 (skip the interface)
+//   boosts             hold every special boost from the start, so their effects are played too
 //   prepared           go through the loading screen's work first, so first-use costs that the game
 //                      pays there do not show up as slow steps in play (adds a few minutes without a GPU);
 //                      from then on every shader is accounted for: each new one is a freeze in play
@@ -15,6 +16,7 @@ import { World } from './world.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { Simulation } from './simulation.mjs';
 import { applyDifficulty } from './difficulty.mjs';
+import { SPECIAL_BOOSTS } from './boosts.mjs';
 import { session } from './session.mjs';
 import { applyEvents } from './field-events.mjs';
 import { floorHeight } from './arena-scene.mjs';
@@ -111,6 +113,7 @@ try {
   if (query.has('prepared')) { await world.prepareAll([area]); await world.prepareMission(sim); }
   world.setArea(area); world.setWeaponLoadout(sim.weaponLoadout); world.resize(true);
   sim.start(); sim.tutorial = null;
+  if (query.has('boosts')) sim.boosts = [...SPECIAL_BOOSTS];
   Object.assign(session, { sim, world, running: true, ready: true, paused: false, options: {}, audio: { play() {}, update() {} } });
   $('app').inert = false; $('menu').hidden = true; $('startup-load').hidden = true; $('game').hidden = false; $('game').dataset.area = area;
   setObstacles(sim.obstacles);

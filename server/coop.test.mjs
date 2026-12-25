@@ -152,6 +152,38 @@ test('a page off the co-op server finds the public server, waiting while it wake
   assert.equal(await findCoopServer({ origin: 'http://localhost:9000', hostname: 'localhost' }), null);
 });
 
+test('each of two players takes a boost for their own suit, over real sockets', async t => {
+  let simulation;
+  const origin = await localServer(t, { simulation: players => { simulation = new CoopSimulation(players); return simulation; } });
+  const host = await connect(t, origin), guest = await connect(t, origin);
+  host.send({ type: 'create', name: 'Alpha' });
+  const hostSession = await host.take(tagged('session'));
+  guest.send({ type: 'join', code: hostSession.code, name: 'Bravo' });
+  const guestSession = await guest.take(tagged('session'));
+  host.send({ type: 'ready', ready: true }); guest.send({ type: 'ready', ready: true });
+  await Promise.all([host.take(roomPhase('playing')), guest.take(roomPhase('playing'))]);
+  // A choice sent while nothing is offered is ignored.
+  guest.send({ type: 'boost', id: 'cytotoxic' });
+  simulation.clearWave();
+  const offered = message => tagged('state')(message) && message.state.boostOffer?.length === 3;
+  const [hostCards, guestCards] = (await Promise.all([host.take(offered), guest.take(offered)])).map(message => message.state.boostOffer);
+  assert.deepEqual(simulation.suits.map(suit => suit.boosts), [[], []]);
+  // The cards take a choice a moment after they open, so a key already on its way down picks nothing.
+  await delay(500);
+  const hostPick = hostCards[0], guestPick = guestCards.find(id => id !== hostPick);
+  host.send({ type: 'boost', id: hostPick });
+  // Another player cannot be named, and a card that was not dealt does nothing.
+  guest.send({ type: 'boost', id: 'nonsense', playerId: hostSession.id });
+  guest.send({ type: 'boost', id: guestPick });
+  const holds = message => tagged('state')(message) && message.state.boosts.length === 1;
+  const [mine, theirs] = await Promise.all([host.take(holds), guest.take(holds)]);
+  assert.deepEqual([mine.state.boosts, theirs.state.boosts], [[hostPick], [guestPick]]);
+  assert.deepEqual([mine.state.boostTaken, theirs.state.boostTaken], [hostPick, guestPick]);
+  assert.deepEqual(simulation.suits.map(suit => [suit.player.id, suit.boosts]), [[hostSession.id, [hostPick]], [guestSession.id, [guestPick]]]);
+  // Both have chosen: the rest of the break is short.
+  assert.ok(mine.state.boostRemaining < 5 && theirs.state.boostRemaining < 5);
+});
+
 test('shares authoritative combat, reload-safe reconnect, and an unattended wave countdown', async t => {
   let simulation;
   const origin = await localServer(t, {
@@ -413,6 +445,9 @@ test('both co-op suits can complete organ-specific objectives', () => {
   const stomach = deploy('stomach');
   stomach.spawnIndex = stomach.missions[0].species.length;
   stomach.clearWave();
+  // Nobody picks a boost: the basin's next stage starts when the cards close.
+  for (let tick = 0; tick < 300 && stomach.boostOpened != null; tick++) stomach.step(1 / 30);
+  assert.equal(stomach.gastric.stage, 'intake');
   repair(stomach, 0, stomach.gastric.intake);
   assert.equal(stomach.gastric.stage, 'drain');
   repair(stomach, 1, stomach.gastric.drain, 6);
@@ -670,9 +705,9 @@ test('two carried weapons: loadouts, swapping, spread, pellets, rockets and char
   assert.equal(coop.snapshotFor('alpha').weaponLoadout.arsenal.builds, undefined);
 });
 
-test('waves field five times their roster and score is kept per player', () => {
+test('waves field five times their roster, the first mission three, and score is kept per player', () => {
   const artery = new Simulation('artery');
-  assert.deepEqual(artery.missions.map(wave => wave.species.length), [45, 65, 80, 95, 110]);
+  assert.deepEqual(artery.missions.map(wave => wave.species.length), [27, 39, 48, 57, 66]);
   assert.equal(artery.missions[0].species.slice(0, 9).join(), artery.missions[0].species.slice(9, 18).join());
   const lungs = new Simulation('lungs');
   assert.equal(lungs.missions[0].species.length, 55);

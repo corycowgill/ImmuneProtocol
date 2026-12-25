@@ -165,7 +165,6 @@
   "Arenas": "Arenas",
   "Armored front blocks shots": "Su frente blindado bloquea disparos",
   "Armory": "Armería",
-  "Armory opens in": "La armería abre en",
   "Armory sections": "Secciones de la armería",
   "Armory Weapons, parts, skins, decals and charms": "Armería Armas, piezas, aspectos, calcomanías y colgantes",
   "Armour leads tissue attackers. Get an angle on the colony behind it.": "El blindaje encabeza a los atacantes del tejido. Busca ángulo hacia la colonia de detrás.",
@@ -1122,7 +1121,7 @@
   "Once it lands it clings to your visor, smears it, slows you and drains your suit. Bash it off, shoot it point-blank or stun it. It lets go by itself after a few seconds.": "Cuando aterriza, se aferra a tu visor, lo embadurna, te frena y drena tu traje. Quítatelo de un golpe, dispárale a quemarropa o atúrdelo. Se suelta solo tras unos segundos.",
   "Once locked, the tail contracts and drives a needle through the cell wall in a fraction of a second.": "Una vez fijado, la cola se contrae y clava una aguja a través de la pared celular en una fracción de segundo.",
   "One auto-turret placement per mission": "Una autotorreta por misión",
-  "One extra pathogen for every seven (none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "Un patógeno extra por cada siete (ninguno en la Cámara Gástrica, Curva Intestinal, Reservorio Colónico ni Ganglio Linfático), llegando un 10% más rápido",
+  "One extra pathogen for every seven (every two in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "Un patógeno extra por cada siete (cada dos en la primera misión, ninguno en la Cámara Gástrica, Curva Intestinal, Reservorio Colónico ni Ganglio Linfático), llegando un 10% más rápido",
   "One in three pathogens removed from each wave, the rest arriving 30% more slowly": "Se quita uno de cada tres patógenos de cada oleada, y el resto llega un 30% más lento",
   "One Shot, One Cure": "Un Disparo, una Cura",
   "Online co-op": "Cooperativo en línea",
@@ -1415,7 +1414,7 @@
   "Saves on this device": "Partidas en este dispositivo",
   "Score": "Puntos",
   "Score 100,000 in a single mission.": "Consigue 100,000 puntos en una sola misión.",
-  "Score 75,000 in a single mission.": "Consigue 75,000 puntos en una sola misión.",
+  "Score 50,000 in a single mission.": "Consigue 50,000 puntos en una sola misión.",
   "Score by player": "Puntos por jugador",
   "Screamer": "Aullador",
   "SCRIPT": "SCRIPT",
@@ -1991,7 +1990,25 @@
   "throwing arm": "brazo de lanzamiento",
   "Tools": "Herramientas",
   "View models": "Ver modelos",
-  "You can change it at any time in Settings or Operators.": "Puedes cambiarlo cuando quieras en Ajustes u Operadores."
+  "You can change it at any time in Settings or Operators.": "Puedes cambiarlo cuando quieras en Ajustes u Operadores.",
+  "Antibody arc": "Arco de anticuerpos",
+  "Choose a boost": "Elige un potenciador",
+  "Complement cascade": "Cascada del complemento",
+  "Critical kills burst and hurt what is near them.": "Las bajas críticas estallan y dañan lo que tienen cerca.",
+  "Cytokine pulse": "Pulso de citocinas",
+  "Cytotoxic rounds": "Balas citotóxicas",
+  "Dash through pathogens to burn them and throw them aside.": "Atraviesa patógenos con un impulso para quemarlos y apartarlos.",
+  "Each repair pulse strikes the pathogens nearest the tissue.": "Cada pulso de reparación golpea a los patógenos más cercanos al tejido.",
+  "Every third hit arcs on to the nearest pathogen.": "Uno de cada tres impactos salta al patógeno más cercano.",
+  "Kills at close range mend your suit.": "Las bajas a corta distancia reparan tu traje.",
+  "Lasts until the mission ends.": "Dura hasta el final de la misión.",
+  "Left": "Izquierda",
+  "Lysozyme dash": "Impulso de lisozima",
+  "Phagocyte": "Fagocito",
+  "Reloading an empty magazine stuns everything around you.": "Recargar un cargador vacío aturde a todo lo que te rodea.",
+  "Right": "Derecha",
+  "Next surge": "Próxima acometida",
+  "Reload and repair": "Recarga y repara"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} DE 4 ABIERTAS",
@@ -2176,6 +2193,7 @@
   "EXTRACT IN {0}s": "EXTRACCIÓN EN {0} S",
   "NEXT WAVE IN {0}s": "SIGUIENTE OLEADA EN {0} S",
   "OPENS IN {0}s": "SE ABRE EN {0} S",
-  "TEAL {0}": "TURQUESA {0}"
+  "TEAL {0}": "TURQUESA {0}",
+  "{0} · {1} of {2} unlocked": "{0} · {1} de {2} desbloqueados"
  }
 }

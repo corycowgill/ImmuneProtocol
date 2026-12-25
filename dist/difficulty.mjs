@@ -30,7 +30,7 @@ export const DIFFICULTIES = Object.freeze({
     name: 'Hard',
     summary: 'For veterans. Bigger, tougher waves arrive faster and hit harder, and repairs are slower.',
     changes: [
-      'One extra pathogen for every seven (none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster',
+      'One extra pathogen for every seven (every two in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster',
       'Pathogens and the Mega Virus have 15% more health',
       'Tissue takes 10% more damage in two-node arenas, your suit 15% more everywhere (hazards included)',
       'Repair pulses restore 15% less tissue',
@@ -68,8 +68,9 @@ export const MISSION_TUNING = Object.freeze({
   }),
   hard: Object.freeze({
     // The drained basin already sends six flankers and two counterattacks into the final wave.
-    // The opening arena's waves are the densest for their size; Hard's extra suit damage overwhelmed it.
-    artery: Object.freeze({ suitDamage: 1 }),
+    // The opening arena's surges give a suit time to recover on Medium. Hard keeps more of its pathogens,
+    // one more for every two, and leaves less than half the breath between their surges.
+    artery: Object.freeze({ extra: 2, pause: .4 }),
     stomach: Object.freeze({ extra: 0, tissueDamage: 1, cadence: 1.15 }),
     // Pressure waves sweep the bend while the five-fold waves pile onto its nodes.
     intestines: Object.freeze({ extra: 0, tissueDamage: .78, cadence: 1.2, suitDamage: 1 }),
@@ -95,7 +96,7 @@ export function normalizeDifficulty(id) {
 const reinforcement = type => type === 'guard' ? 'virus' : type;
 
 // Thins out (Easy) or reinforces (Hard) a spawn list, keeping each pathogen's lane letter with it.
-function reshapeWave(wave, { cadence, drop, extra }) {
+function reshapeWave(wave, { cadence, drop, extra, pause }) {
   const species = [];
   let lanes = wave.lanes === undefined ? undefined : '';
   wave.species.forEach((type, index) => {
@@ -108,7 +109,7 @@ function reshapeWave(wave, { cadence, drop, extra }) {
       if (lanes !== undefined) lanes += lane;
     }
   });
-  return { ...wave, cadence: wave.cadence * cadence, species, ...(lanes === undefined ? {} : { lanes }) };
+  return { ...wave, ...(pause === undefined ? {} : { pause }), cadence: wave.cadence * cadence, species, ...(lanes === undefined ? {} : { lanes }) };
 }
 
 // Capillary Junction waves are timed surges. The first pathogen of each surge carries its forecast,

@@ -165,7 +165,6 @@
   "Arenas": "戰場",
   "Armored front blocks shots": "正面裝甲可擋子彈",
   "Armory": "軍械庫",
-  "Armory opens in": "軍械庫開放倒數",
   "Armory sections": "軍械庫分區",
   "Armory Weapons, parts, skins, decals and charms": "軍械庫 武器、配件、造型、貼花與掛飾",
   "Armour leads tissue attackers. Get an angle on the colony behind it.": "裝甲單位率領組織攻擊者。找好角度攻擊其後的菌落。",
@@ -1122,7 +1121,7 @@
   "Once it lands it clings to your visor, smears it, slows you and drains your suit. Bash it off, shoot it point-blank or stun it. It lets go by itself after a few seconds.": "一旦撲中，它就會扒在你的面罩上，糊滿黏液，拖慢你的速度並持續消耗你的防護服。用肘擊把它甩開、近距離射擊或用暈眩彈震開它。幾秒後它也會自己鬆開。",
   "Once locked, the tail contracts and drives a needle through the cell wall in a fraction of a second.": "一旦鎖定，尾部便會收縮，在零點幾秒內把一根針刺穿細胞壁。",
   "One auto-turret placement per mission": "每個任務可放置一次自動砲塔",
-  "One extra pathogen for every seven (none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "每七個病原體額外增加一個（胃腔、腸道彎段、結腸儲庫與淋巴結除外），出現速度加快 10%",
+  "One extra pathogen for every seven (every two in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "每七個病原體額外增加一個（首個任務為每兩個，胃腔、腸道彎段、結腸儲庫與淋巴結除外），出現速度加快 10%",
   "One in three pathogens removed from each wave, the rest arriving 30% more slowly": "每波減少三分之一病原體，其餘出現速度減慢 30%",
   "One Shot, One Cure": "一槍一治",
   "Online co-op": "線上合作",
@@ -1415,7 +1414,7 @@
   "Saves on this device": "此裝置上的存檔",
   "Score": "得分",
   "Score 100,000 in a single mission.": "單個任務得分達到 100,000。",
-  "Score 75,000 in a single mission.": "單個任務得分達到 75,000。",
+  "Score 50,000 in a single mission.": "單個任務得分達到 50,000。",
   "Score by player": "各玩家得分",
   "Screamer": "尖嘯者",
   "SCRIPT": "SCRIPT",
@@ -1991,7 +1990,25 @@
   "throwing arm": "投擲手臂",
   "Tools": "工具",
   "View models": "檢視模型",
-  "You can change it at any time in Settings or Operators.": "你可以隨時在「設定」或「幹員」中更改。"
+  "You can change it at any time in Settings or Operators.": "你可以隨時在「設定」或「幹員」中更改。",
+  "Antibody arc": "抗體電弧",
+  "Choose a boost": "選擇一項強化",
+  "Complement cascade": "補體級聯",
+  "Critical kills burst and hurt what is near them.": "爆擊擊殺會爆裂並傷害附近的目標。",
+  "Cytokine pulse": "細胞激素脈衝",
+  "Cytotoxic rounds": "細胞毒性彈",
+  "Dash through pathogens to burn them and throw them aside.": "疾衝穿過病原體，將其灼傷並撞開。",
+  "Each repair pulse strikes the pathogens nearest the tissue.": "每次修復脈衝都會打擊離組織最近的病原體。",
+  "Every third hit arcs on to the nearest pathogen.": "每第三次命中會跳向最近的病原體。",
+  "Kills at close range mend your suit.": "近距離擊殺會修補戰甲。",
+  "Lasts until the mission ends.": "持續到任務結束。",
+  "Left": "左",
+  "Lysozyme dash": "溶菌酶疾衝",
+  "Phagocyte": "吞噬細胞",
+  "Reloading an empty magazine stuns everything around you.": "空彈匣換彈會眩暈周圍的一切。",
+  "Right": "右",
+  "Next surge": "下一波湧入",
+  "Reload and repair": "換彈並修復"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0}/4 已開啟",
@@ -2176,6 +2193,7 @@
   "EXTRACT IN {0}s": "{0} 秒後撤離",
   "NEXT WAVE IN {0}s": "{0} 秒後下一波",
   "OPENS IN {0}s": "{0} 秒後開啟",
-  "TEAL {0}": "青綠 {0}"
+  "TEAL {0}": "青綠 {0}",
+  "{0} · {1} of {2} unlocked": "{0} · 已解鎖 {1}/{2}"
  }
 }

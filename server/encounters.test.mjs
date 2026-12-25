@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Simulation, SPECIES } from '../dist/simulation.mjs';
+import { ENDLESS_ARTERY, Simulation, SPECIES } from '../dist/simulation.mjs';
+import { applyEndless } from '../dist/endless.mjs';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { CAMPAIGN_AREAS } from '../dist/coop-protocol.mjs';
 import { applyDifficulty } from '../dist/difficulty.mjs';
-import { ENCOUNTER_PATTERNS, ENCOUNTER_RULES, stepEncounters } from '../dist/encounters.mjs';
+import { ENCOUNTER_PATTERNS, ENCOUNTER_RULES, SURGES, stepEncounters } from '../dist/encounters.mjs';
 import { AIWorld } from '../dist/tactical-ai.mjs';
 
 const DT = 1 / 30;
@@ -217,4 +218,45 @@ test('splitter descendants keep their group identity and delay the clear announc
   sim.clock += DT; stepEncounters(sim, DT); assert.notEqual(pack.stage, 'clear');
   for (const child of [...sim.enemies]) sim.hitEnemy(child, 1e5, false, child, 'turret');
   sim.clock += DT; stepEncounters(sim, DT); assert.equal(pack.stage, 'clear');
+});
+
+test('the first mission comes in three growing surges, and no group is split between two', () => {
+  for (const difficulty of ['easy', 'medium', 'hard']) for (let wave = 1; wave <= 5; wave++) for (const seed of [3, 17, 40]) {
+    const sim = fixture('artery', wave, seed, difficulty), { slots, packs } = sim.encounterPlan;
+    const sizes = SURGES.shares.map((_, k) => slots.filter(slot => slot.surge === k).length);
+    assert.ok(sizes[0] >= 4 && sizes[0] <= sizes[1] + 3 && sizes[2] > sizes[0], difficulty + wave + ' ' + sizes);
+    for (const pack of packs) assert.equal(new Set(slots.filter(slot => packs[slot.pack] === pack).map(slot => slot.surge)).size, 1);
+    slots.forEach((slot, i) => { if (i) assert.ok(slot.surge >= slots[i - 1].surge); });
+    sim.ai.dispose();
+  }
+  // Other arenas, and Endless in this one, keep one stream.
+  const colon = fixture('colon', 2); assert.ok(colon.encounterPlan.slots.every(slot => slot.surge === undefined));
+  const endless = applyEndless(new Simulation('artery', { encounterSeed: 17 })); endless.start();
+  assert.ok(endless.encounterPlan.slots.every(slot => slot.surge === undefined));
+  assert.equal(endless.missions[0].species.length, ENDLESS_ARTERY[0].species.length); assert.equal(ENDLESS_ARTERY[0].species.length, 45);
+});
+
+test('the next surge waits for a cleared field to breathe, and for nobody longer than its limit', () => {
+  // The pause between the surges: how long after the last arrival, or after the field was cleared.
+  for (const kill of [true, false]) {
+    const sim = fixture('artery', 2), gaps = []; let last = 0, lulls = 0;
+    trace(sim, 120, { kill, each(events, spawns) {
+      if (spawns.length > last) {
+        const { slots } = sim.encounterPlan ?? {}, slot = slots?.[last];
+        if (last && slot?.surge > slots[last - 1].surge) gaps.push(spawns[last].time - spawns[last - 1].time);
+        last = spawns.length;
+      }
+      if (sim.lull != null) { lulls++; assert.ok(sim.lull <= SURGES.breath); }
+    } });
+    assert.equal(gaps.length, 2, 'two pauses in a wave');
+    // A group whose warning is not over yet may hold its arrival a little longer.
+    for (const gap of gaps) assert.ok(kill ? gap >= SURGES.breath - DT * 2 && gap < SURGES.breath + 3 : gap >= SURGES.longest - DT * 2 && gap < SURGES.longest + 6, kill + ' ' + gaps);
+    assert.ok(lulls > 0, 'and the screen counts it down');
+  }
+});
+
+test('Hard fields more in the first mission than Medium does, and Easy less', () => {
+  const size = difficulty => { const sim = fixture('artery', 1, 17, difficulty), total = sim.missions.reduce((sum, wave) => sum + wave.species.length, 0); sim.ai.dispose(); return total; };
+  const [easy, medium, hard] = ['easy', 'medium', 'hard'].map(size);
+  assert.ok(easy < medium * .75 && hard > medium * 1.3, [easy, medium, hard].join(' '));
 });

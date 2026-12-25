@@ -165,7 +165,6 @@
   "Arenas": "एरीना",
   "Armored front blocks shots": "कवच वाला अगला हिस्सा गोलियाँ रोकता है",
   "Armory": "आर्मरी",
-  "Armory opens in": "आर्मरी खुलेगी",
   "Armory sections": "आर्मरी विभाग",
   "Armory Weapons, parts, skins, decals and charms": "आर्मरी हथियार, पार्ट्स, स्किन, डेकल और चार्म",
   "Armour leads tissue attackers. Get an angle on the colony behind it.": "कवचधारी ऊतक हमलावरों के आगे है। उसके पीछे की कॉलोनी पर सही कोण से वार करें।",
@@ -1122,7 +1121,7 @@
   "Once it lands it clings to your visor, smears it, slows you and drains your suit. Bash it off, shoot it point-blank or stun it. It lets go by itself after a few seconds.": "एक बार उतरते ही यह आपके वाइज़र से चिपक जाता है, उसे लिथेड़ देता है, आपको धीमा करता है और आपका सूट खाली करता है। वार करके हटाएँ, बिल्कुल पास से गोली मारें या स्टन करें। कुछ सेकंड बाद यह खुद छोड़ देता है।",
   "Once locked, the tail contracts and drives a needle through the cell wall in a fraction of a second.": "जकड़ने के बाद पूँछ सिकुड़ती है और पल भर में कोशिका भित्ति के आर-पार एक सुई घुसा देती है।",
   "One auto-turret placement per mission": "हर मिशन में एक बार ऑटो-टरेट लगाना",
-  "One extra pathogen for every seven (none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "हर सात पर एक अतिरिक्त रोगाणु (आमाशय कक्ष, आंत मोड़, कोलन जलाशय या लिम्फ नोड में नहीं), 10% तेज़ी से आते हैं",
+  "One extra pathogen for every seven (every two in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "हर सात पर एक अतिरिक्त रोगाणु (पहले मिशन में हर दो पर; आमाशय कक्ष, आंत मोड़, कोलन जलाशय या लिम्फ नोड में नहीं), 10% तेज़ी से आते हैं",
   "One in three pathogens removed from each wave, the rest arriving 30% more slowly": "हर वेव से तीन में से एक रोगाणु हटाया गया, बाक़ी 30% धीमे आते हैं",
   "One Shot, One Cure": "एक शॉट, एक इलाज",
   "Online co-op": "ऑनलाइन को-ऑप",
@@ -1415,7 +1414,7 @@
   "Saves on this device": "इस डिवाइस पर सेव",
   "Score": "स्कोर",
   "Score 100,000 in a single mission.": "एक ही मिशन में 100,000 स्कोर करें।",
-  "Score 75,000 in a single mission.": "एक ही मिशन में 75,000 स्कोर करें।",
+  "Score 50,000 in a single mission.": "एक ही मिशन में 50,000 स्कोर करें।",
   "Score by player": "खिलाड़ी के अनुसार स्कोर",
   "Screamer": "स्क्रीमर",
   "SCRIPT": "SCRIPT",
@@ -1991,7 +1990,25 @@
   "throwing arm": "फेंकने वाली बाँह",
   "Tools": "टूल",
   "View models": "मॉडल देखें",
-  "You can change it at any time in Settings or Operators.": "आप इसे कभी भी सेटिंग्स या ऑपरेटर में बदल सकते हैं।"
+  "You can change it at any time in Settings or Operators.": "आप इसे कभी भी सेटिंग्स या ऑपरेटर में बदल सकते हैं।",
+  "Antibody arc": "एंटीबॉडी आर्क",
+  "Choose a boost": "एक बूस्ट चुनें",
+  "Complement cascade": "कॉम्प्लिमेंट कैस्केड",
+  "Critical kills burst and hurt what is near them.": "क्रिटिकल किल फटकर आस-पास वालों को नुकसान पहुँचाती हैं।",
+  "Cytokine pulse": "साइटोकाइन पल्स",
+  "Cytotoxic rounds": "साइटोटॉक्सिक राउंड",
+  "Dash through pathogens to burn them and throw them aside.": "रोगाणुओं के बीच से डैश करके उन्हें जलाएँ और हटाएँ।",
+  "Each repair pulse strikes the pathogens nearest the tissue.": "हर मरम्मत पल्स ऊतक के सबसे पास के रोगाणुओं पर वार करती है।",
+  "Every third hit arcs on to the nearest pathogen.": "हर तीसरा हिट सबसे पास के रोगाणु पर कूदता है।",
+  "Kills at close range mend your suit.": "पास से की गई किल आपके सूट की मरम्मत करती हैं।",
+  "Lasts until the mission ends.": "मिशन ख़त्म होने तक रहता है।",
+  "Left": "बाएँ",
+  "Lysozyme dash": "लाइसोज़ाइम डैश",
+  "Phagocyte": "फ़ैगोसाइट",
+  "Reloading an empty magazine stuns everything around you.": "ख़ाली मैगज़ीन रीलोड करने पर आस-पास सब स्टन हो जाते हैं।",
+  "Right": "दाएँ",
+  "Next surge": "अगला उफान",
+  "Reload and repair": "रीलोड और मरम्मत करें"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} / 4 खुले",
@@ -2176,6 +2193,7 @@
   "EXTRACT IN {0}s": "{0} से. में निकासी",
   "NEXT WAVE IN {0}s": "अगली वेव {0} से. में",
   "OPENS IN {0}s": "{0} से. में खुलेगा",
-  "TEAL {0}": "टील {0}"
+  "TEAL {0}": "टील {0}",
+  "{0} · {1} of {2} unlocked": "{0} · {2} में से {1} अनलॉक"
  }
 }

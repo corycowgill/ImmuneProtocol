@@ -422,7 +422,8 @@ export class BrowserUiBindings {
         return { key: feed.swapOnly && active ? '✓' : feed.weaponKeys[i], name: content(item.lastElementChild), active };
       }).filter(slot => slot.name),
       turret: content(this.get('turret-status-value')),
-      supply: supply && !supply.hidden ? [...supply.querySelectorAll('[data-junction-supply]')].map(el => ({ ...control(el), text: content(el.querySelector('span')), label: content(el.querySelector('span')), key: touch ? '' : content(el.querySelector('kbd')) })) : [],
+      boost: feed.boost, boosts: feed.boosts,
+      supply: supply && !supply.hidden ? [...supply.querySelectorAll('[data-junction-supply]')].filter(el => !el.hidden).map(el => ({ ...control(el), text: content(el.querySelector('span')), label: content(el.querySelector('span')), key: touch ? '' : content(el.querySelector('kbd')) })) : [],
       supplyNote: content(this.get('junction-supply-note')),
       scope: this.get('scope-overlay')?.dataset.visible === 'true',
       spread: parseFloat(this.get('reticle')?.style.getPropertyValue('--offset')) || 8,

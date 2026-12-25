@@ -165,7 +165,6 @@
   "Arenas": "Arenen",
   "Armored front blocks shots": "Gepanzerte Front blockt Schüsse",
   "Armory": "Waffenkammer",
-  "Armory opens in": "Waffenkammer öffnet in",
   "Armory sections": "Bereiche der Waffenkammer",
   "Armory Weapons, parts, skins, decals and charms": "Waffenkammer Waffen, Teile, Skins, Decals und Anhänger",
   "Armour leads tissue attackers. Get an angle on the colony behind it.": "Panzerung führt die Gewebeangreifer an. Such dir einen Winkel auf die Kolonie dahinter.",
@@ -1122,7 +1121,7 @@
   "Once it lands it clings to your visor, smears it, slows you and drains your suit. Bash it off, shoot it point-blank or stun it. It lets go by itself after a few seconds.": "Sobald sie landet, klammert sie sich an dein Visier, verschmiert es, bremst dich und saugt deinen Anzug aus. Schlag sie weg, schieß aus nächster Nähe oder betäube sie. Nach ein paar Sekunden lässt sie von selbst los.",
   "Once locked, the tail contracts and drives a needle through the cell wall in a fraction of a second.": "Ist sie eingerastet, zieht sich der Schwanz zusammen und treibt in Sekundenbruchteilen eine Nadel durch die Zellwand.",
   "One auto-turret placement per mission": "Ein Auto-Geschütz-Einsatz pro Mission",
-  "One extra pathogen for every seven (none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "Ein zusätzlicher Erreger pro sieben (nicht in Magenkammer, Darmschlinge, Kolonreservoir oder Lymphknoten), 10 % schneller",
+  "One extra pathogen for every seven (every two in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster": "Ein zusätzlicher Erreger pro sieben (in der ersten Mission pro zwei, nicht in Magenkammer, Darmschlinge, Kolonreservoir oder Lymphknoten), 10 % schneller",
   "One in three pathogens removed from each wave, the rest arriving 30% more slowly": "Jeder dritte Erreger fällt pro Welle weg, der Rest kommt 30 % langsamer",
   "One Shot, One Cure": "Ein Schuss, eine Heilung",
   "Online co-op": "Online-Koop",
@@ -1415,7 +1414,7 @@
   "Saves on this device": "Spielstände auf diesem Gerät",
   "Score": "Punkte",
   "Score 100,000 in a single mission.": "Hol 100.000 Punkte in einer einzigen Mission.",
-  "Score 75,000 in a single mission.": "Hol 75.000 Punkte in einer einzigen Mission.",
+  "Score 50,000 in a single mission.": "Hol 50.000 Punkte in einer einzigen Mission.",
   "Score by player": "Punkte pro Spieler",
   "Screamer": "Kreischer",
   "SCRIPT": "SCRIPT",
@@ -1991,7 +1990,25 @@
   "throwing arm": "Wurfarm",
   "Tools": "Werkzeuge",
   "View models": "Modelle ansehen",
-  "You can change it at any time in Settings or Operators.": "Du kannst sie jederzeit unter Einstellungen oder Operatoren ändern."
+  "You can change it at any time in Settings or Operators.": "Du kannst sie jederzeit unter Einstellungen oder Operatoren ändern.",
+  "Antibody arc": "Antikörperbogen",
+  "Choose a boost": "Wähle eine Verstärkung",
+  "Complement cascade": "Komplementkaskade",
+  "Critical kills burst and hurt what is near them.": "Kritische Abschüsse platzen und verletzen, was in der Nähe ist.",
+  "Cytokine pulse": "Zytokinpuls",
+  "Cytotoxic rounds": "Zytotoxische Munition",
+  "Dash through pathogens to burn them and throw them aside.": "Dashe durch Erreger, um sie zu verätzen und beiseitezuwerfen.",
+  "Each repair pulse strikes the pathogens nearest the tissue.": "Jeder Reparaturimpuls trifft Erreger nahe am Gewebe.",
+  "Every third hit arcs on to the nearest pathogen.": "Jeder dritte Treffer springt auf den nächsten Erreger über.",
+  "Kills at close range mend your suit.": "Abschüsse aus der Nähe flicken deinen Anzug.",
+  "Lasts until the mission ends.": "Hält bis zum Ende der Mission.",
+  "Left": "Links",
+  "Lysozyme dash": "Lysozym-Dash",
+  "Phagocyte": "Phagozyt",
+  "Reloading an empty magazine stuns everything around you.": "Das Nachladen eines leeren Magazins betäubt alles um dich herum.",
+  "Right": "Rechts",
+  "Next surge": "Nächster Ansturm",
+  "Reload and repair": "Nachladen und reparieren"
  },
  "templates": {
   "· {0} OF 4 OPEN": "· {0} VON 4 OFFEN",
@@ -2176,6 +2193,7 @@
   "EXTRACT IN {0}s": "EXTRAKTION IN {0} S",
   "NEXT WAVE IN {0}s": "NÄCHSTE WELLE IN {0} S",
   "OPENS IN {0}s": "ÖFFNET IN {0} S",
-  "TEAL {0}": "TÜRKIS {0}"
+  "TEAL {0}": "TÜRKIS {0}",
+  "{0} · {1} of {2} unlocked": "{0} · {1} von {2} freigeschaltet"
  }
 }

@@ -83,6 +83,11 @@ test('open valves spit at their wound and spew spores; destroying every colony a
   const sim = heart();
   sim.patrolIndex = Infinity;
   Object.assign(sim.player, { x: 0, z: 0 });
+  // The valves keep shut while the suit may choose a boost.
+  while (sim.boostOffer) {
+    sim.step(DT, {});
+    assert.equal(sim.valve.open, 0);
+  }
   const before = sim.nodes.map(node => node.health);
   let spew = 0;
   let spit = 0;

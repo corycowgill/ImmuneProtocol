@@ -17,6 +17,7 @@ import { DANGER, LANE_COLORS, nodeColor } from './ui-theme.mjs';
 import { clearSegment } from './ai-navigation.mjs';
 import { session } from './session.mjs';
 import { ABILITIES } from './abilities.mjs';
+import { BOOSTS, BOOST_BREAK } from './boosts.mjs';
 import { actionKey, padActionKey } from './keybinds.mjs';
 import { byId, isTouch, pad, clamp, setText } from './dom.mjs';
 import { missionName } from './mission-text.mjs';
@@ -64,6 +65,7 @@ export const touchTurret = byId('touch-turret');
 export const junctionSupply = byId('junction-supply');
 const junctionSupplyNote = byId('junction-supply-note');
 export const supplyButtons = [...document.querySelectorAll('[data-junction-supply]')];
+const supplyNames = supplyButtons.map(button => button.querySelector('span').textContent);
 export const branches = { left: { name: 'AMBER' }, right: { name: 'TEAL' } };
 
 let outroSecond = 0;
@@ -129,8 +131,36 @@ function drawValve(valve) {
   if (adds) wave.notes.push(adds + ' FLANK ' + (adds === 1 ? 'THREAT' : 'THREATS'));
 }
 
+// The boosts on offer take the same three buttons as the junction's support options, so its keys, the
+// D-pad and touch choose them too. Returns whether there are any.
+const BOOST_PULSE = .6;
+function drawBoosts() {
+  const { boostOffer: offer, boostTaken: taken, boostRemaining, boosts, clock } = session.sim;
+  hudFeed.boosts = [...new Set(boosts ?? [])].filter(id => BOOSTS[id]?.special).map(id => ({ id, name: BOOSTS[id].name, icon: BOOSTS[id].icon, color: BOOSTS[id].color,
+    rank: boosts.filter(held => held === id).length, pulse: clamp(1 - (clock - (hudFeed.boostPulses.get(id) ?? -Infinity)) / BOOST_PULSE, 0, 1) }));
+  // Cards from a newer server that this build does not know are left out.
+  const cards = offer?.every(id => BOOSTS[id]) ? offer.map(id => BOOSTS[id]) : null;
+  hudFeed.boost = cards?.length ? { cards, taken: taken != null, left: clamp(boostRemaining / BOOST_BREAK.open, 0, 1) } : null;
+  if (!hudFeed.boost) return false;
+  supplyButtons.forEach((button, i) => {
+    const card = cards[i];
+    setHidden(button, !card);
+    if (!card) return;
+    setText(button.querySelector('span'), card.name);
+    const pressed = String(taken === offer[i]);
+    if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
+    const disabled = taken != null && taken !== offer[i];
+    if (button.disabled !== disabled) button.disabled = disabled;
+  });
+  setText(junctionSupplyNote, 'Lasts until the mission ends.');
+  hudFeed.forecast = null;
+  setHidden(junctionSupply, false);
+  return true;
+}
+
 // The junction's supply choice between waves, and what the next wave brings.
 export function drawJunctionStatus() {
+  if (drawBoosts()) return;
   const { area, phase, settling, junctionForecast: forecast } = session.sim;
   const planning = area === 'junction' && phase === 'intermission' && !settling && !!forecast;
   setHidden(junctionSupply, !planning);
@@ -138,8 +168,10 @@ export function drawJunctionStatus() {
     translate(group.branch === 'left' ? 'Amber' : 'Teal') + ': ' + translate(group.threat)).join('  →  ') } : null;
   if (!planning) return;
   const choice = session.sim.junctionSupply;
-  for (const button of supplyButtons) {
+  for (const [i, button] of supplyButtons.entries()) {
     const option = button.dataset.junctionSupply;
+    setHidden(button, false);
+    setText(button.querySelector('span'), supplyNames[i]);
     const pressed = String(option === choice);
     if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
     const disabled = session.sim.junctionSupplyLocked;
@@ -163,9 +195,9 @@ function nodeStatus(node) {
 const DANGERS = new Set(['FAILED', 'GASH', 'UNDER ATTACK', 'CRITICAL']);
 const inDanger = state => DANGERS.has(state);
 
-// Shown between the last kill of a wave and the wave-clear / armory or mission report.
+// Shown between the last kill of a wave and the break after it, or the mission report.
 function drawWaveOutro() {
-  const { outro, phase, valve, airway, area, wave } = session.sim;
+  const { outro, phase, valve, airway, wave } = session.sim;
   if (!outro || (phase !== 'combat' && !valve && !airway)) {
     outroSecond = 0;
     hudFeed.outro = null;
@@ -175,7 +207,7 @@ function drawWaveOutro() {
   // A boss that fell last has the first half of the countdown (field-events.mjs startCountdown).
   hudFeed.outro = hudFeed.banner?.fall && outro.remaining > outro.duration / 2 ? null : {
     title: final ? 'AREA SECURED' : 'WAVE ' + pad(wave) + ' CLEARED',
-    detail: final ? 'Mission report in' : area === 'junction' || session.onlineRun ? 'Regroup in' : 'Armory opens in',
+    detail: final ? 'Mission report in' : 'Regroup in',
     seconds: count, fraction: clamp(outro.remaining / outro.duration, 0, 1), tone: 'good',
   };
   if (count !== outroSecond) {
@@ -255,7 +287,9 @@ export function drawTurretHud() {
 
 // Timed dangers, most urgent first: the organ's own hazard and the junction's next surge.
 function drawThreats() {
-  const { organ, boss, phase, junctionSurge: surge, area } = session.sim, list = hudFeed.threats = [];
+  const { organ, boss, phase, junctionSurge: surge, area, boostOffer, lull } = session.sim, list = hudFeed.threats = [];
+  // Their clocks wait while there is a boost to choose, and the panel needs the room.
+  if (boostOffer) return;
   if (organ && boss?.state !== 'defeated' && (phase === 'combat' || phase === 'intermission')) {
     // During the lull it counts down to the hazard itself, through its warning.
     const quiet = organ.phase === 'recovery', lead = quiet && !boss ? ORGAN_MISSIONS[area].hazard.warning : 0;
@@ -265,6 +299,8 @@ function drawThreats() {
   }
   if (surge) list.push({ id: 'surge', label: surge.nodeName, detail: surge.threat, seconds: seconds(surge.remaining),
     fraction: drained('surge', surge.at + surge.branch, surge.remaining), color: LANE_COLORS[surge.branch], quiet: surge.remaining > 8, urgent: surge.remaining <= 3 });
+  // The breath between two surges of the first mission, which is the time to reload and repair.
+  if (lull != null) list.push({ id: 'lull', label: 'Next surge', detail: 'Reload and repair', seconds: seconds(lull), fraction: drained('lull', session.sim.wave, lull), color: '#ffca96', quiet: true, urgent: false });
   if (list.length > 1) list.sort((a, b) => a.quiet - b.quiet);
 }
 
@@ -367,7 +403,8 @@ function gastricPanel() {
 export function resetHud() {
   succeeded = false;
   hudFeed.bannersNext.length = 0;
-  Object.assign(hudFeed, { score: null, banner: null, outro: null, prompt: null, special: null, training: null, hint: null, forecast: null });
+  Object.assign(hudFeed, { score: null, banner: null, outro: null, prompt: null, special: null, training: null, hint: null, forecast: null, boost: null });
+  hudFeed.boostPulses.clear();
   hudFeed.hits.length = 0;
   outroSecond = 0;
   nodeHitUntil.clear();

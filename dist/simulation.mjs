@@ -18,6 +18,7 @@ import { suitSolids, climbable, solidSpan, solidTopAt, raySolids } from './solid
 import { HAZARD_CLEARANCE, RESONANCE_CLEARANCE, groundHeight, onMovingGround, terrainFor, terrainFootprints } from './terrain.mjs';
 import { companionOf, createDrone, stepDrones, toggleDrone } from './companions.mjs';
 import { CROUCH, abilityState, dodges, knockBack, moveAbilities, settleOnTerrain, restockThrowables, throwItems, updateThrowables, useMelee } from './abilities.mjs';
+import { BOOST_BREAK, boostBuffs, boostDash, boostHit, boostKill, boostReload, boostRepair, closeOffer, freshBoosts, knownBoosts, offerBoosts } from './boosts.mjs';
 import {
   DEFAULT_WEAPON_STATS, WEAPON_SLOTS, TURRET_BASE, SEALER_BASE, legacyWeaponLoadout, normalizeTurretBuild, turretStats, loadoutInSlot, magazineCapacity, normalizeWeaponLoadout,
   otherSlot, weaponStats,
@@ -136,9 +137,11 @@ const TUTORIAL_ATTACKER_HEALTH = 34;
 const GUARD_FRONT_THRESHOLD = .55;
 
 // Every wave fields five times its authored roster, so the field is nearly overrun; encounters can
-// regroup ordinary arrivals.
+// regroup ordinary arrivals. The first mission fields three: five made it the campaign's longest by far,
+// and lost to it most of those who had never played.
 export const WAVE_SCALE = 5;
-export const extendRoster = roster => Array.from({ length: WAVE_SCALE }, () => roster).flat();
+export const FIRST_MISSION_SCALE = 3;
+export const extendRoster = (roster, times = WAVE_SCALE) => Array.from({ length: times }, () => roster).flat();
 // The Grip Phage is authored once per wave, but a wave fields its roster five times over: only
 // the first GRIP_PER_WAVE stay Grip Phages and the rest are ordinary viruses, so a wave brings a
 // couple of them rather than a swarm.
@@ -148,7 +151,7 @@ export function thinGrips(species) {
   return species.map(type => type === 'latcher' && ++grips > GRIP_PER_WAVE ? 'virus' : type);
 }
 
-const MISSIONS = [
+const ARTERY_WAVES = [
   { cadence: 1.55, species: ['virus', 'virus', 'virus', 'spore', 'virus', 'virus', 'spore', 'virus', 'virus'] },
   { cadence: 1.30, species: ['virus', 'spore', 'virus', 'bacillus', 'virus', 'nanonaut', 'bacillus', 'virus', 'virus', 'spore', 'virus', 'bacillus', 'spore'] },
   { cadence: 1.05, species: ['spore', 'virus', 'bacillus', 'latcher', 'rogue-bot', 'nanonaut', 'bacillus', 'virus', 'bacillus', 'spore', 'virus', 'bacillus', 'virus', 'spore', 'virus', 'bacillus'] },
@@ -156,7 +159,10 @@ const MISSIONS = [
   { cadence: 0.76, species: ['bacillus', 'spore', 'virus', 'filovirus', 'nanonaut', 'phage', 'bacillus', 'rogue-bot', 'bacillus', 'latcher', 'spore', 'filovirus', 'spore', 'bacillus', 'phage', 'spore', 'crawler', 'bacillus', 'virus', 'blister', 'bacillus', 'virus'] },
 ];
 
-for (const mission of MISSIONS) mission.species = thinGrips(extendRoster(mission.species));
+// They arrive in surges with a breath between them (SURGES in encounters.mjs).
+const MISSIONS = ARTERY_WAVES.map(wave => ({ ...wave, species: thinGrips(extendRoster(wave.species, FIRST_MISSION_SCALE)), surges: true }));
+// Endless keeps the artery's full field, in one stream: a run there is meant to end in being overrun.
+export const ENDLESS_ARTERY = ARTERY_WAVES.map(wave => ({ ...wave, species: thinGrips(extendRoster(wave.species)) }));
 
 const SURGE_SPACING = .68;
 const JUNCTION_NODE_INDEX = { left: 0, right: 1 };
@@ -471,7 +477,7 @@ function lowSceneryNear(solids, x, z) {
 
 export class Simulation {
   constructor(area = 'artery', {
-    tutorial = false, upgrades = [], bossPractice = false, weaponLoadout, weaponMod = 'standard', ai = {}, encounterSeed,
+    tutorial = false, upgrades = [], bossPractice = false, weaponLoadout, weaponMod = 'standard', ai = {}, encounterSeed, boosts = true,
   } = {}) {
     this.organMission = Object.hasOwn(ORGAN_MISSIONS, area) ? ORGAN_MISSIONS[area] : null;
     this.area = this.organMission || area === 'heart' || area === 'junction' ? area : 'artery';
@@ -493,6 +499,8 @@ export class Simulation {
     this.missions = this.organMission?.waves ?? (this.area === 'heart' ? HEART_MISSIONS : this.area === 'junction' ? JUNCTION_MISSIONS : MISSIONS);
     this.hasTutorial = tutorial && this.area === 'artery';
     this.bossPractice = bossPractice && this.area === 'brain';
+    // Whether suits are offered boosts (boosts.mjs). Not in practice against one boss.
+    this.boostsOn = boosts && !this.bossPractice;
     const activeUpgrades = !this.hasTutorial && Array.isArray(upgrades) ? upgrades : [];
     this.baseMagazineSize = activeUpgrades.includes('deep-magazine') ? FIELD_UPGRADES['deep-magazine'].magazineSize : RULES.magazine;
     this.repairAmount = activeUpgrades.includes('fast-sealer') ? FIELD_UPGRADES['fast-sealer'].repairAmount : REPAIR_PER_CYCLE;
@@ -509,7 +517,7 @@ export class Simulation {
     const previous = suit.weaponLoadout;
     const previousReload = suit.weapon.reloadSeconds;
     suit.weaponLoadout = Object.freeze(normalizeWeaponLoadout(value));
-    suit.configuredWeapon = weaponStats(suit.weaponLoadout);
+    suit.configuredWeapon = weaponStats(suit.weaponLoadout, boostBuffs(suit.boosts));
     const { player, magazineSize } = suit;
     suit.slotAmmo ??= {};
     if (previous.slot !== suit.weaponLoadout.slot || previous.weapon !== suit.weaponLoadout.weapon) {
@@ -523,6 +531,62 @@ export class Simulation {
     player.ammo = Math.min(player.ammo, magazineSize);
     if (player.ammo === magazineSize) suit.reloading = 0;
     else if (suit.reloading > 0) suit.reloading *= suit.weapon.reloadSeconds / previousReload;
+  }
+
+  // A suit picks one of the cards in front of it (boosts.mjs): it counts for every weapon the suit
+  // carries, from now to the end of the mission. A full magazine stays full if it just grew.
+  takeBoost(id, suit = this) {
+    if (!suit.boostOffer?.includes(id) || suit.boostTaken || this.clock - suit.boostSince < BOOST_BREAK.settle) return false;
+    const { player } = suit, full = player.ammo >= suit.magazineSize;
+    suit.boosts = [...suit.boosts, id];
+    suit.boostTaken = id;
+    suit.boostCloses = this.clock + BOOST_BREAK.shown;
+    this.setWeaponLoadout(suit.weaponLoadout, suit);
+    if (full) player.ammo = suit.magazineSize;
+    const { x, y, z } = player;
+    // The choice comes in between two steps: the next one sends it out with its own events.
+    this.waiting.push({ type: 'boost', stage: 'take', id, x, y, z, ...(player.id != null ? { playerId: player.id } : {}) });
+    return true;
+  }
+
+  // Opens the cards for every suit. `hold` is a pause made for them at the start of a mission that has
+  // no other: its clocks wait (see stepBoosts) until the cards are closed.
+  openBoosts(hold = false) {
+    if (!this.boostsOn || this.tutorial) return false;
+    for (const suit of this.squadSuits()) offerBoosts(this, suit);
+    this.boostOpened = this.clock;
+    this.boostHold = hold ? BOOST_BREAK.open : 0;
+    return true;
+  }
+
+  closeBoosts() {
+    this.boostOpened = null;
+    this.boostHold = 0;
+    for (const suit of this.squadSuits()) closeOffer(suit);
+  }
+
+  // Seconds the cards may still take, wherever the pause they are in comes from.
+  get boostRemaining() {
+    return this.boostOpened == null ? 0 : this.phase === 'intermission' ? this.intermission : this.boostHold;
+  }
+
+  // Shuts each suit's cards a moment after its choice, and the pause once every suit has made one. A
+  // suit whose player has dropped holds nobody up.
+  stepBoosts(dt) {
+    if (this.boostOpened == null) return;
+    for (const suit of this.squadSuits()) if (suit.boostTaken && this.clock >= suit.boostCloses) closeOffer(suit);
+    const choosing = this.activeSuits().some(suit => suit.boostOffer && !suit.boostTaken);
+    if (this.phase === 'intermission') {
+      if (!choosing) this.intermission = Math.min(this.intermission, Math.max(BOOST_BREAK.least, BOOST_BREAK.usual - (this.clock - this.boostOpened)));
+      return;
+    }
+    if (!(this.boostHold > 0)) return;
+    if (!choosing) this.boostHold = Math.min(this.boostHold, BOOST_BREAK.shown);
+    this.boostHold = Math.max(0, this.boostHold - dt);
+    // The junction's surges and the heart's valves and patrols keep their distance from "now".
+    this.waveStartedAt += dt;
+    this.heldTime += dt;
+    if (this.boostHold === 0) this.closeBoosts();
   }
 
   // Brings out the other carried weapon. It can't fire until the swap finishes.
@@ -621,7 +685,7 @@ export class Simulation {
     }
     if (this.phase !== 'combat') return null;
     const surge = this.junctionWave?.surges[this.junctionSurgeIndex];
-    return surge ? { ...surge, remaining: Math.max(0, surge.at - (this.clock - this.waveStartedAt)) } : null;
+    return surge ? { ...surge, remaining: Math.max(0, surge.at - (this.clock - this.waveStartedAt)) + this.boostHold } : null;
   }
 
   get overtimeForecast() {
@@ -669,6 +733,12 @@ export class Simulation {
     } : null;
     this.phase = 'ready';
     this.tutorial = null;
+    Object.assign(this, freshBoosts());
+    this.boostOpened = null;
+    this.boostHold = 0;
+    // Time the mission's own clocks have waited for a choice at its start.
+    this.heldTime = 0;
+    this.configuredWeapon = weaponStats(this.weaponLoadout);
     this.player = {
       x: this.valve ? HEART_ENTRY.x : 0, y: 1.7, z: this.valve ? HEART_ENTRY.z : grow(this.area === 'junction' ? 20 : 26), yaw: 0, pitch: 0,
       health: RULES.health, ammo: this.magazineSize, score: 0, kills: 0,
@@ -684,7 +754,7 @@ export class Simulation {
     this.kills = 0;
     this.pickups = [];
     this.field = null;
-    this.encounter = null;
+    this.encounter = this.lull = null;
     this.encounterPlan = null;
     this.nextPickupId = 1;
     this.bossArrived = false;
@@ -734,6 +804,7 @@ export class Simulation {
     this.colony = null;
     this.spewed = new Set();
     this.events = [];
+    this.waiting = [];
     this.organCycle = 0;
     this.organNextDamage = 0;
     this.nanonautCover = null;
@@ -755,6 +826,9 @@ export class Simulation {
     }
     if (this.bossPractice) this.wave = this.missions.findIndex(mission => mission.boss);
     this.beginWave();
+    // Neither mission has a break of its own to choose in: the heart is one long wave, and the
+    // junction's breaks go to its own support options.
+    if (this.valve || this.area === 'junction') this.openBoosts(true);
     if (this.valve) {
       this.startHeart();
       return;
@@ -771,6 +845,7 @@ export class Simulation {
   }
 
   beginWave() {
+    this.closeBoosts();
     this.checkpoint = this.captureCheckpoint();
     this.wave += 1;
     this.phase = 'combat';
@@ -815,7 +890,7 @@ export class Simulation {
   }
 
   clearWave() {
-    this.encounter = null;
+    this.encounter = this.lull = null;
     this.encounterPlan = null;
     this.projectiles.length = 0;
     this.pickups = [];
@@ -842,7 +917,8 @@ export class Simulation {
     const junction = this.area === 'junction';
     this.intermission = junction ? JUNCTION_BREAK_TIME : INTERMISSION_TIME;
     this.restoreSuitHealthAfterWave(junction ? 12 : 18);
-    if (this.gastric) startGastric(this);
+    if (!junction && this.openBoosts()) this.intermission = BOOST_BREAK.open;
+    else if (this.gastric) startGastric(this);
   }
 
   // Everything a retry needs to resume at the start of the wave about to begin (or of the
@@ -857,8 +933,9 @@ export class Simulation {
       score: this.score,
       kills: this.kills,
       nodes: Object.fromEntries(this.nodes.map(node => [node.id, node.health])),
-      suits: this.squadSuits().map(({ player, turret, turretCharges }) => ({
+      suits: this.squadSuits().map(({ player, turret, turretCharges, boosts, lastBoostOffer }) => ({
         id: player.id ?? null, health: player.health, score: player.score ?? 0, kills: player.kills ?? 0,
+        boosts: [...boosts], lastBoostOffer: lastBoostOffer && [...lastBoostOffer],
         turretCharges, turret: turret ? { x: turret.x, y: turret.y, z: turret.z, yaw: turret.yaw, pitch: turret.pitch, build: turret.build } : null,
       })),
       turretCharges: this.turretCharges,
@@ -920,6 +997,13 @@ export class Simulation {
       player.health = Math.max(RULES.health / 2, record.health);
       player.score = record.score;
       player.kills = record.kills;
+      // Boosts earned up to here come back with it (checkpoints from before there were any have none).
+      suit.boosts = knownBoosts(record.boosts);
+      suit.lastBoostOffer = knownBoosts(record.lastBoostOffer);
+      if (suit.boosts.length) {
+        this.setWeaponLoadout(suit.weaponLoadout, suit);
+        player.ammo = suit.magazineSize;
+      }
       // Each suit's own turret comes back where it stood (solo keeps its copy on the mission too).
       if (Number.isFinite(record.turretCharges)) suit.turretCharges = record.turretCharges;
       if (record.turret !== undefined && player.id != null) {
@@ -951,7 +1035,7 @@ export class Simulation {
   }
 
   endMission(outcome, reason) {
-    this.encounter = null;
+    this.encounter = this.lull = null;
     this.encounterPlan = null;
     if (outcome === 'won' && this.overtime && !this.overtimeBonus) {
       this.overtimeBonus = JUNCTION_OVERTIME.bonus;
@@ -990,6 +1074,7 @@ export class Simulation {
     this.carryTurret(!!input.carry);
     useMelee(this, this, input, dt);
     throwItems(this, this, input, dt);
+    boostDash(this, this);
     const repairing = this.updateRepair(dt, input.repair);
     this.updateRifle(dt, input, repairing);
   }
@@ -1001,10 +1086,12 @@ export class Simulation {
   }
 
   step(dt, input = {}) {
-    this.events = [];
+    this.events = this.waiting;
+    this.waiting = [];
     if (this.extractionPending || (this.phase !== 'combat' && this.phase !== 'intermission')) return;
     dt = clamp(dt, 0, 0.1);
     this.clock += dt;
+    this.stepBoosts(dt);
     for (const node of this.nodes) node.underAttack = false;
     if (this.valve) {
       this.updateValves();
@@ -1062,14 +1149,19 @@ export class Simulation {
       return;
     }
 
-    if (this.phase === 'intermission' && !this.gastric) {
+    // The stomach goes on into its next stage without a break; it gets one while there are cards to choose.
+    if (this.phase === 'intermission' && (!this.gastric || this.boostOpened != null)) {
       if (this.settling && this.gash) return;
       if (this.settling && this.tissue === RULES.tissue) {
         this.intermission = Math.min(this.intermission, JUNCTION_EXTRACT_DELAY);
       }
       this.intermission = Math.max(0, this.intermission - dt);
       if (this.intermission === 0) {
-        if (!this.settling) this.beginWave();
+        if (this.gastric) {
+          this.closeBoosts();
+          this.intermission = INTERMISSION_TIME;
+          startGastric(this);
+        } else if (!this.settling) this.beginWave();
         else if (this.overtime) this.endMission('won');
         else this.openExtractionChoice();
       }
@@ -1269,7 +1361,7 @@ export class Simulation {
   }
 
   updateOrgan(dt) {
-    if (this.phase !== 'combat' && !this.gastric) {
+    if (this.phase !== 'combat' && (!this.gastric || this.boostOpened != null)) {
       this.organ.remaining = this.intermission + this.organMission.hazard.recovery;
       return;
     }
@@ -1378,7 +1470,7 @@ export class Simulation {
     let open = 0;
     for (const valve of this.valve.valves) {
       const layout = HEART_VALVES[valve.index];
-      const { open: opened, elapsed, remaining, duration } = valveBeat(layout, this.clock);
+      const { open: opened, elapsed, remaining, duration } = valveBeat(layout, this.clock - this.heldTime);
       const phase = opened ? 'open' : 'closed';
       const transition = opened ? clamp(Math.min(elapsed, remaining) / VALVE_LEAFLET_TIME, 0, 1) : 0;
       valve.remaining = remaining;
@@ -1485,7 +1577,7 @@ export class Simulation {
   }
 
   spawnHeartPatrol() {
-    if (this.patrolIndex >= HEART_PATROL.length || this.clock < 2.3 + this.patrolIndex * HEART_PATROL_PACE) return;
+    if (this.patrolIndex >= HEART_PATROL.length || this.clock - this.heldTime < 2.3 + this.patrolIndex * HEART_PATROL_PACE) return;
     const index = this.patrolIndex++;
     // Patrols rotate round the four wounds, each from a quarter that is not right beside it.
     const node = this.nodes[index % this.nodes.length];
@@ -1668,6 +1760,7 @@ export class Simulation {
         suit.repairProgress -= 1;
         suit.canRepair = !complete;
         this.events.push({ type: 'repair', valveId: target.id, complete, x: target.x, y: target.y, z: target.z });
+        boostRepair(this, suit, target);
         return true;
       }
       const sealing = target === gash;
@@ -1692,6 +1785,7 @@ export class Simulation {
       const complete = this.gash?.node !== node && !needsRepair;
       suit.canRepair = sealing ? !!this.gash : needsRepair;
       this.events.push({ type: 'repair', amount, complete, gash: sealing, nodeId: node.id, x: target.x, y: target.y, z: target.z });
+      boostRepair(this, suit, target);
     }
     return true;
   }
@@ -1711,6 +1805,7 @@ export class Simulation {
       if (suit.reloading === 0) {
         player.ammo = magazineSize;
         this.events.push({ type: 'reload', stage: 'complete' });
+        boostReload(this, suit);
       }
     }
 
@@ -1719,6 +1814,7 @@ export class Simulation {
     if (repairing || suit.reloading > 0) return;
     if (player.ammo < magazineSize && (reloadPressed || (input.fire && player.ammo === 0))) {
       suit.reloading = weapon.reloadSeconds;
+      suit.emptyReload = player.ammo === 0;
       this.events.push({ type: 'reload', stage: 'start' });
       return;
     }
@@ -2079,6 +2175,7 @@ export class Simulation {
     const lethal = target.health <= 0;
     if (lethal && target.action === 'cling') releaseCling(this, target, 'killed');
     this.events.push({ type: 'hit', id: target.id, damage, crit: critical, lethal, source, ...impact });
+    if (suit && source === 'player' && !lethal) boostHit(this, suit, target, damage);
     if (!lethal) return;
 
     this.ai.emit('death', target, { owner: target.id, radius: 22 });
@@ -2107,6 +2204,10 @@ export class Simulation {
       this.events.push({ type: 'valve', stage: left ? 'colony' : 'cleared', valveId: layout.id, remaining: this.valve.colonies, x: target.x, y: target.y, z: target.z });
     }
     if (target.type === 'splitter' || target.elite === 'splitting') this.splitEnemy(target);
+    if (suit) {
+      if (source === 'player') boostHit(this, suit, target, damage);
+      boostKill(this, suit, target, critical, source);
+    }
     if (target.tutorial) {
       this.tutorial = 'repair';
       this.events.push({ type: 'tutorial', stage: 'repair' });
