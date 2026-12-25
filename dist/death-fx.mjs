@@ -459,7 +459,7 @@ export class DeathFX {
     const k = Math.min(1, corpse.t / corpse.duration);
     const motion = reduceMotion ? .4 : 1;
     const membrane = view.attackMembrane;
-    let clench = 0;
+    let clench = 0, lying = null;
     switch (recipe.style) {
       case 'rupture': {
         // Swells unevenly, flares its spikes and glows white-hot, then pops.
@@ -500,11 +500,11 @@ export class DeathFX {
       case 'crash': clench = this.poseCrash(corpse, dt, reduceMotion); break;
       case 'human': {
         if (!view.rig) break;
-        dieNanonaut(view.rig, model, corpse, dt);
+        lying = dieNanonaut(view.rig, model, corpse, dt, floorHeight);
         // Once down, a pool spreads under it; after lying still it sinks into the tissue.
-        if (!corpse.puddle && corpse.t > 1.2) corpse.puddle = this.splat(model.position.x, model.position.z, recipe.gore, recipe.splat, { grow: .5, life: recipe.time });
+        if (!corpse.puddle && (lying.still && corpse.t > .8 || corpse.t > 2.5)) corpse.puddle = this.splat(lying.x, lying.z, recipe.gore, recipe.splat, { grow: .5, life: recipe.time });
         const sink = Math.max(0, corpse.t - recipe.lie) / Math.max(.1, recipe.time - recipe.lie);
-        model.position.y = corpse.position.y - sink * sink * .5; // where it stood, even up on a mound
+        model.position.y -= sink * sink * .5;
         break;
       }
       case 'collapse': clench = this.poseCollapse(corpse, dt, reduceMotion); break;
@@ -526,6 +526,14 @@ export class DeathFX {
       if (view.motion.clench !== undefined) view.motion.influences[view.motion.clench] = Math.max(-1, Math.min(1, clench));
     }
     const shadow = view.shadow;
+    if (lying) {
+      // A fallen soldier's shadow lies under its body, not where it stood, and as long as it is.
+      shadow.position.set(lying.x + Math.sin(lying.yaw) * .1, floorHeight(lying.x, lying.z) + .06, lying.z + Math.cos(lying.yaw) * .1);
+      const down = Math.min(1, corpse.t / 1.4);
+      shadow.rotation.z = lying.yaw;
+      shadow.scale.set(1.05 - .15 * down, 1.05 + 1.05 * down, 1);
+      return true;
+    }
     shadow.position.set(model.position.x, floorHeight(model.position.x, model.position.z) + .1, model.position.z);
     shadow.scale.setScalar(Math.max(.01, corpse.radius * 1.4 * (model.scale.x / Math.max(.001, size.x))) * (corpse.scale > 1 ? 1.3 : 1));
     return true;
