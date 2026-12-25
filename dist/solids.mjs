@@ -5,8 +5,10 @@
 // Every solid is a rounded body over a circle: centre (x, z), radius r, and a vertical profile
 // centred at height c with half-height `half`. At a distance d from its centre its cross-section
 // spans c ± half·√(1 − (d/r)²): a dome on the floor (c below the floor, half its height), a tube
-// lying across the arena (c its centre line), or a pillar too tall to climb (half huge).
-import { ARTERY_VALVE, ARTERY_VESSELS, ARTERY_VESSEL_SCALE, curvePoint, vesselRadius } from './artery-vessels.mjs';
+// lying across the arena (c its centre line), or a pillar too tall to climb (half huge). One marked
+// `sheer` is a wall to a suit as a pillar is, though shots still pass over and under it: what rises
+// on out of reach, where a suit that climbed it or jumped beneath it would end up inside.
+import { ARTERY_VALVE, ARTERY_VESSELS, ARTERY_VESSEL_SCALE, JUNCTION_VEIN, curvePoint, vesselRadius } from './artery-vessels.mjs';
 
 // The suit's footprint and height: it stands on the highest point under its footprint, and a
 // solid whose underside clears its head is walked under.
@@ -65,28 +67,43 @@ function arteryVesselSolids() {
   }
   return solids;
 }
+// Highest a suit's head can be over the floor, in a jump.
+const JUMP_HEAD = SUIT_HEAD + 1.1;
 // Where the great valve's two rings come down to the floor: the feet block a suit, and the low
-// saddle between them can be climbed onto.
+// saddle between them can be climbed onto, but not on up the shoulders of the rings.
 function arteryValveSolids() {
   const solids = [];
   for (const { radius, tube, z } of ARTERY_VALVE.rings) {
     const turn = tube * .8 / radius;
     for (let step = -Math.floor(Math.PI / turn); step * turn < Math.PI; step++) {
       const c = ARTERY_VALVE.y - Math.cos(step * turn) * radius;
-      if (c - tube > SUIT_HEAD + .6 || c + tube < .2) continue;
-      solids.push({ x: ARTERY_VALVE.x + Math.sin(step * turn) * radius, z: ARTERY_VALVE.z + z, r: tube, c, half: tube, kind: 'tube' });
+      if (c - tube > JUMP_HEAD || c + tube < .2) continue;
+      solids.push({ x: ARTERY_VALVE.x + Math.sin(step * turn) * radius, z: ARTERY_VALVE.z + z, r: tube, c, half: tube, kind: 'tube', sheer: c + tube > 3.6 });
     }
   }
   return solids;
 }
-const ARTERY_SCENERY_SOLIDS = Object.freeze([...arteryVesselSolids(), ...arteryValveSolids()].map(Object.freeze));
+// The foot of the vein beside each of the junction's tunnels, up to where it clears a suit's head.
+function junctionVeinSolids() {
+  const { points, radius, tip } = JUNCTION_VEIN, solids = [];
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 200, [x, y, z] = curvePoint(points, t), r = radius * (1 - t ** 1.6 * (1 - tip)) * 1.04;
+    if (y + r < .2 || y - r > JUMP_HEAD || (solids.length && Math.hypot(solids.at(-1).z - z, solids.at(-1).c - y) < r * .5)) continue;
+    for (const side of [-1, 1]) solids.push({ x: x * side, z, r, c: y, half: r, kind: 'tube', sheer: true });
+  }
+  return solids;
+}
+const SCENERY_SOLIDS = {
+  artery: Object.freeze([...arteryVesselSolids(), ...arteryValveSolids()].map(Object.freeze)),
+  junction: Object.freeze(junctionVeinSolids().map(Object.freeze)),
+};
 
 // Everything solid a suit meets in an arena: its obstacles (climbable where the shape allows,
-// pillars elsewhere) and, in the artery, the vessels and the feet of the great valve.
+// pillars elsewhere), the artery's vessels and the feet of its great valve, and the junction's veins.
 export function suitSolids(area, obstacles) {
   const shape = OBSTACLE_SHAPES[area];
   const solids = obstacles.map((obstacle, index) => shape ? shape(obstacle, index) : pillar(...obstacle));
-  if (area === 'artery') solids.push(...ARTERY_SCENERY_SOLIDS);
+  solids.push(...SCENERY_SOLIDS[area] ?? []);
   return Object.freeze(solids.map(Object.freeze));
 }
 
@@ -103,17 +120,32 @@ export function solidSpan(solid, x, z, footprint = SUIT_RADIUS) {
 // iterator is an object per solid.
 
 // The highest solid surface under a suit whose feet are at `feet`: solids whose underside clears
-// its head are ignored (it walks under them). 0 where there is none.
+// its head are ignored (it walks under them), except the sheer ones, which rise out of reach wherever
+// it meets them. 0 where there is none.
 export function solidGround(solids, x, z, feet, footprint = SUIT_RADIUS, head = SUIT_HEAD) {
   let height = 0;
   for (let i = 0; i < solids.length; i++) {
     const solid = solids[i];
     if (Math.abs(x - solid.x) > solid.r + footprint || Math.abs(z - solid.z) > solid.r + footprint) continue;
     const span = solidSpan(solid, x, z, footprint);
-    if (!span || span[0] > feet + head) continue;
-    if (span[1] > height) height = span[1];
+    if (!span || (span[0] > feet + head && !solid.sheer)) continue;
+    const top = solid.sheer ? PILLAR : span[1];
+    if (top > height) height = top;
   }
   return height;
+}
+
+// The lowest underside over a suit's head, which a jump must stop at: past it the solid would count as
+// ground, and the suit would come out on top of it. Infinity where nothing is overhead.
+export function solidCeiling(solids, x, z, feet, footprint = SUIT_RADIUS, head = SUIT_HEAD) {
+  let lowest = Infinity;
+  for (let i = 0; i < solids.length; i++) {
+    const solid = solids[i];
+    if (Math.abs(x - solid.x) > solid.r + footprint || Math.abs(z - solid.z) > solid.r + footprint) continue;
+    const span = solidSpan(solid, x, z, footprint);
+    if (span && span[0] > feet + head && span[0] < lowest) lowest = span[0];
+  }
+  return lowest;
 }
 
 // The top of the solid body at a point (no footprint), for line-of-sight and projectiles: how

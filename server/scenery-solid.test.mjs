@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Simulation, suitScenery, arenaObstacles, JUNCTION_INLETS, ARENA } from '../dist/simulation.mjs';
-import { ARTERY_VALVE, ARTERY_VESSELS, ARTERY_VESSEL_SCALE, arteryVesselFootprints, curvePoint, vesselRadius } from '../dist/artery-vessels.mjs';
+import { ARTERY_VALVE, ARTERY_VESSELS, ARTERY_VESSEL_SCALE, JUNCTION_VEIN, arteryVesselFootprints, curvePoint, vesselRadius } from '../dist/artery-vessels.mjs';
 import { baseFloorHeight, floorHeight, setTerrainArea, wallMargin } from '../dist/arena-scene.mjs';
 import { roofHeight } from '../dist/landmarks.mjs';
 import { createLevelProps } from '../dist/level-props.mjs';
@@ -243,5 +243,61 @@ test('an organ swells into its hazard and out of it: nothing jumps as the phase 
       });
     }
     assert.ok(most < .12, `${area}: a piece moved ${most.toFixed(2)} in a frame`);
+  }
+});
+
+test('no walk, jump or climb takes a suit\'s eye into the rings of the artery\'s great valve', () => {
+  const sim = new Simulation('artery', { ai: { seed: 1 } });
+  sim.start(); sim.tutorial = null; sim.phase = 'combat'; sim.enemies = []; sim.spawnCountdown = 1e9;
+  let seed = 7, climbed = 0;
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647, { player } = sim;
+  for (let run = 0; run < 150; run++) {
+    Object.assign(player, { x: (random() - .5) * 26, y: 1.7, z: -62 - random() * 4, feet: 0 });
+    Object.assign(sim.ability ?? {}, { mantle: null, slide: null, feet: 0, airborne: false, vy: 0 });
+    player.yaw = Math.atan2(player.x - (random() - .5) * 22, player.z + 75);
+    for (let i = 0; i < 180; i++) {
+      if (i % 25 === 24) player.yaw += (random() - .5) * 1.5;
+      sim.events = []; sim.clock += 1 / 30;
+      sim.movePlayer(1 / 30, { moveZ: 1, moveX: random() < .3 ? (random() - .5) * 2 : 0, jump: random() < .05 });
+      climbed = Math.max(climbed, player.feet ?? 0);
+      for (const { radius, tube, z } of ARTERY_VALVE.rings) {
+        const off = Math.hypot(Math.hypot(player.x - ARTERY_VALVE.x, player.y - ARTERY_VALVE.y) - radius, player.z - ARTERY_VALVE.z - z);
+        assert.ok(off > tube, `${(tube - off).toFixed(2)} m inside a ring at ${[player.x, player.y, player.z].map(value => value.toFixed(1))}`);
+      }
+    }
+  }
+  assert.ok(climbed > 1.5 && climbed < 4.5, `and the saddle between them is still climbed, to ${climbed.toFixed(1)} m`);
+});
+
+test('the vein that comes down beside each of the junction\'s tunnels stops a suit', () => {
+  const sim = new Simulation('junction', { ai: { seed: 2 } });
+  sim.start(); sim.tutorial = null; sim.phase = 'combat'; sim.enemies = []; sim.spawnCountdown = 1e9;
+  const { points, radius } = JUNCTION_VEIN, course = Array.from({ length: 200 }, (_, i) => curvePoint(points, i / 200));
+  for (const side of [-1, 1]) for (const [x, z] of [[44, -24], [44, -14], [51, -22]]) for (const aim of [-17, -18.3, -19.5]) for (const jump of [false, true]) {
+    Object.assign(sim.player, { x: x * side, z, y: 1.7, feet: 0 });
+    Object.assign(sim.ability ?? {}, { feet: 0, airborne: false, vy: 0, mantle: null });
+    for (let i = 0; i < 180; i++) {
+      sim.player.yaw = Math.atan2(sim.player.x - 48.2 * side, sim.player.z - aim);
+      sim.events = []; sim.clock += DT;
+      sim.movePlayer(DT, { moveZ: 1, jump: jump && i % 45 === 20 });
+      const gap = Math.min(...course.map(([vx, vy, vz]) => Math.hypot(vx * side - sim.player.x, vy - sim.player.y, vz - sim.player.z)));
+      assert.ok(gap > radius, `the eye is ${gap.toFixed(2)} m from the middle of the vein`);
+    }
+  }
+  for (const node of sim.nodes) assert.ok(sim.solids.every(solid => Math.hypot(solid.x - node.x, solid.z - node.z) > 5.4 + solid.r), 'the nodes stay open on every side');
+});
+
+test('a suit that is dragged into a wall of the scenery stays on the floor and walks out', () => {
+  for (const [area, x, z] of [['artery', 5, -75], ['junction', 48.4, -17]]) {
+    const sim = new Simulation(area, { ai: { seed: 2 } });
+    sim.start(); sim.tutorial = null; sim.phase = 'combat'; sim.enemies = []; sim.spawnCountdown = 1e9;
+    assert.ok(solidGround(sim.solids, x, z, 0) > 100, area + ': it is in there');
+    Object.assign(sim.player, { x, z, y: 1.7, yaw: Math.atan2(x, z) });
+    for (let i = 0; i < 60; i++) {
+      sim.events = []; sim.clock += DT;
+      sim.movePlayer(DT, { moveZ: 1 });
+      assert.ok(sim.player.feet < 4.5, `${area}: on ${sim.player.feet} m`);
+    }
+    assert.ok(Math.hypot(sim.player.x - x, sim.player.z - z) > 4, area);
   }
 });

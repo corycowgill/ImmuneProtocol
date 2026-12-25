@@ -44,6 +44,15 @@ export const ARTERY_VALVE = Object.freeze({
     Object.freeze({ radius: 8.5 * 1.22, tube: 8.5 * .26, z: -8.5 * .25 }),
   ]),
 });
+// The vein that comes down to the floor beside each of the junction's two tunnels (arena-scene.mjs
+// makeJunction): the right-hand one, in the arena; the other is its mirror image. It rises out of the
+// floor, leans over the outside of the tunnel and thins out as it goes. A suit is stopped by its foot
+// (solids.mjs).
+export const JUNCTION_VEIN = Object.freeze({
+  radius: .75, tip: .02,
+  points: Object.freeze([[48.7, -1.4, -14.3], [48.4, 0, -16.3], [47.4, 4.3, -21.3], [45.4, 6.2, -26.3], [42.4, 6.9, -33.3],
+    [39, 6.5, -39.3], [37.9, 6.05, -43.3], [38.7, 5.55, -46.5], [40.3, 4.95, -48.7], [41.5, 4.2, -49.8]]),
+});
 // The vessel group's scale in the arena (arena-scene.mjs LAYOUT_SCALE, then x, y, z).
 const LAYOUT_SCALE = 1.45 * ARENA_GROWTH;
 export const ARTERY_VESSEL_SCALE = Object.freeze([1.25 * LAYOUT_SCALE, 1.18, 1.22 * LAYOUT_SCALE]);

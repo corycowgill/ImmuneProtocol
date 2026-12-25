@@ -231,3 +231,21 @@ test('a jump at something waist-high and thin vaults clean over it; a deep one i
     else assert.ok(highest > .8, 'up on top');
   }
 });
+
+test('a jump under a vessel ends where the head meets it, and never on top of it', () => {
+  const sim = field('artery');
+  let jumped = 0;
+  for (const { x, z } of sim.solids.filter(solid => withinReach(solid) && solid.c - solid.half > 1.9 && solid.c - solid.half < 2.9)) {
+    // (Not where a lower stretch beside it already fills the place.)
+    if (solidGround(sim.solids, x, z, 0) > 0) continue;
+    Object.assign(sim.player, { x, z });
+    Object.assign(abilityState(sim), { feet: 0, airborne: false, vy: 0, mantle: null });
+    const under = Math.min(...sim.solids.map(solid => solidSpan(solid, x, z)?.[0] ?? Infinity));
+    let top = 0;
+    for (let i = 0; i < 30; i++) { go(sim, DT, { jump: !i }); top = Math.max(top, sim.player.feet); }
+    assert.ok(top + 1.85 <= under, `the head reaches ${(top + 1.85).toFixed(2)} under a vessel at ${under.toFixed(2)}`);
+    assert.equal(sim.player.feet, 0, 'and it lands where it stood');
+    jumped++;
+  }
+  assert.ok(jumped > 10, `${jumped} places tried`);
+});
