@@ -1,5 +1,5 @@
 import { uiLineHeight, uiWeight } from './ui-theme.mjs';
-import { CJK, translate } from './i18n.mjs';
+import { CJK, isNonLatin, translate } from './i18n.mjs';
 // Renderer/host independent UI geometry and input. Coordinates are logical pixels.
 export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export const inside = (r, x, y) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
@@ -8,9 +8,10 @@ export function intersect(a, b) {
   return { x, y, w: Math.max(0, Math.min(a.x + a.w, b.x + b.w) - x), h: Math.max(0, Math.min(a.y + a.h, b.y + b.h) - y) };
 }
 // Splits a paragraph into the units a line may break between: words, and in Chinese single
-// characters (which carry no spaces), keeping any punctuation with the character before it.
+// characters (which carry no spaces), keeping any punctuation with the character before it. A key
+// name marked as a keycap (hud-feed.mjs) stays whole: "Left Shift" is one key.
 function breakUnits(paragraph) {
-  if (!CJK.test(paragraph)) return paragraph.split(/\s+/).filter(Boolean).map(word => ({ word, space: true }));
+  if (!CJK.test(paragraph)) return (paragraph.match(/(?:\u2063[^\u2063]*\u2063|\S)+/g) ?? []).map(word => ({ word, space: true }));
   const units = [];
   for (const piece of paragraph.split(/(\s+)/)) {
     if (!piece) continue;
@@ -54,10 +55,18 @@ export function fitSize(text, width, measure, size = 24, weight = 800, min = 15)
   return fitted;
 }
 
-// The largest size from `size` down to `min` at which the whole text fits `width` on one line.
+// What letter spacing adds to a line: a fixed number of pixels a letter, whatever the size. Hindi and
+// Chinese are drawn without it (ui-renderer.mjs).
+export const spacing = (words, tracking) => !tracking || isNonLatin(words) ? 0 : Math.max(0, words.length - 1) * tracking;
+
+// The largest size from `size` down to `min` at which the whole text fits `width` on one line. Only
+// the letters get smaller, so the spacing takes its share of the width first.
 export function fitLine(text, width, measure, size, weight = 600, min = 9, tracking = 0) {
-  const wide = measure(text, size, weight) + Math.max(0, String(text ?? '').length - 1) * tracking;
-  return wide <= width ? size : Math.max(min, Math.floor(size * width / wide * 2) / 2);
+  const words = String(translate(text ?? '') ?? ''), gaps = spacing(words, tracking), plain = measure(words, size, weight);
+  if (plain + gaps <= width) return size;
+  let fitted = Math.max(min, Math.floor(size * (width - gaps) / plain * 2) / 2);
+  while (fitted > min && measure(words, fitted, weight) + gaps > width) fitted = Math.max(min, fitted - .5);
+  return fitted;
 }
 
 export function rangeValue(item, x) {

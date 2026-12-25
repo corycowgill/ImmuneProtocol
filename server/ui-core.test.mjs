@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { UiLayout, UiPointers, menuZoom, lines, inside, intersect, hitTest, nextFocus, rangeValue, stickValue } from '../dist/ui-core.mjs';
+import { UiLayout, UiPointers, fitLine, menuZoom, lines, spacing, inside, intersect, hitTest, nextFocus, rangeValue, stickValue } from '../dist/ui-core.mjs';
 import { buildUiScreen } from '../dist/ui-screens.mjs';
 import { GameUi } from '../dist/ui-browser.mjs';
 import { CanvasUiRenderer } from '../dist/ui-renderer.mjs';
@@ -17,6 +17,22 @@ test('text wraps long words, explicit paragraphs and empty text without overflow
   assert.ok(result.length > 3);
   assert.ok(result.every(line => measure(line, 14) <= 80));
   assert.deepEqual(lines('', 50, measure), ['']);
+});
+
+test('a line shrunk to one row fits it with its letter spacing, which does not shrink', () => {
+  for (const words of ['DEFEND ALL THREE TISSUE NODES', 'WARNING · MEGA NANO BOT INBOUND', 'SHOOT THE COLONIES WHEN THEY OPEN'])
+    for (const tracking of [0, .5, 1, 1.6]) for (let width = 180; width <= 700; width += 13) {
+      const size = fitLine(words, width, measure, 40, 800, 6, tracking), needs = size => measure(words, size) + spacing(words, tracking);
+      assert.ok(needs(size) <= width, words + ' at ' + width);
+      assert.ok(size === 40 || needs(size + 1) > width, 'and is no smaller than it must be: ' + size + ' at ' + width);
+    }
+  assert.equal(fitLine('TOO LONG FOR THIS', 20, measure, 40, 800, 9), 9);
+  assert.equal(spacing('हमला जारी', 1), 0, 'Hindi and Chinese are drawn without letter spacing');
+});
+
+test('a key named with two words is never split over two lines', () => {
+  const words = 'WATCHING BO · PRESS ' + keycap('Left Shift') + ' TO CALL FOR HELP';
+  for (let width = 90; width < 400; width += 10) assert.ok(lines(words, width, measure, 10).some(line => line.includes(keycap('Left Shift'))), width + ' px');
 });
 
 test('hit testing respects clips, disabled controls and front-to-back order', () => {
@@ -233,6 +249,23 @@ test('nothing in the combat HUD covers anything else, on a phone or a monitor', 
     assert.ok(scene.hits.filter(h => h.kind !== 'look').every(h => h.rect.w >= 44 && h.rect.h >= 44), where);
     for (const item of parts(scene)) assert.ok(item.rect.x >= 0 && item.rect.y >= 0 && item.rect.x + item.rect.w <= size.w && item.rect.y + item.rect.h <= size.h, where + ' ' + (item.text ?? item.kind));
   }
+});
+
+test('an announcement or a call to act keeps its last word on every screen', () => {
+  // As the renderer draws them: bold is wider, and the banner's letters are spaced.
+  const wide = (s, size = 14, weight = 500) => String(s).length * size * (weight >= 800 ? .5 : .62);
+  for (const [size, touch] of [...screens, [{ w: 360, h: 740 }, true], [{ w: 1024, h: 768 }, false], [{ w: 960, h: 540 }, false]])
+    for (const say of [{ title: 'Warning · Mega Nano Bot inbound', detail: 'Shoot its shield pylons · Then the brain' }, { title: 'Defend all three tissue nodes', detail: 'Reach it for suit repair and a full magazine' }]) {
+      const prompt = { text: 'WATCHING WOLFESCHLEGELSTEIN · TAP REPAIR TO CALL FOR HELP', progress: null, tone: '' };
+      const scene = buildUiScreen(combat(size, touch, { banner: { ...say, duration: 4, tone: '' }, announcement: 2, prompt }), size, safe, state(), wide).draw;
+      const banner = scene.find(item => item.kind === 'banner'), call = scene.find(item => item.kind === 'prompt'), where = JSON.stringify(size);
+      if (banner) {
+        const spaced = tracking => (s, size, weight) => wide(s, size, weight) + spacing(s, tracking);
+        assert.ok(spaced(1)(say.title, banner.size, 800) <= banner.rect.w - 20, where + ' title');
+        assert.ok(lines(say.detail, banner.rect.w - 20, spaced(.5), banner.detailSize, 600).length <= banner.rows, where + ' detail');
+      }
+      assert.ok(lines(prompt.text, call.rect.w - 12, wide, call.size, 700).length <= (call.wraps ? 2 : 1), where + ' prompt');
+    }
 });
 
 test('the supply choice replaces the announcement and leaves the crosshair clear', () => {

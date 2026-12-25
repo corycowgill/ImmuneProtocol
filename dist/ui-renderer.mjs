@@ -1068,7 +1068,8 @@ export class CanvasUiRenderer {
     this.box(r, 'rgba(6,11,13,.78)', null, 4);
     this.box({ x: r.x, y: r.y, w: 3, h: r.h }, item.color, null, 1.5);
     const busy = item.value != null;
-    this.label(item.text, { x: r.x + 8, y: r.y, w: r.w - 12, h: r.h - (busy ? 5 : 0) }, item.size, item.color, 700, 'center');
+    if (item.wraps) this.centred(item.text, { x: r.x + 14, y: r.y, w: r.w - 28, h: r.h - (busy ? 5 : 0) }, item.size, item.color, 700, 'center', { leading: 1.3 });
+    else this.label(item.text, { x: r.x + 8, y: r.y, w: r.w - 12, h: r.h - (busy ? 5 : 0) }, item.size, item.color, 700, 'center');
     if (busy) this.gauge({ x: r.x + 12, y: r.y + r.h - 8, w: r.w - 22, h: 4 }, clamp(item.value / 100, 0, 1), 0, 1, UI_THEME.green);
   }
   // The junction's two inlets: how many pathogens came through each. One already at the tissue
