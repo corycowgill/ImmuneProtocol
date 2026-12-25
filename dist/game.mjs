@@ -1065,6 +1065,8 @@ function openFreeMode() {
 function selectPracticeMission(entry) {
   if (entry.button.disabled) return;
   selectedPracticeMission = entry;
+  // The mission picked before may have been one this mode does not offer.
+  practiceDeploy.disabled = entry.button.disabled;
   for (const choice of missionEntries) {
     choice.button.tabIndex = choice === entry ? 0 : -1;
     choice.button.setAttribute('aria-checked', String(choice === entry));
