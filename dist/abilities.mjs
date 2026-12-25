@@ -397,14 +397,13 @@ export function useMelee(sim, suit, input, dt) {
     // In the swing's arc, or tearing at tissue right beside the suit.
     const latchedNearby = (enemy.latched || enemy.attackingTissue || enemy.action === 'cling') && distance <= tissueReach;
     if (!(gap <= reach && facing >= arc) && !latchedNearby) continue;
-    hits.push({ enemy, dx, dz, distance });
+    // Where the butt meets it: the near side of the body, at about chest height, in plain sight.
+    const near = Math.min(enemy.radius ?? .8, distance) * .9 / Math.max(distance, 1e-3), rise = (enemy.radius ?? .8) * .5;
+    const point = { x: enemy.x - dx * near, y: Math.min(enemy.y + rise, Math.max(enemy.y - rise, player.y - .3)), z: enemy.z - dz * near };
+    hits.push({ enemy, dx, dz, distance, point });
   }
-  const freed = [], points = [];
-  for (const { enemy, dx, dz, distance } of hits) {
-    // Struck on the side that faces the suit, where the blow can be seen to land.
-    const near = distance < 1e-3 ? 0 : Math.min(1, (enemy.radius ?? .8) * .92 / distance);
-    const point = { x: enemy.x - dx * near, y: enemy.y, z: enemy.z - dz * near };
-    points.push(point);
+  const freed = [];
+  for (const { enemy, dx, dz, distance, point } of hits) {
     if (interrupt(sim, enemy, stagger)) freed.push(enemy.id);
     if (pushable(enemy)) {
       const awayX = distance < 1e-3 ? forwardX : dx / distance;
@@ -417,7 +416,7 @@ export function useMelee(sim, suit, input, dt) {
   }
   sim.events.push({
     type: 'melee', playerId: player.id, hits: hits.length, freed: freed.length,
-    x: player.x, y: player.y, z: player.z, targets: points,
+    x: player.x, y: player.y, z: player.z, targets: hits.map(({ point }) => point),
   });
   if (hits.length) sim.ai?.emit?.('combat', player, { owner: -1, radius: 14 });
 }

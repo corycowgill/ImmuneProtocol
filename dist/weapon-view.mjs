@@ -9,8 +9,6 @@ const ADS_DEPTH = -.25;
 
 // How far through a weapon switch the one in hand is put away and the next taken out.
 export const SWAP_AT = .4;
-// How long a muzzle flash burns: its full first frame and a dying lick or two.
-const FLASH_TIME = .037;
 
 export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   const pose = world.weaponPose;
@@ -43,7 +41,7 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
     (event.playerId == null || event.playerId === sim.player.id))) {
     const kick = sim.weapon.recoil ?? 1;
     pose.recoil = Math.min(1.24 * Math.max(1, kick * .8), pose.recoil + (reduceMotion ? .43 : 1) * kick);
-    pose.flash = reduceMotion ? 0 : FLASH_TIME;
+    pose.flash = reduceMotion ? 0 : .037;
     flash.rotation.z = world.random() * TAU;
     flash.userData.fire?.(world.random, world.carbine.weapon, pose.aim);
   }
@@ -179,7 +177,7 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   bolt.position.z = Math.max(pose.recoil * .033, rp.bolt);
   poseHands(reach, Math.min(pose.recoil,1));
   flash.visible = pose.flash > 0;
-  if (flash.visible) flash.userData.burn?.(pose.flash / FLASH_TIME);
+  if (flash.visible) flash.userData.burn?.(pose.flash / .037);
   const flashStrength = sim.weapon.muzzleFlash;
   flash.scale.setScalar(Math.sqrt(flashStrength));
   // Looking through a rifle scope replaces the model with the scope overlay.
@@ -194,7 +192,7 @@ export function updateWeapon(world, sim, dt, input, aiming, reduceMotion) {
   world.weaponKey.position.set(-1.3, 1.76, -.92)
     .applyQuaternion(world.weaponLightRotation).add(world.weaponKey.target.position);
   world.weaponScene.environmentRotation.setFromQuaternion(world.weaponLightRotation);
-  world.weaponFlash.intensity = flash.visible ? 3.4 * flashStrength * (pose.flash / FLASH_TIME) : 0;
+  world.weaponFlash.intensity = flash.visible ? 3.4 * flashStrength * (pose.flash / .037) : 0;
   muzzle.getWorldPosition(world.weaponFlash.position);
 }
 

@@ -23,6 +23,7 @@ const HEADLAMP = { artery: 5.7, junction: 5.7, heart: 4.9, lungs: 4.6, stomach: 
 const HEADLAMP_DECAY = 1.2;
 import { terrainFor, terrainFootprints } from './terrain.mjs';
 import { climbable, suitSolids, surfaceUnder } from './solids.mjs';
+import { groundLevel } from './arena-scene.mjs';
 import { AbilityFX } from './ability-fx.mjs';
 import { createTurret } from './turret.mjs';
 import { createGuardCarapace, createOrganEnvironment, organProfile } from './organ-world.mjs';
@@ -54,7 +55,7 @@ import { chunkInstances, cullDecor, isDecorPatch } from './decor-chunks.mjs';
 import { updateShownMatrices } from './shown-matrices.mjs';
 import { ScreenMultisample } from './screen-multisample.mjs';
 import { randomSource, configureTile, glowTexture, contactShadowTexture, cloudTexture, fallbackTissue, normalFromImage, membraneMaps, reflectionTexture } from './arena-textures.mjs';
-import { TAU, UP, floorHeight, groundLevel, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
+import { TAU, UP, floorHeight, baseFloorHeight, setTerrainArea, shapeFloor, texturedLobe, redCellGeometry, sprite, addMesh, makeRoom, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat } from './arena-scene.mjs';
 import { prepareAll as prepareAllOf, prepareScenes as prepareScenesOf, prepareArea as prepareAreaOf, prepareMission as prepareMissionOf } from './world-preparation.mjs';
 import { BossFX } from './boss-fx.mjs';
 import { roofScale } from './landmarks.mjs';
@@ -64,9 +65,9 @@ import { fireNanonaut, flinchNanonaut } from './nanonaut-view.mjs';
 import { CasingPool, MuzzleHeat, TracerPool } from './shot-fx.mjs';
 import { spectatePose } from './spectate.mjs';
 import { createThrowArm } from './throw-arm.mjs';
-import { SWAP_AT, fromWeapon } from './weapon-view.mjs';
+import { SWAP_AT } from './weapon-view.mjs';
 import { VisorGoo, VisorCracks, createVisorOverlay } from './visor-fx.mjs';
-import { updateWeapon as updateWeaponOf, updateRepairTool as updateRepairToolOf, addShot as addShotOf, addTracer as addTracerOf, addTeammateShot as addTeammateShotOf, addTurretShot as addTurretShotOf } from './weapon-view.mjs';
+import { updateWeapon as updateWeaponOf, updateRepairTool as updateRepairToolOf, addShot as addShotOf, addTracer as addTracerOf, addTeammateShot as addTeammateShotOf, addTurretShot as addTurretShotOf, fromWeapon } from './weapon-view.mjs';
 
 // Every lit pixel walks all of the arena's point lights, and most of them are out of range of
 // it or switched off (muzzle flash, explosion pool, indicators). Their contribution is exactly
