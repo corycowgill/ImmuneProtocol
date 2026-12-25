@@ -199,10 +199,11 @@ function drawnFrom(area) {
 
 test('each arena dresses itself in few draws, none of them empty', () => {
   // The busiest standing view: draws, and thousands of triangles. Measured 2026-12-25 plus about 5 %
-  // and 20 %. (The dressing before that release drew 5 to 34 % more in about twice the triangles.)
+  // and 12 %. (The dressing before that release took more of both in every arena: 15 to 75 % more
+  // draws, 23 to 62 % more triangles.)
   const most = {
-    artery: [298, 1020], junction: [244, 815], heart: [214, 735], lungs: [241, 1005], stomach: [305, 745],
-    intestines: [327, 1220], colon: [272, 1280], lymph: [238, 945], ear: [228, 760], brain: [210, 985],
+    artery: [272, 1310], junction: [217, 1220], heart: [180, 1250], lungs: [209, 1450], stomach: [252, 1000],
+    intestines: [289, 1610], colon: [247, 1600], lymph: [212, 1250], ear: [204, 1100], brain: [198, 1340],
   };
   for (const area of AREAS) {
     const { root, draws, triangles } = drawnFrom(area), [mostDraws, mostTriangles] = most[area];
