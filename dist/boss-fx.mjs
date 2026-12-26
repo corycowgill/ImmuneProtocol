@@ -293,11 +293,11 @@ export class BossFX {
     }
   }
 
-  // Torn tissue flung from a breach, or (`up` 0) falling out of one overhead: raw flesh, with something
-  // of the arena's own colour (its haze) in it.
+  // Torn tissue flung from a breach, or (`up` 0) falling out of one overhead: raw flesh, in the
+  // light of the arena's own haze.
   rubble(x, y, z, radius, up) {
     const { r, g, b } = this.world.scene.fog?.color ?? FLESH, peak = Math.max(r, g, b, .001);
-    const tones = [1, .7, .38].map(tone => TONE.setRGB(r / peak * .4, g / peak * .4, b / peak * .4).lerp(FLESH, .6).multiplyScalar(tone).getHex());
+    const tones = [1, .7, .38].map(tone => TONE.setRGB(FLESH.r * (.5 + .5 * r / peak), FLESH.g * (.5 + .5 * g / peak), FLESH.b * (.5 + .5 * b / peak)).multiplyScalar(tone).getHex());
     for (let i = 0; i < 26; i++) {
       const clod = i % 3 === 0;
       this.world.deaths?.chunk({ x: x + (this.random() - .5) * radius, y, z: z + (this.random() - .5) * radius }, tones[i % 3],
