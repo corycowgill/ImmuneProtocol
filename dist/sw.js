@@ -138,9 +138,20 @@ async function dropEarlier(cache, href) {
   for (const { url } of await cache.keys(href, { ignoreSearch: true })) if (url !== href) await cache.delete(url);
 }
 
+// A browser keeps the code of the last page in memory and hands it to the next in the same tab without
+// asking here, so the copy would be mixed with what the server sent a moment ago, and the other way round.
+// Code asked for with credentials is a file of its own to it, so a page of the copy asks for all of its that way.
+const APART = /<script (?=src=|type="module")|<link (?=rel="(?:modulepreload|stylesheet)")/g;
+async function apart(page) {
+  return new Response((await page.text()).replace(APART, '$&crossorigin="use-credentials" '), { headers: page.headers });
+}
+
 async function code(request, event) {
   const cache = await caches.open(CODE), launch = request.mode === 'navigate';
-  const copy = () => cache.match(launch ? pageAddress(request.url) : request);
+  const copy = async () => {
+    const held = await cache.match(launch ? pageAddress(request.url) : request);
+    return launch && held ? apart(held) : held;
+  };
   // The page this opens, or the worker that a page starts.
   const opens = how => { if (event.resultingClientId) running.set(event.resultingClientId, how); };
   const served = response => {

@@ -92,7 +92,8 @@ async function compileFor(world, scene, camera, kind) {
   await breathe(world);
   for (const program of [...renderer.info?.programs ?? []]) {
     if (linked.has(program)) continue;
-    while (!program.isReady()) await new Promise(resolve => setTimeout(resolve, 4));
+    // (nextTask in a background tab, where a timer takes a second and there are hundreds of these.)
+    while (!program.isReady()) await (globalThis.document?.hidden ? nextTask() : new Promise(resolve => setTimeout(resolve, 4)));
     program.getUniforms();
     linked.add(program);
     await turn();

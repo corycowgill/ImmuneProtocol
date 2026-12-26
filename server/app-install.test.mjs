@@ -219,6 +219,19 @@ test('a page on a line gone silent before its menu is opened again from the copy
   assert.deepEqual(world.reopened, ['b'], 'which has nothing to wait for');
 });
 
+test('a page of the copy asks for its code apart from what the server sent the page before it', async () => {
+  // A browser hands the last page's modules to the next one from memory, unless they are asked for another way.
+  const world = await installed(), page = (await read('index.html')).toString();
+  world.site[''] = page;
+  await world.visit('a');
+  assert.equal(await world.get('b', '', true), page, 'the server\'s own is passed on as it is');
+  world.online = false;
+  const copy = await world.get('c', '', true), asked = copy.match(/<(?:script (?:.* )?(?:src|type="module")|link (?:.* )?rel="(?:modulepreload|stylesheet)")[^>]*>/g);
+  assert.ok(asked.length > 170);
+  assert.deepEqual(asked.filter(tag => !tag.includes(' crossorigin="use-credentials" ')), []);
+  assert.equal(copy.replaceAll('crossorigin="use-credentials" ', ''), page, 'and nothing else is changed');
+});
+
 test('a page on a slow line is waited for as long as anything still comes', async () => {
   const world = await installed(), { base } = world;
   await world.visit('a');
