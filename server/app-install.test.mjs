@@ -72,45 +72,160 @@ test('the offline cache serves the game\'s code and assets, and leaves videos, r
   assert.equal(handles(base + 'game.mjs', { method: 'POST' }), false);
 });
 
-// sw.js again, with caches that remember and a network that only the browser's own cache answers.
-async function keeper({ stored = [], failing = [] } = {}) {
-  const listeners = {}, asked = [];
-  let open = 0, most = 0;
-  const kept = new Map(stored.map(url => [url, 'earlier']));
-  const cache = { match: async url => kept.get(url), put: async (url, response) => { kept.set(url, response); } };
-  const scope = {
-    location: new URL('https://example.test/ImmuneProtocol/sw.js'),
-    addEventListener: (type, listener) => { listeners[type] = listener; },
-    skipWaiting() {}, clients: { claim() {} },
-    fetch: async (url, options) => {
-      asked.push([url, options.cache]);
-      most = Math.max(most, ++open);
+// sw.js again: with caches that remember, a browser's own cache, and a server whose files a deploy
+// changes. `slow`: addresses it never answers.
+async function installed() {
+  const base = 'https://example.test/ImmuneProtocol/', listeners = {}, stores = new Map(), browser = new Map(), asked = [];
+  const world = { base, asked, slow: new Set(), online: true, site: {}, stores };
+  const name = target => new URL(target.url ?? target, base).href;
+  const answer = body => Object.defineProperty(new Response(body), 'type', { value: 'basic' });
+  let open = 0;
+  world.most = 0;
+  async function fetch(target, { cache = 'default' } = {}) {
+    const url = name(target);
+    asked.push([url, cache]);
+    world.most = Math.max(world.most, ++open);
+    try {
       await new Promise(resolve => setTimeout(resolve, 1));
-      open--;
-      if (failing.includes(url)) throw new TypeError('offline');
-      return Object.defineProperty(new Response('file'), 'type', { value: 'basic' });
-    },
+      if (cache === 'force-cache' && browser.has(url)) return answer(browser.get(url));
+      if (world.slow.has(url)) await new Promise(() => {});
+      if (!world.online) throw new TypeError('offline');
+      browser.set(url, world.site[url.slice(base.length)] ?? 'missing');
+      return answer(browser.get(url));
+    } finally { open--; }
+  }
+  const openStore = async which => {
+    if (!stores.has(which)) stores.set(which, new Map());
+    const held = stores.get(which);
+    return { match: async target => held.get(name(target))?.clone(), put: async (target, response) => { held.set(name(target), response); },
+      delete: async target => held.delete(name(target)), keys: async () => [...held.keys()].map(url => ({ url })),
+      addAll: async targets => { for (const target of targets) held.set(name(target), await fetch(target)); } };
   };
-  scope.self = scope;
-  Object.assign(scope, { URL, Headers, Response, Date, Promise, Array, String, Number, setTimeout, caches: { open: async () => cache } });
-  vm.runInNewContext((await read('sw.js')).toString(), scope);
-  return { kept, asked, most: () => most, keep: files => new Promise((resolve, reject) => {
-    listeners.message({ data: { keep: files }, waitUntil: work => { work.then(resolve, reject); } });
-  }) };
+  const scope = { location: new URL(base + 'sw.js'), addEventListener: (type, listener) => { listeners[type] = listener; }, skipWaiting() {}, clients: { claim() {} }, fetch };
+  Object.assign(scope, { URL, Headers, Response, Date, Promise, Array, String, Number, Map, setTimeout: (work, wait) => setTimeout(work, wait && 30), caches: { open: openStore } });
+  world.start = async () => {
+    const fresh = { ...scope };
+    fresh.self = fresh;
+    vm.runInNewContext((await read('sw.js')).toString(), fresh);
+  };
+  const during = (type, event) => new Promise((resolve, reject) => listeners[type]({ ...event, waitUntil: work => { work.then(resolve, reject); } }));
+  world.install = () => during('install', {});
+  world.keep = (page, files) => during('message', { data: { keep: files.map(file => new URL(file, base).href) }, source: { id: page } });
+  world.get = async (page, file, launch = false) => {
+    let answered;
+    listeners.fetch({ request: { url: base + file, method: 'GET', mode: launch ? 'navigate' : 'cors', headers: new Headers() },
+      clientId: launch ? '' : page, resultingClientId: launch ? page : '', respondWith: work => { answered = work; }, waitUntil() {} });
+    return (await answered).text();
+  };
+  // A page opens, runs its code, and once its menu is up names what it fetched.
+  world.visit = async (page, { menu = true } = {}) => {
+    const got = [await world.get(page, '', true)];
+    for (const file of CODE_FILES) got.push(await world.get(page, file).catch(() => 'failed'));
+    if (menu) await world.keep(page, ['', ...CODE_FILES]);
+    return got;
+  };
+  world.deploy = version => { for (const file of ['', 'index.html', 'boot.mjs', 'loading.css', 'styles.css', ...CODE_FILES]) world.site[file] = version; };
+  world.held = (which = 'immune-protocol-code-v1') => Promise.all([...stores.get(which) ?? []].map(async ([url, response]) => [url.slice(base.length), await response.clone().text()])).then(Object.fromEntries);
+  world.deploy('first');
+  await world.start();
+  await world.install();
+  return world;
 }
+const CODE_FILES = ['boot.mjs', 'game.mjs', 'world.mjs'];
+const every = version => [version, ...CODE_FILES.map(() => version)];
 
 test('a first visit is copied into the offline cache from the browser\'s own, one file at a time', async () => {
-  const base = 'https://example.test/ImmuneProtocol/';
-  const worker = await keeper({ stored: [base + 'styles.css'] });
-  await worker.keep([base, base + 'game.mjs', base + 'styles.css', base + 'assets/enemies/virus.glb', base + 'assets/story/campaign-intro.mp4', 'https://other.test/a.mjs']);
-  assert.deepEqual([...worker.asked], [[base, 'force-cache'], [base + 'game.mjs', 'force-cache'], [base + 'assets/enemies/virus.glb', 'force-cache']],
+  const world = await installed(), { base } = world;
+  // It was open before the worker was there.
+  world.asked.length = world.most = 0;
+  Object.assign(world.site, { 'assets/enemies/virus.glb': 'virus', 'assets/story/campaign-intro.mp4': 'film' });
+  await world.keep('page', ['', 'game.mjs', 'styles.css', 'assets/enemies/virus.glb', 'assets/story/campaign-intro.mp4', 'https://other.test/a.mjs']);
+  assert.deepEqual(world.asked, [[base + 'game.mjs', 'force-cache'], [base + 'assets/enemies/virus.glb', 'force-cache']],
     'not what is there already, no film, nothing of another site, and never the server\'s newer version');
-  assert.equal(worker.most(), 1);
-  assert.equal(worker.kept.get(base + 'styles.css'), 'earlier');
-  assert.ok(worker.kept.get(base + 'assets/enemies/virus.glb').headers.get('x-immune-cached-at'), 'with its age, for the daily check');
-  const interrupted = await keeper({ failing: [base + 'b.mjs'] });
-  await interrupted.keep([base + 'a.mjs', base + 'b.mjs', base + 'c.mjs']);
-  assert.deepEqual([...interrupted.kept.keys()], [base + 'a.mjs'], 'a lost connection ends it quietly');
+  assert.equal(world.most, 1);
+  const [virus] = [...world.stores.get('immune-protocol-assets-v1').values()];
+  assert.ok(virus.headers.get('x-immune-cached-at'), 'with its age, for the daily check');
+});
+
+test('a returning player gets one deploy\'s code, never parts of two', async () => {
+  const world = await installed(), { base } = world;
+  assert.deepEqual(await world.visit('a'), every('first'));
+  world.deploy('second');
+  // The server is slow with one module: the launch waits for it rather than take the old one.
+  world.slow.add(base + 'world.mjs');
+  const launch = world.visit('b', { menu: false });
+  setTimeout(() => world.slow.clear(), 60);
+  assert.equal((await Promise.race([launch, new Promise(resolve => setTimeout(resolve, 200, ['still waiting']))])).includes('first'), false);
+  // And the browser is told to ask whether its own copies are still good.
+  assert.ok(world.asked.filter(([url]) => url.endsWith('.mjs')).slice(-2).every(([, cache]) => cache === 'no-cache'));
+  // That launch never reached its menu, so the copy is still the first deploy's, whole.
+  world.online = false;
+  assert.deepEqual(await world.visit('c'), every('first'));
+  world.online = true;
+  world.slow.clear();
+  assert.deepEqual(await world.visit('d'), every('second'));
+  world.online = false;
+  assert.deepEqual(await world.visit('e'), every('second'));
+});
+
+test('a launch that began offline or on a stalled network keeps to the cached code when the network is back', async () => {
+  const world = await installed(), { base } = world;
+  await world.visit('a');
+  world.deploy('second');
+  world.slow.add(base);
+  assert.equal(await world.get('b', '', true), 'first');
+  world.slow.clear();
+  assert.deepEqual(await Promise.all(CODE_FILES.map(file => world.get('b', file))), CODE_FILES.map(() => 'first'));
+  // Naming its files does not put the second deploy's in with them.
+  await world.keep('b', ['', ...CODE_FILES]);
+  assert.deepEqual(new Set(Object.values(await world.held())), new Set(['first']));
+});
+
+test('a launch that loses the connection before its menu fails, to be tried again, rather than mix', async () => {
+  const world = await installed();
+  await world.visit('a');
+  world.deploy('second');
+  assert.equal(await world.get('b', '', true), 'second');
+  assert.equal(await world.get('b', 'boot.mjs'), 'second');
+  world.online = false;
+  await assert.rejects(world.get('b', 'game.mjs'));
+  assert.deepEqual(await world.visit('c'), every('first'), 'and the next try runs the copy');
+  // After its menu a page runs what the cache holds, and gets it offline.
+  world.online = true;
+  await world.visit('d');
+  world.online = false;
+  assert.equal(await world.get('d', 'world.mjs'), 'second');
+});
+
+test('a new worker leaves the copy an earlier one made whole', async () => {
+  const world = await installed();
+  await world.visit('a');
+  world.deploy('second');
+  await world.start();
+  await world.install();
+  world.online = false;
+  assert.deepEqual(await world.visit('b'), every('first'));
+});
+
+test('new code asks for the rebuilt model under its new address, and the old one is let go once it is in', async () => {
+  const world = await installed(), assets = 'immune-protocol-assets-v1';
+  world.site['assets/suit.glb?v=1'] = 'old suit';
+  world.site['assets/tissue.webp'] = 'tissue';
+  await world.visit('a');
+  for (const file of ['assets/suit.glb?v=1', 'assets/tissue.webp']) await world.get('a', file);
+  world.site['assets/suit.glb?v=1'] = world.site['assets/suit.glb?v=2'] = 'new suit';
+  world.deploy('second');
+  // Code of the first deploy still gets the model it was written for.
+  world.online = false;
+  await world.visit('b');
+  assert.equal(await world.get('b', 'assets/suit.glb?v=1'), 'old suit');
+  world.online = true;
+  await world.keep('b', ['assets/suit.glb?v=2']);
+  assert.ok((await world.held(assets))['assets/suit.glb?v=1'], 'cached code still needs it');
+  await world.visit('c');
+  assert.equal(await world.get('c', 'assets/suit.glb?v=2'), 'new suit');
+  await world.keep('c', ['assets/suit.glb?v=2', 'assets/tissue.webp']);
+  assert.deepEqual(await world.held(assets), { 'assets/suit.glb?v=2': 'new suit', 'assets/tissue.webp': 'tissue' });
 });
 
 test('the page names its own files once, without films or addresses\' extras', () => {
