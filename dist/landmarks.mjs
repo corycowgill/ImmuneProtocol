@@ -50,6 +50,13 @@ export function roofHeight(x, z, scale = squash) {
   const edge = Math.min(1, Math.hypot(x / ROOF_X, z / ROOF_Z));
   return (18.5 + (1 - edge ** 2) * 6.5 + Math.cos(x * .41 + z * .25) * .9) * scale;
 }
+// The same for a shader (`p` is x and z), for what follows the roof's own swells.
+export const ROOF_GLSL = /* glsl */ `
+  float roofHeight(vec2 p, float scale) {
+    float edge = min(1., length(p / vec2(${ROOF_X}., ${ROOF_Z}.)));
+    return (18.5 + (1. - edge * edge) * 6.5 + cos(p.x * .41 + p.y * .25) * .9) * scale;
+  }
+`;
 
 // ------------------------------------------------------------------ shared pieces
 

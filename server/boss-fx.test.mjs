@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { BossFX } from '../dist/boss-fx.mjs';
 import { entrancePose, noteBossEvent, poseBoss } from '../dist/boss-motion.mjs';
+import { ROOF_GLSL, roofHeight, roofScale } from '../dist/landmarks.mjs';
 import { BOSS_FLOATS, ENTRANCE, LEVEL_BOSSES } from '../dist/level-bosses.mjs';
 
 function fakeWorld() {
@@ -396,6 +397,21 @@ test('the floor opens under a boss as one draw, stands clear of the rest of the 
   breaches.reset();
   assert.equal(breaches.mesh.count, 0);
   assert.equal(world.scene.children.length, children);
+});
+
+test('a hole overhead follows the roof the arena draws', () => {
+  // The shader's roof is the same formula written twice: run it, and hold it to the one the arena uses.
+  const body = ROOF_GLSL.match(/\{([^]*)\}/)[1].replace('float edge', 'let edge').replace(/p \/ vec2\((\d+)\., (\d+)\.\)/, 'p.x / $1, p.y / $2').replace(/\b(min|cos)\(/g, 'Math.$1(').replace('length(', 'Math.hypot(');
+  const drawn = new Function('p', 'scale', body);
+  for (let x = -60; x <= 60; x += 7) for (let y = -90; y <= 90; y += 11) assert.ok(Math.abs(drawn({ x, y }, .85) - roofHeight(x, y, .85)) < 1e-9);
+  for (const area of ['lungs', 'ear', 'brain', 'colon']) {
+    const world = Object.assign(fakeWorld(), { area, room: { floor: { material: new THREE.MeshStandardMaterial() } } }), { breaches } = new BossFX(world);
+    breaches.open(3, -8, { radius: 3, roof: true });
+    assert.equal(breaches.roof.value, roofScale(area));
+    // A hand's breadth under it, or the roof is drawn across the hole.
+    const under = roofHeight(3, -8, roofScale(area)) - breaches.holes[0].y;
+    assert.ok(under > 0 && under < .2, `${area}: ${under}`);
+  }
 });
 
 test('the Mega Virus puts itself together core by core behind its first seal, then roars', async () => {
