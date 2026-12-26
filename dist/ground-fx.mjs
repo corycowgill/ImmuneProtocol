@@ -32,6 +32,8 @@ import { bioTexture } from './bio-textures.mjs';
 import { LIFE, LIFE_GLSL } from './infection.mjs';
 
 const TAU = Math.PI * 2;
+// Metres of floor to one tile of its texture (arena-scene.mjs floorGeometry, terrain-view.mjs).
+const FLOOR_TILE = 4.6;
 // Half the floor plane's size (arena-scene.mjs builds it 8 m larger than the chamber).
 export const GROUND_EXTENT = Object.freeze([Math.round(51 * ARENA_GROWTH) + 4, Math.round(71 * ARENA_GROWTH) + 4]);
 const CHAMBER = [Math.round(51 * ARENA_GROWTH), Math.round(71 * ARENA_GROWTH)];
@@ -400,6 +402,7 @@ const GROUND_GLSL = NO_TILE_GLSL + LIFE_GLSL + /* glsl */ `
 
 const MAP_FRAGMENT = /* glsl */ `
   float groundWet = 0., groundShade = 1., groundBlend = 0., groundFilm = 0., groundRelief = .5;
+  vec2 lifeAt = vGroundWorld.xz;
   vec4 groundMaskValue = vec4(1., 0., 0., 0.);
   #ifdef USE_MAP
     // On the side of raised ground the paint is laid outward with height: straight down, one line of
@@ -422,11 +425,14 @@ const MAP_FRAGMENT = /* glsl */ `
     groundShade = groundMaskValue.r;
     albedo *= .4 + .6 * groundShade;
     diffuseColor *= vec4(albedo, baseTex.a);
-    groundRelief = clamp(baseHeight, 0., 1.);
-    // (Gradients outside the branch, see below.)
-    vec2 lifeDx = dFdx(macroAt), lifeDy = dFdy(macroAt);
+    groundRelief = lifeRelief(baseHeight);
+    // The infection lies on the ground as the tissue's own texture does, which is rolled out over the
+    // sides of raised ground (terrain-view.mjs), so its veins are no wider there. (Gradients outside
+    // the branch, see below.)
+    lifeAt = vMapUv * ${FLOOR_TILE.toFixed(1)};
+    vec2 lifeDx = dFdx(lifeAt), lifeDy = dFdy(lifeAt);
     if (lifeCount > 0) {
-      lifeRead(macroAt, lifeDx, lifeDy, groundDetail > .5);
+      lifeRead(lifeAt, lifeDx, lifeDy, length(vViewPosition), groundDetail > .5);
       if (lifeEdge > -4.5) {
         diffuseColor.rgb = lifeStained(diffuseColor.rgb, groundRelief, lifeEdge);
         groundWet = mix(groundWet, mix(.5, 0., lifeWay.x), lifeRotten * (1. - lifeLip));
@@ -473,8 +479,11 @@ const NORMAL_FRAGMENT = /* glsl */ `
   #endif
   {
     // The torn lip of the rot stands up, and what it has eaten has sunk below the tissue round it.
-    float close = 1. - smoothstep(9., 20., length(vViewPosition));
-    normal = normalize(normal - (viewMatrix * vec4(lifeLean.x, 0., lifeLean.y, 0.)).xyz * close);
+    float close = groundDetail * (1. - smoothstep(8., 16., length(vViewPosition)));
+    if (close > 0. && lifeCount > 0) {
+      vec2 lean = lifeSlope(lifeAt);
+      normal = normalize(normal - (viewMatrix * vec4(lean.x, 0., lean.y, 0.)).xyz * close);
+    }
     roughnessFactor = mix(roughnessFactor, mix(.56, .85, max(lifeWay.x, lifeLip)), lifeRotten);
   }
   // (A film in a bruise in the shade would be black: it darkens less what is dark already.)
@@ -505,8 +514,8 @@ const GROUND_GLOW = /* glsl */ `
 // the healing front, a bright line that leaves the floor's own vessels full of light for a moment.
 const GROUND_LIFE = /* glsl */ `
   totalEmissiveRadiance *= 1. - .85 * lifeRotten;
-  totalEmissiveRadiance += lifeGlow * (1.35 - groundRelief) + lifeEmber();
-  if (lifeWave.w > 0.) totalEmissiveRadiance += lifeMended(distance(vGroundWorld.xz, lifeWave.xy), groundRelief, diffuseColor.rgb, groundMaskValue.a);`;
+  totalEmissiveRadiance += lifeGlow * (1.35 - groundRelief) + lifeEmber(groundRelief);
+  if (lifeWave.w > 0.) totalEmissiveRadiance += lifeMended(distance(lifeAt, lifeWave.xy), length(lifeDx) + length(lifeDy), groundRelief, diffuseColor.rgb, groundMaskValue.a);`;
 
 // Patches a floor material in place with the ground treatment and the floor caustics.
 // `time` and `detail` are shared { value } uniforms; `maps` comes from paintGround (or null).
@@ -541,9 +550,11 @@ export function patchGround(material, { time, area, maps, detail }) {
           material.clearcoat = mix(material.clearcoat, 1., groundFilm);
           material.clearcoatRoughness = mix(material.clearcoatRoughness, .06, groundFilm);
           // Dead tissue glistens, but it is no mirror: a road of light over it would read as tar.
-          material.clearcoat *= 1. - .75 * lifeRotten;
+          material.clearcoat *= 1. - .9 * lifeRotten;
         #endif
-        material.specularColor *= 1. - .6 * lifeRotten;`);
+        // And its shine is its own colour: under a white one every arena's rot is the same leather.
+        material.specularColor *= mix(vec3(1.), diffuseColor.rgb / (max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) + .02) * 1.1 + .08, lifeRotten);
+        material.specularF90 *= 1. - .75 * lifeRotten;`);
   };
   material.customProgramCacheKey = () => 'ground-' + area;
   material.needsUpdate = true;
@@ -701,19 +712,19 @@ const SHELL_MAP = /* glsl */ `
     vec2 lifeOn = sw.xz * (1. + max(0., sw.y) / max(1., length(sw.xz)));
     vec2 lifeDx = dFdx(lifeOn), lifeDy = dFdy(lifeOn);
     if (lifeCount > 0 && shellWall > .5 && sw.y < 6.) {
-      lifeRead(lifeOn, lifeDx, lifeDy, shellDetail > .5);
+      lifeRead(lifeOn, lifeDx, lifeDy, 14., shellDetail > .5);
       lifeEdge -= max(0., sw.y) * .22;
       float fading = 1. - smoothstep(2.5, 6., sw.y);
       lifeGlow *= fading;
       if (lifeEdge > -4.5) {
-        diffuseColor.rgb = mix(diffuseColor.rgb, lifeStained(diffuseColor.rgb, clamp(baseHeight, 0., 1.), lifeEdge), fading);
+        diffuseColor.rgb = mix(diffuseColor.rgb, lifeStained(diffuseColor.rgb, lifeRelief(baseHeight), lifeEdge), fading);
         lifeRotten *= fading;
         shellWet = mix(shellWet, .5 - .5 * lifeWay.x, lifeRotten);
       }
     }
     // As the nodes fail the whole chamber sickens, wall by wall: its vessels blacken and its light goes.
     float lifeSeep = lifeRoom <= .02 ? 0. : smoothstep(-.05, .1, lifeRoom * 1.1 - broad);
-    diffuseColor.rgb = mix(diffuseColor.rgb, lifeRot * (dot(diffuseColor.rgb, vec3(.4, .45, .15)) + .03) * 1.5, lifeSeep * .8);
+    diffuseColor.rgb = mix(diffuseColor.rgb, lifeDead(diffuseColor.rgb, lifeRot, lifeRelief(baseHeight)), lifeSeep * .8);
     shellThin *= (1. - .75 * lifeRotten) * (1. - .7 * lifeSeep);
     diffuseColor.rgb *= 1. - .6 * lifeSeep * min(1., shellVesselMask);
   #endif
@@ -799,7 +810,7 @@ export function patchShell(material, { area, kind, detail, sheenTint = 0xffc4b4,
         ${palette.glow ? 'totalEmissiveRadiance += shellGlow * min(1., shellVesselMask);' : ''}
         ${SHELL_LIGHT(palette.beat ?? .22)}
         totalEmissiveRadiance += lifeGlow * (1.35 - shellHeight);
-        if (lifeWave.w > 0.) totalEmissiveRadiance += .6 * lifeMended(distance(vShellWorld.xz, lifeWave.xy) + max(0., vShellWorld.y) * .7, shellHeight, diffuseColor.rgb, min(1., shellVesselMask));`)
+        if (lifeWave.w > 0.) totalEmissiveRadiance += .6 * lifeMended(distance(vShellWorld.xz, lifeWave.xy) + max(0., vShellWorld.y) * .7, .05, shellHeight, diffuseColor.rgb, min(1., shellVesselMask));`)
       .replace('#include <fog_fragment>', SHELL_FOG)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         ${CREVICE('shellCrevice')}

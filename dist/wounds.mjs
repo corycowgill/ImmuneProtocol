@@ -12,8 +12,9 @@
 // for the moment the metal takes to cool.
 import * as THREE from './vendor/three.module.js';
 
-// As many as one body can wear; on Low quality it wears fewer (world.mjs setQuality).
-export const WOUNDS = 8;
+// As many as one body can wear; on Low quality it wears fewer (world.mjs setQuality). Every one is
+// paid for on each of the body's pixels, and past six a body is all hole.
+export const WOUNDS = 6;
 export const WOUND_LIMIT = { most: WOUNDS };
 // Raw tissue (death-debris.mjs), seen in the hole. World's DeathFX makes it and hands it over.
 const RAW = { woundMeat: { value: null }, woundFine: { value: 1 } };
