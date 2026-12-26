@@ -189,6 +189,11 @@ export function padHeld(state, action) {
 export function padPressed(state, action) {
   return Boolean(state?.edges & (1 << padBinds[action]));
 }
+// The D-pad directions that take the three choices of a break, in the order of their buttons. The
+// boosts on offer stand side by side, so each is taken from its own side and the middle one with up; of
+// Capillary Junction's support the branches come first, and up loads the magazines.
+export const choicePad = boosts => boosts ? ['left', 'up', 'right'] : ['left', 'right', 'up'];
+export const PAD_ARROWS = Object.freeze({ up: '↑', down: '↓', left: '←', right: '→' });
 export function setPadBind(action, button) {
   if (!Object.hasOwn(PAD_DEFAULTS, action) || PAD_RESERVED.includes(button) || !(button >= 0 && button <= 16)) return false;
   const holder = Object.keys(padBinds).find(other => padBinds[other] === button);

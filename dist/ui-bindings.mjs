@@ -226,9 +226,9 @@ export class BrowserUiBindings {
       model.defaultFocus = this.id(this.get('deploy-practice'));
       model.sidebar = this.controls('#mission-gallery button').map(item => {
         const card = this.actions.get(item.action), part = name => this.text(card.querySelector('.mission-' + name));
-        const number = part('index');
+        const number = part('index'), name = part('card-title');
         // A locked operation says under its name how to open it, an endless one the best run there.
-        return { ...item, text: part('card-title') || item.text, badge: /^\d+$/.test(number) ? number : undefined,
+        return { ...item, text: name || item.text, label: name || item.label, badge: /^\d+$/.test(number) ? number : undefined,
           detail: item.disabled ? part('brief') : '', record: root.dataset.mode === 'endless' ? part('status') : '', grade: card.dataset.grade };
       });
       model.selection = model.sidebar.find(b => b.selected)?.text;
@@ -320,7 +320,7 @@ export class BrowserUiBindings {
         this.control(this.get('profile-language')), this.control(this.get('profile-name')),
         ...(note ? [{ kind: 'text', text: note, size: 13, color: /already|needs|not an|newer|could not|Delete one|no saved/.test(note) ? '#ff977d' : '#a8b7bf' }] : []),
         { kind: 'section', text: 'Emblem' },
-        grid([...root.querySelectorAll('[data-emblem]')].map(el => ({ ...this.control(el), kind: 'emblem', color: active?.color, height: 92 })), 82, 7),
+        grid([...root.querySelectorAll('[data-emblem]')].map(el => ({ ...this.control(el), detail: el.title, kind: 'emblem', color: active?.color, height: 92 })), 82, 7),
         { kind: 'section', text: 'Suit' },
         grid([...root.querySelectorAll('#profile-suits [data-suit]')].map(el => ({ ...this.control(el), kind: 'emblem', color: active?.color, height: 92 })), 82, 4),
         { kind: 'section', text: 'Camera view' }, this.control(this.get('profile-view')),

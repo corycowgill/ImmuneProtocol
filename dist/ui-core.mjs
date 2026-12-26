@@ -102,6 +102,16 @@ export function nextFocus(items, currentId, direction) {
   return result;
 }
 
+// Puts a page's elements into `order`. The one in use (`held`) never leaves the page, which would take
+// the focus from it for a moment: the others move round it.
+export function putInOrder(parent, order, held) {
+  let next = parent.firstElementChild;
+  for (const el of order) {
+    if (el === held) while (next !== el) { const after = next.nextElementSibling; parent.insertBefore(next, null); next = after; }
+    if (el === next) next = el.nextElementSibling; else parent.insertBefore(el, next);
+  }
+}
+
 // Menus are drawn for screens up to 1440 x 810 and grow with anything larger, up to twice.
 export const menuZoom = (w, h) => clamp(Math.min(w / 1440, h / 810), 1, 2);
 

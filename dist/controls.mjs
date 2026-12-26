@@ -9,7 +9,7 @@ import { session } from './session.mjs';
 import { byId, isTouch, setText } from './dom.mjs';
 import { gameUi } from './ui-browser.mjs';
 import { turretStatus, junctionSupply, supplyButtons, drawJunctionStatus, drawTurretHud } from './hud.mjs';
-import { actionFor, padActionKey, padButtonOf, padFamilyOf, padHeld, padPressed, setPadFamily } from './keybinds.mjs';
+import { PAD_ARROWS, actionFor, choicePad, padActionKey, padButtonOf, padFamilyOf, padHeld, padPressed, setPadFamily } from './keybinds.mjs';
 import { PressMemory } from './press-memory.mjs';
 
 // What is held and what was tapped since the last frame, plus pointer and controller state.
@@ -73,10 +73,6 @@ export const input = { moveX: 0, moveZ: 0, lookX: 0, lookY: 0, fire: false, relo
 // Keys the game always owns in play; everything else follows the player's bindings (keybinds.mjs).
 const fixedKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Escape']);
 const supplyKeys = { Digit1: 'left', Digit2: 'right', Digit3: 'ammo' };
-const supplyPad = { left: 'left', right: 'right', up: 'ammo' };
-const supplyPadLabels = { left: '←', right: '→', ammo: '↑', turret: '↓' };
-// The boosts on offer stand side by side, so each is taken from its own side and the middle one with up.
-const boostPad = { left: 0, up: 1, right: 2 }, boostPadLabels = ['←', '↑', '→'];
 
 // The same actions serve canvas touch controls and any future platform host.
 const playing = () => session.running && !session.paused && !session.sim.extractionPending;
@@ -170,8 +166,8 @@ export function syncControllerAudioHint() {
 }
 
 function syncSupplyKeys() {
-  supplyButtons.forEach((button, index) => setText(button.querySelector('kbd'), !session.usingGamepad ? index + 1
-    : session.sim?.boostOffer ? boostPadLabels[index] : supplyPadLabels[button.dataset.junctionSupply]));
+  const pad = session.usingGamepad && choicePad(session.sim?.boostOffer);
+  supplyButtons.forEach((button, index) => setText(button.querySelector('kbd'), pad ? PAD_ARROWS[pad[index]] : index + 1));
 }
 
 function setGamepadMode(active) {
@@ -247,9 +243,7 @@ export function controllerFrame(now) {
   controls.pingTap ||= pressed('ping');
   if (!junctionSupply.hidden) {
     syncSupplyKeys();
-    const direction = Object.keys(supplyPad).find(key => current.pressed[key]);
-    if (direction) (session.sim.boostOffer ? supplyButtons[boostPad[direction]]
-      : supplyButtons.find(button => button.dataset.junctionSupply === supplyPad[direction]))?.click();
+    supplyButtons[choicePad(session.sim.boostOffer).findIndex(key => current.pressed[key])]?.click();
   }
 }
 
