@@ -51,9 +51,10 @@ export const TISSUE_NODES = Object.freeze({
   )),
 });
 // Clots that break up the open artery floor: cover between the nodes, a splitter in front of the
-// main inlet, and blockers on the long flanks. [x, z, radius], authored like the organ obstacles.
+// main inlet, and blockers on the long flanks. The middle stays open, so a suit starts with the great
+// mouth in full view. [x, z, radius], authored like the organ obstacles.
 const ARTERY_OBSTACLES = [
-  [-11, -4, 3.4], [11, -5, 3], [0, 10, 3.6], [-27, -11, 3.2], [28, -13, 3.2],
+  [-11, -4, 3.4], [11, -5, 3], [7, 10, 3.6], [-27, -11, 3.2], [28, -13, 3.2],
   [-9, 33, 3], [15, 35, 3.2], [0, -37, 3.4], [-30, 20, 2.8], [33, 20, 2.8],
 ].map(growPoint);
 
