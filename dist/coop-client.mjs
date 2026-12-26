@@ -235,7 +235,7 @@ export class CoopClient extends EventTarget {
     this.sessionConfirmed = false;
     this.announce('connection', intent.type === 'resume' ? 'reconnecting' : 'connecting');
     socket.addEventListener('open', () => {
-      if (socket === this.socket) this.send(intent);
+      if (socket === this.socket) this.send({ ...intent, protocol: COOP_PROTOCOL_VERSION });
     });
     socket.addEventListener('message', event => {
       if (socket !== this.socket || typeof event.data !== 'string') return;

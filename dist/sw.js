@@ -59,6 +59,26 @@ const pageAddress = href => href.replace(/[?#].*/, '').replace(/\/index\.html$/,
 const running = new Map();
 // The page itself as it was served: the browser may hold an older one under the address it is kept by.
 const opened = new Map();
+// A server that goes silent after it served the page never fails, and its page may still be blank. Once
+// nothing at all has come for this long, the page is opened again from the copy, if there is one.
+const SILENCE = 8000;
+let heard = 0, lost = false;
+async function orFromTheCopy(network, page) {
+  let here = false;
+  network.catch(() => {}).then(() => { here = true; heard = Date.now(); });
+  while (!here && !lost) {
+    await new Promise(resolve => setTimeout(resolve, SILENCE / 4));
+    if (here || lost || Date.now() - heard < SILENCE) continue;
+    try {
+      // (Whole, and not just the shell.)
+      const client = await self.clients.get(page);
+      if (!client || running.get(page) !== 'served' || !await (await caches.open(CODE)).match('game.mjs')) return;
+      lost = true;
+      await client.navigate(client.url);
+    } catch { /* The page says so itself (boot.mjs). */ }
+    return;
+  }
+}
 
 // 'force-cache' takes the browser's copy, the very version the page is running, without asking the server.
 const browserCopy = async url => {
@@ -116,23 +136,32 @@ async function code(request, event) {
   // The page this opens, or the worker that a page starts.
   const opens = how => { if (event.resultingClientId) running.set(event.resultingClientId, how); };
   const served = response => {
-    if (launch) opens('served');
+    if (launch) { opens('served'); heard = Date.now(); }
     if (launch && response.ok) opened.set(event.resultingClientId, response.clone());
     return response;
   };
   const runs = launch ? undefined : running.get(event.clientId);
   if (runs) opens(runs);
-  if (runs === 'cached') return await copy() ?? fetch(request);
+  // (A page that is 'kept' has the very code it runs in the cache.)
+  if (runs === 'cached' || runs === 'kept') return await copy() ?? fetch(request);
+  if (launch && lost) {
+    lost = false;
+    const cached = await copy();
+    if (cached) { opens('cached'); return cached; }
+  }
   // 'no-cache': asks the server whether its copy is still good, which the browser would not for ten minutes.
   // (A page's own request takes no options in some browsers, so it is asked for by its address.)
   const network = launch ? fetch(request.url, { cache: 'no-cache', credentials: 'include', redirect: 'manual' }) : fetch(request, { cache: 'no-cache' });
   network.catch(() => {});
+  if (runs === 'served') orFromTheCopy(network, event.clientId);
   try {
     // A stalled network falls back to the cached copy rather than leaving the launch hanging; once
     // launched from the server, the rest comes from there too.
     const first = await (runs ? network : Promise.race([network, new Promise(resolve => setTimeout(resolve, NETWORK_WAIT))]));
     if (first) return served(first);
   } catch (error) {
+    // (The next launch runs the copy: this one's code did not all come.)
+    if (runs === 'served') lost = true;
     const cached = runs === 'served' ? null : await copy();
     if (!cached) throw error;
     if (launch) opens('cached');

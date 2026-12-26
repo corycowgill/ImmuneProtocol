@@ -752,6 +752,8 @@ async function openCoop() {
   byId('coop-title').focus({ preventScroll: true });
   let newer = false;
   if (!coopHost) {
+    // Opened again after a failure, it shows the new search and not the old answer.
+    coopDialog.dataset.offline = 'false';
     setCoopStatus('Finding the game server…');
     coopHost = await findCoopServer(location, {
       onNewer: () => { newer = true; },
@@ -760,6 +762,7 @@ async function openCoop() {
   }
   if (!coopDialog.open) return;
   coopDialog.dataset.offline = String(!coopHost);
+  coopDialog.dataset.newer = String(newer);
   if (!coopHost) {
     setCoopStatus(newer ? 'A newer version of the game is out. Reload this page to play online co-op.'
       : 'The game server is not answering. Close and reopen online co-op to try again.');
@@ -959,7 +962,8 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
       return;
     }
     const message = fromMissionList ? missionError : byId('menu-error');
-    message.textContent = 'Could not initialize 3D graphics. Try a browser with WebGL 2 and hardware acceleration enabled.';
+    // (With a World there is WebGL 2 as well: it was something else.)
+    message.textContent = session.world ? 'Could not start the mission. Try again.' : 'Could not initialize 3D graphics. Try a browser with WebGL 2 and hardware acceleration enabled.';
     message.hidden = false;
     if (fromMissionList) missionDialog.showModal();
   } finally {

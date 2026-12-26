@@ -1,6 +1,6 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { COOP_MIN_PLAYERS, COOP_MAX_PLAYERS, CAMPAIGN_AREAS, COOP_MODES, COOP_SUITS, DEFAULT_COOP_SETTINGS, DEFAULT_COOP_SUIT, COOP_CODE_ALPHABET, COOP_CODE_LENGTH, COOP_NAME_LIMIT, COOP_RECONNECT_MS, COOP_TICK_RATE as TICK_RATE } from '../dist/coop-protocol.mjs';
+import { COOP_MIN_PLAYERS, COOP_MAX_PLAYERS, CAMPAIGN_AREAS, COOP_MODES, COOP_SUITS, DEFAULT_COOP_SETTINGS, DEFAULT_COOP_SUIT, COOP_CODE_ALPHABET, COOP_CODE_LENGTH, COOP_NAME_LIMIT, COOP_PROTOCOL_VERSION, COOP_RECONNECT_MS, COOP_TICK_RATE as TICK_RATE } from '../dist/coop-protocol.mjs';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { DEFAULT_DIFFICULTY, DIFFICULTIES, applyDifficulty } from '../dist/difficulty.mjs';
 import { ENDLESS_AREAS, applyEndless } from '../dist/endless.mjs';
@@ -203,6 +203,12 @@ export class CoopRooms {
       return;
     }
     if (!room) {
+      // A page opened before this server was updated asks for its version of the match, not this one. It
+      // checked the version once, when it found the server. ('SESSION_EXPIRED' ends the seat on every page out there.)
+      if (['create', 'join', 'resume'].includes(message.type) && message.protocol !== COOP_PROTOCOL_VERSION) {
+        error(client, 'SESSION_EXPIRED', 'A newer version of the game is out. Reload this page to play online co-op.');
+        return;
+      }
       if (message.type === 'create') this.createRoom(connection, message, now);
       else if (message.type === 'join') this.joinRoom(connection, message, now);
       else if (message.type === 'resume') this.resumeRoom(connection, message, now);

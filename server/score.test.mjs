@@ -50,6 +50,17 @@ test('the tally counts triggers and hits, the lowest tissue, and not the drill',
   assert.equal(drill.tutorial, 'observe');
   drill.step(DT, { fire: true });
   assert.equal(drill.tally.shots, 0);
+  // Nor does the time it takes: however long the lesson, the grade's clock starts when it is over.
+  for (let t = 0; t < 30; t += DT) drill.step(DT, {});
+  drill.tutorial = 'repair';
+  drill.enemies = [];
+  for (const node of drill.nodes) node.health = 100;
+  drill.step(DT, {});
+  assert.equal(drill.tutorial, null);
+  assert.ok(drill.clock > 30);
+  assert.equal(gradeMission({ area: 'artery', tally: drill.tally, clock: drill.clock + 200, player: {} }).parts[1].value, 200);
+  drill.beginWave();
+  assert.equal(knownTally(JSON.parse(JSON.stringify(drill.checkpoint)).tally).from, drill.tally.from);
 });
 
 test('a retry carries the tally on and counts as a loss, each time', () => {
@@ -61,7 +72,7 @@ test('a retry carries the tally on and counts as a loss, each time', () => {
     const checkpoint = JSON.parse(JSON.stringify(sim.checkpoint));
     sim = new Simulation('artery', { boosts: false });
     sim.start(checkpoint);
-    assert.deepEqual({ ...sim.tally }, { shots: 40, hits: 30, lowest: 70, downs: lost, secured: null });
+    assert.deepEqual({ ...sim.tally }, { ...freshTally(), shots: 40, hits: 30, lowest: 70, downs: lost });
     assert.equal(sim.player.bestChain, 9);
   }
   // A checkpoint from before there was a tally.

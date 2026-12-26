@@ -21,6 +21,7 @@ export class PressMemory {
     for (const action of ACTIONS) this.left[action] = 0;
     this.gun = this.cards = null;
     this.rising = false;
+    this.landed = 0;
   }
 
   // Runs once a frame before the step. `input` holds this frame's controls, its presses included;
@@ -37,6 +38,7 @@ export class PressMemory {
     this.gun = gun;
     this.cards = cards;
     if (player.downed || !(player.health > 0)) return;
+    this.landed = player.airborne ? online?.tick ?? 0 : this.landed - dt;
     for (const action of ACTIONS) {
       const waiting = (press[action] || this.left[action] > 0) && this.waits(action, input, sim, online);
       if (press[action]) {
@@ -82,7 +84,7 @@ export class PressMemory {
   waits(action, input, sim, online) {
     const { player } = sim, ability = sim.ability ?? {}, lead = online?.lead ?? 0;
     switch (action) {
-      case 'jump': return !!(player.airborne || player.mantling || player.sliding);
+      case 'jump': return !!(player.airborne || player.mantling || player.sliding) || this.landed > 0;
       case 'dash': return ability.dashCooldown - lead > 0 || !!player.mantling;
       case 'melee': return ability.meleeCooldown - lead > 0;
       case 'grenade': return ability.grenades > 0 && ability.throwCooldown - lead > 0;

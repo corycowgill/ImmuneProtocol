@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import WebSocket from 'ws';
-import { COOP_SUITS, DEFAULT_COOP_SUIT } from '../dist/coop-protocol.mjs';
+import { COOP_PROTOCOL_VERSION, COOP_SUITS, DEFAULT_COOP_SUIT } from '../dist/coop-protocol.mjs';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { createCoopServer } from './index.mjs';
 
@@ -21,7 +21,7 @@ async function connect(t, origin) {
   });
   await once(socket, 'open');
   return {
-    send: message => socket.send(JSON.stringify(message)),
+    send: message => socket.send(JSON.stringify({ protocol: COOP_PROTOCOL_VERSION, ...message })),
     take(matches) {
       const index = inbox.findIndex(matches);
       if (index >= 0) return Promise.resolve(inbox.splice(index, 1)[0]);

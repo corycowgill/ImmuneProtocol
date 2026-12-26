@@ -7,7 +7,7 @@ export const CHAIN_SECONDS = 1.6;
 
 // Counted while a mission runs: triggers pulled and how many of them hit, the lowest any node has
 // been, suits lost, and when the mission could first have been left. It goes into checkpoints.
-export const freshTally = () => ({ shots: 0, hits: 0, lowest: 100, downs: 0, secured: null });
+export const freshTally = () => ({ shots: 0, hits: 0, lowest: 100, downs: 0, from: 0, secured: null });
 export function knownTally(saved) {
   const tally = freshTally();
   for (const key of Object.keys(tally)) if (Number.isFinite(saved?.[key])) tally[key] = Math.max(0, saved[key]);
@@ -72,8 +72,8 @@ const share = (value, none, full) => Math.min(1, Math.max(0, (value - none) / (f
 // old to send a tally.
 export function gradeMission({ area, tally, clock, player, players }) {
   if (!tally || !PAR[area]) return null;
-  const { shots, hits, lowest, downs, secured } = knownTally(tally), [kept, quick, long] = PAR[area];
-  const seconds = secured ?? clock, accuracy = shots ? hits / shots : 0;
+  const { shots, hits, lowest, downs, from, secured } = knownTally(tally), [kept, quick, long] = PAR[area];
+  const seconds = (secured ?? clock) - from, accuracy = shots ? hits / shots : 0;
   const chain = Math.max(0, ...(players ?? [player]).map(suit => suit?.bestChain ?? 0));
   const given = {
     tissue: [lowest, share(lowest, 0, kept)],

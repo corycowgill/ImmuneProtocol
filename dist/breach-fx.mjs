@@ -19,7 +19,7 @@ const RINGS = [
   { shut: [1.08, .2], open: [1.24, .24], look: .25 }, { shut: [.8, .36], open: [1.02, .36], look: 1 },
   { shut: [.52, .47], open: [.86, .2], look: 1.6 }, { shut: [.24, .53], open: [.55, .1], look: 2 }, { shut: [0, .55], open: [0, .09], look: 2 },
 ];
-const SKIN = new THREE.Color(1, 1, 1), STRAINED = new THREE.Color(1.55, 1.1, 1.02), RAW = new THREE.Color(1.15, .42, .36), INSIDE = new THREE.Color(.03, .008, .012);
+const SKIN = new THREE.Color(1, 1, 1), STRAINED = new THREE.Color(1.15, .96, .93), RAW = new THREE.Color(1.15, .42, .36), INSIDE = new THREE.Color(.03, .008, .012);
 
 function holeGeometry() {
   const shapes = [{ position: [], color: [] }, { position: [], color: [] }], index = [], color = new THREE.Color();
@@ -91,15 +91,22 @@ export class BreachFX {
     const geometry = holeGeometry();
     this.state = new THREE.InstancedBufferAttribute(new Float32Array(HOLES), 1).setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('gape', this.state);
-    this.material = new THREE.MeshStandardMaterial({ map: blank, vertexColors: true, roughness: .36, metalness: 0, side: THREE.DoubleSide });
+    this.material = new THREE.MeshStandardMaterial({ map: blank, vertexColors: true, roughness: .72, metalness: 0, side: THREE.DoubleSide });
     this.material.onBeforeCompile = shader => {
       shader.vertexShader = 'attribute vec3 shutPosition, shutNormal, shutColor;\nattribute float gape;\n' + shader.vertexShader
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(mix(shutNormal, normal, clamp(gape, 0.0, 1.0)));')
-        .replace('#include <begin_vertex>', 'vec3 transformed = mix(shutPosition, position, gape);')
+        .replace('#include <begin_vertex>', `vec3 transformed = mix(shutPosition, position, gape);
+          // It stops nobody, so what stands at arm's length lies down: it never closes over a suit's eye.
+          transformed.y *= mix(.12, 1.0, smoothstep(1.6, 4.2, distance((modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz, cameraPosition)));`)
         .replace('#include <uv_vertex>', `#include <uv_vertex>
           vec4 breachWorld = modelMatrix * instanceMatrix * vec4(mix(shutPosition, position, gape), 1.0);
           vMapUv = (mapTransform * vec3(breachWorld.xz / ${FLOOR_UV}, 1.0)).xy;`)
         .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb *= mix(shutColor, color, clamp(gape, 0.0, 1.0)) / max(color, vec3(.001));');
+      // The dark inside shines no more than it is lit, or the arena's key light paints it white.
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        float breachShine = min(1., 1.6 * max(vColor.r, max(vColor.g, vColor.b)));
+        material.specularColor *= breachShine;
+        material.specularF90 *= breachShine;`);
     };
     this.material.customProgramCacheKey = () => 'breach';
     this.mesh = new THREE.InstancedMesh(geometry, this.material, HOLES);
@@ -145,7 +152,7 @@ export class BreachFX {
     for (const { x, y, z, radius, swell, hold, close, roof, age, yaw } of this.holes) {
       const rising = clamp(age / swell, 0, 1), t = age - swell, shut = ease(clamp((t - hold) / close, 0, 1));
       // Up in a rush, straining; it tears open past its rest and settles back.
-      let high = ease(rising), gape = t > 0 ? 1 : 0;
+      let high = Math.sin(rising * Math.PI / 2), gape = t > 0 ? 1 : 0;
       if (!reduceMotion) {
         if (t <= 0) high *= 1 + .14 * Math.sin(age * 46) * rising;
         else {
@@ -153,7 +160,7 @@ export class BreachFX {
           high *= 1 + .5 * Math.exp(-t * 9);
         }
       }
-      const wide = radius * (1 - .45 * shut);
+      const wide = radius * (1 - .45 * shut) * (.3 + .7 * Math.min(1, rising * 1.5));
       size.set(wide, radius * high * (1 - shut), wide);
       euler.set(roof ? Math.PI : 0, yaw, 0);
       this.mesh.setMatrixAt(count, matrix.compose(place.set(x, y - (roof ? -.3 : .3) * radius * shut, z), turn.setFromEuler(euler), size));

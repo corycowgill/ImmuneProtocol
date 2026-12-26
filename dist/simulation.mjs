@@ -248,7 +248,7 @@ const AIRWAY_ATTACKS = [
 // Spawn routes per tissue node, kept 20 m or more from the node they attack.
 export const ENTRANCES = [
   [[-6, -54], [9, -53], [-20, -48], [20, -47]],
-  [[38, -15], [40, -4], [30, 36], [36, 24]],
+  [[38, -15], [40, -4], [30, 36], [30, 25]],
   [[-38, -14], [-40, -6], [-27, 40], [-34, 28]],
 ].map(route => route.map(growPoint));
 
@@ -567,6 +567,9 @@ export class Simulation {
     return true;
   }
 
+  // Alone, nobody else is still loading (see CoopSimulation).
+  squadOnItsWay() { return false; }
+
   closeBoosts() {
     this.boostOpened = null;
     this.boostHold = 0;
@@ -589,8 +592,10 @@ export class Simulation {
       return;
     }
     if (!(this.boostHold > 0)) return;
-    if (!choosing) this.boostHold = Math.min(this.boostHold, BOOST_BREAK.shown);
-    this.boostHold = Math.max(0, this.boostHold - dt);
+    // Online the cards wait for a squad member still on the loading screen (coop-simulation.mjs).
+    const waiting = this.squadOnItsWay();
+    if (!choosing && !waiting) this.boostHold = Math.min(this.boostHold, BOOST_BREAK.shown);
+    if (!waiting) this.boostHold = Math.max(0, this.boostHold - dt);
     // The junction's surges and the heart's valves and patrols keep their distance from "now".
     this.waveStartedAt += dt;
     this.heldTime += dt;
@@ -1168,6 +1173,8 @@ export class Simulation {
         this.player.ammo = this.magazineSize;
         this.reloading = 0;
         this.spawnCountdown = 1.35;
+        // The lesson costs the grade no time.
+        this.tally.from = this.clock;
         this.events.push({ type: 'tutorial', stage: 'complete' });
       }
       return;
@@ -1970,7 +1977,12 @@ export class Simulation {
     const impact = { x: target.x, y: target.y, z: target.z };
     this.events.push({ type: 'turret', stage: 'fire', id: target.id, ...origin, impact, ownerId: turret.ownerId ?? null });
     if (target.type === 'guard' && guardFaces(target, origin)) this.blockGuardHit(target, impact, 'turret');
-    else this.hitEnemy(target, stats.damage, false, impact, 'turret');
+    else {
+      const before = this.events.length;
+      this.hitEnemy(target, stats.damage, false, impact, 'turret');
+      // Whose turret it was. (Not `playerId`: nobody's own kill, only the squad's.)
+      for (const event of this.events.slice(before)) if (event.type === 'kill') event.ownerId = turret.ownerId ?? null;
+    }
   }
 
   shoot(aiming, suit = this) {

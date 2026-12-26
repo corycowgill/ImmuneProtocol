@@ -1687,7 +1687,7 @@ export class World {
           this.bossFx.note(event, reduceMotion);
           const ground = floorHeight(event.x, event.z) + .2;
           if (event.stage === 'tremor') this.burst(event.x, ground, event.z, 0xc9a07a, reduceMotion ? 3 : 10, 2.6);
-          if (event.stage === 'arrive' && event.boss === 'nanobot') this.burst(event.x, event.y, event.z, 0xffb38a, reduceMotion ? 20 : 70, 6);
+          if (event.stage === 'arrive' && event.boss === 'nanobot') this.burst(event.x, Math.min(event.y, 18), event.z, 0xffb38a, reduceMotion ? 20 : 70, 6);
           if (event.stage === 'ability') this.burst(event.x, event.y, event.z, 0xffd9a0, reduceMotion ? 8 : 26, 4);
           // A defeated boss's convulsions and final blast play out in death-fx.mjs.
         }
@@ -2059,7 +2059,7 @@ export class World {
   // takes a small part of it.
   judgeCard(least, most) {
     const { renderScale } = this, room = 1000 / 60 * .75;
-    const low = this.quality === 'low' ? !(most < room * .3) : renderScale.step === renderScale.plan.length - 1 && renderScale.scale <= renderScale.floor && least > room * 2;
+    const low = this.quality === 'low' ? !(least < room * .3 && most < room) : renderScale.step === renderScale.plan.length - 1 && renderScale.scale <= renderScale.floor && least > room * 2;
     const picture = readPicture(readSetting(pictureKey));
     if (!!picture?.low === low) return;
     this.picture = { pixels: this.canvas.width * this.canvas.height, step: 0, ...picture, low };

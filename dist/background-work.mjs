@@ -8,7 +8,14 @@
 const SLICE_MS = 12;
 let playing = () => false;
 let sliceStart = 0;
-const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
+// Timers of a page in a background tab run once a second at most, which would stretch loading into many
+// minutes there; a message to itself is not held back.
+export const nextTask = () => new Promise(resolve => {
+  if (!globalThis.document?.hidden) { setTimeout(resolve, 0); return; }
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); resolve(); };
+  port2.postMessage(0);
+});
 
 // game.mjs says when a mission is being played.
 export function playIs(test) { playing = test; }

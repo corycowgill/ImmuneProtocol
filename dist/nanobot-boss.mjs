@@ -44,7 +44,7 @@ const ATTACKS = Object.freeze([
   Object.freeze(['sweep', 'salvo', 'emp', 'salvo', 'drones', 'sweep']),
 ]);
 export const NANOBOT_RULES = Object.freeze({
-  enter: 3.6, enterHeight: 16,
+  enter: 3.6, enterHeight: 27,
   // While shielded it turns on the spot (radians a second), faster when its pylons are all
   // on the far side, so no pylon stays out of reach; turnRate caps how fast it swings round, and
   // sweepRate how fast it brings its cannon to bear, which is well inside a sweep's warning.

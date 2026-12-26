@@ -102,7 +102,7 @@ async function installed() {
       addAll: async targets => { for (const target of targets) held.set(name(target), await fetch(target)); } };
   };
   const scope = { location: new URL(base + 'sw.js'), addEventListener: (type, listener) => { listeners[type] = listener; }, skipWaiting() {}, clients: { claim() {} }, fetch };
-  Object.assign(scope, { URL, Headers, Response, Date, Promise, Array, String, Number, Map, setTimeout: (work, wait) => setTimeout(work, wait && 30), caches: { open: openStore } });
+  Object.assign(scope, { URL, Headers, Response, Date, Promise, Array, String, Number, Map, clearTimeout, setTimeout: (work, wait) => setTimeout(work, wait && 30), caches: { open: openStore } });
   world.start = async () => {
     const fresh = { ...scope };
     fresh.self = fresh;

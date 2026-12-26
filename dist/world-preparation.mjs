@@ -14,7 +14,7 @@ import { LEVEL_BOSSES, spawnLevelBoss } from './level-bosses.mjs';
 import { NANOBOT } from './nanobot-boss.mjs';
 import { floorHeight } from './arena-scene.mjs';
 import { LOW_MEMORY } from './asset-loading.mjs';
-import { bitByBit, rest } from './background-work.mjs';
+import { bitByBit, nextTask, rest } from './background-work.mjs';
 import { gpuIdle } from './gpu-idle.mjs';
 
 const PRELOAD_INPUT = Object.freeze({ moveX: 0, moveZ: 0, lookX: 0, lookY: 0 });
@@ -34,7 +34,7 @@ export function areaModels(area) {
 // The main thread is handed back between pieces (background-work.mjs). `turn` is how: it throws when
 // something more urgent wants the renderer, so nothing here may be left half done across one.
 let turn = rest;
-const settled = world => gpuIdle(world.renderer, async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+const settled = world => gpuIdle(world.renderer, nextTask);
 // Before a call that has to wait for the graphics card: let it finish what it already has.
 async function breathe(world) {
   await settled(world);
@@ -136,7 +136,7 @@ async function sendShapes(world, scene, camera, kind) {
       for (const light of lights) light.layers.disable(LAYER);
       few.forEach((object, index) => { object.layers.disable(LAYER); object.frustumCulled = culled[index]; });
     }
-    await turn();
+    await breathe(world);
   }
 }
 
@@ -425,6 +425,8 @@ export async function prepareGround(world, { area, weaponLoadout = DEFAULT_WEAPO
     await sendShapes(world, world.scene, world.camera, 'scene');
   } finally {
     turn = rest;
+    // A new canvas size makes the page stand still until the card has done all it was given.
+    await settled(world).catch(() => {});
     world.resize(true);
   }
 }
@@ -456,6 +458,7 @@ export async function rehearseMission(world, { area, weaponLoadout = DEFAULT_WEA
     onProgress(90, 'Preparing the first frame at your display resolution');
   } finally {
     turn = rest;
+    await settled(world).catch(() => {});
     world.setArea(area);
     world.resize(true);
   }
@@ -463,20 +466,20 @@ export async function rehearseMission(world, { area, weaponLoadout = DEFAULT_WEA
 
 // The mission's own first frame, drawn at the display's resolution behind the loading screen.
 export async function firstFrame(world, sim) {
-  const nextTask = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
   await layOut(world, sim.area);
   world.resize(true);
   // The pathogens' routes, worked out here rather than when the first soldier or crawler moves.
   // (In co-op the server moves them, and `sim` is only a snapshot.)
   sim.prepareRoutes?.();
-  await nextTask();
+  await nextFrame();
   world.render(sim, 0, PRELOAD_INPUT, false, true, false);
   await compileFor(world, world.scene, world.camera, 'scene');
   await compileFor(world, world.weaponScene, world.weaponCamera, 'weapon');
-  await nextTask();
+  await nextFrame();
   world.drawFrame(false);
   // Wait for the pre-rendered frame and uploads to actually finish on the GPU.
-  await gpuIdle(world.renderer, nextTask);
+  await gpuIdle(world.renderer, nextFrame);
   // At display size, once: what the card can hold here (World.measureSpeed; safe to leave out).
   await world.measureSpeed?.();
 }

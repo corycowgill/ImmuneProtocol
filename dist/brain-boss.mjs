@@ -169,3 +169,7 @@ export function hitBrainBoss(sim, hit, impact, power = 1, suit = null) {
   emit(sim, 'phase');
   return true;
 }
+
+// How its cores come together behind its first seal, in seconds, and how far through that it is.
+export const ASSEMBLY = Object.freeze({ left: .35, right: .85, center: 1.4, push: .6, whole: 2.2 });
+export const assembling = boss => boss.phase === 1 && !boss.openings && boss.state === 'sealed' ? Math.max(0, boss.duration - boss.remaining) : Infinity;

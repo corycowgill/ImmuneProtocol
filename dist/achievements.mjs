@@ -290,7 +290,7 @@ export class AchievementTracker {
             run.segments += 1;
             if (run.segments >= 7) this.unlock('worm-has-turned');
           }
-          if (event.source === 'turret') { this.add('turretKills'); break; }
+          if (event.source === 'turret') { if (isLocal({ playerId: event.ownerId })) this.add('turretKills'); break; }
           if (!local || !['player', 'melee', 'grenade', 'stun', 'boost'].includes(event.source)) break;
           this.add('kills');
           if (event.source === 'player' && WEAPON_KILLS[weapon]) this.add('kills:' + weapon);

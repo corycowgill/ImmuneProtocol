@@ -46,6 +46,9 @@ function snapshotEnemy(enemy) {
   return copy;
 }
 
+// Seconds the opening cards wait for everyone to arrive.
+const SQUAD_WAIT = 12;
+
 class CoopSuit {
   constructor({ id, name, weaponLoadout, suit }, spawn, repairAmount) {
     this.spawn = spawn;
@@ -460,7 +463,14 @@ export class CoopSimulation extends Simulation {
     this.endMission('won');
   }
 
+  // Whether a player's first command has yet to come: their screen is still loading the arena. Waited
+  // for only so long.
+  squadOnItsWay() {
+    return this.clock - this.boostOpened < SQUAD_WAIT && this.activeSuits().some(suit => suit.loading);
+  }
+
   step(dt, inputsById = {}) {
+    for (const suit of this.suits) suit.loading = !!inputsById[suit.player.id]?.idle && suit.loading !== false;
     super.step(dt, inputsById);
     this.sequenceEvents();
     this.updatePings();

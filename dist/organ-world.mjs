@@ -9,6 +9,7 @@ import { glassy } from './landmarks.mjs';
 import { bioTexture } from './bio-textures.mjs';
 import { BRONCHUS_MOUTHS, PYLORUS_Z, behindStands, standsOf, sweepClear } from './landmarks.mjs';
 import { terrainFor } from './terrain.mjs';
+import { LUNG_BRONCHUS } from './artery-vessels.mjs';
 
 const TAU = 2 * Math.PI;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -251,8 +252,7 @@ function makeLungs(root, skin, lobe, random, glow, membraneMaps) {
     }
     // The main bronchi come out of the wall over its mouths, meet at the middle of the chamber and
     // go on up through the roof as one.
-    branches.push(tube([[side * 21.5, 7.6, -42], [side * 16, 9, -32], [side * 11, 11.5, -25], [side * 5, 10.5, -12], [side * .8, 11.2, 1],
-      [side * .5, 14, 9], [side * .3, 19, 13]], t => 1.05 + .35 * t, 46, 14, { ends: [1.2, 0] }));
+    branches.push(tube(LUNG_BRONCHUS.points.map(([x, y, z]) => [side * x, y, z]), t => LUNG_BRONCHUS.radius + LUNG_BRONCHUS.widens * t, 46, 14, { ends: [1.2, 0] }));
   }
   tubes(root, branches, skin(0xbf8490));
   tubes(root, capillaries, skin(0xa15e72));
@@ -711,8 +711,10 @@ function makeLymph(root, skin, lobe, random, glow) {
     const angle = i / 14 * TAU + random() * .2;
     const x = Math.cos(angle) * 28;
     const z = Math.sin(angle) * 39;
-    const beam = shapeCurve([[x * 1.02, -1.4, z * 1.02], [x * .9, 6, z * .9], [x * .62, 11.5, z * .62], [x * .3, 13.5, z * .3], [0, 14.2, 0]]);
     const thick = .55 + random() * .3;
+    // Its foot stands past the edge a suit can walk to, up to where the beam clears its head.
+    const [footX, footZ] = outside(x, z, thick * 2.3);
+    const beam = shapeCurve([[footX, -1.4, footZ], [footX, 2.4, footZ], [x * .92, 7.4, z * .92], [x * .62, 11.7, z * .62], [x * .3, 13.5, z * .3], [0, 14.2, 0]]);
     trabeculae.push(tube(beam, t => thick * (1 - .35 * t + 1.3 * Math.exp(-t * 11)), 30, 10, { ends: [0, 0] }));
     joints.push(beam.getPointAt(.34 + random() * .2), beam.getPointAt(.62 + random() * .2));
   }

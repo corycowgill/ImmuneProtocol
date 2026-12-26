@@ -1,7 +1,7 @@
 import { BOSS_TUNING, bossSuit, moveBoss, telegraph, segmentCircle, moveCharge, chargeReach, canSummon } from './boss-tactics.mjs';
 import { NANOBOT, nanobotBehaviour, nanobotStatus, prepareNanobot } from './nanobot-boss.mjs';
 import { clearSegment } from './ai-navigation.mjs';
-import { arteryVesselFootprints } from './artery-vessels.mjs';
+import { arteryVesselFootprints, lungBronchusFootprints } from './artery-vessels.mjs';
 // Level bosses. Each mission ends with its own apex pathogen, which arrives once the final wave's
 // roster has finished spawning and must die before the wave can clear. A boss is an ordinary
 // enemy record (so shots, rockets, the turret, markers and co-op snapshots all work on it) with
@@ -156,7 +156,7 @@ export function clearLine(sim, from, to) {
 // ---------------------------------------------------------------- arrival
 
 const REACH = 45;
-let vessels = null;
+let vessels = null, bronchi = null;
 // Whether a body `radius` metres across the middle may come through the floor at a point: flat, open
 // ground, clear of every solid, tissue node, valve, turret, drone and nest.
 function openGround(sim, point, radius) {
@@ -173,6 +173,11 @@ function openGround(sim, point, radius) {
   if (sim.area === 'artery') {
     vessels ??= arteryVesselFootprints(5.5, 0);
     if (vessels.some(([x, z, reach]) => Math.hypot(x - point.x, z - point.z) < reach + radius * .8)) return false;
+  }
+  // Nor down through the roof of the lungs behind the great bronchi that hang under it.
+  if (sim.area === 'lungs') {
+    bronchi ??= lungBronchusFootprints();
+    if (bronchi.some(([x, z, reach]) => Math.hypot(x - point.x, z - point.z) < reach + 5)) return false;
   }
   if (sim.groundUnder(point) > .3) return false;
   for (let i = 0; i < 8; i++) {

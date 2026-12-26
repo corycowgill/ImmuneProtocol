@@ -966,6 +966,27 @@
       <div class="dialog-buttons"><button id="replay" class="button primary" type="button"><span id="replay-label">Redeploy</span> <svg aria-hidden="true"><use href="#arrow"></use></svg></button><button id="restart-from-start" class="button outline" type="button" hidden>Restart mission</button><button id="result-armory" class="button outline" type="button">Armory</button><button id="return-menu" class="button outline" type="button">Main menu</button></div>
     </dialog>
   </main>
-  <script type="module" src="boot.mjs"></script>
+  <script>
+    // boot.mjs itself, or a module it stands on, may be what never comes: refused, or a line gone silent.
+    // Says so once no file has arrived for 20 seconds. Should the rest come after all, the game goes on.
+    window.bootLost = () => {
+      const byId = id => document.getElementById(id), retry = byId('startup-retry');
+      clearInterval(window.bootWatch);
+      if (!retry.hidden) return;
+      byId('startup-status').textContent = 'The lab lost its connection. Check your connection and retry loading.';
+      byId('startup-load').setAttribute('aria-busy', 'false');
+      retry.hidden = false;
+      retry.onclick = () => location.reload();
+    };
+    window.bootWatch = (() => {
+      let had = 0, since = performance.now();
+      return setInterval(() => {
+        const files = performance.getEntriesByType('resource').length;
+        if (files !== had) { had = files; since = performance.now(); }
+        else if (performance.now() - since > 20000) window.bootLost();
+      }, 1000);
+    })();
+  </script>
+  <script type="module" src="boot.mjs" onerror="bootLost()"></script>
 </body>
 </html>

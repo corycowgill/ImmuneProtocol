@@ -79,7 +79,7 @@ export function buildUiScreen(model, size, safe, state, measure) {
     ui.add(title, { x: px, y: top + 8, w: pw - 110, h: th });
     ui.hits.length = 0; ui.panes.length = 0;
     ui.add(button('@close-popup', 'Close', { icon: 'close', variant: 'ghost' }), { x: px + pw - 100, y: top, w: 100, h: 44 });
-    const options = popup.body?.map(polish) ?? popup.options.map((o, index) => button('@option:' + index, o.text, { selected: o.value === popup.value, disabled: o.disabled }));
+    const options = popup.body?.map(polish) ?? popup.options.map((o, index) => button('@option:' + index, o.text, { selected: o.value === popup.value, disabled: o.disabled, grade: o.grade, record: o.record, height: o.record ? 64 : undefined }));
     pane(ui, 'popup', options, { x: px, y: contentY, w: pw, h: Math.max(40, h - bottom - contentY) });
     scene.accessDraw = ui.draw.slice(start);
   }
@@ -165,7 +165,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   ui.add({ ...text(kicker, fitLine(kicker, area.w - 112, measure, 10, 500, 7.5, 1.2), T.muted), tracking: 1.2 }, { x, y: top + 1, w: area.w - 112, h: 15 });
   ui.add({ ...heading(model.title, titleSize), color: model.tone === 'good' ? T.green : model.tone === 'bad' ? '#ff977d' : undefined }, { x, y: top + 22, w: titleWidth, h: titleH });
   // The grade stands at the end of the title.
-  if (badge) ui.add({ kind: 'grade', text: model.grade.letter }, { x: x + Math.max(...titleLines.map(line => measure(upper(line), titleSize, 800))) + 14, y: top + 22 + titleH - titleSize * 1.02, w: titleSize, h: titleSize });
+  if (badge) ui.add({ kind: 'grade', text: model.grade.letter, label: 'Mission grade', detail: model.grade.letter }, { x: x + Math.max(...titleLines.map(line => measure(upper(line), titleSize, 800))) + 14, y: top + 22 + titleH - titleSize * 1.02, w: titleSize, h: titleSize });
   if (model.canBack !== false) backButton(ui, area, 'Back', 'back');
   let y = Math.round(top + titleH + 38);
   ui.add({ kind: 'rule' }, { x, y: y - 8, w: area.w, h: 1 });
@@ -226,7 +226,9 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   } else if (model.id === 'mission-dialog' && model.briefing) {
     let content = { ...r };
     if (!phone) { const sideW = Math.min(220, r.w * .24); pane(ui, 'sidebar', sidebar, { ...r, w: sideW }, 'Operations'); content = { ...r, x: r.x + sideW + 20, w: r.w - sideW - 20 }; }
-    else { ui.add({ kind: 'choice', id: '@sidebar', action: '@sidebar', text: model.selection, value: '', options: model.sidebar.map(n => ({ value: n.action, text: n.text, disabled: n.disabled })), label: '' }, { ...r, h: 48 }); content.y += 60; content.h -= 60; }
+    else { ui.add({ kind: 'choice', id: '@sidebar', action: '@sidebar', text: model.selection, value: '', options: model.sidebar.map(n => ({ value: n.action, text: n.text, disabled: n.disabled, grade: n.grade, record: n.record })), label: '' }, { ...r, h: 48 }); content.y += 60; content.h -= 60; }
+    // Why the last deployment came to nothing, above whichever page is open.
+    if (model.notice) { ui.add(text(model.notice.text, 13, '#ffca96'), { x: content.x, y: content.y, w: content.w, h: 36 }); content.y += 44; content.h -= 44; }
     const briefing = model.briefing.map(polish).map(n => n.kind === 'image' ? { ...n, height: short ? 96 : 230, cover: true, caption: short ? model.briefing[1]?.text : undefined } : n).filter((n, i) => !short || i !== 1).map(n => short && n.kind === 'text' ? { ...n, size: 13 } : n), config = model.configuration.map(polish);
     if (w >= 1100) { const cw = (content.w - 20) * .48; pane(ui, 'body', briefing, { ...content, w: cw }, 'Mission briefing'); pane(ui, 'configuration', config, { ...content, x: content.x + cw + 20, w: content.w - cw - 20 }, 'Deployment setup'); }
     else { const views = [{ id: 'briefing', text: 'Briefing', body: briefing }, { id: 'configuration', text: 'Loadout', body: config }], current = selectedView(model, state, views); tabsFor(ui, views, current.id, content, full); pane(ui, 'body', current.body, { ...content, y: content.y + 54, h: Math.max(35, content.h - 54) }); }

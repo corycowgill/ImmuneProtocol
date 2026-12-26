@@ -709,7 +709,11 @@ const SHELL_MAP = /* glsl */ `
     // The infection climbs the foot of the wall: the floor's own pattern goes on up it, as if that
     // lay folded out flat behind its foot. (Outward from the middle, not along the wall's own relief,
     // which would crease the pattern; and no higher than where the wall leans in to become the roof.)
-    vec2 lifeOn = sw.xz * (1. + max(0., sw.y) / max(1., length(sw.xz)));
+    // A rib or a fold of the organ faces every way, so there it is folded out from its own face: straight
+    // outward would run along the side of it and draw the pattern out into stripes.
+    vec2 lifeOut = sw.xz / max(1., length(sw.xz));
+    if (shellFoot < 1.) { vec2 face = inverseTransformDirection(normalize(vNormal), viewMatrix).xz; lifeOut = face / max(.2, length(face)); }
+    vec2 lifeOn = sw.xz + lifeOut * max(0., sw.y);
     vec2 lifeDx = dFdx(lifeOn), lifeDy = dFdy(lifeOn);
     if (lifeCount > 0 && shellWall > .5 && sw.y < 6.) {
       lifeRead(lifeOn, lifeDx, lifeDy, 14., shellDetail > .5);

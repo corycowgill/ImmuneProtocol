@@ -117,7 +117,7 @@ function show(sim, suit, id, at, more) {
 
 // What a boost may strike: a pathogen in the open, not a boss or one of its parts (they are fights of
 // their own), and not one a shut heart valve covers.
-const open = (sim, enemy, from) => !enemy.hidden && !enemy.boss && enemy.partOf == null && enemy.relayTo == null && enemy.pylonOf == null &&
+const open = (sim, enemy, from) => !enemy.hidden && !enemy.boss && enemy.segmentOf == null && enemy.partOf == null && enemy.relayTo == null && enemy.pylonOf == null &&
   !(sim.valve && sim.shielded(enemy, from));
 const spot = ({ x, y, z }) => ({ x, y, z });
 const nearest = (sim, from, reach, count, skip = null) => sim.enemies

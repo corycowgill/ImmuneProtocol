@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
+import { COOP_PROTOCOL_VERSION } from '../dist/coop-protocol.mjs';
 import { createCoopServer } from './index.mjs';
 
 const type = value => message => message.type === value;
@@ -18,7 +19,7 @@ async function connect(t, origin) {
     else waiters.splice(index, 1)[0].resolve(message);
   });
   await once(socket, 'open');
-  return { socket, send: message => socket.send(JSON.stringify(message)), take(matches) {
+  return { socket, send: message => socket.send(JSON.stringify({ protocol: COOP_PROTOCOL_VERSION, ...message })), take(matches) {
     const index = inbox.findIndex(matches);
     if (index >= 0) return Promise.resolve(inbox.splice(index, 1)[0]);
     return new Promise((resolve, reject) => {

@@ -14,7 +14,7 @@ import { loadWeaponModels, prepareWeaponCosmetics, weaponFiles } from './arsenal
 import { droneFiles, loadDroneModel } from './drone.mjs';
 import { COOP_SUITS, hdSuitsAllowed, loadHdSuit, needRiggedSuit, savedSuit, suitFile } from './suits.mjs';
 import { armsReady, wearSuit, wornFirstPersonSuit } from './first-person-arms.mjs';
-import { prepareArmoryArt } from './armory-art.mjs';
+import { loadBench, prepareArmoryArt } from './armory-art.mjs';
 import { WEAPON_TYPES, normalizeWeaponLoadout } from './weapon-mods.mjs';
 import { keepForOffline } from './offline-copy.mjs';
 
@@ -176,10 +176,11 @@ export class GameLoading {
   // the armory first shows one).
   async armory(rank = 0) {
     if (this.art) return this.art;
-    await Promise.all([this.start(), loadWeaponModels(), loadDroneModel()]);
+    // Nothing is downloaded in the lane: a line gone silent would hold up a deployment.
+    const [, , , bench] = await Promise.all([this.start(), loadWeaponModels(), loadDroneModel(), this.bench ??= loadBench()]);
     // (Not dropped half way: it is about a second, and would start over.)
     await this.lane.add('armory', async () => {
-      this.art ??= Object.assign(await prepareArmoryArt(this.world), { wanted: weapon => this.cards(weapon, URGENT).then(this.onCards) });
+      this.art ??= Object.assign(await prepareArmoryArt(this.world, rest, bench), { wanted: weapon => this.cards(weapon, URGENT).then(this.onCards) });
     }, { rank, keep: true });
     return this.art;
   }

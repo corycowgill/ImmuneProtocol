@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 import * as THREE from '../dist/vendor/three.module.js';
-import { CAMPAIGN_AREAS } from '../dist/coop-protocol.mjs';
+import { CAMPAIGN_AREAS, COOP_PROTOCOL_VERSION } from '../dist/coop-protocol.mjs';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { createSquadView } from '../dist/squad-view.mjs';
 import { createCoopServer } from './index.mjs';
@@ -22,7 +22,7 @@ async function connect(t, origin) {
     else waiters.splice(index, 1)[0].resolve(message);
   });
   await once(socket, 'open');
-  return { socket, send: message => socket.send(JSON.stringify(message)), take(matches) {
+  return { socket, send: message => socket.send(JSON.stringify({ protocol: COOP_PROTOCOL_VERSION, ...message })), take(matches) {
     const index = inbox.findIndex(matches);
     if (index >= 0) return Promise.resolve(inbox.splice(index, 1)[0]);
     return new Promise((resolve, reject) => {

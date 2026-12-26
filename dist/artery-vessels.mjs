@@ -76,6 +76,20 @@ export const JUNCTION_VEIN = Object.freeze({
   points: Object.freeze([[48.7, -1.4, -14.3], [48.4, 0, -16.3], [47.4, 4.3, -21.3], [45.4, 6.2, -26.3], [42.4, 6.9, -33.3],
     [39, 6.5, -39.3], [37.9, 6.05, -43.3], [38.7, 5.55, -46.5], [40.3, 4.95, -48.7], [41.5, 4.2, -49.8]]),
 });
+// The lungs' two main bronchi (the right-hand one; the other is its mirror image), in the anatomy's own
+// units (organ-world.mjs draws them): out of the wall, together over the middle of the chamber and up
+// through the roof as one. Nothing that comes through the roof may come down behind them.
+export const LUNG_BRONCHUS = Object.freeze({
+  radius: 1.05, widens: .35,
+  points: Object.freeze([[21.5, 7.6, -42], [16, 9, -32], [11, 11.5, -25], [5, 10.5, -12], [.8, 11.2, 1], [.5, 14, 9], [.3, 19, 13]]),
+});
+export function lungBronchusFootprints() {
+  const scale = 1.45 * ARENA_GROWTH, { points, radius, widens } = LUNG_BRONCHUS;
+  return [-1, 1].flatMap(side => Array.from({ length: 61 }, (_, i) => {
+    const [x, , z] = curvePoint(points, i / 60);
+    return [side * x * scale, z * scale, (radius + widens * i / 60) * scale];
+  }));
+}
 // The vessel group's scale in the arena (arena-scene.mjs LAYOUT_SCALE, then x, y, z).
 const LAYOUT_SCALE = 1.45 * ARENA_GROWTH;
 export const ARTERY_VESSEL_SCALE = Object.freeze([1.25 * LAYOUT_SCALE, 1.18, 1.22 * LAYOUT_SCALE]);

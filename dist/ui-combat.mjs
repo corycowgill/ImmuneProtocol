@@ -176,7 +176,8 @@ function layout(ui, model, view) {
   // On a wide phone they keep clear of the danger strips in the middle.
   const leftW = portrait ? stripW : compact ? Math.min(nodeW, (w - stripW) / 2 - x - 8) : nodeW;
   // A panel of the other suits: name, health, and who is down.
-  const squad = d.squad ?? [];
+  // On a phone it makes room for the boosts while there is one to choose, unless somebody is down.
+  const squad = compact && d.boost && d.supply?.length && !d.squad?.some(mate => mate.downed) ? [] : d.squad ?? [];
   if (squad.length) {
     const squadW = leftW, cellW = (squadW - 16 - (squad.length - 1) * 9) / squad.length;
     const rect = block({ x, y: leftY, w: squadW, h: compact ? 32 : 11 + squad.length * 28 }), hurt = squad.some(mate => mate.downed);
@@ -215,7 +216,7 @@ function layout(ui, model, view) {
   const choiceAt = { portrait, area, y: portrait ? midY : stackBottom + 2, end: controls && !portrait ? controls.x - 8 : w - right, block };
   // The boosts stand between the panels at the sides; a phone has no room beside them, so there they go under.
   if (d.supply?.length && d.boost) boostPanel(ui, d, view, { ...choiceAt, y: Math.max(choiceAt.y, compact && squad.length ? leftY : 0),
-    ...!compact && { from: leftY > choiceAt.y ? x + nodeW + 8 : x, end: radar ? radar.x - 8 : choiceAt.end } });
+    ...compact ? radar && { end: Math.min(choiceAt.end, radar.x - 4) } : { from: leftY > choiceAt.y ? x + nodeW + 8 : x, end: radar ? radar.x - 8 : choiceAt.end } });
   else if (d.supply?.length) supplyPanel(ui, d, view, choiceAt);
   else {
     const outro = d.outro, say = outro ?? d.banner;
@@ -259,9 +260,13 @@ function layout(ui, model, view) {
   ui.add({ ...big(health + '%', compact ? 28 : 46, critical ? '#ffb3a4' : suitColor, { outline: true, pulse: critical }), alpha: suitAlpha }, { x: x + 12, y: h - bottom - (compact ? 40 : 68), w: suitW - 18, h: 48 });
   ui.add({ kind: 'meter', value: health, trail: trail(state, 'suit', health), color: suitColor, text: '', detail: '', segments: compact ? 10 : 20, thick: compact ? 3 : 5, alpha: suitAlpha }, { x: x + 12, y: h - bottom - (compact ? 10 : 14), w: suitW - 24, h: 11 });
   // The specials it holds, as small marks beside it that light up when one goes off.
-  const marks = d.boosts ?? [], markSize = compact ? 20 : 26;
+  // On an upright phone as many stand in a row as fit before the touch controls; with room for none,
+  // they climb between those and the stick.
+  const marks = d.boosts ?? [], markSize = compact ? 20 : 26, marksX = x + suitW + 6;
+  const across = !controls ? 3 : Math.min(3, Math.floor((controls.x + 1 - marksX) / (markSize + 3)));
   marks.forEach((mark, i) => {
-    const row = compact ? { x: x + suitW + 6 + i % 3 * (markSize + 3), y: h - bottom - markSize - Math.floor(i / 3) * (markSize + 3) } : { x: x + suitW + 8 + Math.floor(i / 3) * (markSize + 4), y: h - bottom - markSize - i % 3 * (markSize + 4) };
+    const row = compact && across < 1 ? { x: controls.x - markSize - 2, y: suit.y - (i + 1) * (markSize + 3) }
+      : compact ? { x: marksX + i % across * (markSize + 3), y: h - bottom - markSize - Math.floor(i / across) * (markSize + 3) } : { x: x + suitW + 8 + Math.floor(i / 3) * (markSize + 4), y: h - bottom - markSize - i % 3 * (markSize + 4) };
     ui.add({ kind: 'boost', text: '', label: mark.name, icon: mark.icon, color: mark.color, rank: mark.rank, pulse: mark.pulse }, block({ ...row, w: markSize, h: markSize }, 2));
   });
   const stick = touch ? block({ x: x + 5, y: h - bottom - 141, w: 92, h: 92 }) : null;
@@ -464,7 +469,7 @@ function boostPanel(ui, d, { compact: phone, w, h }, { portrait, area, y, end, b
   const inset = compact ? 9 : 12, mark = compact ? 18 : 24, side = portrait ? 34 : 0, wordsW = cell - inset * 2 - side;
   const plan = (heading, detailSize) => {
     const nameSize = Math.min(compact ? 13 : 16, detailSize + 3), cards = d.supply.map((option, i) => {
-      const card = d.boost.cards[i], key = option.key ? 26 : 0, lead = portrait ? 0 : mark + 8, fitted = fitLine(upper(option.text), wordsW - lead - (portrait ? 0 : key), measure, nameSize, 800, 9.5, .3);
+      const card = d.boost.cards[i], key = option.key ? 26 : 0, lead = portrait ? 0 : mark + 8, fitted = fitLine(upper(option.text), wordsW - lead - (portrait ? 0 : key), measure, nameSize, 800, slim ? 8 : 9.5, .3);
       return { ...card, ...option, detail: card.detail, nameSize: fitted, rows: Math.min(portrait ? 2 : 4, lines(card.detail, wordsW, measure, detailSize, 500).length) };
     });
     const top = portrait ? nameSize * 1.2 : Math.max(mark, nameSize * 1.2), most = Math.max(...cards.map(card => card.rows));

@@ -527,7 +527,10 @@ export class CanvasUiRenderer {
       if (item.iconOnly) { this.icon(item.icon, { x: r.x + (r.w - 20) / 2, y: r.y + (r.h - 20) / 2, w: 20, h: 20 }, ink); return; }
       const padding = item.variant === 'reward' ? 8 : 12;
       let textRect = inset(padding);
-      if (item.badge) { this.text(item.badge, { x: r.x + 10, y: r.y + (r.h - 16) / 2, w: 24, h: 16 }, 11, item.selected ? t.green : t.faint, 500, 'left', 1, 1.3, 'mono'); textRect.x += 30; textRect.w -= 30; }
+      // In a narrow list the best grade earned there stands under the mission's number, so the name keeps its width.
+      const under = item.grade && item.badge && r.w < 200;
+      if (under) this.text(item.grade, { x: r.x + 10, y: r.y + r.h / 2 + 1, w: 16, h: 18 }, 16, GRADE_COLORS[item.grade] ?? t.muted, 800, 'center', 1, 1.04);
+      if (item.badge) { this.text(item.badge, { x: r.x + 10, y: r.y + (r.h - 16) / 2 - (under ? 9 : 0), w: 24, h: 16 }, 11, item.selected ? t.green : t.faint, 500, 'left', 1, 1.3, 'mono'); textRect.x += 30; textRect.w -= 30; }
       if (item.icon) { this.icon(item.icon, { x: r.x + 13, y: r.y + (r.h - 19) / 2, w: 19, h: 19 }, item.primary ? ink : t.green); textRect.x += 31; textRect.w -= 31; }
       if (item.src && item.thumbHeight) {
         // A fixed-size picture tile, vertically centred, on a lighter slate with a hairline frame.
@@ -537,8 +540,8 @@ export class CanvasUiRenderer {
       } else if (item.src) { const tw = item.thumbnail ?? 64; this.image(item.src, { x: r.x + 6, y: r.y + 6, w: tw, h: r.h - 12 }); textRect.x += tw + 12; textRect.w -= tw + 12; }
       if (item.swatch) { this.box({ x: r.x + r.w - 34, y: r.y + 10, w: 24, h: 24 }, item.swatch, '#ffffff60'); textRect.w -= 32; }
       if (item.selected != null && !tab) textRect.w -= 20;
-      // The best grade earned there, at the end of a mission's line.
-      if (item.grade) { this.text(item.grade, { x: textRect.x + textRect.w - 18, y: r.y + (r.h - 20) / 2, w: 18, h: 20 }, 19, GRADE_COLORS[item.grade] ?? t.muted, 800, 'center', 1, 1.04); textRect.w -= 24; }
+      // Elsewhere at the end of its line.
+      if (item.grade && !under) { this.text(item.grade, { x: textRect.x + textRect.w - 18, y: r.y + (r.h - 20) / 2, w: 18, h: 20 }, 19, GRADE_COLORS[item.grade] ?? t.muted, 800, 'center', 1, 1.04); textRect.w -= 24; }
       const size = item.size ?? 16, caps = !item.detail && !item.src && !item.swatch && String(item.text ?? '').length <= 26;
       // An arena's best endless run stands on a line of its own under the name.
       const record = item.record ? 16 : 0;
@@ -1342,7 +1345,8 @@ export class CanvasUiRenderer {
     else if (item.icon === 'dash') { for (const dx of [-6, 0, 6]) { c.moveTo(cx + dx - 3, cy - 6); c.lineTo(cx + dx + 3, cy); c.lineTo(cx + dx - 3, cy + 6); } }
     else { c.moveTo(cx - 7, cy + 5); c.lineTo(cx - 7, cy - 2); c.lineTo(cx - 3, cy - 6); c.lineTo(cx + 6, cy - 6); c.lineTo(cx + 7, cy + 5); c.closePath(); c.moveTo(cx - 3, cy - 1); c.lineTo(cx + 4, cy - 1); }
     c.stroke();
-    if (item.key) this.label(item.key, { x: r.x + 4, y: r.y + 3, w: r.w - 8, h: 11 }, 9, ready ? '#e4efe9' : '#93a19b', 700);
+    // Of a D-pad's direction the tile has room for the arrow alone.
+    if (item.key) this.label(item.key.replace(/^D-pad /, ''), { x: r.x + 4, y: r.y + 3, w: r.w - 8, h: 11 }, 9, ready ? '#e4efe9' : '#93a19b', 700);
     if (item.max) {
       const n = item.max, pip = 6, total = n * pip + (n - 1) * 3;
       for (let i = 0; i < n; i++) {

@@ -9,7 +9,7 @@ import { versionQuery } from './asset-versions.mjs';
 import { translate, verbatim } from './i18n.mjs';
 import { gradeMission } from './score.mjs';
 
-export const missionReport = { grade: null, downfall: null };
+export { missionReport } from './session.mjs';
 
 const NAMES = { tissue: 'Lowest tissue', time: 'Time', accuracy: 'Accuracy', chain: 'Best chain', downs: 'Retries' };
 const TIPS = {

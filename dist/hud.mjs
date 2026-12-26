@@ -12,6 +12,7 @@ import { JUNCTION_INLETS, RULES } from './simulation.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { drawWeaponHud, weaponName } from './arsenal-ui.mjs';
 import { levelBossStatus } from './level-bosses.mjs';
+import { ASSEMBLY, assembling } from './brain-boss.mjs';
 import { compactHud, shortNodeName, importantNode, fieldTargets } from './hud-layout.mjs';
 import { DANGER, LANE_COLORS, nodeColor } from './ui-theme.mjs';
 import { clearSegment } from './ai-navigation.mjs';
@@ -338,7 +339,9 @@ function bossPanel() {
     exposed: ['Core exposed', 'Shoot the ' + weakPoint?.label?.toLowerCase()],
     defeated: ['Mega Virus down', session.sim.enemies.length ? 'Clear surviving pathogens' : 'Both tissue nodes secure'],
   }[state];
-  return { kind: 'boss', title: 'Mega Virus', health: Math.ceil(health * 100 / maxHealth), phase, phases: 3, state,
+  // Its bar fills as it puts itself together.
+  const whole = clamp((assembling(boss) - ASSEMBLY.left) / (ASSEMBLY.whole - ASSEMBLY.left), 0, 1);
+  return { kind: 'boss', title: 'Mega Virus', health: Math.ceil(health * whole * 100 / maxHealth), phase, phases: 3, state,
     status, detail, seconds: state === 'defeated' ? null : seconds(boss.remaining) };
 }
 
@@ -716,6 +719,8 @@ function markInlets() {
   }
 }
 
+// How far the Tapeworm's head stands over its place as it rears out of its hole (boss-motion.mjs).
+const reared = enemy => enemy.boss === 'tapeworm' && enemy.arrival != null ? 4 * clamp((2.3 - enemy.arrival) / .5, 0, 1) : 0;
 const FIELD_COLORS = { nest: '#ffa25a', boss: '#ff8fae', cache: '#9dffb8' };
 // Bosses, brood nests, antibody caches and pings: marked in view, with an arrow at the screen edge
 // otherwise, so they can be found from across the arena.
@@ -724,7 +729,7 @@ function markField() {
   for (const enemy of sim.enemies) {
     if (enemy.nest) targets.push({ kind: 'nest', id: 'nest' + enemy.id, x: enemy.x, y: enemy.y + enemy.radius + .5, z: enemy.z, label: 'BROOD NEST', detail: Math.ceil(100 * enemy.health / enemy.maxHealth) + '%', priority: 60 });
     // Its health is on the bar at the top.
-    else if (enemy.boss) targets.push({ kind: 'boss', id: 'boss' + enemy.id, x: enemy.x, y: enemy.y + enemy.radius + .8, z: enemy.z, label: enemy.name.toUpperCase(), detail: enemy.hidden ? 'burrowed' : '', priority: 80 });
+    else if (enemy.boss) targets.push({ kind: 'boss', id: 'boss' + enemy.id, x: enemy.x, y: enemy.y + enemy.radius + .8 + reared(enemy), z: enemy.z, label: enemy.name.toUpperCase(), detail: enemy.hidden ? 'burrowed' : '', priority: 80 });
   }
   for (const pickup of sim.pickups ?? []) {
     targets.push({ kind: 'cache', id: 'cache' + pickup.id, x: pickup.x, y: pickup.y + 1.1, z: pickup.z, label: 'ANTIBODY CACHE', detail: Math.ceil(pickup.remaining) + 's', priority: 40 });

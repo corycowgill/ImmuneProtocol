@@ -2,6 +2,9 @@
 // (hud.mjs), field events (field-events.mjs), input (controls.mjs) and the armory menu
 // (armory-menu.mjs). An imported variable is read-only, so anything one module changes and
 // another reads lives here. game.mjs fills in the real values while it starts up.
+// The report of the mission just played (mission-report.mjs), for the canvas interface. It is here so that
+// the loading screen, which that interface draws with, does not wait for the whole game's code.
+export const missionReport = { grade: null, downfall: null };
 export const session = {
   // The 3D world, the sound engine, and the mission being played (a Simulation, or the latest
   // co-op snapshot). sim is also set while no mission runs, to the one last played.

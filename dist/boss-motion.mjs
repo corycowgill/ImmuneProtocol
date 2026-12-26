@@ -27,6 +27,8 @@ const OPEN_ON = Object.freeze({ colossus: new THREE.Color(0xff3a1a) });
 const EMBER = Object.freeze({ thrombus: .55 });
 // How far the skin itself lights up as it roars its way in: a dark clot takes it, a pale worm goes white.
 const BLAZE = Object.freeze({ thrombus: 1.8, tapeworm: 0 });
+// How much of all the light of its entrance a skin takes: these two went flat, with no rings or shading left.
+const TAKES = Object.freeze({ leech: .2, drill: .4 });
 const { clamp, damp } = THREE.MathUtils;
 
 // The warnings whose end is a blow landing on the floor in front of (or under) the boss.
@@ -433,9 +435,10 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     motion.open = damp(motion.open ?? 0, enemy.damageScale > 1 ? 1 : 0, 7, dt);
     const exposed = motion.open * (.25 + .35 * beat), bared = OPEN_ON[enemy.boss] ?? OPEN;
     if (view.membraneGlow) membrane.emissive.copy(view.membraneGlow);
-    if (roar > 0) membrane.emissive.lerp(ROAR, Math.min(.85, roar * .8));
+    const lit = coming ? TAKES[enemy.boss] ?? 1 : 1;
+    if (roar > 0) membrane.emissive.lerp(ROAR, Math.min(.85, roar * .8 * lit));
     if (view.hit > 0) membrane.emissive.lerp(HIT_FLASH, view.hit * .55);
-    membrane.emissiveIntensity = (view.membraneIntensity ?? 1) + view.clench / limit * .9 + exposed + glow + view.hit * 1.4 + roar * 1.2;
+    membrane.emissiveIntensity = (view.membraneIntensity ?? 1) + view.clench / limit * .9 + exposed + (glow + roar * 1.2) * lit + view.hit * 1.4;
     // Its outline burns as the blow nears, as the smaller pathogens' does (pathogen-views.mjs), and
     // beats gold while it is open to fire, which reads on the bodies with no cleft to glow from. Its
     // skin dulls under that light, or the pale ones (the White Cell, the Tapeworm) would hide it.

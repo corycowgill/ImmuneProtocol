@@ -190,17 +190,15 @@ export function loadModel(url) {
   });
 }
 
+// Through download() as well, so a line gone silent is noticed; still an <img> for WebGL (flipY).
 async function fetchTexture(url) {
-  note(url, { done: false });
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const texture = await new THREE.TextureLoader().loadAsync(url);
-      note(url, { done: true });
-      return texture;
-    } catch (error) {
-      if (attempt >= RETRY_AFTER.length) throw new MissingAsset(url, error);
-      await new Promise(resolve => setTimeout(resolve, RETRY_AFTER[attempt]));
-    }
+  const picture = URL.createObjectURL(new Blob([await shareDownload(url)]));
+  try {
+    return await new THREE.TextureLoader().loadAsync(picture);
+  } catch (error) {
+    throw new MissingAsset(url, error);
+  } finally {
+    URL.revokeObjectURL(picture);
   }
 }
 

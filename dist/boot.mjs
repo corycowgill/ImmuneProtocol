@@ -11,8 +11,11 @@ try {
   await import('./intro/start.js');
   await paintLoading();
   await import('./game.mjs');
+  clearInterval(globalThis.bootWatch);
 } catch (error) {
   console.error('Could not load Immune Protocol', error);
+  // The first visit after a deploy can be answered by the worker of the deploy before, which mixes the two.
+  if (error instanceof SyntaxError && navigator.serviceWorker?.controller && once('immune-protocol.reloaded')) await startOver();
   loadingScreen.fail('The lab lost its connection. Check your connection and retry loading.');
 }
 
@@ -24,4 +27,16 @@ function registerOfflineCache() {
   if (local && new URLSearchParams(location.search).get('sw') !== '1') return;
   // After the page has loaded, so the cache's own downloads never compete with the game's.
   addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Offline cache unavailable', error)), { once: true });
+}
+
+function once(key) {
+  try { if (sessionStorage.getItem(key)) return false; sessionStorage.setItem(key, '1'); return true; } catch { return false; }
+}
+// Under this deploy's own worker, which asks the server for all of it.
+async function startOver() {
+  const worker = navigator.serviceWorker;
+  const taken = new Promise(resolve => worker.addEventListener('controllerchange', resolve, { once: true }));
+  worker.register('./sw.js').catch(() => {});
+  await Promise.race([taken, new Promise(resolve => setTimeout(resolve, 8000))]);
+  location.reload();
 }

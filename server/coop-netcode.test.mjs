@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CoopSimulation, REWIND } from '../dist/coop-simulation.mjs';
-import { COOP_TICK_RATE } from '../dist/coop-protocol.mjs';
+import { COOP_PROTOCOL_VERSION, COOP_TICK_RATE } from '../dist/coop-protocol.mjs';
 import { CoopRooms } from './rooms.mjs';
 
 // The client module reaches for the lobby's DOM when it is built; without one it skips the lobby.
@@ -287,7 +287,7 @@ test('a client that falls behind skips snapshots, keeps every event, and is let 
     const client = { readyState: WebSocket.OPEN, bufferedAmount: 0, on: (type, handler) => { handlers[type] = handler; }, close() {}, terminate() { seat.cut++; },
       send(data, sent) { seat.got.push(JSON.parse(data)); if (seat.stuck) seat.waiting.push(sent); else sent?.(); } };
     rooms.connect(client);
-    seat.say = message => handlers.message(Buffer.from(JSON.stringify(message)), false);
+    seat.say = message => handlers.message(Buffer.from(JSON.stringify({ protocol: COOP_PROTOCOL_VERSION, ...message })), false);
     seat.name = name;
     return seat;
   });

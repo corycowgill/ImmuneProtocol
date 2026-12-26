@@ -75,6 +75,8 @@ const fixedKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'E
 const supplyKeys = { Digit1: 'left', Digit2: 'right', Digit3: 'ammo' };
 const supplyPad = { left: 'left', right: 'right', up: 'ammo' };
 const supplyPadLabels = { left: '←', right: '→', ammo: '↑', turret: '↓' };
+// The boosts on offer stand side by side, so each is taken from its own side and the middle one with up.
+const boostPad = { left: 0, up: 1, right: 2 }, boostPadLabels = ['←', '↑', '→'];
 
 // The same actions serve canvas touch controls and any future platform host.
 const playing = () => session.running && !session.paused && !session.sim.extractionPending;
@@ -167,6 +169,11 @@ export function syncControllerAudioHint() {
     navigator.userActivation?.hasBeenActive !== false || session.audio.context?.state === 'running';
 }
 
+function syncSupplyKeys() {
+  supplyButtons.forEach((button, index) => setText(button.querySelector('kbd'), !session.usingGamepad ? index + 1
+    : session.sim?.boostOffer ? boostPadLabels[index] : supplyPadLabels[button.dataset.junctionSupply]));
+}
+
 function setGamepadMode(active) {
   if (session.usingGamepad === active) return;
   session.usingGamepad = active;
@@ -176,9 +183,7 @@ function setGamepadMode(active) {
   byId('field-hint').hidden = active;
   if (session.running) touchControls.hidden = !isTouch || active;
   setText(turretStatus.querySelector('kbd'), active ? padActionKey('turret') : 'Q');
-  supplyButtons.forEach((button, index) => {
-    setText(button.querySelector('kbd'), active ? supplyPadLabels[button.dataset.junctionSupply] : index + 1);
-  });
+  syncSupplyKeys();
   if (!active) xboxMenus.reset();
   syncControllerAudioHint();
 }
@@ -241,8 +246,10 @@ export function controllerFrame(now) {
   controls.crouchTap ||= pressed('crouch');
   controls.pingTap ||= pressed('ping');
   if (!junctionSupply.hidden) {
+    syncSupplyKeys();
     const direction = Object.keys(supplyPad).find(key => current.pressed[key]);
-    if (direction) supplyButtons.find(button => button.dataset.junctionSupply === supplyPad[direction])?.click();
+    if (direction) (session.sim.boostOffer ? supplyButtons[boostPad[direction]]
+      : supplyButtons.find(button => button.dataset.junctionSupply === supplyPad[direction]))?.click();
   }
 }
 

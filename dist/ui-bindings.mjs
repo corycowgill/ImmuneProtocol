@@ -1,8 +1,7 @@
 import { uiFrame } from './ui-media.mjs';
 import { FIELD_UPGRADES } from './loadouts.mjs';
 import { hudFeed } from './hud-feed.mjs';
-import { session } from './session.mjs';
-import { missionReport } from './mission-report.mjs';
+import { missionReport, session } from './session.mjs';
 import { translate, verbatim } from './i18n.mjs';
 
 const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -233,7 +232,8 @@ export class BrowserUiBindings {
           detail: item.disabled ? part('brief') : '', record: root.dataset.mode === 'endless' ? part('status') : '', grade: card.dataset.grade };
       });
       model.selection = model.sidebar.find(b => b.selected)?.text;
-      model.body = [this.block(this.get('deploy-hero-art')), heading(this.value('mission-preview-title')), { kind: 'text', text: this.value('mission-preview-detail'), size: 14 }, this.block(this.get('deploy-intel')), heading('Expected pathogens'), this.block(this.get('deploy-threats')), this.block(this.get('deploy-difficulty')), heading(this.value('deploy-upgrade-title')), this.block(this.get('deploy-upgrades')), this.block(this.get('deploy-loadout')), this.block(this.get('mission-error'))].filter(Boolean);
+      model.body = [this.block(this.get('deploy-hero-art')), heading(this.value('mission-preview-title')), { kind: 'text', text: this.value('mission-preview-detail'), size: 14 }, this.block(this.get('deploy-intel')), heading('Expected pathogens'), this.block(this.get('deploy-threats')), this.block(this.get('deploy-difficulty')), heading(this.value('deploy-upgrade-title')), this.block(this.get('deploy-upgrades')), this.block(this.get('deploy-loadout'))].filter(Boolean);
+      model.notice = this.block(this.get('mission-error'));
       model.briefing = model.body.slice(0, 6);
       model.configuration = [...model.body.slice(6, 9), this.block(this.get('practice-loadout-detail')), ...model.body.slice(9)].filter(Boolean);
     } else if (id === 'guide-dialog') {
@@ -251,9 +251,15 @@ export class BrowserUiBindings {
       model.contextKey = 'offline';
       model.body = [
         { kind: 'heading', text: 'Squad link offline', size: 34 },
-        { kind: 'text', text: 'Online co-op runs through the Immune Protocol game server, and this copy of the game was opened without one. Up to three operators can defend the host together once it is running.', size: 15, color: '#a8b7bf' },
-        { kind: 'text', text: 'Play online: open the hosted co-op build, or start a local server with npm run serve:coop and open the address it prints.', size: 13, color: '#8fe4dd' },
-      ];
+        this.block(this.get('coop-status')),
+        // A page that is only out of date needs no server of its own.
+        ...(root.dataset.newer === 'true' ? [] : [{ kind: 'text', text: 'Online co-op runs through the Immune Protocol game server, and this copy of the game was opened without one. Up to three operators can defend the host together once it is running.', size: 15, color: '#a8b7bf' },
+        { kind: 'text', text: 'Play online: open the hosted co-op build, or start a local server with npm run serve:coop and open the address it prints.', size: 13, color: '#8fe4dd' }]),
+      ].filter(Boolean);
+    } else if (id === 'coop-dialog' && !this.shown(this.get('coop-entry')) && !this.shown(this.get('coop-lobby'))) {
+      // Still looking for the server, or waking it: neither a room nor a form yet.
+      model.contextKey = 'search';
+      model.body = [this.block(this.get('coop-intro')), this.block(this.get('coop-status'))].filter(Boolean);
     } else if (id === 'coop-dialog' && this.shown(this.get('coop-entry'))) {
       model.contextKey = 'entry';
       model.body = [this.block(this.get('coop-intro')), grid([this.control(this.get('coop-name')), this.control(this.get('coop-code'))], 280, 2), grid([this.control(this.get('coop-create')), this.control(this.get('coop-join')?.querySelector('button'))], 200, 2), this.block(this.get('coop-status'))].filter(Boolean);

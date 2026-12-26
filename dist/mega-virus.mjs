@@ -6,7 +6,8 @@
 // shockwave and a jolt; and its death is a chain of ruptures, lobe by lobe, before what is left
 // slumps into the floor.
 import * as THREE from './vendor/three.module.js';
-import { BRAIN_BOSS_LOBES } from './brain-boss.mjs';
+import { ASSEMBLY, BRAIN_BOSS_LOBES, assembling } from './brain-boss.mjs';
+export { ASSEMBLY, assembling };
 import { fuse } from './mesh-lod.mjs';
 
 const TAU = Math.PI * 2;
@@ -98,8 +99,6 @@ const NO_FX = { burst() {}, shockwave() {}, jolt() {}, explode() {} };
 
 // When each core pushes out of the wall as the Mega Virus arrives, how long that takes it, and when the
 // whole of it roars (seconds since its first seal began).
-export const ASSEMBLY = Object.freeze({ left: .35, right: .85, center: 1.4, push: .6, whole: 2.2 });
-export const assembling = boss => boss.phase === 1 && !boss.openings && boss.state === 'sealed' ? Math.max(0, boss.duration - boss.remaining) : Infinity;
 // A core `since` seconds into that: its size, and how far back in the wall it still is.
 export function corePose(id, since, reduceMotion = false) {
   const t = clamp((since - ASSEMBLY[id]) / ASSEMBLY.push, 0, 1), out = t * t * (3 - 2 * t), after = since - ASSEMBLY[id] - ASSEMBLY.push * .8;

@@ -63,6 +63,19 @@ test('a cancelled job ends as dropped; one that must not be cut short is kept', 
   assert.equal(await kept, 'whole');
 });
 
+test('a job asked for again while its cancelled run is still stopping is done anew', async () => {
+  const lane = new WorkLane({ pause: () => moment() });
+  let runs = 0;
+  const rehearse = async turn => { runs++; await moment(20); await turn(); return 'ready'; };
+  const first = lane.add('rehearse:a', rehearse);
+  await moment(5);
+  lane.cancel(() => true);
+  const again = lane.add('rehearse:a', rehearse, { rank: URGENT });
+  await assert.rejects(first, Dropped);
+  assert.equal(await again, 'ready');
+  assert.equal(runs, 2);
+});
+
 test('a job that fails tells whoever asked, and the lane goes on', async () => {
   const lane = new WorkLane({ pause: () => moment() });
   await assert.rejects(lane.add('broken', async () => { throw new Error('lost'); }), /lost/);
@@ -93,14 +106,4 @@ test('the worker\'s finishes are the ones the page would paint, and the quick on
     assert.deepEqual(pixels, here, id);
     assert.ok(new Set(pixels).size > 4, id + ' is a picture');
   }
-});
-
-test('work asked for again while its cancelled run is still ending is done afresh', async () => {
-  const lane = new WorkLane({ pause: () => moment() });
-  const stale = lane.add('rehearse:a', async turn => { await moment(20); await turn(); return 'old'; });
-  await moment(5);
-  lane.cancel(name => name === 'rehearse:a');
-  const wanted = lane.add('rehearse:a', async turn => { await turn(); return 'new'; }, { rank: URGENT });
-  await assert.rejects(stale, Dropped);
-  assert.equal(await wanted, 'new');
 });

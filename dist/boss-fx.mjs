@@ -300,7 +300,7 @@ export class BossFX {
     const tones = [1, .7, .38].map(tone => TONE.setRGB(FLESH.r * (.5 + .5 * r / peak), FLESH.g * (.5 + .5 * g / peak), FLESH.b * (.5 + .5 * b / peak)).multiplyScalar(tone).getHex());
     for (let i = 0; i < 26; i++) {
       const clod = i % 3 === 0;
-      this.world.deaths?.chunk({ x: x + (this.random() - .5) * radius, y, z: z + (this.random() - .5) * radius }, tones[i % 3],
+      this.world.deaths?.chunk({ x: x + (this.random() - .5) * radius, y, z: z + (this.random() - .5) * radius }, tones[clod || i % 5 ? i % 3 : 1],
         { shape: clod || i % 5 ? 'blob' : 'shard', size: clod ? .7 + this.random() * .5 : .38 + this.random() * .4, speed: 3 + this.random() * 5, up: 1 + up * ((clod ? 5 : 7) + this.random() * 5), life: 2.8 });
     }
   }
@@ -400,7 +400,7 @@ export class BossFX {
         // It cuts its way in through the roof, and what it cut comes down before it.
         this.breaches.open(x, z, { radius: 4, swell: .12, hold: 3.4, roof: true });
         if (reduceMotion) break;
-        this.rubble(x, (event.y ?? 16) + 2, z, 4, 0);
+        this.rubble(x, Math.min(event.y ?? 16, 16) + 2, z, 4, 0);
         this.jolt(x, z, .55, FELT);
         break;
       case 'shield-down':

@@ -40,7 +40,7 @@ const CARD_VIEWS = {
 // The lab workbench behind the weapon: modelled and path-traced in Blender from this scene's
 // camera (tools/armory/build_bench.py). Resolves to null if it cannot be fetched; the armory then
 // keeps its plain studio backdrop.
-async function loadBench() {
+export async function loadBench() {
   try {
     const picture = await loadTexture(new URL('./assets/armory/bench.webp', import.meta.url).href);
     picture.colorSpace = THREE.SRGBColorSpace;
@@ -109,10 +109,10 @@ async function cardImage(canvas) {
 const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
 
 // `world`: the World, or just { renderer }. `turn` hands the main thread back (background-work.mjs).
-export async function prepareArmoryArt(world, turn = rest) {
+export async function prepareArmoryArt(world, turn = rest, picture = loadBench()) {
   const { renderer } = world;
   const { width, height } = LOW_MEMORY ? { width: 640, height: 400 } : ARMORY_ART_SIZE;
-  const [bench] = await Promise.all([loadBench(), loadWeaponModels(), loadDroneModel()]);
+  const [bench] = await Promise.all([picture, loadWeaponModels(), loadDroneModel()]);
   const photography = new THREE.Scene();
   photography.background = new THREE.Color(0x201917);
   // A studio environment gives the metal and lacquer real reflections. It is filtered by the World's

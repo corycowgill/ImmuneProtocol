@@ -39,7 +39,7 @@ async function connect(t, httpOrigin) {
   await once(socket, 'open');
   return {
     socket,
-    send: message => socket.send(JSON.stringify(message)),
+    send: message => socket.send(JSON.stringify({ protocol: COOP_PROTOCOL_VERSION, ...message })),
     take(matches) {
       const index = inbox.findIndex(matches);
       if (index >= 0) return Promise.resolve(inbox.splice(index, 1)[0]);

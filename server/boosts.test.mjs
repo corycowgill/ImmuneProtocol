@@ -5,7 +5,7 @@ import { Simulation } from '../dist/simulation.mjs';
 import { applyDifficulty } from '../dist/difficulty.mjs';
 import { applyEndless } from '../dist/endless.mjs';
 import { WEAPON_CHARMS, WEAPON_TYPES, loadoutWithWeapon } from '../dist/weapon-mods.mjs';
-import { BOOSTS, BOOST_BREAK, BOOST_POWER, PLAIN_BOOSTS, SPECIAL_BOOSTS, boostWorks, drawBoosts } from '../dist/boosts.mjs';
+import { BOOSTS, BOOST_BREAK, BOOST_POWER, PLAIN_BOOSTS, SPECIAL_BOOSTS, boostRepair, boostWorks, drawBoosts } from '../dist/boosts.mjs';
 
 const DT = 1 / 30;
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
@@ -307,6 +307,15 @@ test('boosts leave bosses, and colonies behind a shut valve, alone', () => {
   for (let i = 0; i < 3; i++) sim.hitEnemy(first, 5, false, first, 'player', sim);
   sim.hitEnemy(first, 1e4, true, first, 'player', sim);
   assert.equal(boss.health, 500);
+
+  // Nor a segment of the Tapeworm: not the arc, a burst or a repair pulse.
+  const gut = field(['cytotoxic', 'arc', 'complement'], [0, -10], [2, -10]);
+  const [prey, segment] = gut.enemies;
+  Object.assign(segment, { segmentOf: 99, order: 1 });
+  for (let i = 0; i < 3; i++) gut.hitEnemy(prey, 5, false, prey, 'player', gut);
+  gut.hitEnemy(prey, 1e4, true, prey, 'player', gut);
+  boostRepair(gut, gut, segment);
+  assert.equal(segment.health, 500);
 
   const heart = mission('heart');
   heart.boosts = ['cytotoxic'];

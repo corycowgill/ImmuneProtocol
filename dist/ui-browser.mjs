@@ -3,7 +3,7 @@ import { BrowserUiBindings } from './ui-bindings.mjs';
 import { buildUiScreen } from './ui-screens.mjs';
 import { hitTest, inside, menuZoom, nextFocus, clamp, UiPointers } from './ui-core.mjs';
 import { enableUiMedia, setUiViewport } from './ui-media.mjs';
-import { LANGUAGE_EVENT } from './i18n.mjs';
+import { LANGUAGE_EVENT, VERBATIM, translate } from './i18n.mjs';
 import './language.mjs';
 
 export class GameUi {
@@ -445,7 +445,7 @@ export class GameUi {
   closeEditor() { if (this.editor && !this.editor.hidden) { this.editor.blur(); this.editor.hidden = true; } this.editing = null; }
   syncAccess() {
     const old = new Map([...this.access.children].map(e => [e.dataset.uiId, e]));
-    const live = new Set();
+    const live = new Set(), placed = [];
     const titleId = '@screen-title', title = this.state.popup?.label || this.model.title || (this.model.type === 'combat' ? 'Mission HUD' : 'Immune Protocol');
     const entries = [{ id: titleId, kind: 'heading', text: title, rect: { x: 0, y: 0, w: 1, h: 1 } }, ...(this.scene.accessDraw ?? this.scene.draw).filter(item => (item.text || item.label && item.action) && !(item.kind === 'heading' && item.text.toUpperCase() === title.toUpperCase()) && !['panel', 'image', 'preview', 'path', 'scope', 'reticle', 'look', 'scroll'].includes(item.kind)), ...this.scene.hits.filter(item => ['field', 'slider', 'choice', 'stick'].includes(item.kind))];
     entries.forEach((item, index) => {
@@ -454,8 +454,9 @@ export class GameUi {
       const tag = item.kind === 'slider' ? 'input' : interactive ? 'button' : item.kind === 'heading' ? 'h2' : 'p';
       let el = old.get(id);
       if (!el || el.tagName.toLowerCase() !== tag) { el?.remove(); el = document.createElement(tag); el.dataset.uiId = id; this.access.append(el); }
+      placed.push(el);
       const value = item.kind === 'choice' ? item.options?.find(option => option.value === item.value)?.text ?? item.text : item.kind === 'field' || item.kind === 'slider' ? item.value : item.detail;
-      const label = [...new Set([item.label || item.text, value].filter(v => v != null && v !== ''))].join(': ');
+      const label = [...new Set([item.label || item.text, value].filter(v => v != null && v !== '').map(v => String(translate(v)).replaceAll(VERBATIM, '')))].join(': ');
       if (el.textContent !== label && tag !== 'input') el.textContent = label;
       el.setAttribute('aria-label', label || item.id || 'Control');
       if (interactive) {
@@ -470,6 +471,11 @@ export class GameUi {
       Object.assign(el.style, { left: item.rect.x * this.zoom + 'px', top: item.rect.y * this.zoom + 'px', width: Math.max(1, item.rect.w * this.zoom) + 'px', height: Math.max(1, item.rect.h * this.zoom) + 'px' });
     });
     for (const [id, el] of old) if (!live.has(id)) el.remove();
+    // Read in the order they are drawn: one kept from the screen before may stand anywhere.
+    const focused = this.access.contains(document.activeElement) ? document.activeElement : null;
+    let next = this.access.firstElementChild;
+    for (const el of placed) if (el === next) next = el.nextElementSibling; else this.access.insertBefore(el, next);
+    if (focused && focused !== document.activeElement) focused.focus({ preventScroll: true });
   }
 }
 export const gameUi = new GameUi();
