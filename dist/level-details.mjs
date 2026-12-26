@@ -222,7 +222,7 @@ export function particles(root, time, count, spawn, { rise = 0, height = 4, size
         p.y += t * ${height.toFixed(2)};
         p.x += sin(time * (1.3 + seed.z) + seed.w * 20.) * .12 * t;
         p.z += cos(time * (1.1 + seed.w) + seed.z * 20.) * .12 * t;
-        vFade = smoothstep(0., .08, t) * smoothstep(1., .82, t);` : `
+        vFade = smoothstep(0., .08, t) * (1. - smoothstep(.82, 1., t));` : `
         p += vec3(sin(time * .13 + seed.x * 30.), sin(time * .19 + seed.y * 30.) * .6, cos(time * .11 + seed.z * 30.)) * ${height.toFixed(2)};
         vFade = .6 + .4 * sin(time * .7 + seed.w * 20.);`}
         vSeed = seed;
@@ -241,14 +241,14 @@ export function particles(root, time, count, spawn, { rise = 0, height = 4, size
         if (d > 1.) discard;
         vec3 col = tint; float alpha;
         ${style === 'bubble' ? `
-        float ring = smoothstep(.62, .9, d) * smoothstep(1., .9, d);
-        float spot = smoothstep(.22, .0, length(c - vec2(-.17, .17)));
+        float ring = smoothstep(.62, .9, d) * (1. - smoothstep(.9, 1., d));
+        float spot = (1. - smoothstep(.0, .22, length(c - vec2(-.17, .17))));
         alpha = (ring * .8 + spot * .9 + .08) * vFade;
         col = mix(tint, vec3(1.), spot);` : style === 'film' ? `
-        float ring = smoothstep(.55, .92, d) * smoothstep(1., .92, d);
+        float ring = smoothstep(.55, .92, d) * (1. - smoothstep(.92, 1., d));
         float hue = atan(c.y, c.x) + time * .6 + vSeed.z * 6.28;
         vec3 sheen = .55 + .45 * cos(hue + vec3(0., 2.1, 4.2));
-        float spot = smoothstep(.2, .0, length(c - vec2(-.18, .2)));
+        float spot = (1. - smoothstep(.0, .2, length(c - vec2(-.18, .2))));
         col = mix(sheen, vec3(1.), spot);
         alpha = (ring * .75 + spot * .8 + .05) * vFade;` : `
         alpha = pow(1. - d, 1.7) * vFade;`}
@@ -1105,7 +1105,7 @@ function* minutiae(root, random, place, area, time) {
           vAcross = across; vOut = position.xz;
           vView = cameraPosition - p;
           // Fading as they spread, and with distance, before they are too thin to draw.
-          vFade = (1. - phase) * (1. - phase) * smoothstep(0., .05, phase) * smoothstep(22., 10., length(vView));
+          vFade = (1. - phase) * (1. - phase) * smoothstep(0., .05, phase) * (1. - smoothstep(10., 22., length(vView)));
           gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
         }`,
       fragmentShader: /* glsl */ `

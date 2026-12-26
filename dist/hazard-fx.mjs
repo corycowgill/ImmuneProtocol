@@ -166,7 +166,7 @@ function quadField(root, uniforms, count, vertexBody, { additive = true, fragmen
     varying vec2 vUv; varying float vAlpha, vStreak; varying vec3 vColor; varying vec4 vSeed;
     void main() {
       float shape;
-      if (vStreak > .5) shape = smoothstep(0., .25, vUv.x) * smoothstep(1., .82, vUv.x) * (1. - abs(vUv.y - .5) * 2.);
+      if (vStreak > .5) shape = smoothstep(0., .25, vUv.x) * (1. - smoothstep(.82, 1., vUv.x)) * (1. - abs(vUv.y - .5) * 2.);
       else shape = pow(max(0., 1. - length(vUv - .5) * 2.), 1.6);
       vec3 col = vColor; float alpha = shape * vAlpha;
       ${fragmentBody ?? ''}
@@ -234,7 +234,7 @@ function pressureCrest(root, uniforms, along, fragmentBody) {
     vec3 roll(vec2 l, out float height) {
       float metres = l.x * ${along === 'x' ? 'halfSize.x' : 'halfSize.y'};
       float swellings = vnoise(vec2(metres * .3, time * .5)) * .6 + vnoise(vec2(metres * .12 + 7., time * .3)) * .4;
-      height = smoothstep(-1., .22, l.y) * (1. - smoothstep(.3, .88, l.y)) * smoothstep(1., .9, abs(l.x)) * (.66 + .34 * smoothstep(.2, .75, swellings));
+      height = smoothstep(-1., .22, l.y) * (1. - smoothstep(.3, .88, l.y)) * (1. - smoothstep(.9, 1., abs(l.x))) * (.66 + .34 * smoothstep(.2, .75, swellings));
       float forward = travel * (l.y * .84 + .4 * height * height + .05 * height * sin(time * 2.2 + metres * .5));
       vec2 w = ${place};
       return vec3(center.x + w.x, height * crestHeight, center.y + w.y);
@@ -282,7 +282,7 @@ function exhale(root, u) {
     float streak = fbm(vec2(vWorld.x * .9, vWorld.y * .07 - time * speed * .35));
     streak = smoothstep(.45, .85, streak) * (.35 + .65 * fbm(vec2(vWorld.x * 3., vWorld.y * .2 - time * speed)));
     float lane = mod(vWorld.y * .22 - abs(vLocal.x) * halfSize.x * .22 - time * mix(.4, 1.6, live), 1.);
-    float chevron = smoothstep(.0, .06, lane) * smoothstep(.22, .12, lane) * smoothstep(.74, .9, edge) * inside;
+    float chevron = smoothstep(.0, .06, lane) * (1. - smoothstep(.12, .22, lane)) * smoothstep(.74, .9, edge) * inside;
     float rim = smoothstep(.9, .97, edge) * inside;
     float pulse = .6 + .4 * sin(time * 6.);
     // Kept soft: over the airway's pale floor, additive chevrons and a bright rim read as a white dashed line.
@@ -302,7 +302,7 @@ function exhale(root, u) {
     D = normalize(vec3(sin(time + seed.w * 9.) * .05, .02, sign(speed)));
     L = mix(.6, 4.5, live) * (.5 + seed.y);
     W = .035 + seed.w * .04;
-    A = (live * .24 + warn * .04) * smoothstep(0., .08, t) * smoothstep(1., .9, t) * (1. - smoothstep(.85, 1., abs(lane.x)));
+    A = (live * .24 + warn * .04) * smoothstep(0., .08, t) * (1. - smoothstep(.9, 1., t)) * (1. - smoothstep(.85, 1., abs(lane.x)));
     // The air's own colour (a whitened streak bloomed into a hard white line).
     C = tint;
   `);
@@ -313,7 +313,7 @@ function exhale(root, u) {
     P = vec3(center.x + (seed.x * 2. - 1.) * halfSize.x * .8, 0., center.y + (t * 2. - 1.) * halfSize.y);
     P.y = floorH(P.xz) + 1. + seed.w * 5.;
     W = 4. + seed.y * 5.;
-    A = .11 * max(live, warn * .5) * smoothstep(0., .15, t) * smoothstep(1., .8, t);
+    A = .11 * max(live, warn * .5) * smoothstep(0., .15, t) * (1. - smoothstep(.8, 1., t));
     C = mix(tint, vec3(1.), .08);
   `, { additive: false, fragmentBody: /* glsl */ `
     float n = fbm(vUv * 3. + vSeed.xy * 10. + time * .2);
@@ -326,7 +326,7 @@ function exhale(root, u) {
     P = vec3(center.x + (seed.x * 2. - 1.) * halfSize.x, 0., center.y + (t * 2. - 1.) * halfSize.y);
     P.y = floorH(P.xz) + .2 + seed.w * 6. + sin(time * 4. + seed.x * 40.) * .35 * live;
     W = .07 + seed.y * .12;
-    A = (live * .8 + warn * .45) * smoothstep(0., .05, t) * smoothstep(1., .93, t);
+    A = (live * .8 + warn * .45) * smoothstep(0., .05, t) * (1. - smoothstep(.93, 1., t));
     C = mix(tint, vec3(1., .96, .9), seed.x * .15);
   `);
   return { light: [0xcfe6ff, 0], height: 5 };
@@ -393,7 +393,7 @@ function acid(root, u) {
       // Slow swells, a cross-chop bent by them, and a fine shiver that fades with distance.
       vec3 swell = noised(sw * .42 + vec2(time * .16, -time * .1));
       vec3 chop = noised(sw * 1.25 + swell.yz * .35 + vec2(-time * .22, time * .3));
-      float close = smoothstep(26., 6., range);
+      float close = (1. - smoothstep(6., 26., range));
       vec3 shiver = noised(sw * 4.6 + chop.yz * .3 + time * vec2(.5, -.4));
       // The level breathes, so the waterline creeps up the floor and slides back.
       float lap = .018 * sin(time * 1.5 + swell.x * 9.) + (chop.x - .5) * .03;
@@ -409,7 +409,7 @@ function acid(root, u) {
       // Light carried up through the body in slow billows, and drawn into bright threads on top.
       float billow = smoothstep(.25, .85, swell.x * .55 + chop.x * .45);
       vec3 cell = cells(sw * .75 + chop.yz * .18, time * .9);
-      float thread = smoothstep(.16, 0., cell.y) * (.35 + .65 * billow);
+      float thread = (1. - smoothstep(0., .16, cell.y)) * (.35 + .65 * billow);
       vec3 shallow = tint * vec3(1.05, .82, .5), deep = accent * vec3(.55, .85, .6);
       vec3 col = mix(shallow * .42, mix(deep, tint * .5, billow * .75), thick);
       col += tint * thread * .24 * thick;
@@ -418,8 +418,8 @@ function acid(root, u) {
       // Froth: a lip right at the waterline, a broken line behind it, and rafts adrift.
       float edge = min(depth * 9., off * 1.25);
       float torn = chop.x * .6 + shiver.x * .4;
-      float froth = smoothstep(.62, .0, edge + torn * .45 - .12)
-        + smoothstep(.16, .0, abs(off - .75 - torn * .8 - .1 * sin(time * 1.5))) * .7 * smoothstep(.35, .6, swell.x);
+      float froth = (1. - smoothstep(.0, .62, edge + torn * .45 - .12))
+        + (1. - smoothstep(.0, .16, abs(off - .75 - torn * .8 - .1 * sin(time * 1.5)))) * .7 * smoothstep(.35, .6, swell.x);
       froth = max(froth, smoothstep(.72, .92, swell.x) * smoothstep(.4, .7, torn) * .5);
       if (froth > .01) {
         // It is made of bubbles: bright rims, darker middles.
@@ -433,8 +433,8 @@ function acid(root, u) {
       vec2 rel2 = fract(spot) - .5 - (vec2(hash12(block + 13.), hash12(block + 31.)) - .5) * .5;
       float life = fract(time * (.2 + chance.x * .3) + chance.x * 7.), size = .06 + .17 * smoothstep(0., .75, life) * chance.x;
       float q = length(rel2) / size, some = step(.5, chance.y);
-      float dome = some * step(life, .82) * smoothstep(1., .93, q);
-      float burst = some * step(.82, life) * smoothstep(.03, 0., abs(length(rel2) - size * .9 - (life - .82) * .5)) * (1. - (life - .82) / .18);
+      float dome = some * step(life, .82) * (1. - smoothstep(.93, 1., q));
+      float burst = some * step(.82, life) * (1. - smoothstep(0., .03, abs(length(rel2) - size * .9 - (life - .82) * .5))) * (1. - (life - .82) / .18);
       col += tint * burst * .55;
 
       // Wet: the dark canopy and its lamps mirrored in the skin, sharp glints off the chop.
@@ -469,7 +469,7 @@ function acid(root, u) {
     float above = vGround - level;
     float pulse = .55 + .45 * sin(time * 7.);
     // Seeping where the ground is lowest, spreading upward as the level nears.
-    float low = smoothstep(.3, .0, above);
+    float low = (1. - smoothstep(.0, .3, above));
     float stain = smoothstep(.45, .75, fbm(vWorld * .55 + 3.) + low * .3 - .1) * (.35 + .65 * low);
     // Bubbles seething in the wet patches, until the acid itself is over them.
     vec3 seethe = cells(vWorld * 5.5, time * 1.6);
@@ -500,7 +500,7 @@ function acid(root, u) {
   `, { fragmentBody: /* glsl */ `
     // Each a little sphere of film: a bright rim and one glint.
     float d = length(vUv - .5) * 2.;
-    alpha = vAlpha * (smoothstep(.55, .92, d) * smoothstep(1., .92, d) * .8 + smoothstep(.3, 0., length(vUv - vec2(.36, .64)) * 2.) + .06 * step(d, 1.));
+    alpha = vAlpha * (smoothstep(.55, .92, d) * (1. - smoothstep(.92, 1., d)) * .8 + (1. - smoothstep(0., .3, length(vUv - vec2(.36, .64)) * 2.)) + .06 * step(d, 1.));
   ` });
   // Toxic vapour boiling off the surface.
   quadField(root, u, 60, /* glsl */ `
@@ -526,7 +526,7 @@ function contraction(root, u, along) {
     float over = vRoll.x, tall = vRoll.z;
     if (tall < .015) discard;
     vec3 n = normalize(vNormal);
-    float close = smoothstep(30., 6., distance(cameraPosition, vWorld3));
+    float close = (1. - smoothstep(6., 30., distance(cameraPosition, vWorld3)));
     // Bundles of fibres run the length of the roll, with finer strands in each.
     vec3 bundle = noised(vec2(vRoll.y * .22 + sin(over * 4.) * .3, over * 7. + time * .25));
     vec3 strand = noised(vec2(vRoll.y * .8, over * 26. + bundle.x * 3.));
@@ -541,11 +541,11 @@ function contraction(root, u, along) {
     float shade = mix(1., .22 + .78 * smoothstep(.1, .8, tall), front);
     float key = max(0., dot(n, normalize(vec3(.32, 1., .24)))), fill = .5 + .5 * n.y;
     vec3 flesh = mix(accent * 1.2, tint * vec3(1.1, .8, .8), groove);
-    float vessel = smoothstep(.05, .0, abs(vnoise(vec2(vRoll.y * .55, over * 3.2) + bundle.yz * .2) - .5)) * (1. - front * .6);
+    float vessel = (1. - smoothstep(.0, .05, abs(vnoise(vec2(vRoll.y * .55, over * 3.2) + bundle.yz * .2) - .5))) * (1. - front * .6);
     flesh = mix(flesh, accent * vec3(1.1, .7, 1.4), vessel * .6);
     // Up close, the skin is a mosaic of domed glands with dark mouths.
     vec3 gland = cells(vec2(vRoll.y, over * 4.5) * 5.5 + pore.yz * .12, 0.);
-    float skin = mix(1., (.62 + .48 * smoothstep(.0, .22, gland.y)) * (.6 + .4 * smoothstep(.06, .24, gland.x)) * (.85 + .3 * gland.z), smoothstep(16., 4., distance(cameraPosition, vWorld3)));
+    float skin = mix(1., (.62 + .48 * smoothstep(.0, .22, gland.y)) * (.6 + .4 * smoothstep(.06, .24, gland.x)) * (.85 + .3 * gland.z), (1. - smoothstep(4., 16., distance(cameraPosition, vWorld3))));
     flesh *= skin;
     col = flesh * (key * .6 + fill * .22) * shade * (.7 + .5 * strand.x);
     // Light carried through the thin lip, and the glow of the squeeze in the grooves of its face.
@@ -565,7 +565,7 @@ function contraction(root, u, along) {
   zoneFloor(root, u, /* glsl */ `
     float half1 = ${along === 'x' ? 'halfSize.y' : 'halfSize.x'};
     float run = dot(vWorld - center, ${ahead}), side = ${along === 'x' ? 'vLocal.x' : 'vLocal.y'};
-    float inside = smoothstep(1., .92, abs(side));
+    float inside = (1. - smoothstep(.92, 1., abs(side)));
     float wander = vnoise(vWorld * .5) * 1.4 + vnoise(vWorld * 1.7) * .35;
     float past = run - half1 * .72 + wander - .8;
     float ridge = past * 2.6 - time * 9.;
@@ -604,7 +604,7 @@ function contraction(root, u, along) {
     vec2 q = (vUv - .5) * 2.;
     float gob = 1. - dot(q, q);
     alpha = vAlpha * smoothstep(0., .3, gob);
-    col = vColor * (.45 + .5 * gob) + vec3(1., .9, .8) * smoothstep(.35, .0, length(q - vec2(-.3, .3))) * .5;
+    col = vColor * (.45 + .5 * gob) + vec3(1., .9, .8) * (1. - smoothstep(.0, .35, length(q - vec2(-.3, .3)))) * .5;
   ` });
   return { light: [0xffa060, 1.6], height: 2.5, crest };
 }
@@ -618,8 +618,8 @@ function macrophageZone(root, u) {
     float inside = 1. - smoothstep(.95, 1., r);
     float rim = smoothstep(.84, .97, r) * inside;
     vec3 cl = cells(vWorld * .9, time * .8);
-    float wall = smoothstep(.12, .0, cl.y);
-    float granule = smoothstep(.22, .05, cl.x) * step(.45, cl.z);
+    float wall = (1. - smoothstep(.0, .12, cl.y));
+    float granule = (1. - smoothstep(.05, .22, cl.x)) * step(.45, cl.z);
     float digest = fbm(vWorld * .35 + time * .25);
     float pulse = .6 + .4 * sin(time * 5.);
     col = mix(tint * .7, accent, granule) * (.8 + digest * .5) + tint * rim * .4;
@@ -640,7 +640,7 @@ function macrophageZone(root, u) {
     vec2 xz = center + vec2(cos(a), sin(a)) * rr * halfSize;
     P = vec3(xz.x, floorH(xz) + .3 + seed.w * 2.4 * (1. - life), xz.y);
     W = .08 + seed.y * .14;
-    A = (live * .85 + warn * .25) * smoothstep(0., .1, life) * smoothstep(1., .85, life);
+    A = (live * .85 + warn * .25) * smoothstep(0., .1, life) * (1. - smoothstep(.85, 1., life));
     C = mix(tint, accent, seed.y);
   `);
   return { light: [0xbff7e2, 1.2], height: 2 };
@@ -660,7 +660,7 @@ function resonance(root, u) {
     float c1 = cos(nm1.x * p.x) * cos(nm1.y * p.y) - cos(nm1.y * p.x) * cos(nm1.x * p.y);
     float c2 = cos(nm2.x * p.x) * cos(nm2.y * p.y) - cos(nm2.y * p.x) * cos(nm2.x * p.y);
     float f = mix(c1, c2, blend);
-    float lines = smoothstep(.12, .0, abs(f));
+    float lines = (1. - smoothstep(.0, .12, abs(f)));
     float waves = pow(.5 + .5 * cos(r * 26. - time * 11.), 8.) * (1. - r);
     float rim = smoothstep(.88, .97, r) * inside;
     float pulse = .55 + .45 * sin(time * 12.);
@@ -671,7 +671,7 @@ function resonance(root, u) {
   const rings = [];
   for (let i = 0; i < 4; i++) {
     const ring = boundaryWall(root, u, true, 1.1, /* glsl */ `
-      float band = smoothstep(0., .25, vV) * smoothstep(1., .45, vV);
+      float band = smoothstep(0., .25, vV) * (1. - smoothstep(.45, 1., vV));
       alpha = band * ringFade * .8;
       col = tint * 1.3;
     `, { scale: 'ringScale', declare: 'uniform float ringScale, ringFade;', extra: { ringScale: { value: 0 }, ringFade: { value: 0 } } });
@@ -689,7 +689,7 @@ function resonance(root, u) {
     vec2 xz = center + l * halfSize;
     P = vec3(xz.x, floorH(xz) + .07 + hop, xz.y);
     W = .06 + seed.w * .06;
-    A = (live * .8 + warn * .2) * (.35 + .65 * smoothstep(.4, .0, abs(f)));
+    A = (live * .8 + warn * .2) * (.35 + .65 * (1. - smoothstep(.0, .4, abs(f))));
     C = mix(tint, accent, seed.z);
   `);
   return { light: [0x28c8f0, .7], height: 2.6, rings };
@@ -702,9 +702,9 @@ function overload(root, u) {
     float inside = 1. - smoothstep(.95, 1., r);
     vec2 warp = vWorld + (vec2(fbm(vWorld * .35), fbm(vWorld * .35 + 9.)) - .5) * 3.;
     vec3 net = cells(warp * .8, time * .4);
-    float dendrite = smoothstep(.07, .0, net.y) * (.55 + .45 * fbm(warp * 2.));
-    float fine = smoothstep(.05, .0, cells(warp * 2.3 + 11., time * .7).y) * .4 * step(.4, fbm(warp * 1.3 + 4.));
-    float signal = smoothstep(.12, 0., abs(fract(r * 1.4 - time * 1.6 + net.z * .3) - .5) - .38);
+    float dendrite = (1. - smoothstep(.0, .07, net.y)) * (.55 + .45 * fbm(warp * 2.));
+    float fine = (1. - smoothstep(.0, .05, cells(warp * 2.3 + 11., time * .7).y)) * .4 * step(.4, fbm(warp * 1.3 + 4.));
+    float signal = (1. - smoothstep(0., .12, abs(fract(r * 1.4 - time * 1.6 + net.z * .3) - .5) - .38));
     float flicker = step(.55, vnoise(vec2(time * 18., net.z * 50.)));
     float rim = smoothstep(.86, .96, r) * inside;
     float pulse = .55 + .45 * sin(time * 9.);

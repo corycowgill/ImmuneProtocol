@@ -79,7 +79,7 @@ void main() {
     // A fan (the Nano Bot's laser sweep): its rim and two sides, the side the beam starts from
     // brightest, filling across the arc the way the beam will travel, with bands running that way.
     float r = along, t = across;
-    float sides = smoothstep(.02, .0, t) + smoothstep(.98, 1.0, t);
+    float sides = (1. - smoothstep(.0, .02, t)) + smoothstep(.98, 1.0, t);
     edge = (smoothstep(.95, .985, r) * (1.0 - smoothstep(.99, 1.0, r)) + sides * 1.5) * smoothstep(.0, .08, r);
     inside = step(t, fill);
     front = exp(-1600.0 * (t - fill) * (t - fill)) * smoothstep(.0, .1, r);

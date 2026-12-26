@@ -296,7 +296,7 @@ function leafletSkin(uniforms) {
         // Fibres from post to post, close together, and a few strong ones; the sheet thins towards its cord.
         float fibre = dot(texture2D(map, vMapUv).rgb, vec3(.45)), strong = dot(texture2D(map, vMapUv * vec2(.31, .43) + .2).rgb, vec3(.45));
         float thick = mix(.62, .14, smoothstep(0., .92, vSheet.x)) + .34 * smoothstep(.0, .3, vSheet.z);
-        thick += .5 * smoothstep(.05, .0, vSheet.y * (1. - vSheet.y));
+        thick += .5 * (1. - smoothstep(.0, .05, vSheet.y * (1. - vSheet.y)));
         float mouthShare = clamp((1. - thick) * mix(.62, 1.12, smoothstep(.12, .5, fibre)) * mix(.72, 1.08, smoothstep(.15, .42, strong)), 0., 1.);
         // Brightest where the light stands right behind it, and it sinks towards the lower lip.
         mouthShare *= mix(.78, 1.04, exp(-dot(vMouthAt * vec2(.09, .15), vMouthAt * vec2(.09, .15)))) * mix(.66, 1., smoothstep(-7., 1.5, vMouthAt.y));
@@ -438,7 +438,7 @@ function lightShafts(uniforms) {
         if (ahead < 8.) {
           vec2 off = (vAir.xy - centre.xy) / vec2(22., 13.);
           float r = length(off);
-          light = (exp(-r * r * 1.9) * .26 + exp(-r * r * .75) * .1) * smoothstep(2.05, 1.2, r) * smoothstep(18.5, 10., vAir.y);
+          light = (exp(-r * r * 1.9) * .26 + exp(-r * r * .75) * .1) * (1. - smoothstep(1.2, 2.05, r)) * (1. - smoothstep(10., 18.5, vAir.y));
           // (Low down is where pathogens stand before it.)
           light *= mix(.35, 1., smoothstep(2., 11., vAir.y));
           tint = mix(mouthDeep * 1.4, mouthWarm, .45);

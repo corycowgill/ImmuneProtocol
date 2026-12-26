@@ -289,7 +289,7 @@ export function createVisorOverlay(uniforms) {
         // Drips: narrow runs that creep down the visor at their own pace.
         float column = floor(p.x * 9.);
         float speed = .05 + hash(vec2(column, gooSeed)) * .12;
-        float lane = smoothstep(.42, .0, abs(fract(p.x * 9.) - .5)) * step(.55, hash(vec2(column, gooSeed + 3.)));
+        float lane = (1. - smoothstep(.0, .42, abs(fract(p.x * 9.) - .5))) * step(.55, hash(vec2(column, gooSeed + 3.)));
         float run = smoothstep(.0, .35, (1. - uv.y) - (1. - hash(vec2(column, gooSeed + 7.)) * .5) + gooAge * speed);
         float drips = lane * run * (.6 + .4 * noise(vec2(p.x * 30., uv.y * 6.)));
         // Thick globs, a splat's in a broken ring around the middle, with bare glass in about half
@@ -377,11 +377,11 @@ export function createVisorOverlay(uniforms) {
           float lean = -.3;
           q = mat2(cos(lean), -sin(lean), sin(lean), cos(lean)) * q;
           float d = handAt(q);
-          float palm = smoothstep(.022, -.03, d);
+          float palm = (1. - smoothstep(-.03, .022, d));
           // The arena's light comes from above and ahead of the stroke, and rounds that side.
           float toward = clamp((handAt(q + vec2(.012, .02)) - d) / .023, 0., 1.);
           float edge = smoothstep(-.06, -.01, d) * toward * toward;
-          vec3 glove = vec3(.032, .034, .035) * (.7 + .5 * noise(q * 9. + gooSeed)) * (1. + 1.3 * smoothstep(0., -.08, d)) + vec3(.17, .15, .135) * edge;
+          vec3 glove = vec3(.032, .034, .035) * (.7 + .5 * noise(q * 9. + gooSeed)) * (1. + 1.3 * (1. - smoothstep(-.08, 0., d))) + vec3(.17, .15, .135) * edge;
           float a = palm * smoothstep(0., .3, gooHand);
           result = vec4(mix(result.rgb, glove, a), a + result.a * (1. - a));
         }

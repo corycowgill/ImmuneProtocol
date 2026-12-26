@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { GROUND, GROUND_EXTENT, paintGround, patchGround, patchShell } from '../dist/ground-fx.mjs';
@@ -95,7 +96,7 @@ test('the ground and shell shaders share their anti-tiling work and skip terms t
   const wall = build(patchShell, { area: 'artery', kind: 'wall', detail: { value: 1 } });
   assert.match(wall, /float present = smoothstep\(\.42, \.62, shellNoise\(p \* \.23 \+ 41\.\)\);\s*if \(present <= 0\.\) return 0\.;\s*vec3 warp/);
   assert.match(wall, /if \(shellDetail >= \.5\) shellBlend = smoothstep/);
-  assert.match(wall, /if \(sw\.y < 19\.\) {[\s\S]*smoothstep\(19\., 4\., sw\.y\)/);
+  assert.match(wall, /if \(sw\.y < 19\.\) {[\s\S]*\(1\. - smoothstep\(4\., 19\., sw\.y\)\)/);
   assert.match(wall, /if \(sw\.y < \.9\) {\s*float tide = \.5 \+ \.25 \* shellNoise/);
   assert.doesNotMatch(wall, /shellGlow \*/);
   assert.match(build(patchShell, { area: 'ear', kind: 'canopy', detail: { value: 1 } }), /totalEmissiveRadiance \+= shellGlow/);
@@ -107,4 +108,14 @@ test('floor caustics are traced only where they can add light', () => {
   assert.match(ground, /float footprint = length\(fwidth\(p\)\);[\s\S]*if \(fade > 0\.0 && filaments > 0\.0\) {[\s\S]*if \(fine > 0\.0\) web \+= causticWeb[\s\S]*causticTint \* web \* causticStrength \* fade \* mix\(0\.35, 1\.0, up\);\s*}/);
   // On a steep side they would be drawn out into stripes: the web is gone there before it is traced.
   assert.match(ground, /filaments \*= smoothstep\(0\.6, 0\.9, up\);[\s\S]*if \(fade > 0\.0 && filaments > 0\.0\)/);
+});
+
+test('no shader asks smoothstep for a range written backwards, which GLSL leaves undefined', () => {
+  const dist = new URL('../dist/', import.meta.url), number = String.raw`-?(?:\d+\.?\d*|\.\d+)`;
+  for (const name of readdirSync(dist).filter(name => name.endsWith('.mjs'))) {
+    const source = readFileSync(new URL(name, dist), 'utf8');
+    for (const [call, from, to] of source.matchAll(new RegExp(`smoothstep\\(\\s*(${number})\\s*,\\s*(${number})\\s*,`, 'g'))) {
+      assert.ok(Number(from) < Number(to), `${name}: ${call}`);
+    }
+  }
 });
