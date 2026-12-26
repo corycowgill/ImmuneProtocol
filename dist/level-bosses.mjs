@@ -56,8 +56,9 @@ const SEGMENT = Object.freeze({ health: 360, radius: 1.25, y: 1.3, scale: 2.3, s
 // at `roar`, and fights from `length` on. Until then it attacks nobody and takes `damage` of what hits
 // it, and never falls below `keeps` of its health. enemy.arrival is how far through it is, in seconds
 // (sent to every co-op client; null once it fights): boss-motion.mjs and boss-fx.mjs draw it from that.
-// It comes up `near` to `far` metres from the nearest suit, and one that flies starts at `roof`.
-export const ENTRANCE = Object.freeze({ breach: .35, roar: 1.05, length: 2.7, damage: .25, keeps: .9, near: 22, far: 28, roof: 20, fall: .75 });
+// It comes up `near` to `far` metres from the nearest suit. One that flies starts at `roof`, and no nearer
+// than `flown`, or it would fall in above the picture.
+export const ENTRANCE = Object.freeze({ breach: .35, roar: 1.05, length: 2.7, damage: .25, keeps: .9, near: 16, far: 28, flown: 22, roof: 20, fall: .75 });
 
 // How far back along the head's path each segment is.
 const lengthsBack = new WeakMap();
@@ -183,7 +184,7 @@ function openGround(sim, point, radius) {
 // Where a boss breaks in: in sight of the nearest suit, `near` to `far` metres off and as nearly
 // straight ahead as there is open ground, and in view of as much of the squad as may be. Failing that,
 // to one side or behind; then farther off; then anywhere it can be reached from.
-export function entryPoint(sim, radius = 2.6) {
+export function entryPoint(sim, radius = 2.6, near = ENTRANCE.near) {
   const suits = livingSuits(sim).map(({ player }) => player);
   let last = null, fallback = null, searches = 3;
   const inlets = (sim.organMission?.inlets ?? sim.constructor.entrances ?? []).flat();
@@ -192,7 +193,7 @@ export function entryPoint(sim, radius = 2.6) {
     if (!last || gap > last.gap) last = { x, z, gap };
   }
   last ??= { x: 0, z: -sim.constructor.arena.z * .8 };
-  for (const distances of [[ENTRANCE.near, 25, ENTRANCE.far], [34, 40, REACH], [16, 19]]) {
+  for (const distances of [[near, (near + ENTRANCE.far) / 2, ENTRANCE.far], [34, 40, REACH], [13, 19]]) {
     let best = null;
     for (const suit of suits) for (const out of distances) for (let step = 0; step < 36; step++) {
       const turn = Math.ceil(step / 2) * (step % 2 ? 1 : -1) * Math.PI / 18, angle = (suit.yaw ?? 0) + turn;
@@ -220,7 +221,7 @@ export function entryPoint(sim, radius = 2.6) {
 export function spawnLevelBoss(sim, design = LEVEL_BOSSES[sim.area]) {
   if (!design) return null;
   // The Mega Nano Bot flies in from beyond the roof on its own terms (nanobot-boss.mjs).
-  const flown = design.id === 'nanobot', { x, z } = flown ? { x: 0, z: 0 } : entryPoint(sim, design.radius);
+  const flown = design.id === 'nanobot', { x, z } = flown ? { x: 0, z: 0 } : entryPoint(sim, design.radius, BOSS_FLOATS.includes(design.id) ? ENTRANCE.flown : ENTRANCE.near);
   const boss = sim.createEnemy(design.model, x, z, weakestNode(sim), design);
   // More suits means more guns on it.
   const strength = 1 + .7 * (sim.activeSuits().length - 1);

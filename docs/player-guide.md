@@ -164,7 +164,7 @@ It has three phases (above two thirds of its health, above one third, and the re
 
 ## Bosses
 
-Every mission ends with a boss. Once the final wave has sent its last pathogen the boss breaks in, usually 22 to 28 metres in front of you: the floor swells and tears open under it, or it drops through the roof if it flies. A health bar replaces the wave counter and fills while it comes through. It does not attack until it has roared, about 2.7 seconds after the first tremor, and it cannot be killed before then, though shots at it already do some damage. The wave cannot clear until it is dead. Killing one scores 2,500 for the suit that lands the last shot (the Mega Nano Bot, 5,000). Bosses have more health against a larger co-op squad.
+Every mission ends with a boss. Once the final wave has sent its last pathogen the boss breaks in, usually 16 to 28 metres in front of you: the floor swells and tears open under it, or it drops through the roof if it flies. A health bar replaces the wave counter and fills while it comes through. It does not attack until it has roared, about 2.7 seconds after the first tremor, and it cannot be killed before then, though shots at it already do some damage. The wave cannot clear until it is dead. Killing one scores 2,500 for the suit that lands the last shot (the Mega Nano Bot, 5,000). Bosses have more health against a larger co-op squad.
 
 | Mission | Boss | How it fights | How to beat it |
 | --- | --- | --- | --- |
