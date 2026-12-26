@@ -6,7 +6,7 @@ import { ARENA_GROWTH } from './arena-scale.mjs';
 // Control points in the vessel group's own space, and each vessel's radius there. None has a cut end
 // in sight: each rises out of the floor, the wall or a larger vessel, and runs on until it is lost in
 // the wall, the roof (about y 17 to 21 here), another vessel or the lips of the great mouth. And none runs
-// through the overhead river (level-props.mjs): they pass over it, under it or stop short of it.
+// through the blood that pours over the chamber (ARTERY_STREAM): they pass over it, under it or stop short of it.
 export const ARTERY_VESSELS = Object.freeze([
   { points: [[-21.9, -2.4, 27.4], [-21, 1, 25], [-19, 7, 19], [-16.5, 11, 12], [-10, 16.4, 6], [-1, 17.4, 2], [12, 15.4, -2], [20, 10.6, -10], [25.5, 8.6, -14], [30, 8.2, -17]], radius: .86, sunk: 5.4 },
   { points: [[-19, 6.8, 19], [-15, 7.7, 11], [-10, 9.4, 7], [-6.4, 12.8, 5], [-4.6, 17, 3.4]], radius: .46 },
