@@ -114,13 +114,25 @@ test('its leaflets open on the heart\'s beat, and its light sickens with the art
 });
 
 test('on Low the light in the air is left out and the blood is thinned', () => {
+  const cells = () => named('blood-stream').children.reduce((sum, { geometry }) => sum + geometry.instanceCount, 0);
   mouth.setQuality(true);
-  const many = named('blood-stream').geometry.instanceCount;
+  const many = cells();
   assert.equal(named('mouth-shafts').visible, true);
   mouth.setQuality(false);
   assert.equal(named('mouth-shafts').visible, false);
-  assert.ok(named('blood-stream').geometry.instanceCount < many * .3);
+  assert.ok(cells() < many * .3);
   mouth.setQuality(true);
   const drawn = ['mouth-lips', 'mouth-leaflets', 'mouth-passage', 'mouth-shafts'].reduce((sum, name) => sum + named(name).geometry.index.count / 3, 0);
-  assert.ok(drawn + many * named('blood-stream').geometry.index.count / 3 < 105_000, 'and all of it keeps to its price');
+  assert.ok(drawn + many * named('blood-stream').children[0].geometry.index.count / 3 < 105_000, 'and all of it keeps to its price');
+});
+
+test('a player who looks away from the mouth does not draw the flood that pours out of it', () => {
+  const camera = new THREE.PerspectiveCamera(61, 16 / 9, .1, 400), frustum = new THREE.Frustum();
+  const drawn = (z, yaw) => {
+    camera.position.set(0, 1.7, z); camera.rotation.set(0, yaw, 0); camera.updateMatrixWorld(true);
+    frustum.setFromProjectionMatrix(camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse));
+    return named('blood-stream').children.filter(mesh => frustum.intersectsObject(mesh)).length;
+  };
+  assert.equal(drawn(33, 0), 2);
+  assert.equal(drawn(34, Math.PI), 1, 'only what is overhead and beyond');
 });

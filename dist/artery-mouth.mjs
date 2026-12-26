@@ -471,7 +471,9 @@ function lightShafts(uniforms) {
 // Every cell finds its own place from the clock alone: it leaves with one of the beats, a slug of them
 // at a time, is swept along ARTERY_STREAM and strung out on the way. Half of them are lost from sight
 // over the chamber's middle, so the flood at the mouth thins to a stream over the player's head.
-const KNOTS = 24, CELLS = 380, FEW_CELLS = 90, BEAT = 1 / 1.2;
+// Two drawings of them, so that a player who looks away from the mouth does not pay for its flood:
+// [how many, how many on Low, how far along the course they last at most].
+const KNOTS = 24, FLOOD = [210, 50, .55], STREAM = [170, 40, 1], BEAT = 1 / 1.2;
 function bloodStream(uniforms, random) {
   const steps = Array.from({ length: 481 }, (_, i) => new THREE.Vector3(...curvePoint(ARTERY_STREAM.points, i / 480)));
   const metres = [0];
@@ -482,14 +484,7 @@ function bloodStream(uniforms, random) {
     knots.push(steps[i].clone().lerp(steps[i + 1], THREE.MathUtils.clamp((length * knot / KNOTS - metres[i]) / (metres[i + 1] - metres[i]), 0, 1)));
   }
   const body = redCellGeometry(16, [[0, -.09], [.5, -.15], [.8, -.2], [1, 0], [.8, .2], [.5, .15], [0, .09]]);
-  const geometry = new THREE.InstancedBufferGeometry().copy(body);
-  const seeds = new Float32Array(CELLS * 4), more = new Float32Array(CELLS * 4), speed = 14, beats = Math.ceil(length / speed / BEAT);
-  for (let i = 0; i < CELLS; i++) {
-    seeds.set([Math.floor(random() * beats) + random() ** 1.7 * .62, Math.sqrt(random()), random(), random()], i * 4);
-    more.set([.42 + random() ** 2 * .62, random(), random(), i % 9 < 4 ? 1 : .3 + random() * .25], i * 4);
-  }
-  geometry.setAttribute('seed', new THREE.InstancedBufferAttribute(seeds, 4));
-  geometry.setAttribute('more', new THREE.InstancedBufferAttribute(more, 4));
+  const speed = 14, beats = Math.ceil(length / speed / BEAT);
   const skin = bioMaterial('red-cell', [1, 1], { color: 0xd89490, roughness: .34, clearcoat: .55, clearcoatRoughness: .3, emissive: 0x3a0306, emissiveIntensity: .3 });
   skin.defines = { ...skin.defines, KNOTS };
   skin.userData.healthy = true; // Far over any infected ground.
@@ -535,10 +530,21 @@ function bloodStream(uniforms, random) {
         totalEmissiveRadiance += (mouthDeep * .12 + mouthWarm * .5 * pow(1. - cellFacing, 3.)) * exp(-vFromMouth * .03);`);
   };
   skin.customProgramCacheKey = () => 'mouth-blood';
-  const mesh = new THREE.Mesh(geometry, skin);
-  mesh.name = 'blood-stream';
-  mesh.frustumCulled = false;
-  return mesh;
+  const group = new THREE.Group(), drawn = [FLOOD, STREAM].map(([count, few, reach]) => {
+    const geometry = new THREE.InstancedBufferGeometry().copy(body), seeds = new Float32Array(count * 4), more = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      seeds.set([Math.floor(random() * beats) + random() ** 1.7 * .62, Math.sqrt(random()), random(), random()], i * 4);
+      more.set([.42 + random() ** 2 * .62, random(), random(), reach - (reach < 1 ? random() * .25 : 0)], i * 4);
+    }
+    geometry.setAttribute('seed', new THREE.InstancedBufferAttribute(seeds, 4));
+    geometry.setAttribute('more', new THREE.InstancedBufferAttribute(more, 4));
+    geometry.boundingSphere = new THREE.Box3().setFromPoints(knots.slice(0, Math.ceil(KNOTS * reach) + 1)).getBoundingSphere(new THREE.Sphere());
+    geometry.boundingSphere.radius += 6;
+    group.add(new THREE.Mesh(geometry, skin));
+    return high => { geometry.instanceCount = high ? count : few; };
+  });
+  group.name = 'blood-stream';
+  return { group, setQuality(high) { for (const draw of drawn) draw(high); } };
 }
 
 // ---------------------------------------------------------------- the whole of it
@@ -571,7 +577,7 @@ export function* arteryMouthSteps(root, { shell = null, random = seeded(7411) } 
   yield;
   const blood = bloodStream(uniforms, random);
   shafts.name = 'mouth-shafts';
-  root.add(shafts, blood);
+  root.add(shafts, blood.group);
   const light = new THREE.PointLight(HEALTHY_LIGHT, 0, 62, 1.6);
   // Close before the opening, so it rakes across the folds of the lips instead of falling flat on them.
   light.position.copy(toArena(0, .5, 4.5, new THREE.Vector3()));
@@ -593,7 +599,7 @@ export function* arteryMouthSteps(root, { shell = null, random = seeded(7411) } 
     setQuality(high) {
       rich.value = high ? 1 : 0;
       shafts.visible = high;
-      blood.geometry.instanceCount = high ? CELLS : FEW_CELLS;
+      blood.setQuality(high);
     },
     // What a point of the arena is in, for a shot's mark: 'flesh', 'light' (through the opening), 'clear'
     // (where the chamber's wall is cut away for it), or null, which is none of its business.
