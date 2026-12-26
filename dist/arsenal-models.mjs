@@ -993,15 +993,16 @@ export function slice(model, object, axis, at) {
 
 // The first-person view: the carbine (with gloves) plus every other weapon, swapped by loadout.
 // `later`: the modelled bodies are fitted by the next loadWeaponModels(), even if they are in already.
+// `only: 'carbine'`: without the other weapons, for a view that never carries them.
 export const createArsenalView = options => allAtOnce(arsenalSteps(options));
-export function* arsenalSteps({ showHands = true, later = false } = {}) {
+export function* arsenalSteps({ showHands = true, later = false, only = null } = {}) {
   yield* kitSurfaceSteps();
   grimeTexture();
   yield;
   const carbine = yield* carbineSteps({ showHands });
   const { model } = carbine;
   const bodies = {};
-  for (const [kind, build] of Object.entries(BUILDERS)) {
+  for (const [kind, build] of only ? [] : Object.entries(BUILDERS)) {
     yield;
     const kit = createKit();
     const body = build(kit);
@@ -1078,7 +1079,9 @@ export function* arsenalSteps({ showHands = true, later = false } = {}) {
     for (const [kind, body] of Object.entries(bodies)) {
       if (!body.modelNode) continue;
       yield;
-      const cut = section(body.modelNode, body.supportRest.z);
+      // (A hair behind it: the launcher's band ends exactly there, and a model's last digits would
+      // decide whether the hand lies on it.)
+      const cut = section(body.modelNode, body.supportRest.z + 3e-5);
       if (!cut) continue;
       body.supportRest.x = cut.x + dx;
       if (kind !== 'pistol') body.supportRest.y = cut.y + dy;

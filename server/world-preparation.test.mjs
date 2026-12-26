@@ -5,7 +5,7 @@ import { CAMPAIGN_AREAS } from '../dist/coop-protocol.mjs';
 import { wearSkin } from '../dist/death-debris.mjs';
 import { LEVEL_BOSSES } from '../dist/level-bosses.mjs';
 import { Simulation } from '../dist/simulation.mjs';
-import { prepareArea, prepareMission } from '../dist/world-preparation.mjs';
+import { prepareArea, prepareGround, prepareMission } from '../dist/world-preparation.mjs';
 
 // A world that draws nothing and remembers every pathogen it was asked to show.
 function stage() {
@@ -31,6 +31,22 @@ test('the loading screen rehearses every pathogen and boss a mission can field, 
     for (const type of fielded) assert.ok(world.shown.has(type), `${area}: ${type}`);
     if (LEVEL_BOSSES[area]) assert.ok(world.shown.has(LEVEL_BOSSES[area].id), `${area}: ${LEVEL_BOSSES[area].id}`);
     if (area === 'brain') assert.ok(world.shown.has('mega virus') && world.shown.has('nanobot'), 'both of the finale\'s bosses');
+  }
+});
+
+test('while the pathogens are on their way the arena is lit and handed to the driver without them', async () => {
+  globalThis.requestAnimationFrame ??= callback => setTimeout(callback, 0);
+  for (const area of ['artery', 'stomach', 'brain']) {
+    const world = stage(), laid = [], lit = [], sizes = [];
+    Object.assign(world, { setArea: name => laid.push(name), syncLights: () => lit.push(true), resize: force => sizes.push(force) });
+    const seen = new Set();
+    const { render } = world;
+    world.render = sim => { render(sim); if (sim.boss) seen.add('the boss that brings its own lamps'); if (sim.gastric) seen.add(sim.gastric.stage); };
+    await prepareGround(world, { area });
+    assert.deepEqual([...world.shown].filter(shown => shown !== 'mega virus'), [], area + ': no pathogen has a stand-in made for it');
+    assert.deepEqual([laid, lit.length, sizes], [[area], 1, [true]]);
+    if (area === 'brain') assert.ok(world.shown.has('mega virus'), 'the finale\'s lamps are in the light set');
+    if (area === 'stomach') assert.ok(seen.has('drained') && seen.has('draining'));
   }
 });
 

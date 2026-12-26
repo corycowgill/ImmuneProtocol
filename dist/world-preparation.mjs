@@ -80,9 +80,9 @@ function into(world, kind, work) {
 // of each is put together on this thread. Then the driver is left to finish, and only then is each
 // program asked for its uniforms, which is where the page would otherwise stand still.
 const BATCH = 12, linked = new WeakSet();
-async function compileFor(world, scene, camera, kind) {
+async function compileFor(world, scene, camera, kind, wanted = () => true) {
   const { renderer } = world, drawn = [];
-  scene.traverse(object => { if (object.material && (object.isMesh || object.isPoints || object.isLine || object.isSprite)) drawn.push(object); });
+  scene.traverse(object => { if (wanted(object) && object.material && (object.isMesh || object.isPoints || object.isLine || object.isSprite)) drawn.push(object); });
   // What renderer.compile() asks of an object: the lights come from the scene itself.
   const some = objects => ({ traverse: visit => objects.forEach(visit), traverseVisible() {} });
   for (let i = 0; i < drawn.length; i += BATCH) {
@@ -260,21 +260,7 @@ function brainFinale(options = {}) {
 // set is complete would build every material's shaders twice.
 export async function prepareArea(world, fixtures, online = false) {
   fixtures = [].concat(fixtures);
-  for (const makeFixture of fixtures) {
-    await stageArea(world, makeFixture(), online, async (sim, dt) => {
-      await introduce(world, sim);
-      world.render(sim, dt, PRELOAD_INPUT, false, false, false);
-      await turn();
-    });
-  }
-  world.deaths?.warm(true, { x: 0, y: 0, z: 0 });
-  world.impacts?.warm(true, { x: 0, y: 0, z: 0 });
-  world.abilityFx?.warm(true, { x: 0, y: 1, z: 0 });
-  world.syncLights();
-  world.deaths?.warm(false);
-  world.impacts?.warm(false);
-  world.abilityFx?.warm(false);
-  world.explosions.clear();
+  await lightArea(world, fixtures, online);
   for (const _ of world.deaths?.skins() ?? []) await turn();
   let first = true;
   for (const makeFixture of fixtures) await rehearseArea(world, makeFixture(), online, () => {
@@ -282,6 +268,26 @@ export async function prepareArea(world, fixtures, online = false) {
     first = false;
     return extras;
   });
+}
+
+// `empty`: without the pathogens, whose models have not come. (No light is theirs.)
+async function lightArea(world, fixtures, online, empty = false) {
+  for (const makeFixture of fixtures) {
+    await stageArea(world, makeFixture(), online, async (sim, dt) => {
+      if (empty) sim.enemies = [];
+      else await introduce(world, sim);
+      world.render(sim, dt, PRELOAD_INPUT, false, false, false);
+      await turn();
+    });
+  }
+  if (!empty) world.deaths?.warm(true, { x: 0, y: 0, z: 0 });
+  world.impacts?.warm(true, { x: 0, y: 0, z: 0 });
+  world.abilityFx?.warm(true, { x: 0, y: 1, z: 0 });
+  world.syncLights();
+  if (!empty) world.deaths?.warm(false);
+  world.impacts?.warm(false);
+  world.abilityFx?.warm(false);
+  world.explosions.clear();
 }
 
 async function rehearseArea(world, sim, online, takeExtras) {
@@ -387,6 +393,37 @@ async function stageArea(world, sim, online, step) {
   await step(sim, .24);
 }
 
+// Simulations to exercise a mission's own hazards and effects on, without advancing the live one.
+// The brain also rehearses its finale: the lamps of the opened Mega Virus join the light set, and
+// both bosses' shaders are ready.
+function fixturesOf(area, weaponLoadout, bossPractice) {
+  const makeFixture = () => {
+    const fixture = new Simulation(area, { weaponLoadout, bossPractice });
+    fixture.start();
+    return fixture;
+  };
+  return area === 'brain' ? [makeFixture, () => brainFinale({ weaponLoadout })] : [makeFixture];
+}
+
+// The part of a rehearsal that needs no pathogens, while their models are still on the way: the
+// arena laid out and lit, and the shaders of everything in it given to the graphics driver, which
+// builds them meanwhile. rehearseMission does all of it again and finds it done.
+export async function prepareGround(world, { area, weaponLoadout = DEFAULT_WEAPON_LOADOUT, bossPractice = false, online = false }, pause = rest) {
+  turn = pause;
+  world.renderer.setPixelRatio(1);
+  world.renderer.setSize(160, 90, false);
+  try {
+    await layOut(world, area);
+    await turn();
+    await lightArea(world, fixturesOf(area, weaponLoadout, bossPractice), online, true);
+    await warmTextures(world, world.scene);
+    await compileFor(world, world.scene, world.camera, 'scene');
+  } finally {
+    turn = rest;
+    world.resize(true);
+  }
+}
+
 // What a mission will show, on a fixture: its arena, its species, its bosses, and both carried
 // weapons. `online`: other suits can join it. Leaves the arena laid out.
 export async function rehearseMission(world, { area, weaponLoadout = DEFAULT_WEAPON_LOADOUT, bossPractice = false, online = false },
@@ -405,15 +442,7 @@ export async function rehearseMission(world, { area, weaponLoadout = DEFAULT_WEA
     await layOut(world, area);
     onProgress(20, 'Preparing pathogens, props, hazards and explosions');
     await turn();
-    // Exercise mission-specific hazards and effects without advancing the live simulation.
-    const makeFixture = () => {
-      const fixture = new Simulation(area, { weaponLoadout, bossPractice });
-      fixture.start();
-      return fixture;
-    };
-    // The brain also rehearses its finale: the lamps of the opened Mega Virus join the light set,
-    // and both bosses' shaders are ready.
-    await prepareArea(world, area === 'brain' ? [makeFixture, () => brainFinale({ weaponLoadout })] : makeFixture, online);
+    await prepareArea(world, fixturesOf(area, weaponLoadout, bossPractice), online);
     onProgress(65, 'Checking primary and secondary weapons');
     // Training starts with the standard rifle and hands the player's own weapons over later.
     const training = { ...DEFAULT_WEAPON_LOADOUT, finish: weaponLoadout.finish, accent: weaponLoadout.accent };

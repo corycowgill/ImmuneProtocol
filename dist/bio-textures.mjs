@@ -248,11 +248,12 @@ export function paintTissue(name) {
 }
 
 // Paints them all ahead in a worker (off-thread.mjs): one takes about a tenth of a second here.
+let painting = null;
 export function prepareBioTextures() {
-  return Promise.all(Object.keys(RECIPES).map(async name => {
+  return (painting ??= Promise.all(Object.keys(RECIPES).map(async name => {
     const made = cache.has(name) ? null : await offThread('tissue', name).catch(() => null);
     if (made && !cache.has(name)) cache.set(name, made);
-  }));
+  })));
 }
 
 // Returns a texture for `name` (or its normal map) with its own repeat; pixel data is shared.

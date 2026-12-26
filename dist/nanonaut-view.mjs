@@ -6,8 +6,8 @@
 // the barrel points exactly where the simulation aims it, and shots kick it back.
 import * as THREE from './vendor/three.module.js';
 import { arsenalSteps, weaponModelsReady } from './arsenal-models.mjs';
-import { allAtOnce, bitByBit } from './background-work.mjs';
-import { fuseSteps, lodSteps, useLods } from './mesh-lod.mjs';
+import { allAtOnce, bitByBit, rest } from './background-work.mjs';
+import { buildLodsGently, fuseSteps, lodSteps, useLods } from './mesh-lod.mjs';
 
 // Bones that belong to the legs' layer; everything else is the upper body's.
 const LOWER = new Set(['root', 'Hips', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot', 'LeftToeBase', 'RightToeBase']);
@@ -87,25 +87,29 @@ function split(clip, layer, name = clip.name) {
 }
 
 // The soldiers' carbine: one arsenal view builds it, and its shown parts are fused into a mesh per
-// material that every Nanonaut shares. The arsenal itself carries every weapon and every optional part
-// (hundreds of hidden objects), which no soldier needs. Until the weapon models have loaded a soldier
+// material that every Nanonaut shares. The arsenal itself carries every optional part (hundreds of
+// hidden objects), which no soldier needs. Until the weapon models have loaded a soldier
 // carries what is there, and the next one built gets the finished gun.
-let carbineTemplate = null, modelled = false;
-weaponModelsReady.then(() => { modelled = true; carbineTemplate = null; });
+let carbineTemplate = null, modelled = false, preparing = null;
+weaponModelsReady.then(() => { modelled = true; carbineTemplate = preparing = null; });
 const carbine = () => carbineTemplate ?? allAtOnce(carbineSteps());
-function* carbineSteps() {
+// `simplify(geometry)`: how each part gets its coarser versions.
+function* carbineSteps(simplify = lodSteps) {
   if (carbineTemplate) return carbineTemplate;
-  const arsenal = yield* arsenalSteps({ showHands: false });
+  const finished = modelled, arsenal = yield* arsenalSteps({ showHands: false, only: 'carbine' });
   yield;
   arsenal.setLoadout();
   const model = new THREE.Group();
   model.name = 'soldier-carbine';
   model.add(...yield* fuseSteps(arsenal.model));
-  if (modelled) for (const part of model.children) { yield; yield* lodSteps(part.geometry); }
-  return (carbineTemplate = { model, muzzle: arsenal.muzzle.position.clone() });
+  if (finished) for (const part of model.children) { yield; yield* simplify(part.geometry); }
+  const made = { model, muzzle: arsenal.muzzle.position.clone() };
+  // (Not if the models came in meanwhile.)
+  if (finished === modelled) carbineTemplate = made;
+  return made;
 }
 // Builds that carbine ahead of the first soldier, in pieces (world.mjs needModels).
-export const prepareSoldierCarbine = pause => bitByBit(carbineSteps(), pause);
+export const prepareSoldierCarbine = () => (preparing ??= bitByBit(carbineSteps(function* (geometry) { yield buildLodsGently(geometry, rest); })));
 
 // The animated rig for one placed copy of the model: its mixer, both layers and the carbine. A co-op
 // suit passes its own weapon (`gun`, built at carbine scale, with its `muzzle` point) to carry instead.

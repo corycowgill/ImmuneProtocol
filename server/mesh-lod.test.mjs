@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../dist/vendor/three.module.js';
-import { buildLods, chooseLod, fuse, lodsReady, useLods } from '../dist/mesh-lod.mjs';
+import { buildLods, chooseLod, fuse, lodsReady, numbers, useLods } from '../dist/mesh-lod.mjs';
 
 const lods = [{ start: 0, count: 300, error: 0, below: Infinity }, { start: 300, count: 150, error: .005, below: 90 }, { start: 450, count: 60, error: .05, below: 45 }];
 
@@ -121,5 +121,16 @@ test('a model of many parts is fused into one mesh per material, standing where 
     p.forEach((v, k) => v.fromBufferAttribute(position, index.getX(i + k)));
     n.fromBufferAttribute(normal, index.getX(i));
     assert.ok(p[1].sub(p[0]).cross(p[2].sub(p[0])).dot(n) > 0);
+  }
+});
+
+test('a packed model is read as three.js reads it', () => {
+  const packed = new THREE.InterleavedBuffer(Int16Array.from([-32768, 32767, 5, 0, -7, 12345, 900, 0, 1, 2, 3, 0]), 4);
+  for (const attribute of [new THREE.InterleavedBufferAttribute(packed, 3, 0, true), new THREE.InterleavedBufferAttribute(packed, 2, 1),
+    new THREE.BufferAttribute(Uint16Array.from([65535, 1, 2, 3]), 2, true), new THREE.Float32BufferAttribute([.1, -2.5, 7, 9], 2)]) {
+    const read = numbers(attribute, 0, 2), one = numbers(attribute, 1, 1);
+    for (let i = 0; i < attribute.count; i++) {
+      assert.deepEqual([read[i * 2], read[i * 2 + 1], one[i]], [attribute.getX(i), attribute.getY(i), attribute.getY(i)].map(Math.fround));
+    }
   }
 });

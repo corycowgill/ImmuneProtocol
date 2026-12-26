@@ -52,19 +52,21 @@ export function* lodSteps(geometry) {
 function shapeOf(geometry) {
   const { index } = geometry, { position, uv } = geometry.attributes;
   if (geometry.userData.lods || !index || index.count < WORTH_IT * 3 || !MeshoptSimplifier.supported) return null;
-  const points = new Float32Array(position.count * 3);
-  for (let i = 0; i < position.count; i++) {
-    points[i * 3] = position.getX(i);
-    points[i * 3 + 1] = position.getY(i);
-    points[i * 3 + 2] = position.getZ(i);
-  }
-  let us = null, vs = null;
-  if (uv) {
-    us = new Float32Array(uv.count); vs = new Float32Array(uv.count);
-    for (let i = 0; i < uv.count; i++) { us[i] = uv.getX(i); vs[i] = uv.getY(i); }
-  }
   if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-  return { full: Uint32Array.from(index.array), points, us, vs, radius: geometry.boundingSphere.radius };
+  return { full: Uint32Array.from(index.array), points: numbers(position, 0, 3), us: uv ? numbers(uv, 0, 1) : null,
+    vs: uv ? numbers(uv, 1, 1) : null, radius: geometry.boundingSphere.radius };
+}
+
+// `size` numbers of every vertex from the `first` on, as getX() and its like would give them one at a
+// time, which for a mission's models takes a third of a second.
+export function numbers(attribute, first, size) {
+  const { array, stride = attribute.itemSize } = attribute.data ?? attribute, from = (attribute.offset ?? 0) + first;
+  const whole = attribute.normalized ? Math.round(1 / THREE.MathUtils.denormalize(1, array)) : 1;
+  const out = new Float32Array(attribute.count * size);
+  for (let i = 0, at = 0; i < attribute.count; i++) {
+    for (let k = 0; k < size; k++) out[at++] = Math.max(array[i * stride + from + k] / whole, whole > 1 ? -1 : -Infinity);
+  }
+  return out;
 }
 
 function wear(geometry, made) {
