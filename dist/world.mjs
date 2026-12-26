@@ -1605,8 +1605,12 @@ export class World {
               const side = index % 2 ? 1 : -1;
               const start = new THREE.Vector3(event.x + side * 2.6, event.y + .6, event.z);
               const end = new THREE.Vector3(ring.x, floorHeight(ring.x, ring.z) + .2, ring.z);
-              this.explosions.launch(start, end, Math.max(.4, (event.travel ?? 1.5) - .15), reduceMotion);
+              this.explosions.launch(start, end, Math.max(.4, (event.travel ?? 1.5) - .15), reduceMotion, event.id);
             });
+          }
+          // Its shield broken (or the machine itself), the salvo it was guiding falls apart in the air.
+          if (event.ability === 'shield-down' || event.stage === 'defeated') {
+            for (const at of this.explosions.breakUp(event.id)) this.burst(at.x, at.y, at.z, 0x9ff6ff, reduceMotion ? 3 : 9, 2.2);
           }
           if (event.ability === 'emp') {
             for (const item of event.downed ?? []) this.burst(item.x, (item.y ?? 1) + 1, item.z, 0x7fe8ff, reduceMotion ? 6 : 24, 3.4);
@@ -1677,7 +1681,7 @@ export class World {
           this.bossFx.note(event, reduceMotion);
           const ground = floorHeight(event.x, event.z) + .2;
           if (event.stage === 'tremor') this.burst(event.x, ground, event.z, 0xc9a07a, reduceMotion ? 3 : 10, 2.6);
-          if (event.stage === 'arrive') this.burst(event.x, event.y, event.z, 0xffb38a, reduceMotion ? 20 : 70, 6);
+          if (event.stage === 'arrive' && event.boss === 'nanobot') this.burst(event.x, event.y, event.z, 0xffb38a, reduceMotion ? 20 : 70, 6);
           if (event.stage === 'ability') this.burst(event.x, event.y, event.z, 0xffd9a0, reduceMotion ? 8 : 26, 4);
           // A defeated boss's convulsions and final blast play out in death-fx.mjs.
         }

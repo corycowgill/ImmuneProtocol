@@ -62,6 +62,8 @@ function lastStand(area, design) {
   sim.enemies = [];
   if (area === 'brain') { sim.boss = null; sim.finale = { pending: 0 }; }
   const boss = spawnLevelBoss(sim, design);
+  // (Its entrance over: nothing reaches a boss still under the floor.)
+  if (boss.arrival != null) Object.assign(boss, { arrival: null, hidden: false, damageScale: 1 });
   sim.player.health = 1e9;
   frame(sim);
   clearAnnouncement();

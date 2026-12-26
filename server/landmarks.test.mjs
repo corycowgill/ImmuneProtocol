@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
-import { createLevelProps, lumpySphere, mergeGeometries, rodGeometry, strand } from '../dist/level-props.mjs';
+import { createLevelProps, lumpySphere, mergeGeometries, patrolSolids, placeOnRing, rodGeometry, stalk, strand } from '../dist/level-props.mjs';
 import { behindStands, crystalShard, roofHeight, roofScale, sweepClear } from '../dist/landmarks.mjs';
 import { createOrganEnvironment } from '../dist/organ-world.mjs';
 import { floorHeight } from '../dist/arena-scene.mjs';
@@ -365,4 +365,27 @@ test('the heart\'s pacemaker shows the player no pole of its texture, where it i
   root.traverse(object => { if (object.isMesh && object.material.customProgramCacheKey() === 'landmark-pacemaker') node = object; });
   const { normal, uv } = node.geometry.attributes;
   for (let i = 0; i < normal.count; i++) if (normal.getY(i) < -.9) assert.ok(uv.getY(i) > .12 && uv.getY(i) < .88);
+});
+
+test('a patrolling white cell goes round what stands in its way, never through it, and still reaches its prey', () => {
+  for (const [area, ring] of [['artery', [.82, .96]], ['junction', [.82, .96]], ['heart', [.82, .96]], ['colon', [.85, .97]], ['lymph', [.8, .96]]]) {
+    const nodes = new Simulation(area).nodes, solids = patrolSolids(area, { nodes, obstacles: arenaObstacles(area), keepOff: terrainFootprints(terrainFor(area)) });
+    for (const radius of [3.1, 4.2]) {
+      let seed = 5;
+      const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647, patrol = { radius, x: 0, z: 0 };
+      assert.ok(placeOnRing(patrol, ring, 1, random, solids), `there is room for it in ${area}`);
+      Object.assign(patrol, { x: patrol.preyX, z: patrol.preyZ });
+      let caught = 0, waited = 0;
+      placeOnRing(patrol, ring, patrol.angle + 1.4, random, solids);
+      for (let t = 0; t < 300; t += 1 / 30) {
+        stalk(patrol, solids, 2.4 / 30);
+        for (const [x, z, reach] of solids) assert.ok(Math.hypot(patrol.x - x, patrol.z - z) >= reach + radius - 1e-3, `it is ${(reach + radius - Math.hypot(patrol.x - x, patrol.z - z)).toFixed(2)} m into something in ${area}`);
+        waited += 1 / 30;
+        const near = Math.hypot(patrol.preyX - patrol.x, patrol.preyZ - patrol.z) < radius * .7;
+        if (near) caught++;
+        if (near || waited > 40) { placeOnRing(patrol, ring, patrol.angle + 1.4 + random() * 2, random, solids); waited = 0; }
+      }
+      assert.ok(caught >= 3, `it caught ${caught} in five minutes in ${area}, ${radius} m across`);
+    }
+  }
 });

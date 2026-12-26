@@ -1,5 +1,6 @@
-import { arteryClotHeight } from './solids.mjs';
+import { arteryClotHeight, suitSolids } from './solids.mjs';
 import { arteryMouthSteps } from './artery-mouth.mjs';
+import { ARTERY_MOUTH, arteryVesselFootprints } from './artery-vessels.mjs';
 import * as THREE from './vendor/three.module.js';
 import { allAtOnce } from './background-work.mjs';
 import { chunkInstances, chunkParts, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
@@ -690,8 +691,36 @@ function bacteriumMaterial(color) {
   return bioMaterial('biofilm', [2, 2], { color, roughness: .3, clearcoat: .9, emissive: 0x1a2a08, emissiveIntensity: .2 });
 }
 
+// What stands in a white cell's way, as circles [x, z, radius]: the arena's solids, its tissue nodes, its
+// raised ground, and the artery's vessels up to the height of the cell.
+export function patrolSolids(area, { nodes = [], obstacles = [], keepOff = [] }) {
+  return [...suitSolids(area, obstacles).map(({ x, z, r }) => [x, z, r]), ...nodes.map(({ x, z }) => [x, z, 2.4]), ...keepOff,
+    // Nor through the lips of the great mouth, which lean over the ring they roam.
+    ...area === 'artery' ? [...arteryVesselFootprints(6, 0), ...[-11, 0, 11].map(x => [ARTERY_MOUTH.x + x, ARTERY_MOUTH.z - 8, 12])] : []];
+}
+const free = (solids, x, z, radius) => solids.every(([sx, sz, reach]) => (sx - x) ** 2 + (sz - z) ** 2 >= (reach + radius) ** 2);
+
+// One step of a cell of `radius` after its prey: straight at it, and round whatever is in the way. It is
+// never let into one: where it cannot be put clear it stays where it was. Returns how far it got.
+export function stalk(patrol, solids, step) {
+  const { x, z, radius } = patrol, dx = patrol.preyX - x, dz = patrol.preyZ - z, length = Math.hypot(dx, dz) || 1;
+  let nx = x + dx / length * step, nz = z + dz / length * step;
+  for (let pass = 0; pass < 4 && !free(solids, nx, nz, radius); pass++) for (const [sx, sz, reach] of solids) {
+    const ox = nx - sx, oz = nz - sz, d = Math.hypot(ox, oz), clear = reach + radius + .02;
+    if (d >= clear) continue;
+    // Out to its edge, and on round it the way that leads to the prey (or, met head on, always the same way).
+    const cross = dx * oz - dz * ox, side = patrol.side ??= cross >= 0 ? -1 : 1, slide = pass ? 0 : step * .9;
+    nx = sx + (ox / (d || 1)) * clear + side * -oz / (d || 1) * slide;
+    nz = sz + (oz / (d || 1)) * clear + side * ox / (d || 1) * slide;
+  }
+  if (!free(solids, nx, nz, radius)) return 0;
+  if (Math.abs(Math.hypot(nx - x, nz - z) - step) < 1e-6 && Math.hypot(patrol.preyX - nx, patrol.preyZ - nz) < length - step * .99) patrol.side = undefined;
+  patrol.x = nx; patrol.z = nz;
+  return Math.hypot(nx - x, nz - z);
+}
+
 // Neutrophils roam the outer ring of the arena, chase stray bacteria and swallow them whole.
-function immunePatrol(root, glow, time, count, random, ring) {
+function immunePatrol(root, glow, time, count, random, ring, solids) {
   const patrols = [];
   const prey = rodGeometry(.32, 1.3, 6, 12);
   for (let i = 0; i < count; i++) {
@@ -701,9 +730,9 @@ function immunePatrol(root, glow, time, count, random, ring) {
     root.add(bug);
     const angle = i / count * TAU + random();
     const patrol = { cell, bug, radius, angle, x: 0, z: 0, preyX: 0, preyZ: 0, preyAngle: 0, eating: 0, wander: random() * TAU };
-    placeOnRing(patrol, ring, angle, random);
-    patrol.x = patrol.preyX - Math.cos(patrol.preyAngle) * 12;
-    patrol.z = patrol.preyZ - Math.sin(patrol.preyAngle) * 12;
+    placeOnRing(patrol, ring, angle, random, solids);
+    patrol.x = patrol.preyX; patrol.z = patrol.preyZ;
+    placeOnRing(patrol, ring, patrol.angle + .3, random, solids);
     patrols.push(patrol);
   }
   return (dt, floorHeight) => {
@@ -717,17 +746,19 @@ function immunePatrol(root, glow, time, count, random, ring) {
         const k = Math.max(0, patrol.eating / 1.8);
         bug.scale.setScalar(k);
         bug.position.lerp(tempA.set(patrol.x, floorHeight(patrol.x, patrol.z) + radius * .8, patrol.z), dt * 2.5);
-        if (patrol.eating <= 0) placeOnRing(patrol, ring, patrol.angle + 1.4 + Math.random() * 2, Math.random);
+        if (patrol.eating <= 0) placeOnRing(patrol, ring, patrol.angle + 1.4 + Math.random() * 2, Math.random, solids);
       } else {
         const speed = 2.4;
         if (distance > radius * .7) {
-          patrol.x += dx / distance * speed * dt;
-          patrol.z += dz / distance * speed * dt;
+          stalk(patrol, solids, speed * dt);
+          // One it gets no nearer to for a while it gives up for another.
+          if (distance < (patrol.nearest ?? Infinity) - .5) { patrol.nearest = distance; patrol.lost = 0; }
+          else if ((patrol.lost = (patrol.lost ?? 0) + dt) > 14) placeOnRing(patrol, ring, patrol.angle + 1 + Math.random() * 4, Math.random, solids);
         } else patrol.eating = 1.8;
-        // The bacterium tries to swim away.
+        // The bacterium tries to swim away, over open ground.
         patrol.wander += dt * 1.7;
-        patrol.preyX += Math.cos(patrol.wander) * dt * .8;
-        patrol.preyZ += Math.sin(patrol.wander * .8) * dt * .8;
+        const swumX = patrol.preyX + Math.cos(patrol.wander) * dt * .8, swumZ = patrol.preyZ + Math.sin(patrol.wander * .8) * dt * .8;
+        if (free(solids, swumX, swumZ, radius)) { patrol.preyX = swumX; patrol.preyZ = swumZ; }
         bug.scale.setScalar(1);
         bug.position.set(patrol.preyX, floorHeight(patrol.preyX, patrol.preyZ) + 1.2 + Math.sin(time.value * 3 + patrol.wander) * .3, patrol.preyZ);
         bug.rotation.set(Math.PI / 2, 0, Math.atan2(dz, dx) + Math.sin(time.value * 6) * .3);
@@ -739,12 +770,17 @@ function immunePatrol(root, glow, time, count, random, ring) {
   };
 }
 
-function placeOnRing(patrol, ring, angle, random) {
+// The next prey: on the ring near `angle`, on the first ground there with room for the cell.
+export function placeOnRing(patrol, ring, angle, random, solids = []) {
+  for (let i = 0; i < 48; i++) {
+    const at = angle + Math.ceil(i / 2) * (i % 2 ? 1 : -1) * .13, scale = ring[0] + random() * (ring[1] - ring[0]) - Math.max(0, i - 24) * .012;
+    const x = Math.cos(at) * FLOOR_X * scale, z = Math.sin(at) * FLOOR_Z * scale;
+    if (!free(solids, x, z, patrol.radius + .1)) continue;
+    Object.assign(patrol, { angle: at, preyX: x, preyZ: z, nearest: undefined, lost: 0, side: undefined });
+    return true;
+  }
   patrol.angle = angle;
-  const scale = ring[0] + random() * (ring[1] - ring[0]);
-  patrol.preyX = Math.cos(angle) * FLOOR_X * scale;
-  patrol.preyZ = Math.sin(angle) * FLOOR_Z * scale;
-  patrol.preyAngle = angle + Math.PI / 2;
+  return false;
 }
 
 // ---------------------------------------------------------------- small intestine
@@ -1575,7 +1611,7 @@ export function* levelPropSteps(area, { glow, floorHeight, nodes = [], obstacles
     });
     if (mouth) { updates.quality = mouth.setQuality; root.userData.mouth = mouth; }
     yield;
-    const patrol = immunePatrol(root, glow, time, area === 'artery' ? 2 : 1, random, [.82, .96]);
+    const patrol = immunePatrol(root, glow, time, area === 'artery' ? 2 : 1, random, [.82, .96], patrolSolids(area, { nodes, obstacles, keepOff }));
     updates.push(dt => patrol(dt, floorHeight));
     yield;
     if (area === 'artery') organPillars(root, area, obstacles, random);
@@ -1598,7 +1634,7 @@ export function* levelPropSteps(area, { glow, floorHeight, nodes = [], obstacles
       biome(dt, time.value, phase === 'active' ? 1 : phase === 'warning' ? .5 : 0);
     });
     yield;
-    const patrol = immunePatrol(root, glow, time, 1, random, [.85, .97]);
+    const patrol = immunePatrol(root, glow, time, 1, random, [.85, .97], patrolSolids(area, { nodes, obstacles, keepOff }));
     updates.push(dt => patrol(dt, floorHeight));
   }
 
@@ -1607,7 +1643,7 @@ export function* levelPropSteps(area, { glow, floorHeight, nodes = [], obstacles
     const cell = macrophage(root, glow, time);
     updates.push((dt, sim, reduced) => cell(dt, sim?.organ, floorHeight, reduced));
     yield;
-    const patrol = immunePatrol(root, glow, time, 3, random, [.8, .96]);
+    const patrol = immunePatrol(root, glow, time, 3, random, [.8, .96], patrolSolids(area, { nodes, obstacles, keepOff }));
     updates.push(dt => patrol(dt, floorHeight));
     yield;
     organPillars(root, area, obstacles, random);

@@ -201,3 +201,21 @@ test('a blast in the face is thinner and shorter than one across the room, and c
   for (let i = 0; i < 60; i++) fx.update(1 / 60);
   assert.equal(fx.brightest(eye), null);
 });
+
+test('a salvo whose machine lost its shield comes apart in the air, every missile of it, and nobody else\'s', () => {
+  const fx = effects(), at = (x, z) => new THREE.Vector3(x, 6, z), end = (x, z) => new THREE.Vector3(x, 0, z);
+  const pools = [fx.spritePool.length, fx.rocketPool.length];
+  for (let i = 0; i < 5; i++) fx.launch(at(i, 0), end(i * 3, 20), 1.5, false, 7);
+  fx.launch(at(9, 0), end(9, 20), 1.5, false);
+  for (let i = 0; i < 30; i++) fx.update(1 / 60);
+  fx.shake = 0;
+  const lost = fx.breakUp(7);
+  assert.equal(lost.length, 5, 'one pop for each missile');
+  for (const { y, z } of lost) assert.ok(y > 1 && z > 2 && z < 18, 'out in the air, where it was');
+  assert.equal(fx.rockets.length, 1, 'the suit\'s own rocket flies on');
+  assert.equal(fx.shake, 0, 'it is no blast');
+  assert.ok(fx.lights.every(light => light.userData.remaining <= 0));
+  assert.deepEqual(fx.breakUp(7), []);
+  for (let i = 0; i < 300; i++) fx.update(1 / 60);
+  assert.deepEqual([fx.spritePool.length, fx.rocketPool.length], pools, 'and everything goes back to its pool');
+});

@@ -94,7 +94,7 @@ function advanceCounterattacks(sim) {
     }
     if (remaining <= 0) {
       attack.spawned = true;
-      sim.enemies.push(sim.createEnemy(attack.type, node.x + Math.sign(node.x) * 11, node.z - 15, node));
+      sim.arrive(sim.createEnemy(attack.type, node.x + Math.sign(node.x) * 11, node.z - 15, node));
       emit(sim, 'counterattack-arrival', node);
     } else if (attack.warned && (!gastric.incoming || remaining < gastric.incoming.remaining)) {
       gastric.incoming = { remaining, name: node.name };
@@ -125,7 +125,7 @@ export function advanceGastric(sim, dt) {
     while (flank && flank.at <= elapsed + 1e-9) {
       const { x, z } = GASTRIC_PASSAGE;
       const offset = flank.lane === 0 ? -1.15 : 1.15;
-      sim.enemies.push(sim.createEnemy(flank.type, x + offset, z, sim.nodes[flank.lane]));
+      sim.arrive(sim.createEnemy(flank.type, x + offset, z, sim.nodes[flank.lane]), 'mouth');
       if (gastric.nextFlank === 0) emit(sim, 'flank', GASTRIC_PASSAGE);
       gastric.nextFlank++;
       flank = FLANKS[gastric.nextFlank];

@@ -439,6 +439,12 @@ const BACILLUS_DEFENSIVE = ['retreat', 'cover', 'regroup', 'protect'];
 const DRIFTER_DEFENSIVE = ['retreat', 'cover', 'evade', 'regroup', 'investigate', 'idle'];
 const CIRCLING = ['flank', 'strafe'];
 const CLIMBS = ['virus', 'spore', 'laser', 'bacillus'];
+// Nothing is simply there. A pathogen takes `time` seconds to come in: it squeezes up through the floor
+// or out of an opening in the wall, and a soldier or a machine drops in from `height` metres up. It can
+// be hit from the first moment, but neither moves nor attacks until it is through. enemy.arriving is the
+// time it has left and enemy.way how it comes: 'floor', 'mouth' or 'above' (pathogen-views.mjs draws it).
+export const ARRIVAL = Object.freeze({ time: .6, height: 8 });
+const DROPS_IN = ['laser', 'rifle'];
 // How many viruses are coiling for or darting into a lunge.
 function lunging(enemies) {
   let count = 0;
@@ -1291,7 +1297,7 @@ export class Simulation {
         const node = this.nodes[attack.lane];
         const direction = Math.sign(node.x);
         for (const [index, type] of attack.species.entries()) {
-          this.enemies.push(this.createEnemy(type, node.x + direction * (3.5 + index), node.z - 12 + index * 2, node));
+          this.arrive(this.createEnemy(type, node.x + direction * (3.5 + index), node.z - 12 + index * 2, node));
         }
         this.emitAirwayPort('reinforcements', attack.lane);
       } else if (attack.warned && (!airway.incoming || remaining < airway.incoming.remaining)) {
@@ -1508,7 +1514,7 @@ export class Simulation {
     const node = this.nodes[layout.index];
     const spore = this.createEnemy('spore', layout.x - layout.ox * 2.6, layout.z - layout.oz * 2.6, node);
     this.spewed.add(spore.id);
-    this.enemies.push(spore);
+    this.arrive(spore, 'mouth');
     this.events.push({ type: 'valve', stage: 'spew', valveId: layout.id, x: spore.x, y: VALVE_CENTER_Y, z: spore.z });
   }
 
@@ -1599,7 +1605,7 @@ export class Simulation {
     const entries = [...HEART_PATROL_ENTRIES].sort((a, b) =>
       Math.hypot(b.x - node.x, b.z - node.z) - Math.hypot(a.x - node.x, a.z - node.z));
     const entry = entries[Math.floor(index / this.nodes.length) % 3];
-    this.enemies.push(this.createEnemy(HEART_PATROL[index], entry.x, entry.z, node));
+    this.arrive(this.createEnemy(HEART_PATROL[index], entry.x, entry.z, node));
   }
 
   movePlayer(dt, input, suit = this) {
@@ -2258,6 +2264,28 @@ export class Simulation {
     }
   }
 
+  // Puts a pathogen into the arena by its way in.
+  arrive(enemy, way = 'floor') {
+    const drops = DROPS_IN.includes(enemy.behavior) && way === 'floor';
+    Object.assign(enemy, { arriving: ARRIVAL.time, way: drops ? 'above' : way });
+    this.enemies.push(enemy);
+    if (drops) this.comeIn(enemy, 0);
+  }
+
+  // One step of that.
+  comeIn(enemy, dt) {
+    const before = enemy.arriving / ARRIVAL.time;
+    enemy.arriving = Math.max(0, enemy.arriving - dt);
+    if (enemy.way !== 'above') return;
+    // A soldier falls; a machine lets itself down and catches itself at its height.
+    const left = enemy.arriving / ARRIVAL.time, soldier = enemy.behavior === 'rifle';
+    const high = share => ARRIVAL.height * (soldier ? 1 - (1 - share) ** 2 : share * share);
+    if (soldier) {
+      enemy.feet = this.groundUnder(enemy) + high(left);
+      enemy.y = enemy.feet + 1.05;
+    } else enemy.y += high(left) - (dt > 0 ? high(before) : 0);
+  }
+
   spawn(type, encounter = null) {
     const index = this.spawnIndex++;
     const lane = encounter?.nodeIndex ?? (this.organMission ? Math.min(this.nodes.length - 1, 'LRC'.indexOf(this.missions[this.wave - 1].lanes[index]))
@@ -2273,7 +2301,7 @@ export class Simulation {
       id: encounter.packId, role: encounter.role, until: this.clock + ENCOUNTER_RULES.orderSeconds,
       approach: encounter.approach, reached: false,
     };
-    this.enemies.push(enemy);
+    this.arrive(enemy);
   }
 
   spawnJunctionEnemy({ type, branch, surge }) {
@@ -2294,7 +2322,7 @@ export class Simulation {
       this.events.push({ type: 'surge', stage: 'arrival', ...surge, ...inlet });
     }
     this.events.push({ type: 'branch', branch, x: enemy.x, y: enemy.y, z: enemy.z });
-    this.enemies.push(enemy);
+    this.arrive(enemy, 'mouth');
   }
 
   createEnemy(type, x, z, node = this.objective, spec = SPECIES[type]) {
@@ -2478,6 +2506,7 @@ export class Simulation {
       if (enemy.type === 'colony') continue;
       if (enemy.nest) { advanceNest(this, enemy, dt, FRAGMENT); continue; }
       if (enemy.boss || enemy.segmentOf) { stepLevelBoss(this, enemy, dt); continue; }
+      if (enemy.arriving > 0) { this.comeIn(enemy, dt); continue; }
       // Stunned (stun charge, a bash) pathogens hang in place and do nothing until it wears off.
       if (enemy.stunRemaining > 0) {
         knockBack(this, enemy, dt);

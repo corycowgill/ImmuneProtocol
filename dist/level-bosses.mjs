@@ -1,5 +1,7 @@
 import { BOSS_TUNING, bossSuit, moveBoss, telegraph, segmentCircle, moveCharge, chargeReach, canSummon } from './boss-tactics.mjs';
 import { NANOBOT, nanobotBehaviour, nanobotStatus, prepareNanobot } from './nanobot-boss.mjs';
+import { clearSegment } from './ai-navigation.mjs';
+import { arteryVesselFootprints } from './artery-vessels.mjs';
 // Level bosses. Each mission ends with its own apex pathogen, which arrives once the final wave's
 // roster has finished spawning and must die before the wave can clear. A boss is an ordinary
 // enemy record (so shots, rockets, the turret, markers and co-op snapshots all work on it) with
@@ -21,7 +23,7 @@ const TAU = Math.PI * 2;
 export const LEVEL_BOSSES = Object.freeze({
   artery: { id: 'thrombus', model: 'boss-thrombus', name: 'Thrombus Titan', health: 4200, radius: 2.6, y: 1.7, scale: 3.5, score: 2500,
     hint: 'ARMOURED · BAIT ITS CHARGE INTO A WALL' },
-  junction: { id: 'leech', model: 'boss-leech', name: 'Capillary Leech', health: 3200, radius: 1.9, y: 1.5, scale: 3.4, score: 2500,
+  junction: { id: 'leech', model: 'boss-leech', name: 'Capillary Leech', health: 2900, radius: 1.9, y: 1.5, scale: 3.4, score: 2500,
     hint: 'SHOOT IT OFF THE NODE IT IS DRAINING' },
   lungs: { id: 'bloom', model: 'boss-bloom', name: 'Mold Crown', health: 3000, radius: 2.4, y: 6.5, scale: 3.0, score: 2500,
     hint: 'IT HOVERS · KEEP MOVING UNDER THE VOLLEYS' },
@@ -29,11 +31,11 @@ export const LEVEL_BOSSES = Object.freeze({
     hint: 'IT BURROWS · HIT IT WHEN IT ERUPTS' },
   intestines: { id: 'tapeworm', model: 'boss-tapeworm', name: 'Tapeworm', health: 1500, radius: 1.6, y: 1.7, scale: 3.0, score: 2500,
     hint: 'DESTROY THE SEGMENTS TO EXPOSE THE HEAD' },
-  colon: { id: 'colossus', model: 'boss-colossus', name: 'Biofilm Colossus', health: 3300, radius: 3.0, y: 2.4, scale: 4.2, score: 2500,
+  colon: { id: 'colossus', model: 'boss-colossus', name: 'Biofilm Colossus', health: 5500, radius: 3.0, y: 2.4, scale: 4.2, score: 2500,
     hint: 'IT REGROWS · KEEP FIRING AND BACK OFF THE SLAM' },
-  lymph: { id: 'macrophage', model: 'boss-macrophage', name: 'Rogue Macrophage', health: 3800, radius: 2.6, y: 2.6, scale: 3.8, score: 2500,
+  lymph: { id: 'macrophage', model: 'boss-macrophage', name: 'Rogue Macrophage', health: 5600, radius: 2.6, y: 2.6, scale: 3.8, score: 2500,
     hint: 'SHOOT IT TO BREAK ITS PULL' },
-  ear: { id: 'screamer', model: 'boss-screamer', name: 'Otolith Screamer', health: 3200, radius: 2.3, y: 5.0, scale: 3.2, score: 2500,
+  ear: { id: 'screamer', model: 'boss-screamer', name: 'Otolith Screamer', health: 3400, radius: 2.3, y: 5.0, scale: 3.2, score: 2500,
     hint: 'GET BEHIND COVER BEFORE EACH PULSE' },
 });
 
@@ -48,6 +50,14 @@ const SEGMENTS = 7;
 // `spacing` metres apart along the head's path, `reach` of it either side of the middle setting how a
 // segment lies, and closing a gap ahead of it at `closing` metres a second over the head's own pace.
 const SEGMENT = Object.freeze({ health: 360, radius: 1.25, y: 1.3, scale: 2.3, score: 150, spacing: 3.4, reach: 1.1, closing: 5 });
+
+// A boss breaks into the arena in front of the squad. The floor (or, for the two that fly, the roof)
+// works for `breach` seconds with nothing to shoot at yet; then the body comes through, settles, roars
+// at `roar`, and fights from `length` on. Until then it attacks nobody and takes `damage` of what hits
+// it, and never falls below `keeps` of its health. enemy.arrival is how far through it is, in seconds
+// (sent to every co-op client; null once it fights): boss-motion.mjs and boss-fx.mjs draw it from that.
+// It comes up `near` to `far` metres from the nearest suit, and one that flies starts at `roof`.
+export const ENTRANCE = Object.freeze({ breach: .35, roar: 1.05, length: 2.7, damage: .25, keeps: .9, near: 22, far: 28, roof: 20, fall: .75 });
 
 // How far back along the head's path each segment is.
 const lengthsBack = new WeakMap();
@@ -111,7 +121,9 @@ function minion(sim, boss, type, x, z, node, spec) {
   enemy.summonedBy = boss.id;
   if (spec) enemy.fragment = true;
   sim.confineToArena(enemy);
-  sim.enemies.push(enemy);
+  // What is torn off it is there at once; the rest bud out of it.
+  if (spec) sim.enemies.push(enemy);
+  else sim.arrive(enemy, 'mouth');
   return enemy;
 }
 
@@ -142,51 +154,133 @@ export function clearLine(sim, from, to) {
 
 // ---------------------------------------------------------------- arrival
 
-function entryPoint(sim) {
-  const inlets = (sim.organMission?.inlets ?? sim.constructor.entrances ?? []).flat();
-  const suits = livingSuits(sim);
-  let best = { x: 0, z: -sim.constructor.arena.z * .8 };
-  let gap = -Infinity;
-  for (const [x, z] of inlets) {
-    const nearest = Math.min(...suits.map(({ player }) => Math.hypot(player.x - x, player.z - z)), Infinity);
-    if (nearest > gap) {
-      best = { x, z };
-      gap = nearest;
-    }
+const REACH = 45;
+let vessels = null;
+// Whether a body `radius` metres across the middle may come through the floor at a point: flat, open
+// ground, clear of every solid, tissue node, valve, turret, drone and nest.
+function openGround(sim, point, radius) {
+  const { arena } = sim.constructor, room = radius + 1.2;
+  if (Math.hypot(point.x / (arena.x - room - 1), point.z / (arena.z - room - 1)) > 1) return false;
+  if (!clearSegment(sim.obstacles, point, point, room)) return false;
+  const stands = [...sim.nodes.map(node => [node, 12]), ...sim.enemies.filter(enemy => enemy.nest).map(nest => [nest, room + 4])];
+  if (sim.gastric) stands.push([sim.gastric.intake, room + 3], [sim.gastric.drain, room + 3]);
+  for (const turret of sim.turrets) stands.push([turret, room + 2]);
+  // (A suit that is down lies there waiting for its squad.)
+  for (const { drone, player } of sim.activeSuits()) stands.push([drone, room + 2], [player, room + 6]);
+  if (stands.some(([thing, gap]) => thing && Math.hypot(thing.x - point.x, thing.z - point.z) < gap)) return false;
+  // Not up through one of the artery's great vessels either.
+  if (sim.area === 'artery') {
+    vessels ??= arteryVesselFootprints(5.5, 0);
+    if (vessels.some(([x, z, reach]) => Math.hypot(x - point.x, z - point.z) < reach + radius * .8)) return false;
   }
-  return best;
+  if (sim.groundUnder(point) > .3) return false;
+  for (let i = 0; i < 8; i++) {
+    if (sim.groundUnder({ x: point.x + Math.cos(i * TAU / 8) * radius, z: point.z + Math.sin(i * TAU / 8) * radius }) > .3) return false;
+  }
+  return true;
+}
+
+// Where a boss breaks in: in sight of the nearest suit, `near` to `far` metres off and as nearly
+// straight ahead as there is open ground, and in view of as much of the squad as may be. Failing that,
+// to one side or behind; then farther off; then anywhere it can be reached from.
+export function entryPoint(sim, radius = 2.6) {
+  const suits = livingSuits(sim).map(({ player }) => player);
+  let last = null, fallback = null, searches = 3;
+  const inlets = (sim.organMission?.inlets ?? sim.constructor.entrances ?? []).flat();
+  for (const [x, z] of inlets) {
+    const gap = Math.min(...suits.map(suit => Math.hypot(suit.x - x, suit.z - z)), 1e3);
+    if (!last || gap > last.gap) last = { x, z, gap };
+  }
+  last ??= { x: 0, z: -sim.constructor.arena.z * .8 };
+  for (const distances of [[ENTRANCE.near, 25, ENTRANCE.far], [34, 40, REACH], [16, 19]]) {
+    let best = null;
+    for (const suit of suits) for (const out of distances) for (let step = 0; step < 36; step++) {
+      const turn = Math.ceil(step / 2) * (step % 2 ? 1 : -1) * Math.PI / 18, angle = (suit.yaw ?? 0) + turn;
+      const point = { x: suit.x - Math.sin(angle) * out, z: suit.z - Math.cos(angle) * out };
+      if (suits.some(other => Math.hypot(other.x - point.x, other.z - point.z) < distances[0] - .01)) continue;
+      const seen = suits.filter(other => Math.hypot(other.x - point.x, other.z - point.z) < REACH + 1 && sim.ai.navigation.clear(other, point, .4));
+      const inSight = seen.includes(suit);
+      if (!inSight && (best || fallback || searches <= 0)) continue;
+      if (!openGround(sim, point, radius)) continue;
+      if (!inSight) { if (searches-- > 0 && sim.ai.navigation.path(suit, point)) fallback = point; continue; }
+      // (Best with nothing across any part of the body, not only its middle.)
+      let score = -(out - distances[0]) * .012 + (sim.ai.navigation.clear(suit, point, radius) ? .3 : 0);
+      for (const other of seen) {
+        const bearing = Math.atan2(other.x - point.x, other.z - point.z) - (other.yaw ?? 0);
+        const off = Math.abs(bearing - TAU * Math.round(bearing / TAU));
+        score += (.25 + Math.max(0, Math.min(1, 1.25 - off / 1.6))) / suits.length;
+      }
+      if (!best || score > best.score) best = { ...point, score };
+    }
+    if (best) return { x: best.x, z: best.z };
+  }
+  return fallback ?? sim.ai.navigation.project(last);
 }
 
 export function spawnLevelBoss(sim, design = LEVEL_BOSSES[sim.area]) {
   if (!design) return null;
-  const { x, z } = sim.area === 'junction' ? sim.constructor.junctionInlets.left : entryPoint(sim);
+  // The Mega Nano Bot flies in from beyond the roof on its own terms (nanobot-boss.mjs).
+  const flown = design.id === 'nanobot', { x, z } = flown ? { x: 0, z: 0 } : entryPoint(sim, design.radius);
   const boss = sim.createEnemy(design.model, x, z, weakestNode(sim), design);
   // More suits means more guns on it.
   const strength = 1 + .7 * (sim.activeSuits().length - 1);
   boss.health = boss.maxHealth = Math.round(boss.health * strength);
   Object.assign(boss, {
     boss: design.id, behavior: 'boss', name: design.name, hint: design.hint, scale: design.scale, score: design.score,
-    state: 'enter', phase: 1, telegraph: null, timer: 0, cooldown: 4, shots: 0, damageTaken: 0, damageScale: 1, warning: '', hidden: false, strikeAt: 0,
+    state: 'enter', phase: 1, telegraph: null, timer: 0, cooldown: 4, shots: 0, damageTaken: 0, damageScale: 1, warning: '', hidden: !flown, strikeAt: 0,
   });
+  if (!flown) {
+    boss.arrival = 0;
+    boss.heading = facing(boss, livingSuits(sim));
+    if (BOSS_FLOATS.includes(design.id)) boss.y = ENTRANCE.roof;
+  }
   sim.enemies.push(boss);
   if (design.id === 'tapeworm') {
-    boss.damageScale = .08;
-    const angle = Math.atan2(z / sim.constructor.arena.z, x / sim.constructor.arena.x);
-    sim.bossTrail = Array.from({ length: 100 }, (_, i) => ({
-      x: Math.cos(angle + i * .007) * sim.constructor.arena.x * .86,
-      z: Math.sin(angle + i * .007) * sim.constructor.arena.z * .86,
-    }));
-    boss.x = sim.bossTrail[0].x; boss.z = sim.bossTrail[0].z;
+    // The whole chain is still down the hole: each segment comes out as the head draws away.
+    sim.bossTrail = [{ x, z }];
     for (let order = 1; order <= SEGMENTS; order++) {
-      const segment = sim.createEnemy(design.model, x, z - order * .1, boss.node, SEGMENT);
-      Object.assign(segment, { segmentOf: boss.id, order, behavior: 'boss-segment', scale: SEGMENT.scale * (1 - order * .035), score: SEGMENT.score });
+      const segment = sim.createEnemy(design.model, x, z, boss.node, SEGMENT);
+      Object.assign(segment, { segmentOf: boss.id, order, behavior: 'boss-segment', scale: SEGMENT.scale * (1 - order * .035), score: SEGMENT.score, hidden: true, heading: boss.heading });
       sim.enemies.push(segment);
     }
   }
-  if (design.id === 'bloom' || design.id === 'screamer') boss.x = 0;
   if (design.id === 'nanobot') prepareNanobot(sim, boss);
   emit(sim, boss, 'arrive', { hint: design.hint });
   return boss;
+}
+
+// The way to the nearest suit.
+function facing(boss, suits) {
+  const { player } = suits.reduce((near, suit) => distance(suit.player, boss) < distance(near.player, boss) ? suit : near, suits[0] ?? { player: { x: 0, z: 0 } });
+  return Math.atan2(player.x - boss.x, player.z - boss.z);
+}
+
+// One step of the entrance; false once it is over and the boss may fight.
+function stepEntrance(sim, boss, dt) {
+  const before = boss.arrival, at = boss.arrival = before + dt;
+  const reaches = moment => before < moment && at >= moment;
+  boss.heading = facing(boss, livingSuits(sim));
+  boss.hidden = at < ENTRANCE.breach;
+  boss.damageScale = ENTRANCE.damage;
+  boss.health = Math.max(boss.health, boss.maxHealth * ENTRANCE.keeps);
+  const flies = BOSS_FLOATS.includes(boss.boss), { y } = LEVEL_BOSSES[sim.area];
+  if (flies) {
+    // It drops faster and faster, past its height, and is caught there.
+    const t = Math.min(1, Math.max(0, at - ENTRANCE.breach) / ENTRANCE.fall), after = Math.max(0, at - ENTRANCE.breach - ENTRANCE.fall);
+    boss.y = y + (ENTRANCE.roof - y) * (1 - t * t) - (t < 1 ? 0 : Math.sin(after * 6) * Math.exp(-after * 3.2) * 1.5);
+  }
+  if (reaches(ENTRANCE.breach)) emit(sim, boss, 'breach', { from: flies ? 'roof' : 'floor' });
+  if (reaches(ENTRANCE.roar)) emit(sim, boss, 'roar');
+  if (at < ENTRANCE.length) return true;
+  boss.arrival = null;
+  boss.hidden = false;
+  boss.damageTaken = 0;
+  boss.damageScale = boss.boss === 'tapeworm' ? .08 : 1;
+  // It has been sized up by now: its first attack comes no later than it would have without this. The
+  // Macrophage used to spend its first seconds walking in, and its pull reaches this far.
+  boss.cooldown = boss.boss === 'macrophage' ? 6 : boss.cooldown - ENTRANCE.length;
+  if (flies) boss.y = y;
+  return false;
 }
 
 // Called every combat step: the boss enters once the last wave has nothing left to send.
@@ -361,8 +455,8 @@ const BEHAVIOURS = {
     if (boss.state === 'enter') {
       boss.state = 'orbit';
       boss.orbit = Math.atan2(boss.z, boss.x);
-      boss.seedAt = sim.clock + 12;
-      boss.lobAt = sim.clock + 7;
+      boss.seedAt = sim.clock + 9.5;
+      boss.lobAt = sim.clock + 4.5;
     }
     boss.orbit += dt * .16;
     const ring = Math.min(sim.constructor.arena.x, sim.constructor.arena.z) * .46;
@@ -410,8 +504,9 @@ const BEHAVIOURS = {
   // weakest node or the nearest suit, then stays up long enough to be punished.
   drill(sim, boss, dt) {
     if (boss.state === 'enter') {
+      // Up already, it soon goes under again.
       boss.state = 'surfaced';
-      boss.timer = 5;
+      boss.timer = 2.4;
       boss.eruptions = 0;
     }
     if (boss.state === 'surfaced') {
@@ -529,7 +624,9 @@ const BEHAVIOURS = {
     trail.length = Math.min(trail.length, 220);
     // Each surviving segment follows a fixed distance back along the head's path. One whose
     // neighbour was shot away hurries up the path to close the gap.
-    const at = alongPath([boss, ...trail]);
+    const path = [boss, ...trail], at = alongPath(path);
+    let out = 0;
+    if (segments.some(segment => segment.hidden)) for (let i = 1; i < path.length; i++) out += distance(path[i - 1], path[i]);
     segments.sort((a, b) => a.order - b.order).forEach((segment, index) => {
       const place = (index + 1) * SEGMENT.spacing;
       const back = Math.max(place, (lengthsBack.get(segment) ?? place) - SEGMENT.closing * dt);
@@ -542,6 +639,8 @@ const BEHAVIOURS = {
       segment.z = middle.z;
       segment.node = boss.node;
       segment.nodeId = boss.nodeId;
+      // Down the hole it came by until the head has drawn that much of the chain out.
+      if (segment.hidden && out >= back) segment.hidden = false;
     });
   },
 
@@ -698,7 +797,8 @@ const BEHAVIOURS = {
   screamer(sim, boss, dt) {
     if (boss.state === 'enter') {
       boss.state = 'hum';
-      boss.cooldown = 6;
+      // (It breaks in close by with nothing between: there is time to find cover before the first pulse.)
+      boss.cooldown = 10.5;
       boss.spot = 0;
       boss.shardAt = sim.clock + 3;
     }
@@ -755,6 +855,7 @@ const BEHAVIOURS = {
 export function stepLevelBoss(sim, boss, dt) {
   if (boss.behavior === 'boss-segment' || boss.behavior === 'boss-part') return; // Placed by the head.
   if (boss.health <= 0) return;
+  if (boss.arrival != null && stepEntrance(sim, boss, dt)) return;
   const phase = boss.health <= boss.maxHealth * .5 ? 2 : 1;
   // The Mega Nano Bot keeps its own three phases.
   if (boss.boss !== 'nanobot' && phase > (boss.phase ?? 1)) {
@@ -773,17 +874,19 @@ export function levelBossStatus(sim) {
   const boss = sim.enemies?.find(enemy => enemy.boss);
   if (!boss) return null;
   const segments = sim.enemies.filter(enemy => enemy.segmentOf === boss.id && enemy.partOf == null).length;
+  // Its bar fills as it comes through.
+  const health = boss.arrival == null ? boss.health : boss.health * Math.max(0, Math.min(1, (boss.arrival - ENTRANCE.breach) / (ENTRANCE.roar - ENTRANCE.breach + .4)));
   const own = boss.boss === 'nanobot' ? nanobotStatus(sim, boss) : null;
   if (own) {
     return {
-      name: boss.name, health: boss.health, maxHealth: boss.maxHealth, hint: boss.hint, warning: boss.warning,
+      name: boss.name, health, maxHealth: boss.maxHealth, hint: boss.hint, warning: boss.warning,
       phase: boss.phase ?? 1, phaseCount: own.phaseCount, remaining: own.remaining, state: own.state,
       detail: own.detail + ' · Phase ' + (boss.phase ?? 1) + ' / ' + own.phaseCount,
       instruction: own.instruction, targets: own.targets,
     };
   }
   return {
-    name: boss.name, health: boss.health, maxHealth: boss.maxHealth, hint: boss.hint, warning: boss.warning,
+    name: boss.name, health, maxHealth: boss.maxHealth, hint: boss.hint, warning: boss.warning,
     phase: boss.phase ?? 1, remaining: boss.telegraph?.remaining ?? (boss.damageScale > 1 ? boss.timer : 0),
     state: boss.hidden ? 'hidden' : boss.damageScale > 1 ? 'exposed' : boss.damageScale < 1 ? 'sealed' : 'warning',
     detail: segments ? segments + (segments === 1 ? ' segment left' : ' segments left') : 'Phase ' + (boss.phase ?? 1) + ' / 2',

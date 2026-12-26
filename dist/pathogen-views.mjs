@@ -2,7 +2,7 @@
 // simulation (drift, spin, attack wind-ups, latching tethers, nests and bosses), and the spore
 // globules in flight. Called through World's methods of the same names.
 import * as THREE from './vendor/three.module.js';
-import { OBJECTIVE } from './simulation.mjs';
+import { ARRIVAL, OBJECTIVE } from './simulation.mjs';
 import { addHostileRim, addPathogenRim, animatePathogen, cloneEnemyModel, createGuardCarapace, pathogenMotion, reapplyMachineGrime } from './enemy-models.mjs';
 import { healWounds, settleWounds, woundBody } from './wounds.mjs';
 import { createNanonautRig, updateNanonautView } from './nanonaut-view.mjs';
@@ -43,8 +43,42 @@ function placeBossShadow(world, enemy, view) {
   const [wide, long] = FOOTPRINT[enemy.segmentOf ? 'tapeworm' : enemy.boss] ?? [.8, .8], reach = 1.45 * (enemy.scale ?? 1);
   placeShadow(world, enemy, view, BOSS_FLOATS.includes(enemy.boss) ? 1.3 : 1.8);
   const spread = BOSS_FLOATS.includes(enemy.boss) ? view.shadow.scale.x / (enemy.radius * 1.3) : 1;
-  view.shadow.scale.set(wide * reach * spread, long * reach * spread, 1);
+  // It is as large as the body is drawn, which grows and shrinks.
+  const { scale } = view.model, whole = enemy.scale ?? 1;
+  view.shadow.scale.set(wide * reach * spread * scale.x / whole, long * reach * spread * scale.z / whole, 1);
   view.shadow.rotation.z = view.model.rotation.y;
+  // It comes in with the body (boss-motion.mjs).
+  view.shadow.material.opacity *= 1 - (view.bossMotion?.buried ?? 0);
+}
+
+// ----- Coming in -----
+// A pathogen comes in over its first moments (simulation.mjs ARRIVAL). Out of the floor: the tissue
+// bulges and splits (breach-fx.mjs), and the body pushes up through it, small and drawn in, springs past
+// its size and opens its spikes. Out of an opening in the wall, or off a boss: the same, from inside it.
+// A soldier or a machine is lowered by the simulation; it only kicks up dust as it lands. The holes are
+// left out on Low, beyond `far` metres, and past `burst` in a frame, when a pack comes at once.
+const COMING = Object.freeze({ far: 45, burst: 2, small: .3 });
+const through = (enemy, from, to) => smoothstep(1 - enemy.arriving / ARRIVAL.time, from, to);
+let opened = 0;
+function comeIn(world, enemy, view, reduceMotion) {
+  if (view.came === enemy.id || !(enemy.arriving > 0)) return;
+  const near = Math.hypot(enemy.x - world.camera.position.x, enemy.z - world.camera.position.z) < COMING.far;
+  if (enemy.way !== 'floor' || !near || world.quality === 'low' || enemy.arriving < ARRIVAL.time * .5) { view.came = enemy.id; return; }
+  // One whose turn it is not yet waits for the next frame.
+  if (opened >= COMING.burst) return;
+  opened++;
+  view.came = enemy.id;
+  const radius = (enemy.radius ?? .8) * 1.15, { x, z } = enemy;
+  if (!world.bossFx?.breaches.open(x, z, { radius, swell: .14, hold: .55, close: .6 }) || reduceMotion) return;
+  const ground = groundLevel(x, z, world.clock);
+  world.burst(x, ground + .3, z, 0xc8564a, 9, 2.6);
+  world.impacts?.chars.lay(x, ground + .4, z, radius * 2.1, world.impacts.wound, world.clock, world.impacts.ground);
+}
+// The pose of a body `enemy.arriving` seconds from being through: how large, and how far under its place.
+export function comingPose(enemy, reduceMotion = false) {
+  const k = 1 - enemy.arriving / ARRIVAL.time, up = through(enemy, .12, .72);
+  const spring = reduceMotion || enemy.way === 'above' ? 0 : Math.sin(clamp((k - .6) / .4, 0, 1) * Math.PI) * .16;
+  return { size: lerp(COMING.small, 1, up) + spring, down: enemy.way === 'floor' ? 1 - up : 0 };
 }
 
 // A strike at tissue (world.mjs sets view.strike): how long it lasts and how far it reaches.
@@ -539,6 +573,7 @@ export function skinPoint(view, event, eye, out) {
 export function updateEnemies(world, enemies, dt, reduceMotion = false) {
   for (const view of world.enemyViews.values()) view.present = false;
   const frameDt = dt;
+  opened = 0;
   for (const enemy of enemies) {
     // Parts of a boss (the Mega Nano Bot's pylons and brain) are drawn by the boss's own model.
     if (enemy.noView) continue;
@@ -561,7 +596,7 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
         view.lastPosition = view.facing = view.body = view.reel = view.shell = null;
         view.block = view.heat = view.bank = 0;
         healWounds(view.skin?.material); healWounds(view.plates);
-        view.room = view.hold = null;
+        view.room = view.hold = view.came = null;
         view.model.scale.setScalar(1);
         view.knock?.set(0, 0, 0);
         view.phase = world.random() * TAU;
@@ -615,6 +650,10 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     }
     view.present = true;
     view.enemy = enemy;
+    // A soldier or a machine that has just come down kicks up the dust it lands in.
+    if (view.landing && !(enemy.arriving > 0) && enemy.health > 0 && !reduceMotion && world.quality !== 'low') world.bossFx?.dust(enemy.x, enemy.z, .5, 3, 1.1, .7);
+    view.landing = enemy.arriving > 0 && enemy.way === 'above';
+    comeIn(world, enemy, view, reduceMotion);
     settleWounds(view.skin?.material, frameDt, reduceMotion);
     view.shadow.visible = true;
     if (view.tethers) for (const tether of view.tethers) tether.visible = !!enemy.latched;
@@ -696,6 +735,8 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
       view.model.rotation.set(reduceMotion ? 0 : Math.sin(angle * 3) * .042, view.shell, 0);
     }
     world.poseEnemyAttack(enemy, view, reduceMotion, dt);
+    // Drawn in to squeeze through, its spikes and tendrils flare as it comes free.
+    if (enemy.arriving > 0) view.clench = Math.max(view.clench, 1 - through(enemy, .45, 1));
     // A hit flashes the membrane white-hot for an instant.
     if (view.hit > 0 && view.attackMembrane) {
       view.attackMembrane.emissive.lerp(HIT_FLASH, view.hit * .45);
@@ -746,8 +787,14 @@ export function updateEnemies(world, enemies, dt, reduceMotion = false) {
     // The Shellback's bare back smoulders behind its cool plates: that is the side to shoot.
     if (view.guard && !view.hot) view.attackMembrane?.attackHeat?.value.setRGB(0, 0, 0);
     if (view.guard) view.attackMembrane?.attackHeat?.value.lerp(BARE_BACK, .5 + (reduceMotion ? 0 : .2 * Math.sin(world.clock * 2.6 + view.phase)));
+    if (enemy.arriving > 0) {
+      const { size, down } = comingPose(enemy, reduceMotion), ground = groundLevel(enemy.x, enemy.z, world.clock);
+      view.model.scale.multiplyScalar(size);
+      view.model.position.y -= Math.max(0, view.model.position.y - ground + (enemy.radius ?? .8) * .7) * down;
+    }
     dressElite(world, enemy, view, reduceMotion);
     placeShadow(world, enemy, view, 1.6);
+    if (enemy.arriving > 0) view.shadow.material.opacity *= through(enemy, .1, .7);
   }
   for (const [id, view] of world.enemyViews) {
     if (view.present) { keepArmsLength(world, view.enemy, view, frameDt); continue; }
@@ -793,6 +840,9 @@ export function releaseEnemyView(world, view) {
 // (negative). The body eases into the pose from however it was drifting, and out of it again.
 // How fast a body may tip (radians) and change shape (lengths of itself) a second.
 const FLING = Object.freeze({ tilt: 18, size: 10 });
+// And how fast a Latcher may turn into its grip and draw itself in: radians and lengths of itself a
+// second, and at most in one frame.
+const CLASP = Object.freeze({ rate: 16, frame: .3, size: 5, shrink: .12 });
 const toward = (from, to, most) => from + clamp(to - from, -most, most);
 export function poseEnemyAttack(world, enemy, view, reduceMotion, dt = 1 / 60) {
   const { model, attackMembrane, spikes, fringe } = view;
@@ -839,6 +889,7 @@ export function poseEnemyAttack(world, enemy, view, reduceMotion, dt = 1 / 60) {
       const feed = reduceMotion ? 0 : Math.sin(world.clock * 9 + view.phase);
       view.facing = enemy.heading;
       model.rotation.set(-.55 + feed * .05, enemy.heading, feed * .08);
+      body.clasp = 1;
       // Drawn smaller than it is out in the arena so the near side stays in front of the lens.
       model.scale.set(.62 + feed * .03, .52 - feed * .03, .62 + feed * .03);
       view.clench = .75 + feed * .25;
@@ -898,6 +949,18 @@ export function poseEnemyAttack(world, enemy, view, reduceMotion, dt = 1 / 60) {
     const { rotation } = model;
     rotation.set(lerp(rotation.x, body.pitch ?? 0, body.tense), rotation.y, rotation.z * (1 - body.tense));
   }
+  // It swings round into its grip on the visor, and out of it again, over a few frames that show it.
+  const { rotation, scale } = model;
+  if (body.clasp > 0 && body.held) {
+    const { held, wide } = body, most = Math.min(CLASP.frame, CLASP.rate * dt), step = Math.min(CLASP.shrink, CLASP.size * dt);
+    for (const axis of ['x', 'y', 'z']) {
+      rotation[axis] = held[axis] + clamp(shortest(rotation[axis] - held[axis]), -most, most);
+      scale[axis] = toward(wide[axis], scale[axis], step);
+    }
+    if (enemy.action !== 'cling') body.clasp = Math.max(0, body.clasp - dt * 4);
+  }
+  (body.held ??= new THREE.Vector3()).set(rotation.x, rotation.y, rotation.z);
+  (body.wide ??= new THREE.Vector3()).copy(scale);
   body.pull = damp(body.pull, pull * motion, pull * motion < body.pull ? 26 : 16, dt);
   if (tremble > .01 && !reduceMotion) {
     const amount = .035 * tremble * (enemy.radius ?? 1);

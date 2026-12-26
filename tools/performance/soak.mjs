@@ -93,7 +93,8 @@ function inspect(world, sim) {
     const at = view.model?.position;
     if (!at) continue;
     const off = Math.hypot(at.x - enemy.x, at.z - enemy.z);
-    if (off > 2.5) problem('pathogen drawn away from itself: ' + (enemy.boss ?? enemy.type), `${off.toFixed(1)} m, ${enemy.action ?? enemy.state ?? ''}`);
+    // (A body is drawn at arm's length from a suit that stands in it, so a large one further from its place.)
+    if (off > Math.max(2.5, 1.2 + (enemy.scale ?? 1))) problem('pathogen drawn away from itself: ' + (enemy.boss ?? enemy.type), `${off.toFixed(1)} m, ${enemy.action ?? enemy.state ?? ''}`);
   }
   for (const id of world.enemyViews.keys()) if (!sim.enemies.some(enemy => enemy.id === id)) problem('body with no pathogen');
   const eye = world.camera.position;

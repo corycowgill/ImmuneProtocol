@@ -23,7 +23,7 @@ for (const players of [1, 3]) for (const area of [...Object.keys(LEVEL_BOSSES), 
     });
     for (const node of sim.nodes) node.health = 100;
     const at = performance.now();
-    if (sim.valve) { sim.updateValve(); sim.advanceColony(dt); }
+    if (sim.valve) { sim.updateValves(); sim.advanceColonies(dt); }
     if (sim.boss) stepBrainBoss(sim, dt);
     sim.advanceEnemies(dt); sim.advanceProjectiles(dt);
     const elapsed = performance.now() - at;

@@ -14,6 +14,8 @@ import { groundRing, layRing } from './ground-ring.mjs';
 import { SHEET_FLOOR, drawnFloor } from './ground-sheet.mjs';
 import { SMASHES } from './boss-motion.mjs';
 import { leavesCover } from './post-fx.mjs';
+import { BOSS_FLOATS, ENTRANCE, LEVEL_BOSSES } from './level-bosses.mjs';
+import { BreachFX } from './breach-fx.mjs';
 
 // Each boss's own colour for its shockwaves and the hot edge of its warnings.
 export const BOSS_TINT = Object.freeze({
@@ -21,6 +23,10 @@ export const BOSS_TINT = Object.freeze({
   tapeworm: 0xffd27a, colossus: 0xc8f05a, macrophage: 0xc49cff, screamer: 0x7cc8ff,
 });
 const DUST = 0x8a5a50;
+const WIDTH = Object.freeze(Object.fromEntries(Object.values(LEVEL_BOSSES).map(({ id, radius }) => [id, radius])));
+const FLESH = new THREE.Color(0xa04038), TONE = new THREE.Color();
+// An entrance is felt right across the arena.
+const FELT = 120;
 const RINGS = 10;
 const PUFFS = 64;
 const ZONES = 8;
@@ -248,6 +254,7 @@ export class BossFX {
     });
     this.nextPuff = 0;
     this.trailAt = 0;
+    this.breaches = new BreachFX(world);
   }
 
   reset() {
@@ -255,6 +262,7 @@ export class BossFX {
     for (const ring of this.rings) ring.mesh.visible = false, ring.age = ring.life;
     for (const puff of this.puffs) puff.sprite.visible = false, puff.age = puff.life;
     this.tracked.clear();
+    this.breaches.reset();
   }
 
   // A shockwave from (x, z) out to `radius`.
@@ -267,6 +275,8 @@ export class BossFX {
 
   // A billow of `count` dust puffs around (x, z), within `radius`, `size` metres across.
   dust(x, z, radius, count, size = 2.4, up = 1.6) {
+    // (Each puff is a draw of its own: half of them do on Low.)
+    if (this.world.quality === 'low') count = Math.ceil(count / 2);
     for (let i = 0; i < count; i++) {
       const puff = this.puffs[this.nextPuff++ % PUFFS];
       const angle = this.random() * Math.PI * 2, reach = radius * (.3 + this.random() * .7);
@@ -280,6 +290,18 @@ export class BossFX {
       puff.sprite.position.set(px, this.ground(px, pz) + .3 + this.random() * .4, pz);
       puff.sprite.material.rotation = this.random() * Math.PI * 2;
       puff.sprite.visible = true;
+    }
+  }
+
+  // Torn tissue flung from a breach, or (`up` 0) falling out of one overhead: raw flesh, in the
+  // light of the arena's own haze.
+  rubble(x, y, z, radius, up) {
+    const { r, g, b } = this.world.scene.fog?.color ?? FLESH, peak = Math.max(r, g, b, .001);
+    const tones = [1, .7, .38].map(tone => TONE.setRGB(FLESH.r * (.5 + .5 * r / peak), FLESH.g * (.5 + .5 * g / peak), FLESH.b * (.5 + .5 * b / peak)).multiplyScalar(tone).getHex());
+    for (let i = 0; i < 26; i++) {
+      const clod = i % 3 === 0;
+      this.world.deaths?.chunk({ x: x + (this.random() - .5) * radius, y, z: z + (this.random() - .5) * radius }, tones[i % 3],
+        { shape: clod || i % 5 ? 'blob' : 'shard', size: clod ? .7 + this.random() * .5 : .38 + this.random() * .4, speed: 3 + this.random() * 5, up: 1 + up * ((clod ? 5 : 7) + this.random() * 5), life: 2.8 });
     }
   }
 
@@ -316,8 +338,27 @@ export class BossFX {
     const calm = reduceMotion;
     switch (kind) {
       case 'arrive':
-        this.shockwave(x, z, 12, tint, 1.1, 1.2);
-        if (!calm) { this.dust(x, z, 3, 18, 3.4, 2.2); this.jolt(x, z, .5, 45); }
+        // The tissue over it (or, for what flies, in the roof above) bulges and strains.
+        this.breaches.open(x, z, { radius: (WIDTH[event.boss] ?? 2.4) * 1.2, swell: ENTRANCE.breach, roof: BOSS_FLOATS.includes(event.boss) });
+        if (!calm) { this.dust(x, z, 3, 9, 2.4, 1); this.jolt(x, z, .3, FELT); }
+        break;
+      case 'breach': {
+        // It tears open: clods, dust and a burnt, bloody mark that outlasts the hole.
+        const radius = WIDTH[event.boss] ?? 2.4, floor = this.ground(x, z), above = event.from === 'roof';
+        this.world.impacts?.chars?.lay(x, floor + .5, z, radius * (above ? 1.6 : 2.7), this.world.impacts.wound, this.world.clock, this.world.impacts.ground);
+        if (calm) break;
+        this.world.burst?.(x, above ? event.y : floor + .4, z, 0xd8694e, 46, 8);
+        // A column over the hole and a skirt round it, lit from under.
+        if (!above) { this.dust(x, z, radius * .6, 14, 4.6, 8.5); this.dust(x, z, radius * 1.25, 14, 3.6, 2); }
+        this.world.explosions?.glare(x, above ? event.y - 1 : floor + 1.4, z, 0xff4a22, { reach: radius, peak: above ? 90 : 170 });
+        this.rubble(x, above ? event.y - 2 : floor + .4, z, radius, above ? 0 : 1);
+        this.jolt(x, z, .85, FELT);
+        break;
+      }
+      case 'roar':
+        this.shockwave(x, z, 10, tint, .7, .8);
+        this.shockwave(x, z, 16, DUST, 1.1, .8);
+        if (!calm) { this.dust(x, z, 3.4, 10, 3, 1.4); this.jolt(x, z, .5, FELT); }
         break;
       case 'phase': case 'enrage':
         this.shockwave(x, z, 9, 0xff3a1c, .9, 1.1);
@@ -355,6 +396,13 @@ export class BossFX {
     const kind = event.stage === 'ability' ? event.ability : event.stage;
     const ground = floorHeight(x, z);
     switch (kind) {
+      case 'arrive':
+        // It cuts its way in through the roof, and what it cut comes down before it.
+        this.breaches.open(x, z, { radius: 4, swell: .12, hold: 3.4, roof: true });
+        if (reduceMotion) break;
+        this.rubble(x, (event.y ?? 16) + 2, z, 4, 0);
+        this.jolt(x, z, .55, FELT);
+        break;
       case 'shield-down':
         // The bubble bursts: a cyan shatter in the air, a ring across the floor and a jolt.
         this.world.burst?.(x, event.y ?? ground + 6, z, 0x9ff6ff, reduceMotion ? 20 : 110, 9);
@@ -392,6 +440,7 @@ export class BossFX {
 
   update(sim, dt, reduceMotion) {
     this.time += dt;
+    this.breaches.update(dt, reduceMotion);
     // Warnings: a zone per floor footprint of every boss's live warning.
     const bosses = (sim.enemies ?? []).filter(enemy => enemy.boss && !enemy.segmentOf);
     const seen = new Set();

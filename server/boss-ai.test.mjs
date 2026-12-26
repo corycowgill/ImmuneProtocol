@@ -5,7 +5,7 @@ import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { AIWorld } from '../dist/tactical-ai.mjs';
 import { BOSS_TUNING, bossSuit, bossDamageThreat, moveBoss, segmentCircle, telegraph } from '../dist/boss-tactics.mjs';
 import { clearSegment } from '../dist/ai-navigation.mjs';
-import { LEVEL_BOSSES, BOSS_FLOATS, SCREAMER_SPOTS, spawnLevelBoss, stepLevelBoss, levelBossStatus } from '../dist/level-bosses.mjs';
+import { ENTRANCE, LEVEL_BOSSES, BOSS_FLOATS, SCREAMER_SPOTS, entryPoint, spawnLevelBoss, stepLevelBoss, levelBossStatus } from '../dist/level-bosses.mjs';
 import { createBrainBoss, hitBrainBoss, stepBrainBoss } from '../dist/brain-boss.mjs';
 import { telegraphOutline } from '../dist/boss-telegraphs.mjs';
 
@@ -15,7 +15,8 @@ function fixture(area = 'artery', obstacles = [], sim = new Simulation(area)) {
   Object.assign(sim.nodes[0], { x: 0, z: -25 });
   Object.assign(sim.player, { x: 0, z: 15, health: 100 });
   const boss = spawnLevelBoss(sim);
-  Object.assign(boss, { x: 0, z: 0 });
+  // On its feet, its entrance over: these are about the fight.
+  Object.assign(boss, { x: 0, z: 0, hidden: false, arrival: null, y: LEVEL_BOSSES[area].y });
   return { sim, boss };
 }
 function step(sim, boss, seconds, each = () => {}) {
@@ -211,11 +212,22 @@ test('every ground boss can reach tissue through its authored arena at full body
   }
 });
 
-test('Tapeworm enters with separated segments instead of an overlapping damage stack', () => {
+test('the Tapeworm draws its chain out of the hole one segment at a time, never two in one place', () => {
   const sim = new Simulation('intestines'); sim.start(); sim.enemies = [];
-  const boss = spawnLevelBoss(sim); step(sim, boss, DT);
-  const chain = [boss, ...sim.enemies.filter(e => e.segmentOf).sort((a, b) => a.order - b.order)];
-  for (let i = 1; i < chain.length; i++) assert.ok(Math.hypot(chain[i].x - chain[i - 1].x, chain[i].z - chain[i - 1].z) > 2.5);
+  const boss = spawnLevelBoss(sim), hole = { x: boss.x, z: boss.z };
+  const segments = sim.enemies.filter(e => e.segmentOf).sort((a, b) => a.order - b.order), out = [];
+  assert.ok(segments.every(segment => segment.hidden), 'all of it starts under the floor');
+  step(sim, boss, ENTRANCE.length + 14, () => {
+    sim.player.health = 100;
+    const shown = segments.filter(segment => !segment.hidden);
+    if (shown.length > out.length) {
+      out.push(segments.indexOf(shown.at(-1)));
+      assert.ok(Math.hypot(shown.at(-1).x - hole.x, shown.at(-1).z - hole.z) < .6, 'it comes out of the hole');
+    }
+    const chain = [boss, ...shown];
+    for (let i = 1; i < chain.length; i++) assert.ok(Math.hypot(chain[i].x - chain[i - 1].x, chain[i].z - chain[i - 1].z) > 1.5 || chain[i].order > 1 && boss.biteWindup);
+  });
+  assert.deepEqual(out, [0, 1, 2, 3, 4, 5, 6]);
 });
 
 test('burrowing bosses are immune to environmental digestion as well as weapon damage', () => {
@@ -276,4 +288,94 @@ test('the Screamer hangs over open floor and goes round the pillars, so it can b
       for (const [x, z, r] of sim.obstacles) assert.ok(Math.hypot(boss.x - x, boss.z - z) > r + boss.radius - .05, 'inside a pillar');
     });
   }
+});
+
+// ---------------------------------------------------------------- the entrance
+
+const arenas = Object.keys(LEVEL_BOSSES);
+test('a boss breaks in on open ground in front of the squad, clear of everything that stands there', () => {
+  let seed = 5;
+  const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (const area of arenas) {
+    const sim = new Simulation(area), { radius } = LEVEL_BOSSES[area];
+    sim.start(); sim.enemies = [];
+    for (let i = 0; i < 24; i++) {
+      const node = sim.nodes[i % sim.nodes.length], angle = random() * 6.28;
+      const at = sim.ai.navigation.project(i % 2 ? { x: node.x + Math.sin(angle) * 6, z: node.z + Math.cos(angle) * 6 } : { x: (random() * 2 - 1) * 40, z: (random() * 2 - 1) * 60 });
+      Object.assign(sim.player, at, { yaw: random() * 6.28 });
+      sim.turret = { x: at.x - Math.sin(sim.player.yaw) * 24, z: at.z - Math.cos(sim.player.yaw) * 24 };
+      const point = entryPoint(sim, radius), where = `${area} from ${at.x.toFixed(0)},${at.z.toFixed(0)}: `;
+      const gap = Math.hypot(point.x - at.x, point.z - at.z);
+      assert.ok(gap > ENTRANCE.near - .1 && gap < ENTRANCE.far + .1, where + gap.toFixed(1) + ' m off');
+      assert.ok(clearSegment(sim.obstacles, sim.player, point, 0), where + 'in plain sight');
+      assert.ok(clearSegment(sim.obstacles, point, point, radius), where + 'clear of the scenery');
+      assert.ok(sim.nodes.every(node => Math.hypot(node.x - point.x, node.z - point.z) > radius + 6), where + 'clear of the tissue');
+      assert.ok(Math.hypot(sim.turret.x - point.x, sim.turret.z - point.z) > radius + 1, where + 'clear of the turret');
+      assert.ok(sim.groundUnder(point) <= .3, where + 'on level ground');
+    }
+    sim.ai.dispose();
+  }
+});
+
+test('a boss breaks in ahead of the suit when the ground there is open', () => {
+  const { sim } = fixture('artery');
+  for (const yaw of [0, .8, 2, 3.4, 5]) {
+    Object.assign(sim.player, { x: 0, z: 0, yaw });
+    sim.nodes.forEach((node, i) => Object.assign(node, { x: i * 3, z: 0 }));
+    const { x, z } = entryPoint(sim), off = Math.atan2(-x, -z) - yaw;
+    assert.ok(Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < .8, `facing ${yaw}`);
+  }
+});
+
+test('a squad all sees the boss break in, and it comes up under none of them', () => {
+  const sim = new CoopSimulation(['a', 'b', 'c'].map(id => ({ id, name: id })), 'colon');
+  sim.start(); sim.enemies = [];
+  [[0, 0], [6, 4], [18, -20]].forEach(([x, z], i) => Object.assign(sim.players[i], sim.ai.navigation.project({ x, z }), { yaw: i }));
+  const point = entryPoint(sim, 3);
+  for (const player of sim.players) assert.ok(Math.hypot(player.x - point.x, player.z - point.z) >= ENTRANCE.near - .1);
+  assert.ok(sim.players.filter(player => clearSegment(sim.obstacles, player, point, 0)).length >= 2);
+  // One that is down on the very spot is still somebody there.
+  const [, second, third] = sim.players;
+  Object.assign(second, { health: 0, x: 40, z: 60 });
+  Object.assign(third, { health: 0, x: 40, z: 60 });
+  Object.assign(second, entryPoint(sim, 3));
+  const moved = entryPoint(sim, 3);
+  assert.ok(Math.hypot(second.x - moved.x, second.z - moved.z) > 8, 'nor does it come up under a suit that is down');
+});
+
+for (const area of arenas) test(`${LEVEL_BOSSES[area].name}: it comes through, roars and only then fights`, () => {
+  const sim = new Simulation(area); sim.start(); sim.enemies = [];
+  const boss = spawnLevelBoss(sim), stages = [], hole = { x: boss.x, z: boss.z }, full = boss.health;
+  assert.equal(sim.hitEnemy(boss, 50, false, boss, 'player', sim), sim.hitEnemy(boss, 50, false, boss, 'player', sim));
+  assert.equal(boss.health, full, 'nothing reaches it under the floor');
+  let shown = 0;
+  step(sim, boss, ENTRANCE.length - DT, () => {
+    stages.push(...sim.events.filter(e => e.type === 'levelBoss').map(e => e.stage));
+    assert.ok(!sim.events.some(e => e.type === 'damage' || e.type === 'explosion'), 'it harms nobody yet');
+    assert.equal(sim.projectiles.length, 0);
+    assert.equal(boss.telegraph, null);
+    assert.deepEqual([boss.x, boss.z], [hole.x, hole.z]);
+    if (boss.hidden) return;
+    shown ||= boss.arrival;
+    sim.hitEnemy(boss, 400, false, boss, 'player', sim);
+    const bearing = Math.atan2(sim.player.x - boss.x, sim.player.z - boss.z);
+    assert.ok(Math.abs(boss.heading - bearing) < 1e-6, 'it faces the suit');
+  });
+  assert.deepEqual(stages, ['breach', 'roar']);
+  assert.ok(Math.abs(shown - ENTRANCE.breach) < .03);
+  assert.ok(boss.health >= full * ENTRANCE.keeps - 101, `however hard it is hit, it lives: ${boss.health}`);
+  assert.equal(JSON.parse(JSON.stringify(boss.arrival)) > 2, true, 'a co-op client is told how far in it is');
+  step(sim, boss, .1);
+  assert.equal(boss.arrival, null);
+  assert.notEqual(boss.state, 'enter');
+  assert.ok(Math.abs(boss.y - LEVEL_BOSSES[area].y) < .6);
+});
+
+test('the boss bar fills as it comes through', () => {
+  const sim = new Simulation('colon'); sim.start(); sim.enemies = [];
+  const boss = spawnLevelBoss(sim), bar = [levelBossStatus(sim).health];
+  step(sim, boss, 2, () => bar.push(levelBossStatus(sim).health));
+  assert.equal(bar[0], 0);
+  assert.ok(bar.every((value, i) => !i || value >= bar[i - 1]));
+  assert.equal(bar.at(-1), boss.maxHealth);
 });

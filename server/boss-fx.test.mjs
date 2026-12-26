@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../dist/vendor/three.module.js';
 import { BossFX } from '../dist/boss-fx.mjs';
-import { noteBossEvent, poseBoss } from '../dist/boss-motion.mjs';
+import { entrancePose, noteBossEvent, poseBoss } from '../dist/boss-motion.mjs';
+import { BOSS_FLOATS, ENTRANCE, LEVEL_BOSSES } from '../dist/level-bosses.mjs';
 
 function fakeWorld() {
   const explosions = { shake: 0 };
@@ -346,4 +347,70 @@ test("the Mega Nano Bot's brain outshines its shielded self while it is exposed"
   const sealed = glow(true), open = glow(false);
   assert.ok(open > sealed * 3, `${open} against ${sealed}`);
   assert.ok(Math.abs(glow(true) - sealed) < .05, 'and it dims again as the shield comes back');
+});
+
+test('every boss comes through the floor or the roof out of sight first, and is at rest when it may fight', () => {
+  for (const { id, scale, radius } of Object.values(LEVEL_BOSSES)) {
+    if (id === 'nanobot') continue;
+    const flies = BOSS_FLOATS.includes(id);
+    for (const reduced of [false, true]) {
+      const world = fakeWorld(), view = bossView(), enemy = boss({ boss: id, scale, radius, y: 2, arrival: ENTRANCE.breach }), rest = bossView();
+      let last = null;
+      for (let t = ENTRANCE.breach; t < ENTRANCE.length; t += 1 / 60) {
+        enemy.arrival = t;
+        poseBoss(world, enemy, view, 1 / 60, reduced);
+        const { position, scale: size, rotation } = view.model;
+        if (last === null && !flies) assert.ok(size.y / scale < .5 || position.y < -.5, `${id} is not simply there: ${(size.y / scale).toFixed(2)} of its size at ${position.y.toFixed(1)} m`);
+        if (last !== null) assert.ok(Math.abs(size.y - last) / scale < .2, `${id} jumps in size at ${t.toFixed(2)} s`);
+        if (reduced) assert.ok(Math.abs(rotation.x) < 1e-6 && Math.abs(rotation.z) < 1e-6 && Math.abs(size.x - scale) < scale * .08, `${id} only rises`);
+        last = size.y;
+      }
+      const { down, pitch, roll, sx, sy, sz } = entrancePose(id, ENTRANCE.length, reduced);
+      for (const [name, value, at] of [['down', down, 0], ['pitch', pitch, 0], ['roll', roll, 0], ['sx', sx, 1], ['sy', sy, 1], ['sz', sz, 1]]) {
+        assert.ok(Math.abs(value - at) < .03, `${id} ends its entrance with ${name} ${value.toFixed(3)}`);
+      }
+      enemy.arrival = null;
+      poseBoss(world, enemy, view, 1 / 60, reduced);
+      poseBoss(world, enemy, rest, 1 / 60, reduced);
+      assert.ok(Math.abs(view.model.position.y - rest.model.position.y) < .35 * scale, `${id} takes its place without a jump`);
+    }
+  }
+});
+
+test('the floor opens under a boss as one draw, stands clear of the rest of the arena and heals', () => {
+  const world = Object.assign(fakeWorld(), { area: 'artery' }), fx = new BossFX(world), { breaches } = fx;
+  const children = world.scene.children.length;
+  fx.note({ type: 'levelBoss', boss: 'thrombus', stage: 'arrive', x: 4, y: 0, z: -9 }, false);
+  assert.equal(breaches.holes.length, 1);
+  let highest = 0;
+  for (let t = 0; t < 9; t += 1 / 60) {
+    breaches.update(1 / 60, false);
+    if (breaches.mesh.visible) highest = Math.max(highest, breaches.mesh.instanceMatrix.array[5]);
+  }
+  assert.ok(highest > 1, 'it swells');
+  assert.ok(!breaches.mesh.visible && !breaches.holes.length, 'and is gone with the hole shut');
+  // A pack coming in at once never costs a boss its hole.
+  for (let i = 0; i < 40; i++) breaches.open(i, 0, { radius: 1 });
+  const small = breaches.holes.length;
+  assert.ok(breaches.open(0, 9, { radius: 3 }) && breaches.holes.length === small + 1);
+  breaches.reset();
+  assert.equal(breaches.mesh.count, 0);
+  assert.equal(world.scene.children.length, children);
+});
+
+test('the Mega Virus puts itself together core by core behind its first seal, then roars', async () => {
+  const { ASSEMBLY, assembling, corePose } = await import('../dist/mega-virus.mjs');
+  const first = { phase: 1, openings: 0, state: 'sealed', duration: 4.5, remaining: 4.5 };
+  assert.equal(assembling(first), 0);
+  assert.ok(ASSEMBLY.whole < first.duration - 1, 'whole well before it first opens');
+  for (const id of ['left', 'right', 'center']) {
+    assert.ok(corePose(id, 0).size < .1 && corePose(id, 0).back > 3);
+    assert.ok(Math.abs(corePose(id, 4.4).size - 1) < .01 && corePose(id, 4.4).back === 0);
+    for (let t = 0; t < 4; t += 1 / 60) assert.ok(corePose(id, t, true).size <= 1, 'plainly, with reduced motion');
+  }
+  // A suit that joins later, or the seal of any other cycle, finds it whole.
+  for (const later of [{ openings: 1 }, { phase: 2 }, { state: 'warning' }]) {
+    const { size, back } = corePose('center', assembling({ ...first, ...later }));
+    assert.ok(size === 1 && back === 0);
+  }
 });
