@@ -80,9 +80,9 @@ function into(world, kind, work) {
 // of each is put together on this thread. Then the driver is left to finish, and only then is each
 // program asked for its uniforms, which is where the page would otherwise stand still.
 const BATCH = 12, linked = new WeakSet();
-async function compileFor(world, scene, camera, kind, wanted = () => true) {
+async function compileFor(world, scene, camera, kind) {
   const { renderer } = world, drawn = [];
-  scene.traverse(object => { if (wanted(object) && object.material && (object.isMesh || object.isPoints || object.isLine || object.isSprite)) drawn.push(object); });
+  scene.traverse(object => { if (object.material && (object.isMesh || object.isPoints || object.isLine || object.isSprite)) drawn.push(object); });
   // What renderer.compile() asks of an object: the lights come from the scene itself.
   const some = objects => ({ traverse: visit => objects.forEach(visit), traverseVisible() {} });
   for (let i = 0; i < drawn.length; i += BATCH) {
