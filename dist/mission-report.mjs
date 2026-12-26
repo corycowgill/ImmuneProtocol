@@ -36,7 +36,7 @@ export function gradeReport(sim, online) {
 
 // The guide says first what a pathogen does and then what beats it, a sentence each. Only the second is
 // wanted here, but for these. Every translation keeps the sentences (server/mission-report.test.mjs).
-const COUNSEL = { nanonaut: [0], colony: [0], 'rogue-bot': [0, 1] };
+const COUNSEL = { nanonaut: [0], colony: [0], 'rogue-bot': [0, 1], phage: [0, 1], filovirus: [0, 1] };
 export const sentences = text => text.match(/[^.!?।。！？]+[.!?।。！？]*\s*/gu) ?? [text];
 function counsel({ type, tactics }) {
   const said = sentences(translate(tactics));

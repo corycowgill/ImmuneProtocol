@@ -72,7 +72,13 @@ export function buildCombat(ui, model, area, full, size, state) {
   if (!sighted || hit) ui.add({ kind: 'reticle', offset: d.spread, hit, crit: d.hit?.crit, kill: d.hit?.kill || 0, aiming: sighted, color: '#eaf8d4' }, { x: size.w / 2 - 40, y: size.h / 2 - 40, w: 80, h: 80 });
   // What the last kills were worth.
   const { run } = d, place = runPlace(d, size.w / scale, size.h / scale, compact, state);
-  if (place) {
+  // On a phone the cards of a break, or a banner, can reach down to where it stands: it goes below them,
+  // or, where that would be over the crosshair's own row, not at all.
+  if (place) for (const { kind, rect } of ui.draw.slice(start)) {
+    if (!['panel', 'banner', 'threat', 'hint', 'prompt'].includes(kind) || rect.x > (place.x + place.w) * scale || rect.x + rect.w < place.x * scale) continue;
+    if (rect.y < (place.y + place.h) * scale && rect.y + rect.h > place.y * scale) place.y = (rect.y + rect.h) / scale + 5;
+  }
+  if (place && place.y < size.h / scale / 2) {
     const points = run.points ? '+' + run.points.toLocaleString() : '', times = run.count > 1 ? '×' + run.count : '';
     ui.add({ kind: 'run', text: '', points, times, count: run.count, left: run.left / CHAIN_SECONDS, pop: state.still ? 0 : run.pop, size: compact ? .86 : scale },
       { x: place.x * scale, y: place.y * scale, w: place.w * scale, h: place.h * scale });

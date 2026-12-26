@@ -317,7 +317,7 @@ test('the boost cards fit every screen in every language, clear of the crosshair
       for (const lanes of size.w >= 960 ? [[], [{ text: 'AMBER 0' }, { text: 'TEAL 0' }]] : [[]]) for (const offer of offers) for (const squad of [undefined, [mate('Bo'), mate('Commander Ada')]]) {
         const cards = offer.map(id => ({ id, detail: say(BOOSTS[id].detail), icon: BOOSTS[id].icon, color: BOOSTS[id].color }));
         const supply = offer.map((id, i) => btn('supply:' + id, { text: say(BOOSTS[id].name), key: touch ? '' : String(i + 1) }));
-        const scene = buildUiScreen(combat(size, touch, { supply, boost: { cards, taken: null, left: .8 }, boosts: marks, supplyNote: say('Lasts until the mission ends.'), squad, lanes,
+        const scene = buildUiScreen(combat(size, touch, { supply, boost: { cards, taken: null, left: .8 }, boosts: marks, supplyNote: say('Lasts until the mission ends.'), squad, lanes, run: { count: 6, points: 735, left: 1, pop: 0 },
           banner: { title: 'Wave contained', duration: 4 }, announcement: 2 }), size, safe, state(), wide), where = [language, JSON.stringify(size), offer, !!squad, lanes.length].join(' ');
         const shown = scene.hits.filter(hit => hit.variant === 'boost');
         assert.equal(shown.length, 3, where);
@@ -329,6 +329,9 @@ test('the boost cards fit every screen in every language, clear of the crosshair
         }
         const frame = scene.draw.filter(item => item.kind === 'panel' && shown.every(hit => intersect(hit.rect, item.rect).h > 40));
         assert.ok(frame.length && frame.every(({ rect: r }) => r.y + r.h < size.h / 2 - 12), 'the panel ends above the crosshair: ' + where + ' ' + JSON.stringify(frame.map(item => item.rect)));
+        // The last run of the wave is still up when they open.
+        const run = scene.draw.find(item => item.kind === 'run')?.rect;
+        assert.ok(run && scene.draw.every(({ kind, rect }) => kind !== 'panel' || Math.min(intersect(run, rect).w, intersect(run, rect).h) <= 0) && run.x > size.w / 2 + 40, 'the run of kills is clear of the cards: ' + where);
         const others = parts(scene).filter(part => part.variant !== 'boost' && !(part.kind === 'panel' && shown.some(hit => intersect(hit.rect, part.rect).w > 1 && intersect(hit.rect, part.rect).h > 1 && part.rect.w > hit.rect.w * 1.02 && part.rect.x < hit.rect.x && part.rect.y < hit.rect.y)));
         for (const part of others) for (const hit of shown) { const o = intersect(part.rect, hit.rect); assert.ok(o.w <= 1 || o.h <= 1, where + ' covers ' + (part.id ?? part.text ?? part.kind)); }
       }
