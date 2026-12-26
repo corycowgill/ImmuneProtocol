@@ -118,7 +118,7 @@ test('every arena has its own disease, darker than the tissue it eats', () => {
   for (const area of AREAS) {
     const own = DISEASE[area];
     assert.ok(own, area);
-    seen.add(own.vein.join() + own.rot.join());
+    seen.add(own.vein.join());
     assert.ok(Math.max(...own.rot) <= .55, area + ' rot is dark');
     assert.ok(Math.max(...own.bruise) < 1 && Math.max(...own.stale) < 1, area + ' never brightens what it reaches');
   }
