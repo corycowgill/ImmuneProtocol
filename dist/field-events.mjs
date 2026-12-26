@@ -187,9 +187,12 @@ function tell(events, audio) {
       }
       if (event.stage === 'ability' && event.ability === 'emp') announce('EMP', 'TURRETS AND DRONES OFFLINE', 2, 'danger');
       if (event.stage === 'arrive') {
-        if (!ownSounds) audio.play({ type: 'boss', stage: 'phase', x: event.x, z: event.z });
+        if (!ownSounds) audio.play({ type: 'boss', stage: 'warning', x: event.x, z: event.z });
         (event.boss === 'nanobot' ? announceNext : announce)(event.name.toUpperCase(), event.hint, 4.2, 'danger');
       }
+      // The tissue bursts, and then it roars (boss-fx.mjs).
+      if (event.stage === 'breach') audio.play({ type: 'explosion', x: event.x, y: event.y, z: event.z, radius: 6, distance: Math.hypot(event.x - session.sim.player.x, event.z - session.sim.player.z) * .4 });
+      if (event.stage === 'roar') audio.play({ type: 'boss', stage: 'phase', x: event.x, z: event.z });
       if (event.stage === 'defeated') {
         if (!ownSounds) audio.play({ type: 'boss', stage: 'defeated', x: event.x, z: event.z });
         hudFeed.bannersNext.length = 0;

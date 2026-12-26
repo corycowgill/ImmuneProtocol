@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ENDLESS_ARTERY, Simulation, SPECIES } from '../dist/simulation.mjs';
+import { ARRIVAL, ENDLESS_ARTERY, Simulation, SPECIES } from '../dist/simulation.mjs';
 import { applyEndless } from '../dist/endless.mjs';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { CAMPAIGN_AREAS } from '../dist/coop-protocol.mjs';
@@ -259,4 +259,56 @@ test('Hard fields more in the first mission than Medium does, and Easy less', ()
   const size = difficulty => { const sim = fixture('artery', 1, 17, difficulty), total = sim.missions.reduce((sum, wave) => sum + wave.species.length, 0); sim.ai.dispose(); return total; };
   const [easy, medium, hard] = ['easy', 'medium', 'hard'].map(size);
   assert.ok(easy < medium * .75 && hard > medium * 1.3, [easy, medium, hard].join(' '));
+});
+
+test('a pathogen holds still while it comes in, can be hit all the while, and then goes about its business', () => {
+  for (const area of ['artery', 'lungs', 'junction']) {
+    const sim = fixture(area), started = new Map(), moved = new Set();
+    for (let i = 0; i < 40 / DT && moved.size < 3; i++) {
+      const before = new Map(sim.enemies.map(enemy => [enemy.id, { x: enemy.x, z: enemy.z, arriving: enemy.arriving }]));
+      sim.step(DT);
+      for (const node of sim.nodes) node.health = 100;
+      sim.player.health = 100;
+      for (const enemy of sim.enemies) {
+        const was = before.get(enemy.id);
+        if (!was) { started.set(enemy.id, sim.clock); assert.ok(enemy.arriving > 0 && enemy.arriving <= ARRIVAL.time, `${enemy.type} in ${area} is just coming in`); continue; }
+        if (was.arriving > 0) {
+          assert.ok(Math.hypot(enemy.x - was.x, enemy.z - was.z) < 1e-9, 'it does not walk while it is half in the floor');
+          assert.ok((enemy.action ?? 'idle') === 'idle' && !enemy.latched, 'nor strike');
+          assert.ok(sim.clock - started.get(enemy.id) < ARRIVAL.time + DT * 2, 'nor take longer about it than it should');
+        } else if (Math.hypot(enemy.x - was.x, enemy.z - was.z) > .005) moved.add(enemy.id);
+      }
+    }
+    assert.ok(moved.size >= 3, `they come on, in ${area}`);
+  }
+  // Never out of reach: a shot at one that is still coming in counts in full.
+  const sim = fixture();
+  while (!sim.enemies.length) sim.step(DT);
+  const [enemy] = sim.enemies, { health } = enemy;
+  assert.ok(enemy.arriving > 0 && !enemy.hidden);
+  sim.hitEnemy(enemy, 10, false, enemy);
+  assert.ok(enemy.health <= health - 10 * (enemy.damageScale ?? 1) + 1e-9);
+});
+
+test('soldiers and machines drop in from above and land where they fight from', () => {
+  const sim = fixture();
+  const soldier = sim.createEnemy('nanonaut', 12, 20, sim.nodes[0]), bot = sim.createEnemy('rogue-bot', -12, 20, sim.nodes[0]);
+  const rest = bot.y;
+  sim.enemies = [];
+  sim.arrive(soldier); sim.arrive(bot);
+  assert.ok(soldier.feet > ARRIVAL.height - 1 && bot.y > rest + ARRIVAL.height - 1);
+  let feet = soldier.feet, y = bot.y;
+  while (soldier.arriving > 0) {
+    sim.advanceEnemies(DT);
+    assert.ok(soldier.feet <= feet + 1e-9 && bot.y <= y + 1e-9, 'only ever down');
+    assert.equal(soldier.soldier.shots, 0);
+    feet = soldier.feet; y = bot.y;
+  }
+  assert.ok(Math.abs(soldier.feet - sim.groundUnder(soldier)) < .01 && Math.abs(bot.y - rest) < .6, 'and then stand and hover as ever');
+  // A teammate sees the same: it is all in the snapshot.
+  const squad = new CoopSimulation([{ id: 'a', name: 'a' }, { id: 'b', name: 'b' }]);
+  squad.start();
+  while (!squad.enemies.length) squad.step(DT);
+  const seen = squad.snapshotFor('b').enemies[0];
+  assert.ok(seen.arriving > 0 && seen.way);
 });

@@ -106,7 +106,8 @@ export class ExplosionFX {
   }
 
   // A rocket that flies from `start` to `end` over `travel` seconds, trailing smoke.
-  launch(start, end, travel, reduceMotion) {
+  // `owner`: whoever guides it, who can lose it (breakUp).
+  launch(start, end, travel, reduceMotion, owner = null) {
     const item = this.rocketPool.pop();
     if (!item) return;
     const { model } = item;
@@ -119,7 +120,7 @@ export class ExplosionFX {
     item.direction.subVectors(end, start);
     const length = Math.max(.01, item.direction.length());
     item.direction.divideScalar(length);
-    Object.assign(item, { travel: Math.max(.03, travel), length, elapsed: 0, laid: FLAME_CLEAR, reduceMotion, flame: null, tip: null });
+    Object.assign(item, { travel: Math.max(.03, travel), length, elapsed: 0, laid: FLAME_CLEAR, reduceMotion, owner, flame: null, tip: null });
     this.rockets.push(item);
     if (reduceMotion) return;
     // The backblast rolls away from the tube to both sides, clear of the line of fire.
@@ -131,6 +132,25 @@ export class ExplosionFX {
         vx: -dz * side * push - dx * .8, vy: .25 + Math.random() * .5, vz: dx * side * push - dz * .8, drag: 4,
       });
     }
+  }
+
+  // An owner's rockets still in the air come apart where they are, in a pop and a rag of smoke with no
+  // light or blast to it: they were called off, and hurt nobody. Returns where each one was.
+  breakUp(owner) {
+    const lost = this.rockets.filter(rocket => rocket.owner === owner && rocket.owner != null).map(rocket => {
+      const { model, flame, tip } = rocket, at = model.position.clone();
+      for (const part of [flame, tip]) if (part) part.remaining = 0;
+      model.visible = false;
+      this.rocketPool.push(rocket);
+      this.sprite(GLOW, at, { size: .5, to: 1.7, snap: 9, life: .16, color: [.6, .9, 1], power: 1.1 });
+      for (let i = 0; i < (this.low ? 1 : 3) && !rocket.reduceMotion; i++) {
+        this.sprite(PUFF, at, { size: .4, to: 1.1 + Math.random() * .5, snap: 6, life: .7 + Math.random() * .5, opacity: .4, color: [.26, .27, .3], fuel: 0, cooling: 9, ember: BLASTS.fire.ember,
+          vx: (Math.random() - .5) * 2 + rocket.direction.x * 2, vy: Math.random() * .8, vz: (Math.random() - .5) * 2 + rocket.direction.z * 2, drag: 3 });
+      }
+      return at;
+    });
+    if (lost.length) this.rockets = this.rockets.filter(rocket => rocket.owner !== owner);
+    return lost;
   }
 
   explode(x, y, z, radius = 5, reduceMotion = false, kind = 'fire') {
@@ -210,6 +230,17 @@ export class ExplosionFX {
   dust() {
     const { r, g, b } = this.scene.fog?.color ?? COLOR.setRGB(.3, .2, .2), peak = Math.max(r, g, b, .001);
     return [.1 + .22 * r / peak, .07 + .16 * g / peak, .06 + .14 * b / peak];
+  }
+
+  // A glow of `color` that is no blast: what is hot under a floor that has just torn open. It takes the
+  // place of the light that is nearest to gone.
+  glare(x, y, z, color, { peak = 160, life = .8, reach = 2 } = {}) {
+    const light = this.lights.reduce((least, item) => (item.userData.remaining < least.userData.remaining ? item : least));
+    light.position.set(x, y, z);
+    light.color.set(color);
+    Object.assign(light.userData, { remaining: life, life, peak, bright: 0, ember: WHITE });
+    this.shine(light);
+    this.sprite(GLOW, { x, y: y - .6, z }, { size: reach * .8, to: reach * 2, snap: 5, life, color, power: 1.1 });
   }
 
   // A blast's light: a hard flash that is mostly gone in a tenth of a second, then firelight.

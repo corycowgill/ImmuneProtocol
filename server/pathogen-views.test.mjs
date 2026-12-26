@@ -6,7 +6,8 @@ import * as THREE from '../dist/vendor/three.module.js';
 import { World } from '../dist/world.mjs';
 import { groundLevel } from '../dist/arena-scene.mjs';
 import { addPathogenRim, createGuardCarapace } from '../dist/enemy-models.mjs';
-import { STRIKE_TIME, aimGlint, attackHeat, blockShot, bodyShape, skinPoint } from '../dist/pathogen-views.mjs';
+import { STRIKE_TIME, aimGlint, attackHeat, blockShot, bodyShape, comingPose, skinPoint } from '../dist/pathogen-views.mjs';
+import { ARRIVAL } from '../dist/simulation.mjs';
 
 // The glyph over an elite is painted on a canvas; what it looks like does not matter here.
 const paint = new Proxy({ createRadialGradient: () => ({ addColorStop() {} }) }, { get: (target, key) => target[key] ?? (() => {}), set: () => true });
@@ -340,4 +341,47 @@ test('the light of an elite or a wind-up lies behind its body and thins out at t
   assert.match(shader.vertexShader, /vGlowAbove = /);
   assert.match(shader.fragmentShader, /diffuseColor\.a \*= smoothstep/);
   assert.equal(shader.uniforms.glowGround, ground);
+});
+
+test('a pathogen squeezes in: small and low on its first frame, whole and in its place on its last', () => {
+  for (const reduced of [false, true]) for (const way of ['floor', 'mouth']) {
+    const world = stage(['virus']), body = enemy('virus', { y: 1.63, z: -8, way, arriving: ARRIVAL.time });
+    const settled = enemy('virus', { y: 1.63, x: 6, z: -8 }), sizes = [];
+    let shade = 0;
+    for (let i = 0; i < 48; i++) {
+      body.arriving = Math.max(0, ARRIVAL.time - i / 60);
+      step(world, [body, settled], 1 / 60, reduced);
+      const { model, shadow } = world.enemyViews.get(body.id), whole = world.enemyViews.get(settled.id);
+      sizes.push(model.scale.y / whole.model.scale.y);
+      if (!i) {
+        assert.ok(sizes[0] < .4, `it is ${sizes[0].toFixed(2)} of its size when first drawn`);
+        if (way === 'floor') assert.ok(model.position.y < groundLevel(body.x, body.z, world.clock), 'under the floor');
+        assert.ok(shadow.material.opacity < .05, 'and throws no shadow yet');
+      }
+      if (i) assert.ok(Math.abs(sizes[i] - sizes[i - 1]) < .2, `it jumped at frame ${i}`);
+      shade = shadow.material.opacity / whole.shadow.material.opacity;
+    }
+    assert.ok(Math.abs(sizes.at(-1) - 1) < .1 && Math.abs(shade - 1) < .1);
+    assert.ok(reduced ? Math.max(...sizes) < 1.1 : Math.max(...sizes) > 1.08, 'it springs past its size, unless motion is reduced');
+  }
+  assert.deepEqual(comingPose({ arriving: 0, way: 'floor' }), { size: 1, down: 0 });
+});
+
+test('a Latcher swings into its grip over frames that show it, at any frame rate', () => {
+  for (const dt of [1 / 30, 1 / 60, 1 / 120]) {
+    const world = stage(['latcher']), body = enemy('latcher', { z: -3, y: 1.6, action: 'virus-pounce', actionProgress: .6, heading: 2.4 });
+    for (let i = 0; i < 40; i++) step(world, [body], dt);
+    Object.assign(body, { action: 'cling', heading: 0, z: -.6 });
+    const { model } = world.enemyViews.get(body.id);
+    let last = model.quaternion.clone(), size = model.scale.x, time = 0;
+    for (; time < 1; time += dt) {
+      step(world, [body], dt);
+      const turned = last.angleTo(model.quaternion) * 180 / Math.PI;
+      // (It turns about two axes at once: some 17 degrees on each.)
+      assert.ok(turned < 25, `it turned ${turned.toFixed(0)} degrees in one frame of ${(dt * 1000).toFixed(0)} ms`);
+      assert.ok(Math.abs(model.scale.x - size) < .13, 'and drew itself in as smoothly');
+      last = model.quaternion.clone(); size = model.scale.x;
+      if (time > .35) assert.ok(Math.abs(model.rotation.x + .55) < .06 && Math.abs(model.rotation.y) < .02 && Math.abs(model.scale.x - .62) < .04, 'and holds on squarely');
+    }
+  }
 });

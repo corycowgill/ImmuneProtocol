@@ -270,10 +270,12 @@ export async function prepareArea(world, fixtures, online = false) {
   world.deaths?.warm(true, { x: 0, y: 0, z: 0 });
   world.impacts?.warm(true, { x: 0, y: 0, z: 0 });
   world.abilityFx?.warm(true, { x: 0, y: 1, z: 0 });
+  world.bossFx?.breaches.warm(true, { x: 0, z: 0 });
   world.syncLights();
   world.deaths?.warm(false);
   world.impacts?.warm(false);
   world.abilityFx?.warm(false);
+  world.bossFx?.breaches.warm(false);
   world.explosions.clear();
   for (const _ of world.deaths?.skins() ?? []) await turn();
   let first = true;
@@ -296,6 +298,7 @@ async function rehearseArea(world, sim, online, takeExtras) {
     world.deaths?.warm(true, { x: start.x, y: 0, z: start.z - 6 });
     world.impacts?.warm(true, { x: start.x, y: 0, z: start.z - 5 });
     world.abilityFx?.warm(true, { x: start.x, y: 1, z: start.z - 4 });
+    world.bossFx?.breaches.warm(true, { x: start.x, z: start.z - 6 });
     world.showOwnBody?.(sim, { x: start.x + 1, z: start.z - 6 });
   };
   try {
@@ -315,6 +318,7 @@ async function rehearseArea(world, sim, online, takeExtras) {
     world.deaths?.warm(false);
     world.impacts?.warm(false);
     world.abilityFx?.warm(false);
+    world.bossFx?.breaches.warm(false);
     world.explosions.clear();
   }
 }

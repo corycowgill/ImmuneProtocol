@@ -350,7 +350,8 @@ export class Infection {
   // A boss leaves dead ground where it stands. It moves on, so there are two patches: a new one grows
   // under its feet while the one it left closes.
   underBoss(sim, dt, ease, swept) {
-    const boss = sim.enemies?.find(enemy => enemy.boss && enemy.health > 0);
+    // (One still on its way in has not touched the ground: the rot spreads from the hole it makes.)
+    const boss = sim.enemies?.find(enemy => enemy.boss && enemy.health > 0 && !(enemy.arrival != null && enemy.hidden));
     let under = this.steps[this.step];
     if (boss && !this.healing) {
       if (!under.reach || Math.hypot(boss.x - under.x, boss.z - under.z) > 5.5) {

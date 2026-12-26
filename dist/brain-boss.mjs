@@ -60,7 +60,7 @@ function spawnBrood(sim) {
     const lane = (focus + index) % 2;
     const lobe = BRAIN_BOSS_LOBES[lane * 2];
     const enemy = sim.createEnemy(species, lobe.x + (lane === 0 ? -1.7 : 1.7), lobe.z + 1.2 + index * 1.3, nodes[lane]);
-    sim.enemies.push(enemy);
+    sim.arrive(enemy, 'mouth');
     emit(sim, 'spawn', enemy);
   }
 }

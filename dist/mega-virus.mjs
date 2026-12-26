@@ -96,6 +96,17 @@ const RUPTURES = { left: .45, right: 1.1, center: 1.85 };
 const DEATH = 3.6;
 const NO_FX = { burst() {}, shockwave() {}, jolt() {}, explode() {} };
 
+// When each core pushes out of the wall as the Mega Virus arrives, how long that takes it, and when the
+// whole of it roars (seconds since its first seal began).
+export const ASSEMBLY = Object.freeze({ left: .35, right: .85, center: 1.4, push: .6, whole: 2.2 });
+export const assembling = boss => boss.phase === 1 && !boss.openings && boss.state === 'sealed' ? Math.max(0, boss.duration - boss.remaining) : Infinity;
+// A core `since` seconds into that: its size, and how far back in the wall it still is.
+export function corePose(id, since, reduceMotion = false) {
+  const t = clamp((since - ASSEMBLY[id]) / ASSEMBLY.push, 0, 1), out = t * t * (3 - 2 * t), after = since - ASSEMBLY[id] - ASSEMBLY.push * .8;
+  const spring = reduceMotion || after <= 0 || after > 2 ? 0 : .16 * Math.exp(-after * 5) * Math.sin(after * 15);
+  return { size: .04 + .96 * out + spring, back: 5 * (1 - out) };
+}
+
 // `fx` reaches the world's effects: burst(x, y, z, color, count, spread), shockwave(x, z, radius,
 // color, life, strength), jolt(x, z, amount, reach), explode(x, y, z, radius).
 export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
@@ -209,10 +220,18 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
     cord(parts, [vector(0, 4, -21), vector(.5, 1.8, -20.5), vector(-2, .1, -22), vector(-5, .1, -27)], .46, fibers);
   });
 
-  let roar = 0, death = 0, signalled = 0, reducedNow = false;
+  let roar = 0, death = 0, signalled = 0, reducedNow = false, whole = false;
   const shake = new THREE.Vector3();
   const nearest = x => ports.reduce((best, port) => Math.abs(port.lobe.x - x) < Math.abs(best.lobe.x - x) ? port : best);
   const front = port => ({ x: port.lobe.x, y: port.lobe.y, z: port.lobe.z + port.lobe.radius });
+
+  // One core has forced its way out of the wall.
+  function seat(port) {
+    const { x, y, z } = front(port);
+    fx.burst(x, y, z, 0xfa9686, reducedNow ? 6 : 34, 6);
+    fx.shockwave(x, z + 2.5, 5, 0xff8a5a, .55, .7);
+    if (!reducedNow) fx.jolt(x, z + 4, .3, 60);
+  }
 
   function rupture(port) {
     port.ruptured = true;
@@ -258,10 +277,11 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
       if (!boss) {
         death = 0;
         roar = 0;
+        whole = false;
         root.scale.setScalar(1);
         root.position.set(0, 0, 0);
         for (const port of ports) {
-          Object.assign(port, { leaf: 0, leafSpeed: 0, flinch: 0, flinchSpeed: 0, flash: 0, gulp: 0, ruptured: false });
+          Object.assign(port, { seated: false, leaf: 0, leafSpeed: 0, flinch: 0, flinchSpeed: 0, flash: 0, gulp: 0, ruptured: false });
           port.body.position.copy(port.rest);
           port.body.scale.setScalar(1);
           port.body.visible = true;
@@ -270,6 +290,17 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
       }
       const defeated = boss.state === 'defeated';
       death = defeated ? death + dt : 0;
+      // It puts itself together out of the wall, one core after another, and roars when it is whole:
+      // timed by the boss's own first seal (brain-boss.mjs), which none of it can be hurt through.
+      const since = assembling(boss);
+      if (!whole && since >= ASSEMBLY.whole) {
+        whole = true;
+        if (since < ASSEMBLY.whole + .5) {
+          roar = 1.6;
+          fx.shockwave(0, -14, 16, 0xff3a1c, 1.1, 1.1);
+          if (!reduced) fx.jolt(0, -12, .6, 80);
+        }
+      }
       roar = Math.max(0, roar - dt);
       const roaring = reduced ? 0 : Math.sin(clamp(roar / 1.6, 0, 1) * Math.PI);
       // The death: each lobe ruptures in turn, then the whole wall slumps into the floor.
@@ -314,14 +345,20 @@ export function createMegaVirus(membraneMaps, glow, fx = NO_FX) {
         const swell = defeated && !port.ruptured ? clamp(1 - until / .5, 0, 1) : 0;
         const torn = port.ruptured ? clamp((death - RUPTURES[lobe.id]) / .5, 0, 1) : 0;
 
+        const { size, back } = corePose(lobe.id, since, reduced);
+        if (!port.seated && since >= ASSEMBLY[lobe.id] + ASSEMBLY.push * .6) {
+          port.seated = true;
+          if (since < ASSEMBLY.whole) seat(port);
+        }
+
         const gulp = Math.sin(port.gulp * Math.PI);
-        const grow = 1 + .028 * breathe + .07 * build + .06 * roaring + .1 * gulp + .25 * swell - .35 * torn;
+        const grow = size * (1 + .028 * breathe + .07 * build + .06 * roaring + .1 * gulp + .25 * swell - .35 * torn);
         // A burst lobe deflates into a dark, sagging husk that stays until the wall sinks.
         body.scale.set(grow * (1 + .05 * port.flinch + .12 * torn), grow * (1 + .03 * port.flinch) * (1 - .3 * torn), grow * (1 - .1 * port.flinch));
         body.position.set(
           rest.x + (!reduced ? (Math.random() - .5) * (.09 * build * build + .1 * swell) : 0),
           rest.y + (reduced ? 0 : .12 * Math.sin(time * .8 + index * 1.7)) - .9 * torn,
-          rest.z - .45 * port.flinch,
+          rest.z - .45 * port.flinch - back,
         );
         body.rotation.set(
           reduced ? 0 : .025 * Math.sin(time * .6 + index), reduced ? 0 : .03 * Math.sin(time * .45 + index * 2.3),

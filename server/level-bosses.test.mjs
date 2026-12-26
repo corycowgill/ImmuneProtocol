@@ -7,7 +7,8 @@ import { Simulation } from '../dist/simulation.mjs';
 
 const STEP = 1 / 30;
 
-// Starts the mission's last wave with its roster already spent, so the boss walks straight in.
+// Starts the mission's last wave with its roster already spent, so the boss comes straight in, and skips
+// its entrance, which server/boss-ai.test.mjs covers.
 function summon(area, sim = new Simulation(area)) {
   sim.start();
   sim.wave = sim.waves - 1;
@@ -17,7 +18,16 @@ function summon(area, sim = new Simulation(area)) {
   const mission = sim.missions[sim.wave - 1];
   sim.spawnIndex = (mission.arrivals ?? mission.species).length;
   sim.step(STEP, {});
-  return { sim, boss: sim.enemies.find(enemy => enemy.boss) };
+  // On its feet at the inlet farthest from the squad, with the fight before it.
+  const boss = sim.enemies.find(enemy => enemy.boss), came = sim.events;
+  const gap = ({ x, z }) => Math.min(...sim.activeSuits().map(({ player }) => Math.hypot(x - player.x, z - player.z)));
+  const inlets = area === 'junction' ? [Object.values(Simulation.junctionInlets)[0]] : (sim.organMission?.inlets ?? Simulation.entrances).flat().map(([x, z]) => ({ x, z }));
+  const { x, z } = inlets.reduce((far, inlet) => gap(inlet) > gap(far) ? inlet : far);
+  Object.assign(boss, { x, z, arrival: null, hidden: false, y: LEVEL_BOSSES[area].y, damageScale: boss.boss === 'tapeworm' ? .08 : 1 });
+  sim.bossTrail = null;
+  sim.step(STEP, {});
+  sim.events = [...came, ...sim.events];
+  return { sim, boss };
 }
 
 // Runs the fight with the squad and tissue kept alive, collecting boss events.
@@ -139,7 +149,7 @@ test('Tapeworm: the head is shielded until every segment is destroyed', () => {
   const { sim, boss } = summon('intestines');
   const segments = sim.enemies.filter(enemy => enemy.segmentOf === boss.id);
   assert.equal(segments.length, 7);
-  fight(sim, 6, { each: () => { sim.player.health = 100; } });
+  fight(sim, 9, { each: () => { sim.player.health = 100; } });
   // The chain trails the head in order.
   const gaps = segments.map((segment, index) => Math.hypot(segment.x - (index ? segments[index - 1].x : boss.x), segment.z - (index ? segments[index - 1].z : boss.z)));
   assert.ok(gaps.every(gap => gap > 1 && gap < 5), 'segments follow at their spacing: ' + gaps.map(gap => gap.toFixed(1)));
@@ -164,13 +174,15 @@ test('Tapeworm: its body bends along the path of its head, and closes a gap with
       sim.player.health = 100;
       for (const node of sim.nodes) node.health = 100;
       for (const [s, was] of before) {
+        if (s.hidden) continue; // still down the hole it came by
         const turn = s.heading - was.heading;
         turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))));
         moved = Math.max(moved, Math.hypot(s.x - was.x, s.z - was.z));
       }
     }
   };
-  fight(sim, 5);
+  // (Once the whole chain is out of its hole.)
+  fight(sim, 9);
   run(10);
   assert.ok(turned < .12, `a segment turned ${(turned * 57.3).toFixed(0)} degrees in a frame`);
   assert.ok(moved < .25, `a segment moved ${moved.toFixed(2)} m in a frame`);
