@@ -245,6 +245,14 @@ test('files that a launch does not name follow the deploy too, and the page has 
   world.online = false;
   for (const address of ['', '?join=AB12', 'index.html', 'index.html?join=AB12']) assert.equal(await world.get('c', address, true), 'second', address);
   assert.equal(await world.get('c', 'viewer.mjs'), 'second viewer');
+  // Opened by an invitation: the browser's own copy of the bare address is the second deploy's still.
+  world.online = true;
+  world.deploy('third');
+  world.site['?join=AB12'] = 'third';
+  assert.equal(await world.get('d', '?join=AB12', true), 'third');
+  for (const file of CODE_FILES) await world.get('d', file);
+  await world.keep('d', ['', ...CODE_FILES]);
+  assert.equal((await world.held())[''], 'third');
 });
 
 test('nothing is added to a copy that may be of another deploy', async () => {

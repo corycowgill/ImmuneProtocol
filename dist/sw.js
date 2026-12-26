@@ -57,6 +57,8 @@ const pageAddress = href => href.replace(/[?#].*/, '').replace(/\/index\.html$/,
 // has been copied into the cache. Not known of a page opened before this worker was last started, or
 // before it was installed.
 const running = new Map();
+// The page itself as it was served: the browser may hold an older one under the address it is kept by.
+const opened = new Map();
 
 // 'force-cache' takes the browser's copy, the very version the page is running, without asking the server.
 const browserCopy = async url => {
@@ -74,7 +76,7 @@ async function keep(addresses, page) {
     if (served || first) {
       const named = urls.filter(({ pathname }) => pathname.endsWith('/') || CODE_TYPES.test(pathname)).map(url => url.href);
       const take = async (href, response) => { if (response) copies.push([href, new Response(await response.blob(), response)]); };
-      for (const href of named) if (served || !held.includes(href)) await take(href, await browserCopy(href));
+      for (const href of named) if (served || !held.includes(href)) await take(href, href.endsWith('/') && opened.get(page)?.clone() || await browserCopy(href));
       // What an earlier visit used and this one has not: of this deploy as well, or not at all.
       if (runs === 'served') for (const href of held) {
         if (named.includes(href)) continue;
@@ -85,6 +87,7 @@ async function keep(addresses, page) {
       for (const [href, copy] of copies) await cache.put(href, copy);
       for (const href of gone) await cache.delete(href);
       running.set(page, 'kept');
+      opened.delete(page);
     }
     await keepAssets(urls.filter(({ pathname }) => ASSET_TYPES.test(pathname)), served);
   } catch { /* Offline again, or no room left: the rest is tried on another visit. */ }
@@ -112,6 +115,11 @@ async function code(request, event) {
   const copy = () => cache.match(launch ? pageAddress(request.url) : request);
   // The page this opens, or the worker that a page starts.
   const opens = how => { if (event.resultingClientId) running.set(event.resultingClientId, how); };
+  const served = response => {
+    if (launch) opens('served');
+    if (launch && response.ok) opened.set(event.resultingClientId, response.clone());
+    return response;
+  };
   const runs = launch ? undefined : running.get(event.clientId);
   if (runs) opens(runs);
   if (runs === 'cached') return await copy() ?? fetch(request);
@@ -123,10 +131,7 @@ async function code(request, event) {
     // A stalled network falls back to the cached copy rather than leaving the launch hanging; once
     // launched from the server, the rest comes from there too.
     const first = await (runs ? network : Promise.race([network, new Promise(resolve => setTimeout(resolve, NETWORK_WAIT))]));
-    if (first) {
-      if (launch) opens('served');
-      return first;
-    }
+    if (first) return served(first);
   } catch (error) {
     const cached = runs === 'served' ? null : await copy();
     if (!cached) throw error;
@@ -134,8 +139,9 @@ async function code(request, event) {
     return cached;
   }
   const cached = await copy();
-  if (launch) opens(cached ? 'cached' : 'served');
-  return cached ?? network;
+  if (!cached) return served(await network);
+  if (launch) opens('cached');
+  return cached;
 }
 
 // Stores a response stamped with when it was fetched, so the daily recheck knows its age.
