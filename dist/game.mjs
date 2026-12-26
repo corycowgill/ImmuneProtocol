@@ -801,6 +801,18 @@ function checkpointName(checkpoint) {
   return checkpoint.stage === 'airway' ? 'the airway' : checkpoint.overtime ? 'Overtime' : 'wave ' + checkpoint.wave;
 }
 
+// Takes down a mission that was loading and will not start.
+async function abandonLaunch() {
+  loader.giveUp();
+  await loadingScreen.finish();
+  if (missionOutro) endMissionOutro();
+  session.running = false;
+  session.onlineRun = false;
+  coopHud.hidden = true;
+  session.audio.setActive(false);
+  releaseMouse();
+}
+
 // checkpoint: resume this mission at the start of a wave reached in an earlier attempt.
 async function launch(area, run = null, drill = null, onlineState = null, checkpoint = null) {
   const junction = area === 'junction';
@@ -861,6 +873,15 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     // Give the level's theme a moment to finish decoding; a slow connection falls back
     // to the shared combat cue rather than holding the player on the loading screen.
     await Promise.race([Promise.all([levelMusic, room]), new Promise(resolve => setTimeout(resolve, 4000))]);
+    if (onlineState && coopClient.view !== onlineState) {
+      // The room ended while its mission was loading.
+      await abandonLaunch();
+      game.hidden = true;
+      menu.hidden = false;
+      syncMusic();
+      if (!coopDialog.open) handleCoopEnd('The room could not be rejoined. Create or join a new room.');
+      return;
+    }
     if (!onlineState) nextSim.start(checkpoint);
     session.sim = nextSim;
     session.onlineRun = Boolean(onlineState);
@@ -916,15 +937,8 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     animation = requestAnimationFrame(frame);
     if (session.onlineRun) syncCoopRoom();
   } catch (error) {
-    loader.giveUp();
-    await loadingScreen.finish();
     console.error('Could not start Immune Protocol', error);
-    if (missionOutro) endMissionOutro();
-    session.running = false;
-    session.onlineRun = false;
-    coopHud.hidden = true;
-    session.audio.setActive(false);
-    releaseMouse();
+    await abandonLaunch();
     session.sim = previousSim;
     campaign = previousRun;
     practice = previousPractice;

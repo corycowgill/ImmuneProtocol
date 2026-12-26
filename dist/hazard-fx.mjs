@@ -474,7 +474,7 @@ function acid(root, u) {
     // Bubbles seething in the wet patches, until the acid itself is over them.
     vec3 seethe = cells(vWorld * 5.5, time * 1.6);
     float big = .06 + .15 * fract(seethe.z * 9.7);
-    float fizz = smoothstep(big, big * .7, seethe.x) * (.35 + .65 * smoothstep(big * .35, big * .75, seethe.x)) * step(.5, seethe.z) * smoothstep(.1, .5, stain) * step(0., above);
+    float fizz = (1. - smoothstep(big * .7, big, seethe.x)) * (.35 + .65 * smoothstep(big * .35, big * .75, seethe.x)) * step(.5, seethe.z) * smoothstep(.1, .5, stain) * step(0., above);
     // Light from the pool on the ground just out of its reach, brightest at the waterline.
     float spill = exp(-max(above, 0.) * 16.) * step(-.03, above);
     float off = offIsland(vWorld);
@@ -569,11 +569,11 @@ function contraction(root, u, along) {
     float wander = vnoise(vWorld * .5) * 1.4 + vnoise(vWorld * 1.7) * .35;
     float past = run - half1 * .72 + wander - .8;
     float ridge = past * 2.6 - time * 9.;
-    float reachOut = smoothstep(-.4, .5, past) * exp(-max(past, 0.) * .34) * smoothstep(half1 * 3., half1 * 2.2, run);
+    float reachOut = smoothstep(-.4, .5, past) * exp(-max(past, 0.) * .34) * (1. - smoothstep(half1 * 2.2, half1 * 3., run));
     // Each ridge is lit on the side that faces the roll and shaded on the other.
     float lit = pow(max(0., sin(ridge)), 5.), dark = pow(max(0., -sin(ridge + .5)), 2.);
-    float under = smoothstep(half1 * 1.05, half1 * .55, abs(run + half1 * .05)) ;
-    float stripe = smoothstep(half1, half1 - .5, abs(run)) * (1. - smoothstep(half1 - .5, half1 - 1.3, abs(run)));
+    float under = 1. - smoothstep(half1 * .55, half1 * 1.05, abs(run + half1 * .05));
+    float stripe = (1. - smoothstep(half1 - .5, half1, abs(run))) * smoothstep(half1 - 1.3, half1 - .5, abs(run));
     float pulse = .5 + .5 * sin(time * 8.);
     float glow = 1.7 * lit * reachOut * live + under * warn * (.25 + .5 * pulse) + stripe * warn * (.4 + .6 * pulse);
     float shadow = min(1., dark * reachOut + under * .9) * live + under * warn * .2;

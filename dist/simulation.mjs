@@ -731,6 +731,9 @@ export class Simulation {
     return true;
   }
 
+  // One suit meets the waves as written; a squad's are larger (see CoopSimulation).
+  reinforce(waves) { return waves; }
+
   reset() {
     this.ai?.dispose();
     if (this.overtime) this.missions = JUNCTION_MISSIONS;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Simulation } from '../dist/simulation.mjs';
+import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { applyDifficulty } from '../dist/difficulty.mjs';
 import {
   ENDLESS_AREAS, ENDLESS_RULES, applyEndless, endlessScaling, endlessWave, endlessWavesCleared,
@@ -159,4 +160,23 @@ test('records keep the most waves, then the higher score', () => {
   assert.equal(result.best, true);
   assert.deepEqual(parseEndlessRecords(JSON.stringify(result.records)), { ear: { waves: 4, score: 9500, difficulty: 'easy' } });
   assert.deepEqual(parseEndlessRecords('{"ear":{"waves":-1,"score":3},"heart":{"waves":3,"score":1}}'), {});
+});
+
+test('Endless in the artery keeps the tuning of its full stream, for a squad and on Hard', () => {
+  const profiles = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  const [squad] = applyEndless(new CoopSimulation(profiles, 'artery')).missions;
+  const [solo] = applyEndless(new Simulation('artery')).missions;
+  assert.equal(solo.species.length, 45);
+  assert.equal(squad.species.length, 60);
+  assert.ok(Math.abs(squad.cadence - solo.cadence * .82) < 1e-9);
+  const hard = endless('artery', 'hard');
+  assert.equal(hard.missions[0].species.length, 51);
+  const mission = applyDifficulty(new Simulation('artery'), 'hard');
+  mission.start();
+  const hurt = sim => {
+    const enemy = sim.createEnemy('virus', 0, -10, sim.nodes[0]), before = sim.player.health;
+    sim.damageTarget(enemy, 'player', 10, enemy, sim.player.id);
+    return before - sim.player.health;
+  };
+  assert.ok(hurt(hard) < hurt(mission), 'the first mission\'s heavier hits stay in the mission');
 });

@@ -369,3 +369,33 @@ test('a correction from the server blends in over a few frames, and a big jump i
   coop.receive(snapshot(sim, 6, coop.seq));
   assert.ok(Math.abs(coop.frame(0, still, 2200).player.x - (shown + 5.5)) < .05, 'a respawn-sized jump is not blended');
 });
+
+test('a machine that lets itself down is drawn coming down only, and smoothly', () => {
+  const { sim } = crossing();
+  const { coop } = client();
+  sim.enemies = [];
+  const machine = sim.createEnemy('rogue-bot', 4, -10, sim.nodes[0]);
+  const receive = tick => {
+    coop.receive(snapshot(sim, tick));
+    coop.bufferSnapshot(tick, coop.latest.state, tick * TICK_MS);
+    coop.clockOffset = 0;
+  };
+  for (let tick = 0; tick < 6; tick++) receive(tick);
+  sim.arrive(machine);
+  const heights = [], arriving = [];
+  for (let tick = 6; tick < 30; tick++) {
+    receive(tick);
+    sim.comeIn(machine, TICK);
+    for (const part of [0, .5]) {
+      const drawn = coop.frame(0, { lookX: 0, lookY: 0 }, (tick + part) * TICK_MS).enemies.find(enemy => enemy.id === machine.id);
+      heights.push(drawn.y);
+      arriving.push(drawn.arriving);
+    }
+  }
+  assert.ok(heights[0] - heights.at(-1) > 7, 'it came down');
+  for (let i = 1; i < heights.length; i++) {
+    assert.ok(heights[i] <= heights[i - 1] + 1e-9, `frame ${i} rises from ${heights[i - 1]} to ${heights[i]}`);
+  }
+  const moving = arriving.filter(left => left > 0 && left < arriving[0]);
+  assert.equal(new Set(moving).size, moving.length, 'its entrance moves on in every frame');
+});

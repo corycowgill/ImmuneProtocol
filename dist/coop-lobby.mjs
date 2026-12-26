@@ -98,7 +98,8 @@ export function attachLobby(client) {
   let preparation = null;
   let selected = savedSuit();
 
-  let building = false;
+  // The lab is ready for a squad only once its shaders are too (see prepareResources).
+  let building = false, preparing = false;
   function ensureBay() {
     if (bay !== null) return bay;
     if (building) return null;
@@ -212,12 +213,12 @@ export function attachLobby(client) {
       if (bay) bay.stop();
       return;
     }
-    drawPortraits();
+    if (!preparing) drawPortraits();
     drawRules();
     drawPicker();
-    const players = bay ? bay.setPlayers(room.players, localId) : room.players;
+    const players = bay && !preparing ? bay.setPlayers(room.players, localId) : room.players;
     drawRoster(players, localId);
-    if (bay) bay.start();
+    if (bay && !preparing) bay.start();
   }
 
   client.addEventListener('room', sync);
@@ -227,20 +228,29 @@ export function attachLobby(client) {
   watcher.observe(lobby, { attributes: true, attributeFilter: ['hidden'] });
   watcher.observe(dialog, { attributes: true, attributeFilter: ['open'] });
   async function prepareResources() {
+    preparing = true;
     await loadSuitModels();
     if (!await buildBay()) throw new Error('Could not prepare the miniaturization lab renderer');
     await bay.prepare();
     modelsRequested = true;
+    // A room made meanwhile was waiting for this. The portraits below are still drawn in pieces.
+    portraitVersion = suitModelVersion();
+    preparing = false;
+    sync();
     for (const button of buttons) {
       try { button.querySelector('img').src = await bitByBit(bay.portraitSteps(button.dataset.suit)); }
       catch (error) { console.warn('Could not draw suit portrait', error); }
     }
-    portraitVersion = suitModelVersion();
     await Promise.all(buttons.map(button => button.querySelector('img').decode()));
   }
   return {
     prepare() {
-      preparation ??= prepareResources().catch(error => { preparation = null; throw error; });
+      preparation ??= prepareResources().catch(error => {
+        preparation = null;
+        preparing = false;
+        sync();
+        throw error;
+      });
       return preparation;
     },
   };

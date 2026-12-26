@@ -178,7 +178,7 @@ export function* lobbyBaySteps(canvas, softMask = radialMask()) {
     c.fillStyle = '#ff8a73';
     c.fillText(translate('INFECTION: SPREADING'), 250, 252);
     c.fillStyle = '#5ff3e0';
-    c.fillText(translate('SpO2 97%   TEMP 38.9 C'), 250, 282);
+    c.fillText(translate('SpO2 97% TEMP 38.9 C'), 250, 282);
   });
   const scale = liveScreen((c, w, h, t) => {
     screenFrame(c, w, h, 'REDUCTION ARRAY');
@@ -192,7 +192,7 @@ export function* lobbyBaySteps(canvas, softMask = radialMask()) {
     c.font = '500 20px "IBM Plex Mono", monospace';
     c.fillStyle = '#9ff7ff';
     c.fillText(translate('FIELD CHARGE ' + Math.round(scaleState.charge * 100) + '%'), 24, 232);
-    c.fillText(translate(scaleState.ready ? 'SQUAD LOCKED  ·  READY TO SHRINK' : 'AWAITING SQUAD'), 24, 266);
+    c.fillText(translate(scaleState.ready ? 'SQUAD LOCKED · READY TO SHRINK' : 'AWAITING SQUAD'), 24, 266);
     c.fillStyle = Math.sin(t * 6) > 0 ? '#ffc06a' : '#ffc06a55';
     c.fillRect(w - 52, 28, 22, 22);
   });

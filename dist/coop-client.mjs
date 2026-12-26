@@ -123,13 +123,18 @@ function hydrate(state) {
 }
 
 // Actors from the two snapshots bracketing the render time, blended. An actor gone from the newest
-// snapshot (a pathogen killed since) is left out, and one that has only just appeared is drawn where
-// the newest snapshot has it.
-function bufferedActors(latest = [], newer = [], older, ratio) {
+// snapshot (a pathogen killed since) is left out. One that has only just appeared waits where it was
+// first seen, in the snapshots `since` the bracket, until the render time reaches it.
+function bufferedActors(latest = [], newer = [], older, ratio, since = []) {
   const alive = new Set(latest.map(actor => actor.id));
   const blended = blendActors(newer, older, ratio).filter(actor => alive.has(actor.id));
   const drawn = new Set(blended.map(actor => actor.id));
-  for (const actor of latest) if (!drawn.has(actor.id)) blended.push(actor);
+  for (const actor of latest) {
+    if (drawn.has(actor.id)) continue;
+    let first;
+    for (const actors of since) if ((first = actors?.find(other => other.id === actor.id))) break;
+    blended.push(first ?? actor);
+  }
   return blended;
 }
 
@@ -140,7 +145,7 @@ function blendActors(newer, older, ratio) {
     const from = previous.get(actor.id);
     if (!from || Math.hypot(actor.x - from.x, actor.z - from.z) > 8) return actor;
     const interpolated = { ...actor };
-    for (const axis of ['x', 'y', 'z', 'pitch']) {
+    for (const axis of ['x', 'y', 'z', 'pitch', 'arriving', 'arrival']) {
       if (Number.isFinite(from[axis]) && Number.isFinite(actor[axis])) {
         interpolated[axis] = from[axis] + (actor[axis] - from[axis]) * ratio;
       }
@@ -549,7 +554,8 @@ export class CoopClient extends EventTarget {
     player.z += offset.z;
     // The magazine counts shots fired here that the server has not confirmed yet.
     player.ammo = Math.max(0, player.ammo - this.predicted.length);
-    const actors = key => bufferedActors(state[key], newer[key], older[key], ratio);
+    const since = this.snapshots.slice(this.snapshots.findIndex(snapshot => snapshot.state === newer) + 1);
+    const actors = key => bufferedActors(state[key], newer[key], older[key], ratio, since.map(snapshot => snapshot.state[key]));
     const enemies = actors('enemies');
     const { events, missed } = this.takeEvents();
     if (this.queuedShots.length) events.push(...this.predictedShotEvents(state, player, enemies));

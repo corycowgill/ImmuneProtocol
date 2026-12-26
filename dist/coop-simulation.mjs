@@ -116,11 +116,7 @@ export class CoopSimulation extends Simulation {
     }
     // Keep authored organ routes and timed attacks intact.
     if (area === 'artery') {
-      this.missions = this.missions.map(mission => ({
-        ...mission,
-        cadence: mission.cadence * .82,
-        species: mission.species.flatMap((type, index) => index % 3 === 2 ? [type, 'virus'] : [type]),
-      }));
+      this.missions = this.reinforce(this.missions);
     }
     this.eventSequence = 0;
     // Steps taken, which the server sends as each state packet's tick, and where every pathogen
@@ -130,6 +126,15 @@ export class CoopSimulation extends Simulation {
     this.pings = [];
     this.pingSequence = 0;
     this.createSquad(profiles);
+  }
+
+  // A squad meets one virus more for every three pathogens, arriving faster.
+  reinforce(waves) {
+    return waves.map(wave => ({
+      ...wave,
+      cadence: wave.cadence * .82,
+      species: wave.species.flatMap((type, index) => index % 3 === 2 ? [type, 'virus'] : [type]),
+    }));
   }
 
   createSquad(profiles) {

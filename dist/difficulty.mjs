@@ -86,6 +86,12 @@ export const MISSION_TUNING = Object.freeze({
   }),
 });
 
+// Endless in the artery plays the full, unbroken stream rather than the first mission's surges, so it
+// keeps the tuning made for that stream.
+export const ENDLESS_TUNING = Object.freeze({
+  hard: Object.freeze({ artery: Object.freeze({ suitDamage: 1 }) }),
+});
+
 // Gap between a Hard reinforcement and the pathogen it follows in a Capillary Junction surge.
 const EXTRA_ARRIVAL_GAP = .34;
 
@@ -144,7 +150,8 @@ export function applyDifficulty(sim, id) {
   // Medium is the baseline and changes nothing, except in the missions that carry their own
   // Medium relief (MISSION_TUNING.medium), which used to be skipped here by mistake.
   if (sim.difficulty === DEFAULT_DIFFICULTY && !MISSION_TUNING.medium[sim.area]) return sim;
-  const level = { ...DIFFICULTIES[sim.difficulty], ...MISSION_TUNING[sim.difficulty]?.[sim.area] };
+  const tuning = (sim.endless && ENDLESS_TUNING[sim.difficulty]?.[sim.area]) || MISSION_TUNING[sim.difficulty]?.[sim.area];
+  const level = { ...DIFFICULTIES[sim.difficulty], ...tuning };
 
   // Reshaped waves are cached so the Capillary Junction overtime wave, appended mid-mission,
   // gets the same treatment when it begins.

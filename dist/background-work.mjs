@@ -63,7 +63,8 @@ export class WorkLane {
   // Queues a job, or makes the one already waiting under that name more urgent. Resolves to what
   // the job returns.
   add(name, run, { rank = 0, keep = false } = {}) {
-    let job = this.jobs.find(other => other.name === name);
+    // A cancelled job still in the list is running to its next turn and can only end in Dropped.
+    let job = this.jobs.find(other => other.name === name && !other.cancelled);
     if (job) job.rank = Math.max(job.rank, rank);
     else {
       job = { name, run, rank, keep, dropped: false, cancelled: false };

@@ -117,5 +117,14 @@ test('no shader asks smoothstep for a range written backwards, which GLSL leaves
     for (const [call, from, to] of source.matchAll(new RegExp(`smoothstep\\(\\s*(${number})\\s*,\\s*(${number})\\s*,`, 'g'))) {
       assert.ok(Number(from) < Number(to), `${name}: ${call}`);
     }
+    // The same where both edges are made from one name (half1 - .5), or are vec2s of one number.
+    const edge = String.raw`vec2\([\d.]+\)|[\w.*+ -]*[a-z_][\w.*+ -]*`;
+    for (const [call, ...edges] of source.matchAll(new RegExp(`smoothstep\\(\\s*(${edge})\\s*,\\s*(${edge})\\s*,`, 'gi'))) {
+      const sums = edges.map(text => text.replace(/^vec2\((.*)\)$/, '$1'));
+      const names = [...new Set(sums.flatMap(text => text.match(/\b[a-z_]\w*/gi) ?? []))];
+      if (names.length > 1) continue;
+      const [low, high] = sums.map(text => new Function(...names, 'return ' + text)(5));
+      assert.ok(low < high, `${name}: ${call}`);
+    }
   }
 });

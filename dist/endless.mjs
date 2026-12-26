@@ -89,7 +89,7 @@ export function endlessWave(base, wave) {
 // Turns a freshly constructed solo Simulation into an endless run. Call before start().
 export function applyEndless(sim) {
   if (!isEndlessArea(sim.area)) throw new Error('Endless mode is not available in ' + sim.area);
-  const base = (sim.area === 'artery' ? ENDLESS_ARTERY : sim.missions).filter(mission => !mission.boss && Array.isArray(mission.species) && mission.species.length);
+  const base = (sim.area === 'artery' ? sim.reinforce(ENDLESS_ARTERY) : sim.missions).filter(mission => !mission.boss && Array.isArray(mission.species) && mission.species.length);
   const state = { base, bossSpawnedWave: 0, backlog: [], bestTissue: 100 };
   sim.endless = state;
 

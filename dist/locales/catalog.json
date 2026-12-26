@@ -1808,7 +1808,7 @@
   "The rank and file of every infection. A fatty envelope studded with red spike proteins that it uses like grappling hooks to dock with cells, and with you.": "disease-guide.mjs",
   "The real thing causes colds and pink eye. This one causes deployment reports.": "disease-guide.mjs",
   "The red aiming line locks before it fires. Step out of that line or break it with solid cover, then attack during its cooldown. It never attacks tissue.": "disease-guide.mjs",
-  "The room could not be rejoined. Create or join a new room.": "coop-client.mjs",
+  "The room could not be rejoined. Create or join a new room.": "coop-client.mjs,game.mjs",
   "The sealer has no swappable parts. Choose its finish and decorations.": "armory-screen.mjs",
   "The seam down its middle is where it divides. You can watch it thinking about it.": "disease-guide.mjs",
   "The selected model, animated. Drag to turn it.": "index.html",

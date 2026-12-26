@@ -359,7 +359,7 @@ export class PostFX {
             }
             // Still well behind what it met: the ray passed behind a thin thing, it did not land on it.
             float found = 1. - smoothstep(.1 + far * .015, .25 + far * .04, gap);
-            vec2 edge = smoothstep(vec2(0.), vec2(.12), landed) * smoothstep(vec2(1.), vec2(.88), landed);
+            vec2 edge = smoothstep(vec2(0.), vec2(.12), landed) * (1. - smoothstep(vec2(.88), vec2(1.), landed));
             vec3 hit = finite(textureLod(tScene, landed, 0.).rgb);
             // A speck of glowing tissue must not own the whole reflection.
             hit /= 1. + .2 * max(hit.r, max(hit.g, hit.b));

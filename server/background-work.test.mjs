@@ -94,3 +94,13 @@ test('the worker\'s finishes are the ones the page would paint, and the quick on
     assert.ok(new Set(pixels).size > 4, id + ' is a picture');
   }
 });
+
+test('work asked for again while its cancelled run is still ending is done afresh', async () => {
+  const lane = new WorkLane({ pause: () => moment() });
+  const stale = lane.add('rehearse:a', async turn => { await moment(20); await turn(); return 'old'; });
+  await moment(5);
+  lane.cancel(name => name === 'rehearse:a');
+  const wanted = lane.add('rehearse:a', async turn => { await turn(); return 'new'; }, { rank: URGENT });
+  await assert.rejects(stale, Dropped);
+  assert.equal(await wanted, 'new');
+});
