@@ -28,7 +28,7 @@ const HEADLAMP_DECAY = 1.2;
 const BLOOD = {
   artery: {
     background: 0x12060f, fog: 0x2c1030, density: .019, wall: 0xc48890, roof: 0x805060,
-    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 74,
+    sky: 0xc09ab8, ground: 0x3a2244, ambient: .88, fill: 0x8f9cf4, fillLight: .88, back: 0xffbd9e, backLight: 1.2, warm: 74, warmAt: [-7, 4, 25],
   },
   junction: {
     background: 0x0c060f, fog: 0x24102e, density: .020, wall: 0xa87c98, roof: 0x6a4460,
@@ -758,8 +758,10 @@ export class World {
     setVesselRim(backlight.color);
     warm.color.setHex(profile?.accent ?? 0xff8969);
     warm.intensity = blood?.warm ?? 93;
-    // Lower in the first three arenas, or it would scorch the vessel that runs overhead.
-    warm.position.y = blood ? 4.6 : 8;
+    // Lower in the first three arenas, or it would scorch the vessel that runs overhead; and where the
+    // key light stands straight ahead, behind the gun, by the starting point: it lays the wet shine
+    // on the ground beside the suit there.
+    warm.position.set(...(blood?.warmAt ?? [-9, blood ? 4.6 : 8, 9]));
     side.visible = !junction && !heart;
     side.color.setHex(profile?.key ?? 0xff7561);
     side.intensity = 53;
@@ -1340,6 +1342,7 @@ export class World {
 
   updateTissue(sim, dt, reduceMotion) {
     this.infection.update(sim, dt, reduceMotion);
+    this.infection.shed(sim.player, dt, this.random, (x, z) => this.burst(x, floorHeight(x, z) + .08, z, this.infection.healColor, 1, 2.4));
     for (let i = 0; i < sim.nodes.length; i++) {
       const node = sim.nodes[i];
       const view = this.tissueViews[i];
