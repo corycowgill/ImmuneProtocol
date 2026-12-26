@@ -30,7 +30,7 @@ export const DIFFICULTIES = Object.freeze({
     name: 'Hard',
     summary: 'For veterans. Bigger, tougher waves arrive faster and hit harder, and repairs are slower.',
     changes: [
-      'One extra pathogen for every seven (every two in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster',
+      'More pathogens in half of the missions (half as many again in the first), and faster waves in half',
       'Pathogens and the Mega Virus have 15% more health',
       'Tissue and your suit take up to 15% more damage (hazards included)',
       'Repair pulses restore 15% less tissue',

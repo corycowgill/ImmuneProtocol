@@ -206,8 +206,8 @@ Choose **Easy**, **Medium**, or **Hard** on the deployment briefing. Hover, focu
 
 | | Easy | Medium | Hard |
 | --- | --- | --- | --- |
-| Pathogens per wave | One in three removed | Standard | One extra for every seven, more in Arterial Junction, none in Gastric Chamber |
-| Spawn timing | 30% slower | Standard | 10% faster |
+| Pathogens per wave | One in three removed | Standard | One extra for every seven in half of the missions (more in Arterial Junction and Neural Cortex), none in the long organ missions |
+| Spawn timing | 30% slower | Standard | 10% faster in half of the missions, slower in the long organ missions |
 | Pathogen and Mega Virus health | −25% | Standard | +15% |
 | Tissue damage | −35% | Standard | +10% in two-node arenas, standard in three-node arenas (less in the hardest missions, see below) |
 | Suit damage, including hazards | −40% | Standard | +15% (less in the hardest missions) |
