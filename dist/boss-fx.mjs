@@ -24,6 +24,7 @@ export const BOSS_TINT = Object.freeze({
 });
 const DUST = 0x8a5a50;
 const WIDTH = Object.freeze(Object.fromEntries(Object.values(LEVEL_BOSSES).map(({ id, radius }) => [id, radius])));
+const FLESH = new THREE.Color(0xa04038), TONE = new THREE.Color();
 // An entrance is felt right across the arena.
 const FELT = 120;
 const RINGS = 10;
@@ -292,12 +293,15 @@ export class BossFX {
     }
   }
 
-  // Torn tissue flung from a breach, or (`up` 0) falling out of one overhead.
+  // Torn tissue flung from a breach, or (`up` 0) falling out of one overhead: raw flesh, with something
+  // of the arena's own colour (its haze) in it.
   rubble(x, y, z, radius, up) {
+    const { r, g, b } = this.world.scene.fog?.color ?? FLESH, peak = Math.max(r, g, b, .001);
+    const tones = [1, .7, .38].map(tone => TONE.setRGB(r / peak * .4, g / peak * .4, b / peak * .4).lerp(FLESH, .6).multiplyScalar(tone).getHex());
     for (let i = 0; i < 26; i++) {
       const clod = i % 3 === 0;
-      this.world.deaths?.chunk({ x: x + (this.random() - .5) * radius, y, z: z + (this.random() - .5) * radius }, clod ? 0xa04038 : i % 3 === 1 ? 0x7a2c28 : 0x46181a,
-        { shape: i % 5 ? 'blob' : 'shard', size: clod ? .7 + this.random() * .5 : .38 + this.random() * .4, speed: 3 + this.random() * 5, up: 1 + up * ((clod ? 5 : 7) + this.random() * 5), life: 2.8 });
+      this.world.deaths?.chunk({ x: x + (this.random() - .5) * radius, y, z: z + (this.random() - .5) * radius }, tones[i % 3],
+        { shape: clod || i % 5 ? 'blob' : 'shard', size: clod ? .7 + this.random() * .5 : .38 + this.random() * .4, speed: 3 + this.random() * 5, up: 1 + up * ((clod ? 5 : 7) + this.random() * 5), life: 2.8 });
     }
   }
 
