@@ -151,6 +151,6 @@ test('kills in quick succession climb a scale; a lone kill sounds as it always d
 
 test('nothing clips: loud peaks are bent under full scale and everything else is left alone', () => {
   const curve = ceilingCurve(), at = x => { const i = (x / 4 + 1) / 2 * (curve.length - 1), k = Math.min(curve.length - 2, Math.floor(i)); return curve[k] + (curve[k + 1] - curve[k]) * (i - k); };
-  for (let x = -.7; x <= .7; x += .01) assert.ok(Math.abs(at(x) - x) < 1e-5);
-  assert.ok(curve.every((v, i) => Math.abs(v) < 1 && (!i || v >= curve[i - 1])));
+  for (let x = -.67; x <= .67; x += .01) assert.ok(Math.abs(at(x) - x) < 1e-5);
+  assert.ok(curve.every((v, i) => Math.abs(v) < .9 && (!i || v >= curve[i - 1])), 'a decibel under full scale');
 });

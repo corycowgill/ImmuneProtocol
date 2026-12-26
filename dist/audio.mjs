@@ -366,7 +366,7 @@ const KILL_KEYS = { heart: 2, brain: 2, ear: -2 };
 
 // The compressor lets the first instant of a blast through, and that used to clip. Everything passes a
 // soft ceiling last: untouched below `knee`, bent toward `top` above it.
-const CEILING = { range: 4, knee: .72, top: .98 };
+const CEILING = { range: 4, knee: .68, top: .89 };
 export function ceilingCurve(points = 8193) {
   const { range, knee, top } = CEILING;
   return Float32Array.from({ length: points }, (_, i) => {
