@@ -39,11 +39,11 @@ const HOLD = ['-.015', '.004'];
 // ember: light in the cracks near the edge. rate: how fast the pulse runs; spark: how short and sharp.
 export const DISEASE = Object.freeze({
   // Sepsis: violet and wet on crimson, with dark threads under the skin ahead of it.
-  artery: { rot: [.5, .2, .52], taint: [1, .34, 1.05], crust: [.86, .34, .26], bruise: [.62, .3, .72], stale: [.88, .68, .78], vein: [.85, .22, .62], heal: [.5, 1, .72], dry: 0, fuzz: [0, 0, 0], ember: .08, rate: 1, spark: 7 },
+  artery: { rot: [.5, .2, .52], taint: [1.3, .4, 1.5], crust: [.86, .34, .26], bruise: [.62, .3, .72], stale: [.88, .68, .78], vein: [.85, .22, .62], heal: [.5, 1, .72], dry: 0, fuzz: [0, 0, 0], ember: .08, rate: 1, spark: 7 },
   // The same, colder: slate and blue lips.
-  junction: { rot: [.32, .25, .55], taint: [.48, .62, 1.3], crust: [.74, .36, .46], bruise: [.54, .34, .78], stale: [.84, .68, .84], vein: [.5, .32, .95], heal: [.5, 1, .82], dry: 0, fuzz: [0, 0, 0], ember: .08, rate: 1, spark: 7 },
+  junction: { rot: [.32, .25, .55], taint: [.6, .8, 1.7], crust: [.74, .36, .46], bruise: [.54, .34, .78], stale: [.84, .68, .84], vein: [.5, .32, .95], heal: [.5, 1, .82], dry: 0, fuzz: [0, 0, 0], ember: .08, rate: 1, spark: 7 },
   // The yellow of an old bruise on wine.
-  heart: { rot: [.55, .24, .22], taint: [1.45, .92, .2], crust: [.9, .46, .24], bruise: [.66, .28, .5], stale: [.9, .7, .6], vein: [.95, .34, .4], heal: [.62, 1, .66], dry: 0, fuzz: [0, 0, 0], ember: .12, rate: 1.4, spark: 5 },
+  heart: { rot: [.55, .32, .14], taint: [2, 1.35, .2], crust: [.9, .46, .24], bruise: [.95, .68, .22], stale: [.95, .86, .55], vein: [.95, .34, .4], heal: [.62, 1, .66], dry: 0, fuzz: [0, 0, 0], ember: .12, rate: 1.4, spark: 5 },
   // Mould on rose: slate mauve, then grey-green under pale velvet, its threads hardly lit.
   lungs: { rot: [.27, .27, .37], taint: [.42, .62, .28], crust: [.84, .74, .6], bruise: [.68, .6, .7], stale: [.92, .92, .8], vein: [.4, .6, .36], heal: [.5, .95, 1], dry: 1, fuzz: [.2, .3, .17], ember: 0, rate: .6, spark: 4 },
   // Rot: umber and bile, soft and greasy, with something sour in the cracks.
@@ -257,7 +257,7 @@ export function diseased(material) {
       }`);
     shader.fragmentShader = 'varying vec2 vLife;\n' + DEAD + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       diffuseColor.rgb = mix(diffuseColor.rgb, lifeDead(diffuseColor.rgb, lifeRot, .5), vLife.x * .94);
-      totalEmissiveRadiance = totalEmissiveRadiance * (1. - .85 * vLife.x) + (lifeHeal * .14 + vec3(1., .84, .62) * diffuseColor.rgb) * vLife.y;`);
+      totalEmissiveRadiance = totalEmissiveRadiance * (1. - .85 * vLife.x) + (lifeHeal * .05 + vec3(1., .84, .62) * diffuseColor.rgb) * vLife.y;`);
   };
   material.customProgramCacheKey = function () { return (own ? own.call(this) : plain) + '|diseased'; };
   material.needsUpdate = true;
