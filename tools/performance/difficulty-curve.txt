@@ -150,6 +150,8 @@ brain                 0/24            7/24           7/24
 all                  98/192         139/192        130/192
 
 (The first two missions with cards now: artery 21/24, junction 24/24. Novice hands, artery, 12 runs: 9.)
+(Hard with cards now, 12 runs each: artery 5, heart 9, lungs 3, stomach 1, intestines 1, colon 0, lymph 7, ear 2,
+brain 1, which is 29/108; those nine were 45/216 with the cards as they had been. The junction was not played.)
 One card held from the start, 20 runs each:
               none  Lysozyme  Complement  Phagocyte  Cytotoxic  Arc  Cytokine
 intestines      2         13           5          7          4    7         -
