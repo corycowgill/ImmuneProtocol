@@ -1,5 +1,5 @@
 // Solo difficulty modes. Medium is the tuned baseline; Easy and Hard scale it per mission when it starts.
-// Online co-op always plays Medium because the server runs its own simulation.
+// In online co-op the server applies the host's choice, except that Medium leaves the waves as written.
 
 export const DIFFICULTIES = Object.freeze({
   easy: Object.freeze({
@@ -32,7 +32,7 @@ export const DIFFICULTIES = Object.freeze({
     changes: [
       'One extra pathogen for every seven (every two in the first mission, none in the Gastric Chamber, Intestinal Bend, Colonic Reservoir or Lymph Node), arriving 10% faster',
       'Pathogens and the Mega Virus have 15% more health',
-      'Tissue takes 10% more damage in two-node arenas, your suit 15% more everywhere (hazards included)',
+      'Tissue and your suit take up to 15% more damage (hazards included)',
       'Repair pulses restore 15% less tissue',
       'Faster tactical reactions, stronger colony coordination and at most seven ordinary high-pressure attacks',
       'One auto-turret placement per mission',
@@ -83,6 +83,28 @@ export const MISSION_TUNING = Object.freeze({
     ear: Object.freeze({ suitDamage: .9, extra: 0, cadence: 1.1 }),
     // The finale is pushed on Medium, so Hard pushes it further rather than less.
     brain: Object.freeze({ extra: 4, enemyHealth: 1.2, cadence: .7, tissueDamage: 1.2 }),
+  }),
+});
+
+// What a lone suit on a mission is spared on top of that, measured with a person's hands (--hands average
+// and good) and boost cards. Endless keeps the numbers its records were set with, and a squad, which
+// has two or three suits for the same waves, keeps the tuning above.
+export const SOLO_RELIEF = Object.freeze({
+  medium: Object.freeze({
+    stomach: Object.freeze({ tissueDamage: .75 }),
+    intestines: Object.freeze({ tissueDamage: .56, suitDamage: .9 }),
+    // The Rogue Macrophage has half again the health it had before boosts: this is for whoever takes none.
+    lymph: Object.freeze({ tissueDamage: .9, suitDamage: .9 }),
+    // Still the hardest mission, but one a person wins in two or three tries.
+    brain: Object.freeze({ cadence: .78, tissueDamage: 1.05 }),
+  }),
+  hard: Object.freeze({
+    lungs: Object.freeze({ cadence: 1.05, tissueDamage: .95, suitDamage: 1.05 }),
+    stomach: Object.freeze({ cadence: 1.2, tissueDamage: .9, suitDamage: 1 }),
+    // Three soldiers at once wear the suit down here long before the tissue gives.
+    intestines: Object.freeze({ cadence: 1.35, tissueDamage: .64, suitDamage: .7 }),
+    colon: Object.freeze({ cadence: 1.5, tissueDamage: .52, suitDamage: .9 }),
+    brain: Object.freeze({ cadence: .78, tissueDamage: 1.1, suitDamage: .95 }),
   }),
 });
 
@@ -149,9 +171,10 @@ export function applyDifficulty(sim, id) {
   sim.difficulty = normalizeDifficulty(id);
   // Medium is the baseline and changes nothing, except in the missions that carry their own
   // Medium relief (MISSION_TUNING.medium), which used to be skipped here by mistake.
-  if (sim.difficulty === DEFAULT_DIFFICULTY && !MISSION_TUNING.medium[sim.area]) return sim;
+  if (sim.difficulty === DEFAULT_DIFFICULTY && !MISSION_TUNING.medium[sim.area] && !SOLO_RELIEF.medium[sim.area]) return sim;
   const tuning = (sim.endless && ENDLESS_TUNING[sim.difficulty]?.[sim.area]) || MISSION_TUNING[sim.difficulty]?.[sim.area];
-  const level = { ...DIFFICULTIES[sim.difficulty], ...tuning };
+  const relief = sim.endless || sim.players ? null : SOLO_RELIEF[sim.difficulty]?.[sim.area];
+  const level = { ...DIFFICULTIES[sim.difficulty], ...tuning, ...relief };
 
   // Reshaped waves are cached so the Capillary Junction overtime wave, appended mid-mission,
   // gets the same treatment when it begins.

@@ -177,3 +177,60 @@ all          41%  33%  23%   3%                             11%  34%  41%  14%
 novice hands, 32 wins in all ten: S none, A 22%, B 47%, C 31%.
 
 The bot never retries, so its runs all carry the ten points for no retries; each one a player needs costs three or four.
+
+Last check before the release, 2026-12-26: this build beside the game players have now (8e18d66), the same bot (the
+finished build's) in both. Rover, in the heart anchor; seeded; first try, then in brackets the range the true rate lies
+in nine times out of ten; "third" is how many have won by their third try (--tries 3, from the wave they lost in).
+The live game has no cards; "now" takes a random card at every offer, "no cards" none. "Before" is the build this check
+began with. Good hands on the live game's Medium were not measured.
+
+Medium        live, average      before, average    now, average              no cards, average  now, good
+artery        13/24  (38-70)     24/24  (90-100)    45/46  (91-100)           11/12  (70-98)     44/44  (94-100)
+junction      12/12  (82-100)    44/44  (94-100)    54/54  (95-100)           12/12  (82-100)    34/34  (93-100)
+heart         20/24  (68-92)     41/44  (84-97)     51/54  (87-98)            12/12  (82-100)    42/42  (94-100)
+lungs         18/24  (58-86)     22/24  (78-97)     29/34  (73-93)            11/12  (70-98)     43/44  (90-99)
+stomach       15/24  (46-77)     15/24  (46-77)     31/38  (69-90)  third 100%  10/12  (60-94)   31/32  (87-99)
+intestines     3/24  (5-27)      13/24  (38-70)     32/50  (52-74)  third 92%    4/12  (16-57)   34/34  (93-100)
+colon         17/24  (54-83)     21/29  (57-84)     36/51  (59-80)            14/24  (42-73)     40/44  (81-96)
+lymph         22/36  (47-73)     16/24  (50-80)     23/30  (62-87)  third 100%  27/48  (44-67)   10/10  (79-100)
+ear            9/24  (23-54)     20/24  (68-92)     34/44  (65-86)  third 100%  14/24  (42-73)   37/44  (73-91)
+brain          0/24  (0-10)       5/24  (11-37)     20/48  (31-54)  third 71%    0/12  (0-18)    38/44  (76-93)
+
+Lymph without cards had fallen to 8/36, below the live game: the Rogue Macrophage was given half again the health for
+suits that carry cards. Hence its relief.
+
+Hard          live, average      before, average    now, average              live, good        before, good      now, good
+artery        not measured        5/12  (22-64)     as before                 not measured       9/10  (65-98)    as before
+junction      not measured       12/12  (82-100)    as before                 not measured      16/16  (86-100)   as before
+heart         not measured       10/12  (60-94)     as before                 not measured      22/22  (89-100)   as before
+lungs          0/12  (0-18)       1/12  (2-30)       6/22  (15-45)  third 59%   0/8  (0-25)      9/10  (65-98)     6/8  (46-91)
+stomach        1/12  (2-30)       1/12  (2-30)       3/14  (9-43)   third 43%   3/8  (16-65)     3/10  (13-56)     5/8  (35-84)
+intestines     0/12  (0-18)       0/12  (0-18)       7/24  (17-46)  third 54%   0/8  (0-25)      4/10  (19-65)     6/8  (46-91)
+colon          0/12  (0-18)       0/13  (0-17)       8/34  (14-37)  third 47%   0/8  (0-25)      0/10  (0-21)     10/16  (42-79)
+lymph         not measured        4/12  (16-57)     as before                 not measured       8/10  (54-93)    as before
+ear           not measured        6/12  (29-71)     as before                 not measured       2/10  (7-46)     as before
+brain          0/12  (0-18)       2/12  (6-40)       2/16  (4-32)   third 25%   0/8  (0-25)       1/8  (3-41)      4/8  (25-75)
+On the live game's Hard nobody with average hands won the lungs, intestines, colon or brain in three tries either.
+
+What changed for it is SOLO_RELIEF in dist/difficulty.mjs, for one suit on a mission. Endless and squads do not get it:
+every generated wave of Endless in the artery (1 to 11: roster, pace, lanes, boss, health, damage, repair) is the live
+game's on Easy, Medium and Hard, for one suit, two and three. Played by the rover with average hands and no cards, waves
+cleared: Medium live 3.5 (14 runs), now 3.5 (14 runs); Hard live 2.75 (8 runs), now 3 (8 runs).
+
+Mission grades with the pars set again (missions run ten to fifteen seconds longer since bosses break in and pathogens
+squeeze in, and the ear's chains are shorter). Medium, a random card at every offer, won runs, the parts as above.
+              good hands                                          average hands
+              runs    S    A    B    C   the middle run           runs    S    A    B    C   the middle run
+artery          44  48%  48%   5%   0%  92%  427 s  x11  67%        45   0%  40%  60%   0%  84%  459 s  x10  65%
+junction        34  62%  24%  15%   0%  66%  121 s  x15  90%        54  24%  28%  44%   4%  39%  127 s  x15  89%
+heart           42  43%  31%  26%   0%  42%  308 s   x9  61%        51   4%  12%  49%  35%  20%  378 s   x9  58%
+lungs           43  26%  51%  23%   0%  60%  348 s  x14  58%        29  28%  31%  38%   3%  48%  349 s  x14  62%
+stomach         31  29%  32%  39%   0%  30%  271 s  x17  62%        36  19%  22%  39%  19%  18%  273 s  x17  65%
+intestines      34  29%  38%  32%   0%  35%  508 s  x17  62%        43  21%  40%  33%   7%  32%  518 s  x19  63%
+colon           40  28%  35%  30%   8%  19%  523 s  x17  58%        36  17%  22%  50%  11%  14%  536 s  x18  59%
+lymph           10  30%  40%  20%  10%  53%  430 s  x24  62%        29  28%  34%  28%  10%  43%  428 s  x19  66%
+ear             37  41%  24%  24%  11%  35%  345 s  x24  60%        37  24%  43%  27%   5%  32%  343 s  x20  64%
+brain           38  37%  37%  24%   3%  58%  312 s  x21  81%        31  13%  39%  39%  10%  56%  319 s  x18  83%
+all            353  38%  36%  24%   3%                             391  17%  30%  42%  11%
+Most of these runs also chose the pars. On runs made after (ten a cell, seeds 611 and 613) good hands had an S in 36% of
+their wins and average hands in 11%.
