@@ -6,10 +6,11 @@ import WebSocket from 'ws';
 import { hitBrainBoss } from '../dist/brain-boss.mjs';
 import { CAMPAIGN_AREAS, COOP_CODE_ALPHABET, COOP_CODE_LENGTH, COOP_PROTOCOL_VERSION, DEFAULT_COOP_SETTINGS } from '../dist/coop-protocol.mjs';
 import { CoopSimulation } from '../dist/coop-simulation.mjs';
-import { DIFFICULTIES, MISSION_TUNING, applyDifficulty } from '../dist/difficulty.mjs';
+import { DIFFICULTIES, MISSION_TUNING, SOLO_RELIEF, applyDifficulty } from '../dist/difficulty.mjs';
 import {
   DEFAULT_WEAPON_LOADOUT, loadoutWithBuild, loadoutWithWeapon, normalizeWeaponLoadout, weaponStats,
 } from '../dist/weapon-mods.mjs';
+import { ENDLESS_AREAS, applyEndless } from '../dist/endless.mjs';
 import { JUNCTION_GASH_SITES, Simulation } from '../dist/simulation.mjs';
 import { allowedOrigins, createCoopServer } from './index.mjs';
 
@@ -621,15 +622,47 @@ test('difficulty reshapes solo missions and leaves scripted encounters intact', 
     sim.damageNode(node, 10);
     return 100 - node.health;
   };
-  assert.equal(tissueLoss('lungs', 'hard'), 10 * DIFFICULTIES.hard.tissueDamage);
+  assert.equal(tissueLoss('junction', 'hard'), 10 * DIFFICULTIES.hard.tissueDamage);
   assert.equal(tissueLoss('artery', 'hard'), 10);
   assert.equal(tissueLoss('artery', 'easy'), 10 * DIFFICULTIES.easy.tissueDamage);
-  // The Bronchial Fork has no per-mission suit exception on Hard.
-  const suit = deploy('lungs', 'hard');
+  // Capillary Junction has no per-mission suit exception on Hard.
+  const suit = deploy('junction', 'hard');
   const attacker = suit.createEnemy('virus', 0, 0, suit.nodes[0]);
   suit.damageTarget(attacker, 'player', 10);
   // Each strike is scaled down for the five-fold waves before difficulty applies.
   assert.ok(Math.abs(100 - suit.player.health - 10 * .22 * DIFFICULTIES.hard.suitDamage) < 1e-9);
+});
+
+test('a lone suit is spared a little in the hardest missions; Endless and squads keep their numbers', () => {
+  // What ten points against a node and against a suit come to, and how fast the first wave arrives.
+  const toll = (sim, level) => {
+    applyDifficulty(sim, level);
+    sim.start();
+    const [node] = sim.nodes, player = sim.suits?.[0].player ?? sim.player;
+    sim.damageNode(node, 10);
+    sim.damageTarget(sim.createEnemy('virus', 0, 0, node), 'player', 10, undefined, player.id);
+    return { tissue: 100 - node.health, suit: 100 - player.health, cadence: sim.missions[0].cadence };
+  };
+  const squad = area => new CoopSimulation([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], area);
+  const near = (value, wanted, what) => assert.ok(Math.abs(value - wanted) < 1e-9, `${what}: ${value} for ${wanted}`);
+  for (const [level, missions] of Object.entries(SOLO_RELIEF)) for (const [area, relief] of Object.entries(missions)) {
+    const before = { ...DIFFICULTIES[level], ...MISSION_TUNING[level][area] }, now = { ...before, ...relief }, name = level + ' ' + area;
+    assert.ok(now.tissueDamage <= before.tissueDamage && now.suitDamage <= before.suitDamage && now.cadence >= before.cadence, name + ' only ever eases');
+    assert.deepEqual([now.enemyHealth, now.extra, now.drop], [before.enemyHealth, before.extra, before.drop], name);
+    // As much again as on Medium at the least, so Hard stays the harder of the two.
+    if (level === 'hard') {
+      const medium = { ...DIFFICULTIES.medium, ...MISSION_TUNING.medium[area], ...SOLO_RELIEF.medium[area] };
+      assert.ok(now.enemyHealth > medium.enemyHealth && now.repair < medium.repair, name);
+    }
+    const authored = new Simulation(area).missions[0].cadence, cap = new Simulation(area).nodes.length > 2 ? 1 : Infinity;
+    const wanted = toll(new Simulation(area), level);
+    near(wanted.tissue, 10 * Math.min(cap, now.tissueDamage), name + ' tissue');
+    near(wanted.suit, 10 * .22 * now.suitDamage, name + ' suit');
+    near(wanted.cadence, authored * now.cadence, name + ' cadence');
+    const kept = { tissue: 10 * Math.min(cap, before.tissueDamage), suit: 10 * .22 * before.suitDamage, cadence: authored * before.cadence };
+    const others = { squad: toll(squad(area), level), ...(ENDLESS_AREAS.includes(area) ? { endless: toll(applyEndless(new Simulation(area)), level) } : {}) };
+    for (const [who, got] of Object.entries(others)) for (const [part, value] of Object.entries(kept)) near(got[part], value, `${name}, ${who}, ${part}`);
+  }
 });
 
 test('two carried weapons: loadouts, swapping, spread, pellets, rockets and charms', () => {

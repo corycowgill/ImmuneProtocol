@@ -7,6 +7,8 @@
 //   npm run balance -- --seed 7                      the same dice every time
 //   npm run balance -- --boosts none                 never take a boost between waves (random is the default)
 //   npm run balance -- --boosts lysozyme             hold that one from the start and take no other
+//   npm run balance -- --tries 3                     after a loss, try again from the wave it was lost in, as the
+//                                                    report offers; prints how many were won by each try
 //   npm run balance -- --json                        one line of JSON per run, then the table
 //
 // Both strategies aim with the same imperfect, range-dependent accuracy and only engage within 40 m.
@@ -28,7 +30,7 @@ const STEP = 1 / 30;
 const TIME_LIMIT = 2700;
 
 function parse(argv) {
-  const options = { difficulties: Object.keys(DIFFICULTIES), players: ['anchor', 'rover'], trials: 4, areas: [], companion: 'turret', hands: 'stock', seed: null, boosts: 'random', json: false };
+  const options = { difficulties: Object.keys(DIFFICULTIES), players: ['anchor', 'rover'], trials: 4, areas: [], companion: 'turret', hands: 'stock', seed: null, boosts: 'random', tries: 1, json: false };
   for (let index = 0; index < argv.length; index++) {
     const value = argv[index];
     if (value === '--difficulty') options.difficulties = [argv[++index]];
@@ -38,6 +40,7 @@ function parse(argv) {
     else if (value === '--hands') options.hands = argv[++index];
     else if (value === '--seed') options.seed = Number(argv[++index]);
     else if (value === '--boosts') options.boosts = argv[++index];
+    else if (value === '--tries') options.tries = Number(argv[++index]);
     else if (value === '--json') options.json = true;
     else options.areas.push(value);
   }
@@ -63,11 +66,19 @@ function seeded(...parts) {
 let why = null;
 function play(area, difficulty, rover, trial) {
   if (options.seed != null) Math.random = seeded(options.seed, area, difficulty, rover, trial);
+  let checkpoint = null;
+  for (let attempt = 1; ; attempt++) {
+    const result = attemptMission(area, difficulty, rover, trial, attempt, checkpoint);
+    if (result.won || attempt >= options.tries) return { ...result, tries: attempt };
+    checkpoint = result.checkpoint;
+  }
+}
+function attemptMission(area, difficulty, rover, trial, attempt, checkpoint) {
   const weaponLoadout = loadoutWithCompanion(normalizeWeaponLoadout({}), options.companion);
   const fresh = new Simulation(area, { weaponLoadout });
   if (process.env.BALANCE_REPAIR) fresh.repairAmount = Number(process.env.BALANCE_REPAIR);
   const sim = applyDifficulty(fresh, difficulty);
-  sim.start();
+  sim.start(checkpoint);
   if (held) { sim.boosts = [held]; sim.setWeaponLoadout(sim.weaponLoadout); }
   if (process.env.BALANCE_DRONE && sim.drone) {
     const [suitHeal, tissueHeal] = process.env.BALANCE_DRONE.split(',').map(Number);
@@ -132,10 +143,12 @@ function play(area, difficulty, rover, trial) {
   if (process.env.BOT_DEBUG && sim.phase !== 'won' && clock >= TIME_LIMIT) console.log('  timeout state', JSON.stringify({ settling: sim.settling, gash: !!sim.gash, extraction: sim.extractionPending, intermission: sim.intermission, enemies: sim.enemies.map(e => e.boss ?? e.type), tissue: sim.tissue, player: [Math.round(sim.player.x), Math.round(sim.player.z)], near: !!sim.nearNode, nodes: sim.nodes.map(n => Math.round(n.health)) }));
   if (process.env.BOT_DEBUG && sim.phase !== 'won') console.log(area, difficulty, sim.phase, 'wave', sim.wave, 'failed', sim.failedNode?.name, 'hp', Math.round(sim.player.health), 't', Math.round(clock));
   const won = sim.phase === 'won';
-  if (options.json) console.log(JSON.stringify({ area, difficulty, player: rover ? 'rover' : 'anchor', hands: options.hands, trial, won, minutes: +(clock / 60).toFixed(2),
+  if (options.json) console.log(JSON.stringify({ area, difficulty, player: rover ? 'rover' : 'anchor', hands: options.hands, trial, attempt, won, minutes: +(clock / 60).toFixed(2),
     wave: sim.wave, lost: won ? '' : sim.failedNode?.name ?? (sim.phase === 'lost' ? 'suit' : 'time'), lowest: Math.round(lowest), kills: sim.kills, score: Math.round(sim.score), peak, boosts,
     chain: sim.player.bestChain, shots: sim.tally.shots, hits: sim.tally.hits, floor: +sim.tally.lowest.toFixed(1), clock: +(sim.tally.secured ?? sim.clock).toFixed(1) }));
-  return { won, lowest, minutes: clock / 60, suitLost: sim.phase === 'lost' && !sim.failedNode };
+  // The game offers the wave it was lost in, or the lungs' airway; a first wave starts the mission over.
+  const saved = sim.checkpoint && (sim.checkpoint.wave > 1 || sim.checkpoint.stage === 'airway') ? sim.checkpoint : null;
+  return { won, lowest, minutes: clock / 60, suitLost: sim.phase === 'lost' && !sim.failedNode, checkpoint: saved };
 }
 
 const options = parse(process.argv.slice(2));
@@ -156,18 +169,18 @@ for (const area of options.areas) {
   for (const difficulty of options.difficulties) {
     let winners = 0;
     for (const player of options.players) {
-      let wins = 0;
       let lowest = 0;
+      const wonBy = Array(options.tries).fill(0);
       for (let trial = 0; trial < options.trials; trial++) {
         if (process.env.BALANCE_WHY) why ??= new Map();
         const result = play(area, difficulty, player === 'rover', trial);
-        wins += Number(result.won);
+        for (let attempt = result.tries; result.won && attempt <= options.tries; attempt++) wonBy[attempt - 1]++;
         losses += Number(!result.won);
         suitLosses += Number(result.suitLost);
         lowest += result.lowest / options.trials;
       }
-      winners += wins;
-      cells.push(`${wins}/${options.trials} ${String(Math.round(lowest)).padStart(3)}%`.padStart(15));
+      winners += wonBy.at(-1);
+      cells.push(`${wonBy.join(' ')}/${options.trials} ${String(Math.round(lowest)).padStart(3)}%`.padStart(15));
     }
     if (!winners) unwinnable.push(`${area} on ${difficulty}`);
   }

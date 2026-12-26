@@ -109,8 +109,10 @@ try {
   await Promise.all([world.textureReady, world.enemyModelsReady, weaponModelsReady, world.droneModelReady]);
   if (query.has('third')) world.cameraView = 'third';
   const { applyEndless } = query.has('endless') ? await import('./endless.mjs') : {};
-  let sim = applyDifficulty(new Simulation(area, { ai: { seed: 31 }, encounterSeed: 31 }), query.get('difficulty') ?? 'medium');
+  // Endless first, as the game does it, so its waves are scaled like authored ones.
+  let sim = new Simulation(area, { ai: { seed: 31 }, encounterSeed: 31 });
   if (applyEndless) sim = applyEndless(sim) ?? sim;
+  sim = applyDifficulty(sim, query.get('difficulty') ?? 'medium');
   if (query.has('prepared')) { await world.prepareAll([area]); await world.prepareMission(sim); }
   world.setArea(area); world.setWeaponLoadout(sim.weaponLoadout); world.resize(true);
   sim.start(); sim.tutorial = null;

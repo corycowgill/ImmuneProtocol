@@ -59,8 +59,8 @@ export const gradeLetter = points => GRADE_LINES.find(([, least]) => points >= l
 // that good hands reach an S in every arena and average ones seldom do. They are the same on every
 // difficulty.
 const PAR = Object.freeze({
-  artery: [95, 415, 12], junction: [70, 120, 16], heart: [40, 245, 9], lungs: [60, 320, 15], stomach: [35, 265, 18],
-  intestines: [30, 475, 20], colon: [25, 515, 23], lymph: [50, 395, 24], ear: [20, 325, 34], brain: [65, 290, 20],
+  artery: [95, 410, 12], junction: [70, 120, 16], heart: [45, 300, 9], lungs: [62, 335, 15], stomach: [40, 265, 20],
+  intestines: [35, 482, 20], colon: [25, 520, 19], lymph: [50, 410, 21], ear: [45, 343, 23], brain: [70, 298, 20],
 });
 
 // Time gives nothing once a mission takes this much longer than its par.
