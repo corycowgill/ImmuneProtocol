@@ -24,7 +24,8 @@ Every campaign level has its own combat theme in `dist/assets/music/levels/<area
   opening bar when combat first begins in the level and loops for later waves; between
   waves and in menus the calmer shared drift cue plays as before. Retrying a level
   restarts its theme. A missing or undecodable theme falls back to the shared cue.
-- Music volume in Settings, mute and the briefing-video ducking all apply.
+- Music volume in Settings, mute and the briefing-video ducking all apply. Near death a filter closes in on
+  the music, and it steps back for a moment when a wave's last pathogen falls (`vitals`, `dipMusic`).
 
 ## Making the tracks
 

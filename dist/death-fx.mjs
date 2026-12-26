@@ -14,7 +14,7 @@ import { bodyGlow, keepArmsLength } from './pathogen-views.mjs';
 import { dieNanonaut } from './nanonaut-view.mjs';
 import { fleshTextures, splatTextures, lumpGeometry, fragmentGeometry, skinOf, wearSkin, mapPatch } from './death-debris.mjs';
 import { leavesCover } from './post-fx.mjs';
-import { setRawFlesh, settleWounds } from './wounds.mjs';
+import { setRawFlesh, settleWounds, woundBody } from './wounds.mjs';
 
 const TAU = Math.PI * 2;
 const Y_AXIS = new THREE.Vector3(0, 1, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -82,6 +82,29 @@ export function deathRecipe(enemy) {
   if (enemy.nest) return DEATHS.nest;
   return DEATHS[enemy.type] ?? DEATHS.virus;
 }
+
+// What the killing blow does to a small body. The carbine, the pistol and the turret leave each species
+// the death it always had. `quick`: it comes apart at once, with no swelling first. Its pieces leave
+// within `cone` radians either side of the blow's own direction, `speed` and `lift` times as fast as from
+// a body that bursts by itself, but for the share that drops where it was (`drop`). `carry`: how fast the
+// body itself is thrown, and `rise` how fast upward (m/s). `fan`: how wide its insides are sprayed.
+const BLOWS = Object.freeze({
+  // A face full of shot tears it apart, and a body that melts with it.
+  shotgun: { quick: true, tears: true, cone: 1, speed: 1.9, lift: 1, drop: .1, carry: 2, rise: 0, fan: .8 },
+  // A heavy round goes clean through: a jet out of the far side at once, then the body, holed, drops apart.
+  sniper: { pierces: true, cone: .16, speed: 2.8, lift: .7, drop: .5, carry: 2.6, rise: 0, fan: .16 },
+  // A blast throws it, whole for a moment, away from where it went off.
+  blast: { cone: 1.1, speed: 1.7, lift: 1.4, drop: 0, carry: 8.5, rise: 5.2, fan: 1.1 },
+  melee: { cone: .9, speed: 1.35, lift: 1, drop: .2, carry: 5, rise: 1.6, fan: .6 },
+  // A stun charge cooks it from inside: it chars, crackles and falls to cinders, with nothing left to spill.
+  stun: { burns: true, cone: Math.PI, speed: .4, lift: .45, drop: 0, carry: .3, rise: 0, fan: 0 },
+});
+const BURN_TIME = .62, PIERCED_TIME = .13, CINDER = 0x241c1a, CHARGE = 0x9fdcff;
+// A shotgun tears up close; further off its shot kills like any other. Metres from the shooter.
+const TORN = { full: 7, none: 15 };
+const TORN_PIECES = 6; // What a melting body comes to when it is torn instead.
+// As many heavy deaths in one frame as spray their insides in full; those after them spray less.
+const FULL_SPRAYS = 2;
 
 // The shapes a chunk comes in, as DeathFX.chunkMeshes orders them.
 const SHAPES = ['blob', 'shard', 'rod'], ROD = 2;
@@ -156,12 +179,16 @@ export class DeathFX {
     this.world = world;
     this.scene = world.scene;
     this.killed = new Map();
+    this.from = new THREE.Vector3();
+    this.to = new THREE.Vector3();
     this.corpses = [];
     this.chunks = [];
     this.splats = [];
     this.clock = 0;
     this.lastEvents = null;
     this.push = new THREE.Vector3();
+    this.blow = null; // What the pieces thrown next were torn off by (BLOWS), if by anything.
+    this.sprayed = 0; // Heavy deaths this frame.
     this.color = new THREE.Color();
     this.white = new THREE.Color(0xffffff);
     this.black = new THREE.Color(0);
@@ -238,8 +265,15 @@ export class DeathFX {
     if (viewer) this.viewer = viewer;
     if (events === this.lastEvents) return;
     this.lastEvents = events;
+    // What did it is told by the events just before it: the shot, or the blast, whose hits these are.
+    let shot = null, blast = null;
     for (const event of events ?? []) {
-      if (event.type === 'kill') this.killed.set(event.id, { at: this.clock });
+      if (event.type === 'explosion') blast = event;
+      else if (event.type === 'shot' && !event.blast) { shot = event; blast = null; }
+      else if (event.type === 'kill') {
+        const kind = event.source === 'grenade' || event.source === 'player' && blast ? blast && 'blast' : event.source === 'player' ? shot?.weapon : event.source;
+        this.killed.set(event.id, { at: this.clock, by: Object.hasOwn(BLOWS, kind ?? '') ? { kind, from: kind === 'blast' ? blast : null, playerId: event.playerId } : null });
+      }
       else if (event.type === 'levelBoss' && event.stage === 'ability' && event.prey != null) {
         this.killed.set(event.prey, { at: this.clock, devour: { x: event.x, y: event.y, z: event.z } });
       }
@@ -264,17 +298,20 @@ export class DeathFX {
     const { model } = view;
     const radius = enemy.radius || .9;
     const scale = enemy.boss || enemy.nest || enemy.segmentOf ? enemy.scale ?? 1 : 1;
-    // The corpse lurches away from the suit that watched it die.
-    const viewer = this.viewer;
-    this.push.set(model.position.x - (viewer?.x ?? model.position.x), 0, model.position.z - (viewer?.z ?? model.position.z + 1));
+    // The corpse lurches away from the suit that shot it, or watched it die, or from the blast.
+    const viewer = this.viewer, by = kill.by;
+    const shooter = by?.playerId != null && by.playerId !== viewer?.id && this.world.drawnSuits?.find(suit => suit.id === by.playerId) || viewer;
+    const from = by?.from ?? shooter;
+    this.push.set(model.position.x - (from?.x ?? model.position.x), 0, model.position.z - (from?.z ?? model.position.z + 1));
     if (this.push.lengthSq() < 1e-6) this.push.set(0, 0, -1);
     this.push.normalize();
+    const blow = this.blowOn(enemy, recipe, by?.kind, Math.hypot(model.position.x - (shooter?.x ?? 1e3), model.position.z - (shooter?.z ?? 1e3)));
     const corpse = {
       id, view, enemy, dir: this.push.clone(), recipe, radius, scale, delay, t: 0, fired: 0, landed: false, tick: 0,
       kind: enemy.type,
       position: model.position.clone(), rotation: model.rotation.clone(), size: model.scale.clone(),
       floor: this.ground(model.position.x, model.position.z, model.position.y),
-      velocity: new THREE.Vector3(this.push.x, 0, this.push.z).multiplyScalar(recipe.style === 'crash' ? 2.6 : 1.1),
+      velocity: new THREE.Vector3(this.push.x, 0, this.push.z).multiplyScalar(Math.max(recipe.style === 'crash' ? 2.6 : 1.1, blow?.carry ?? 0)), blow,
       spin: new THREE.Vector3((this.random() - .5) * 7, (this.random() - .5) * 4, (this.random() - .5) * 7),
       devour: kill.devour,
       floats: enemy.boss && BOSS_FLOATS.includes(enemy.boss),
@@ -284,8 +321,67 @@ export class DeathFX {
     };
     view.dying = true;
     this.corpses.push(corpse);
+    this.blow = blow;
     this.start(corpse);
+    this.blow = null;
     return true;
+  }
+
+  // What `kind` of blow does to this body, or null when it dies its own species' death.
+  blowOn(enemy, recipe, kind, distance) {
+    if (!BLOWS[kind] || enemy.boss || enemy.nest || enemy.segmentOf || !['rupture', 'puff', 'melt', 'crash'].includes(recipe.style)) return null;
+    // A machine is thrown like a body, but it has nothing in it to tear or to burn.
+    if (recipe.style === 'crash' && (kind === 'shotgun' || kind === 'stun')) return null;
+    if (kind !== 'shotgun') return BLOWS[kind];
+    const force = 1 - THREE.MathUtils.smoothstep(distance, TORN.full, TORN.none);
+    return force < .3 ? null : { ...BLOWS.shotgun, speed: 1 + .9 * force, tears: force > .6 };
+  }
+
+  // The way a piece goes: out on every side and a little along `push`, or with a heavy blow within its cone.
+  leave(velocity, angle, out, speed, up) {
+    const { push, blow } = this;
+    if (!blow || blow.drop && this.random() < blow.drop) {
+      velocity.set(Math.cos(angle) * out + push.x * speed * .35, up, Math.sin(angle) * out + push.z * speed * .35);
+      return;
+    }
+    const side = (angle / Math.PI - 1) * blow.cone, c = Math.cos(side), s = Math.sin(side), v = out * blow.speed;
+    velocity.set((push.x * c - push.z * s) * v, up * blow.lift, (push.x * s + push.z * c) * v);
+  }
+
+  // The insides of a body leave with the blow: streaks and a cloud within its fan, and splashes on the
+  // ground behind it. In a crowd that dies at once only the first few spray in full.
+  spray(corpse, point) {
+    const { recipe, dir, blow, size0: size } = corpse, reduce = this.reduceMotion;
+    const share = this.sprayed++ < FULL_SPRAYS ? 1 : this.sprayed <= FULL_SPRAYS * 3 ? .4 : 0;
+    const count = Math.ceil((reduce ? 3 : this.low ? 5 : 11) * share), sharp = blow.fan < .3;
+    for (let i = 0; i < count; i++) {
+      const side = (i / Math.max(1, count - 1) - .5) * 2 * blow.fan, c = Math.cos(side), s = Math.sin(side), dx = dir.x * c - dir.z * s, dz = dir.x * s + dir.z * c;
+      const reach = (sharp ? 2.2 : 1.1) * (.5 + this.random() * .7) * Math.sqrt(size), up = (this.random() - .3) * reach * (sharp ? .22 : .9);
+      if (this.world.sprays) {
+        this.from.set(point.x + dx * size * .4, point.y + (this.random() - .5) * size * .5, point.z + dz * size * .4);
+        this.world.sprays.add(this.from, this.to.set(this.from.x + dx * reach, this.from.y + up, this.from.z + dz * reach), i % 4 ? recipe.gore : recipe.flash, .16 + this.random() * .12, (.035 + this.random() * .045) * Math.sqrt(size), reach * .7);
+      }
+      if (i % 2 === 0) this.fx?.sprite(this.fx.smoke, point, {
+        size: size * .5, to: size * (sharp ? 2 : 1.5) * (1 + this.random() * .6), snap: 7, life: .5 + this.random() * .4, opacity: .72, wisp: .3, color: recipe.gore, power: .8, fadeIn: .01,
+        vx: dx * reach * (sharp ? 5 : 3), vy: .4 + up * 1.4, vz: dz * reach * (sharp ? 5 : 3),
+      });
+    }
+    if (share) this.world.burst(point.x + dir.x * size * .5, point.y, point.z + dir.z * size * .5, recipe.gore, Math.round((reduce ? 8 : this.low ? 16 : 34) * share), 5.5 * Math.sqrt(size));
+    // A line of splashes for a round that went through, a scatter for shot and blasts.
+    for (let i = 1; i <= (share === 1 ? this.low ? 2 : 3 : 0); i++) {
+      const away = size * (.7 + i * (sharp ? .95 : .7)), turn = (this.random() - .5) * blow.fan * 1.4, c = Math.cos(turn), s = Math.sin(turn);
+      this.splat(point.x + (dir.x * c - dir.z * s) * away, point.z + (dir.x * s + dir.z * c) * away, recipe.gore, size * (.95 - i * .17), { grow: .12 + i * .05, from: point.y });
+    }
+  }
+
+  // A charge burns out of a body in a few places: black holes, their rims hot for a moment (wounds.mjs).
+  char(corpse) {
+    const { view, position, size0: size } = corpse;
+    for (let i = 0; i < 6; i++) {
+      const angle = (i + this.random() * .6) / 6 * TAU, y = position.y + (this.random() * 1.3 - .5) * size;
+      woundBody(view.skin, { point: this.to.set(position.x + Math.cos(angle) * size * .6, y, position.z + Math.sin(angle) * size * .6),
+        eye: this.from.set(position.x + Math.cos(angle) * size * 4, y + size, position.z + Math.sin(angle) * size * 4), damage: 90, kind: 'machine', wide: .17 * size, blow: 0 });
+    }
   }
 
   // Shows one of each piece of debris and a puddle (or hides them again) so their shaders compile
@@ -334,7 +430,7 @@ export class DeathFX {
     item.metal = metal ? 1 : 0;
     const angle = this.random() * TAU;
     const out = speed * (.45 + this.random() * .75);
-    velocity.set(Math.cos(angle) * out + this.push.x * speed * .35, up * (.5 + this.random() * .8), Math.sin(angle) * out + this.push.z * speed * .35);
+    this.leave(velocity, angle, out, speed, up * (.5 + this.random() * .8));
     spin.set((this.random() - .5) * 14, (this.random() - .5) * 14, (this.random() - .5) * 14);
     const s = size * (.6 + this.random() * .8);
     if (shape === 'rod') item.size.set(s * 1.1, s * (2.4 + this.random() * 2), s * 1.1);
@@ -370,7 +466,7 @@ export class DeathFX {
     const angle = this.random() * TAU;
     const radial = speed * (.45 + this.random() * .75);
     const dx = Math.cos(angle), dz = Math.sin(angle);
-    velocity.set(dx * radial + this.push.x * speed * .35, up * (.55 + this.random() * .8), dz * radial + this.push.z * speed * .35);
+    this.leave(velocity, angle, radial, speed, up * (.55 + this.random() * .8));
     // Thin plates tumble slower than lumps.
     spin.set((this.random() - .5) * 9, (this.random() - .5) * 9, (this.random() - .5) * 9);
     item.size.set(s, s, s);
@@ -464,6 +560,14 @@ export class DeathFX {
     corpse.duration = recipe.time ?? 1;
     if (recipe.style === 'melt') corpse.duration = 1.7;
     if (recipe.style === 'crash') corpse.duration = .92;
+    const { blow } = corpse;
+    if (blow) {
+      corpse.vy = blow.rise;
+      // It is in the air for a moment before it bursts there; torn or shot through it does not wait.
+      if (blow.burns) corpse.duration = BURN_TIME;
+      else if (recipe.style === 'rupture' || recipe.style === 'puff') corpse.duration = blow.quick ? .034 : blow.pierces ? PIERCED_TIME : blow.rise > 3 ? .24 : corpse.duration;
+      else if (blow.tears) corpse.duration = .034;
+    }
     if (corpse.delay > 0) return;
     this.open(corpse);
   }
@@ -474,6 +578,19 @@ export class DeathFX {
     const { recipe, position, view } = corpse;
     const size = corpse.size0;
     const reduce = this.reduceMotion;
+    const { blow } = corpse;
+    if (blow?.burns) {
+      this.char(corpse);
+      this.flash(position, CHARGE, size * .5, .16);
+      return;
+    }
+    if (blow?.tears && recipe.style === 'melt') return; // Nothing is left to melt: see end().
+    // Shot through, it is open on the far side from the first.
+    if (blow?.pierces && view.skin) {
+      this.from.copy(position).addScaledVector(corpse.dir, 8);
+      woundBody(view.skin, { point: position, eye: this.from, damage: 90, kind: recipe.style === 'crash' ? 'machine' : 'flesh', fluid: recipe.gore, wide: .15, blow: 0 });
+    }
+    if (blow && (recipe.style === 'melt' || blow.pierces && recipe.style !== 'crash')) this.spray(corpse, position);
     switch (recipe.style) {
       case 'puff':
         this.flash(position, recipe.flash, size * .9, .16);
@@ -537,6 +654,8 @@ export class DeathFX {
         this.open(corpse);
       }
       this.push.copy(corpse.dir);
+      // (A body shot through that falls and melts lets go of what is left where it lies.)
+      this.blow = corpse.blow?.pierces && corpse.recipe.style === 'melt' ? null : corpse.blow;
       corpse.t += dt;
       if (this.pose(corpse, dt, reduceMotion) === false || corpse.t >= corpse.duration) {
         this.end(corpse);
@@ -548,6 +667,8 @@ export class DeathFX {
     this.corpses.length = count;
     // Whatever else throws chunks from here on (shots, blasts) throws them every way.
     this.push.set(0, 0, 0);
+    this.blow = null;
+    this.sprayed = 0;
     this.updateChunks(dt);
     this.updateSplats(dt);
   }
@@ -559,16 +680,19 @@ export class DeathFX {
     const k = Math.min(1, corpse.t / corpse.duration);
     const motion = reduceMotion ? .4 : 1;
     const membrane = view.attackMembrane;
+    const { blow } = corpse, thrown = blow?.rise > 0 ? corpse.t : 0;
     let clench = 0, lying = null;
-    switch (recipe.style) {
+    switch (blow?.burns ? 'burn' : recipe.style) {
+      case 'burn': clench = this.poseBurn(corpse, dt, reduceMotion); break;
       case 'rupture': {
-        // Swells unevenly, flares its spikes and glows white-hot, then pops.
-        const swell = 1 + recipe.swell * k * k * (1 + .4 * motion);
+        // Swells unevenly, flares its spikes and glows white-hot, then pops. Thrown, it only tumbles.
+        const swell = 1 + recipe.swell * k * k * (1 + .4 * motion) * (blow?.pierces ? 0 : blow?.rise > 3 ? .3 : 1);
         const wobble = reduceMotion ? 0 : Math.sin(corpse.t * 70) * .07 * k;
-        model.position.copy(position).addScaledVector(corpse.velocity, corpse.t * .6);
+        model.position.copy(position).addScaledVector(corpse.velocity, corpse.t * (thrown ? 1 : .6));
+        if (thrown) model.position.y = this.arc(corpse);
         model.scale.set(size.x * (swell + wobble), size.y * (swell - wobble), size.z * (swell + wobble * .5));
         if (recipe.spin) model.rotation.set(rotation.x, rotation.y + corpse.t * corpse.t * 70 * motion, rotation.z + Math.sin(corpse.t * 40) * .4 * motion);
-        else model.rotation.set(rotation.x + corpse.spin.x * corpse.t * .05, rotation.y, rotation.z + corpse.spin.z * corpse.t * .05);
+        else model.rotation.set(rotation.x + corpse.spin.x * corpse.t * (thrown ? motion : .05), rotation.y, rotation.z + corpse.spin.z * corpse.t * (thrown ? motion : .05));
         if (recipe.blebs && !reduceMotion && (corpse.tick -= dt) <= 0) {
           corpse.tick = .07;
           const angle = this.random() * TAU;
@@ -576,7 +700,7 @@ export class DeathFX {
             position.z + Math.sin(angle) * corpse.size0 * .7, recipe.gore, 6, 1.4);
         }
         clench = -k;
-        this.glow(membrane, view, recipe.flash, k * 2.8);
+        this.glow(membrane, view, recipe.flash, k * (blow?.pierces ? .8 : 2.8));
         break;
       }
       case 'puff': {
@@ -584,6 +708,7 @@ export class DeathFX {
         const shrink = Math.max(.02, (1 - k) ** .7);
         model.position.copy(position);
         model.position.y += k * .4;
+        if (thrown) { model.position.addScaledVector(corpse.velocity, corpse.t); model.position.y = this.arc(corpse); }
         model.scale.copy(size).multiplyScalar(shrink * (1 + .25 * Math.sin(k * Math.PI)));
         model.rotation.set(rotation.x, rotation.y + k * 9 * motion, rotation.z);
         if (view.fringe) view.fringe.scale.setScalar(1 + .6 * k);
@@ -655,6 +780,31 @@ export class DeathFX {
     membrane.emissiveIntensity = (view.membraneIntensity ?? .7) * (1 - amount);
   }
 
+  // The height of a body a blow threw, which no floor lets through.
+  arc({ position, vy, t, floor, radius }) {
+    return Math.max(floor + radius * .5, position.y + vy * t - GRAVITY * t * t / 2);
+  }
+
+  // Cooked from inside: it jerks and crackles, goes black, sinks and shrinks to a cinder.
+  poseBurn(corpse, dt, reduceMotion) {
+    const { view, size, rotation, position, size0 } = corpse, { model } = view, k = Math.min(1, corpse.t / corpse.duration);
+    const jerk = reduceMotion ? 0 : (1 - k) * .06, rest = corpse.floor + corpse.radius * .5;
+    model.position.set(position.x + (this.random() - .5) * jerk, Math.max(Math.min(rest, position.y), position.y - GRAVITY * .4 * corpse.t * corpse.t), position.z + (this.random() - .5) * jerk);
+    const shrink = 1 - .3 * k * k;
+    model.scale.set(size.x * shrink, size.y * shrink * (1 - .15 * k), size.z * shrink);
+    model.rotation.set(rotation.x + (reduceMotion ? 0 : Math.sin(corpse.t * 60) * .08 * (1 - k)), rotation.y, rotation.z + (reduceMotion ? 0 : Math.cos(corpse.t * 47) * .08 * (1 - k)));
+    // The charge flickers in it for a moment, then its own light goes out.
+    if (k < .3 && !reduceMotion) this.glow(view.attackMembrane, view, CHARGE, this.random() < .5 ? 1.6 : .3);
+    else this.darken(view.attackMembrane, view, Math.min(1, .5 + k));
+    if ((corpse.tick -= dt) <= 0) {
+      corpse.tick = reduceMotion ? .3 : .08;
+      const angle = this.random() * TAU, point = this.to.set(model.position.x + Math.cos(angle) * size0 * .5, model.position.y + (this.random() - .2) * size0 * .6, model.position.z + Math.sin(angle) * size0 * .5);
+      if (k < .6) this.world.burst(point.x, point.y, point.z, CHARGE, this.low ? 3 : 6, 2.4);
+      this.mist(point, 0x2a2624, size0 * .9, 1, { rise: 1, life: 1.1, opacity: .5 });
+    }
+    return reduceMotion ? 0 : Math.sin(corpse.t * 70) * (1 - k);
+  }
+
   // Drops to the floor, convulses, then melts into a spreading puddle.
   poseMelt(corpse, dt, reduceMotion) {
     const { view, recipe, size, rotation } = corpse;
@@ -662,7 +812,12 @@ export class DeathFX {
     const motion = reduceMotion ? .4 : 1;
     const rest = corpse.floor + corpse.radius * (recipe.pose === 'slump' ? .5 : .38);
     if (!corpse.landed) {
-      if (corpse.y === undefined) corpse.y = corpse.position.y, corpse.vy = 1.2;
+      if (corpse.y === undefined) {
+        corpse.y = corpse.position.y;
+        corpse.vy = Math.max(1.2, corpse.vy ?? 0);
+        // Thrown by a blast it goes over once on the way, and comes down the way it would have lain.
+        corpse.aloft = corpse.blow?.rise > 3 && !reduceMotion ? (corpse.vy + Math.sqrt(corpse.vy ** 2 + 2 * GRAVITY * Math.max(0, corpse.y - rest))) / GRAVITY : 0;
+      }
       corpse.vy -= GRAVITY * dt;
       corpse.y += corpse.vy * dt;
       corpse.position.addScaledVector(corpse.velocity, dt);
@@ -685,6 +840,7 @@ export class DeathFX {
       model.rotation.set(rotation.x + fall * 1.2, rotation.y + corpse.t * 3 * motion, rotation.z + fall * 1.8);
       sx *= 1 - .25 * fall; sz *= 1 + .2 * fall;
     } else model.rotation.set(rotation.x * (1 - fall), rotation.y, rotation.z * (1 - fall));
+    if (corpse.aloft && !corpse.landed) model.rotation.x += Math.min(1, corpse.t / corpse.aloft) * TAU * Math.sign(corpse.spin.x || 1);
     let clench = 0;
     if (corpse.landed) {
       const since = corpse.t - corpse.landed;
@@ -722,7 +878,7 @@ export class DeathFX {
   poseCrash(corpse, dt, reduceMotion) {
     const { view, size, rotation, position } = corpse;
     const { model } = view;
-    if (corpse.y === undefined) corpse.y = position.y, corpse.vy = corpse.recipe.curl ? 3.2 : 2.2;
+    if (corpse.y === undefined) corpse.y = position.y, corpse.vy = Math.max(corpse.recipe.curl ? 3.2 : 2.2, corpse.vy ?? 0);
     const rest = corpse.floor + corpse.radius * (corpse.recipe.curl ? .3 : .45);
     corpse.vy -= GRAVITY * dt;
     corpse.y += corpse.vy * dt;
@@ -934,10 +1090,31 @@ export class DeathFX {
     const point = { x: model.position.x, y: model.position.y, z: model.position.z };
     const size = corpse.size0;
     const reduce = this.reduceMotion;
+    const { blow } = corpse;
+    if (blow?.burns) {
+      // Cinders, a breath of smoke and a scorched spot: nothing wet.
+      this.tear(point, corpse, 5, { gore: CINDER, heat: CHARGE, from: size * .6, size: .3 * size, speed: 2.2, up: 2.4, life: 1.8 });
+      this.gore(point, { gore: CINDER, flash: CINDER }, size, 5, { speed: 2.2, up: 2.4 });
+      this.mist(point, 0x2a2624, size * 1.5, reduce ? 2 : this.low ? 3 : 5, { rise: .9, life: 1.5, opacity: .5 });
+      this.splat(point.x, point.z, CINDER, size * .9, { grow: .1, life: 6, opacity: .75, from: point.y });
+      return;
+    }
+    if (blow && !blow.pierces && (recipe.style === 'rupture' || recipe.style === 'puff')) this.spray(corpse, point);
+    if (blow?.tears && recipe.style === 'melt') {
+      this.flash(point, recipe.flash, size * .55, .1, 1.6);
+      this.spray(corpse, point);
+      if (corpse.shell) this.tear(point, corpse, 3, { shell: true, size: .42 * size, speed: 5, up: 4.5, life: 2.6 });
+      this.tear(point, corpse, TORN_PIECES - (corpse.shell ? 2 : 0), { from: size * .9, size: .44 * size, speed: 4.4 * Math.sqrt(size), up: 4.4 * Math.sqrt(size) });
+      this.gore(point, recipe, size, 6, { speed: 4 });
+      this.splat(point.x, point.z, recipe.gore, recipe.splat * size, { from: point.y });
+      return;
+    }
     switch (recipe.style) {
       case 'rupture': {
         // The flash takes over at the width the body had swollen to, and its skin flies from where it was.
-        this.flash(point, recipe.flash, size, .2, 3.6);
+        // (One torn apart never swelled, and a flash that wide would hide the pieces.)
+        if (blow?.quick || blow?.pierces) this.flash(point, recipe.flash, size * .55, .1, 1.6);
+        else this.flash(point, recipe.flash, size, .2, 3.6);
         this.world.burst(point.x, point.y, point.z, recipe.gore, reduce ? 14 : 48, 4 * Math.sqrt(size));
         this.world.burst(point.x, point.y, point.z, recipe.flash, reduce ? 6 : 16, 2.4 * Math.sqrt(size));
         // Mostly torn body wall, with wet lumps from inside.

@@ -50,13 +50,14 @@ import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, q
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
 import { fadeRun, hudFeed } from './hud-feed.mjs';
 import { translate } from './i18n.mjs';
-import { game, touchTurret, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
+import { game, touchTurret, junctionSupply, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
 import { announce, applyEvents, clearAnnouncement, nextAnnouncement } from './field-events.mjs';
 import {
   canvas, clearControls, commands, controllerFrame, controls, input, keys, pauseDialog, releaseMouse, requestMouse,
-  configureController, rumblePad, syncControllerAudioHint, touch, touchControls, companionReady,
+  configureController, presses, rumblePad, syncControllerAudioHint, touch, touchControls, companionReady,
 } from './controls.mjs';
 import { Haptics } from './haptics.mjs';
+import { TimeWarp, lastKill } from './time-warp.mjs';
 import { achievements, refreshAchievementMenu } from './achievement-system.mjs';
 import { promptOperatorAtStartup } from './profile-system.mjs';
 import { armoryDialog, armoryEvents, armoryOpen, openArmory } from './armory-menu.mjs';
@@ -166,7 +167,8 @@ const OUTRO_INPUT = Object.freeze({
 const OUTRO_SECONDS = 7;
 // Toggle-aim state: the latched aim and whether the aim control was down last frame.
 let aimLatched = false;
-const timeWarp = { until: 0, scale: 1 };
+// Slowed time (time-warp.mjs): a perfect dodge, a bash that lands, the last kill of a wave.
+const timeWarp = new TimeWarp();
 let aimWasHeld = false;
 let assistWasAiming = false;
 
@@ -850,11 +852,12 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     const mission = missionFor(area, { bossPractice: !!drill?.bossPractice, online: Boolean(onlineState),
       weaponLoadout: onlineState ? nextSim.weaponLoadout : session.weaponLoadout });
     session.world = await untilLoaded(() => loader.mission(mission, (value, label) => loadingScreen.progress(value, label)));
+    const room = session.audio.setRoom(area, LOW_MEMORY || isTouch || session.world.quality === 'low');
     await loader.firstFrame(nextSim);
     loadingScreen.progress(99, 'Insertion site ready');
     // Give the level's theme a moment to finish decoding; a slow connection falls back
     // to the shared combat cue rather than holding the player on the loading screen.
-    await Promise.race([levelMusic, new Promise(resolve => setTimeout(resolve, 4000))]);
+    await Promise.race([Promise.all([levelMusic, room]), new Promise(resolve => setTimeout(resolve, 4000))]);
     if (!onlineState) nextSim.start(checkpoint);
     session.sim = nextSim;
     session.onlineRun = Boolean(onlineState);
@@ -1516,9 +1519,8 @@ function playFrame(now) {
   perf.begin(now);
   const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
   lastFrame = now;
-  // Solo play slows time for a beat on a perfect dodge and holds it for a few frames when a bash
-  // connects. Input still reads at real speed so aiming never feels sluggish.
-  const simDt = dt * (!session.onlineRun && timeWarp.until > now ? timeWarp.scale : 1);
+  // Input still reads at real speed when time is slowed, so aiming never feels sluggish.
+  const simDt = dt * (session.onlineRun ? 1 : timeWarp.scale(now));
   if (missionOutro) {
     playOutro(now, dt);
     return;
@@ -1605,13 +1607,17 @@ function playFrame(now) {
       const tutorial = session.sim.tutorial;
       const colonyDefeated = session.sim.valve?.colonyDefeated;
       const enemiesActive = session.sim.enemies.length > 0;
+      presses.apply(input, { jump: controls.jumpTap, dash: controls.dashTap, melee: controls.meleeTap, grenade: controls.grenadeTap, stun: controls.stunTap,
+        fire: controls.fireTap, reload: controls.reloadTap || touch.reload, swap: controls.swapTap }, session.sim, dt,
+      { online: session.onlineRun ? coopClient.timing : null, cards: !junctionSupply.hidden });
       if (session.onlineRun) session.sim = coopClient.frame(dt, input, now) ?? session.sim;
       else session.sim.step(simDt, input);
-      if (!session.onlineRun && !session.reduceMotion) {
-        for (const event of session.sim.events) {
-          if (event.type === 'dodge') Object.assign(timeWarp, { until: now + 380, scale: .3 });
-          else if (event.type === 'melee' && event.hits && timeWarp.until < now) Object.assign(timeWarp, { until: now + 60, scale: .08 });
-        }
+      presses.answered(session.sim, session.onlineRun);
+      if (!session.onlineRun) {
+        const last = lastKill(session.sim.events, session.sim), final = !!last && session.sim.wave >= session.sim.waves;
+        if (!session.reduceMotion) timeWarp.note(session.sim.events, last, now, final);
+        // The music steps back for the kill that ends a wave, slowed or not.
+        if (last) session.audio.play({ type: 'lastKill', final });
       }
       if (!session.onlineRun && !megaVirusReached && session.sim.boss && !practice?.bossPractice) {
         megaVirusReached = true;
@@ -1624,10 +1630,12 @@ function playFrame(now) {
       session.world.spectate = session.onlineRun ? spectateTarget(session.sim, session.world.spectate, controls.fireTap || controls.swapTap) : null;
       updateAbilityHints(simDt);
       const suit = session.sim.player;
-      session.haptics.update(now, {
+      const vitals = {
         health: suit.health, maxHealth: suit.maxHealth ?? 100, aiming: input.aim,
         alive: suit.health > 0 && session.sim.phase !== 'won' && session.sim.phase !== 'lost',
-      });
+      };
+      session.haptics.update(now, vitals);
+      session.audio.vitals(vitals);
       controls.fireTap = false;
       controls.reloadTap = false;
       controls.deployTap = false;
