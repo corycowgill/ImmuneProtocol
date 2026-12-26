@@ -260,10 +260,10 @@ function layout(ui, model, view) {
   ui.add({ ...big(health + '%', compact ? 28 : 46, critical ? '#ffb3a4' : suitColor, { outline: true, pulse: critical }), alpha: suitAlpha }, { x: x + 12, y: h - bottom - (compact ? 40 : 68), w: suitW - 18, h: 48 });
   ui.add({ kind: 'meter', value: health, trail: trail(state, 'suit', health), color: suitColor, text: '', detail: '', segments: compact ? 10 : 20, thick: compact ? 3 : 5, alpha: suitAlpha }, { x: x + 12, y: h - bottom - (compact ? 10 : 14), w: suitW - 24, h: 11 });
   // The specials it holds, as small marks beside it that light up when one goes off.
-  // On an upright phone as many stand in a row as fit before the touch controls; with room for none,
+  // On an upright phone as many stand in a row as fit before the touch controls, or the weapon; with room for none,
   // they climb between those and the stick.
   const marks = d.boosts ?? [], markSize = compact ? 20 : 26, marksX = x + suitW + 6;
-  const across = !controls ? 3 : Math.min(3, Math.floor((controls.x + 1 - marksX) / (markSize + 3)));
+  const across = Math.min(3, Math.floor(((controls ?? ammo).x + 1 - marksX) / (markSize + 3)));
   marks.forEach((mark, i) => {
     const row = compact && across < 1 ? { x: controls.x - markSize - 2, y: suit.y - (i + 1) * (markSize + 3) }
       : compact ? { x: marksX + i % across * (markSize + 3), y: h - bottom - markSize - Math.floor(i / across) * (markSize + 3) } : { x: x + suitW + 8 + Math.floor(i / 3) * (markSize + 4), y: h - bottom - markSize - i % 3 * (markSize + 4) };
@@ -469,7 +469,7 @@ function boostPanel(ui, d, { compact: phone, w, h }, { portrait, area, y, end, b
   const inset = compact ? 9 : 12, mark = compact ? 18 : 24, side = portrait ? 34 : 0, wordsW = cell - inset * 2 - side;
   const plan = (heading, detailSize) => {
     const nameSize = Math.min(compact ? 13 : 16, detailSize + 3), cards = d.supply.map((option, i) => {
-      const card = d.boost.cards[i], key = option.key ? 26 : 0, lead = portrait ? 0 : mark + 8, fitted = fitLine(upper(option.text), wordsW - lead - (portrait ? 0 : key), measure, nameSize, 800, slim ? 8 : 9.5, .3);
+      const card = d.boost.cards[i], key = option.key ? 26 : 0, lead = portrait ? 0 : mark + 8, fitted = fitLine(upper(option.text), wordsW - lead - (portrait ? 0 : key), measure, nameSize, 800, portrait ? 9.5 : 8, .3);
       return { ...card, ...option, detail: card.detail, nameSize: fitted, rows: Math.min(portrait ? 2 : 4, lines(card.detail, wordsW, measure, detailSize, 500).length) };
     });
     const top = portrait ? nameSize * 1.2 : Math.max(mark, nameSize * 1.2), most = Math.max(...cards.map(card => card.rows));

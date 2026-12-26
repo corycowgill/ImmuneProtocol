@@ -1,9 +1,9 @@
 import { CanvasUiRenderer } from './ui-renderer.mjs';
 import { BrowserUiBindings } from './ui-bindings.mjs';
 import { buildUiScreen } from './ui-screens.mjs';
-import { hitTest, inside, menuZoom, nextFocus, clamp, UiPointers } from './ui-core.mjs';
+import { hitTest, inside, menuZoom, nextFocus, putInOrder, clamp, UiPointers } from './ui-core.mjs';
 import { enableUiMedia, setUiViewport } from './ui-media.mjs';
-import { LANGUAGE_EVENT, VERBATIM, translate } from './i18n.mjs';
+import { LANGUAGE_EVENT, VERBATIM, translate, upper, verbatim } from './i18n.mjs';
 import './language.mjs';
 
 export class GameUi {
@@ -32,12 +32,15 @@ export class GameUi {
     this.probe = document.createElement('div'); this.probe.id = 'game-ui-safe-area'; this.probe.setAttribute('aria-hidden', 'true');
     document.body.append(this.canvas, this.access, this.editor, this.probe);
     this.bindings.installDialogs(() => this.invalidate());
-    const nativeFocus = HTMLElement.prototype.focus, uiCanvas = this.canvas;
+    const nativeFocus = HTMLElement.prototype.focus, uiCanvas = this.canvas, access = this.access;
     // Legacy controllers may request focus after opening/closing a screen. UI
     // focus is logical now; keeping browser focus on hidden controls would scroll
     // their old document and expose a duplicate accessibility tree.
     HTMLElement.prototype.focus = function(options) {
-      return nativeFocus.call(this.closest('#app,#startup-load,#studio-intro') ? uiCanvas : this, { ...options, preventScroll: true });
+      const legacy = this.closest('#app,#startup-load,#studio-intro');
+      // A screen reader stays on the control it is at.
+      if (legacy && access.contains(document.activeElement)) return;
+      return nativeFocus.call(legacy ? uiCanvas : this, { ...options, preventScroll: true });
     };
     document.documentElement.dataset.ui = 'canvas';
     document.documentElement.setAttribute('translate', 'no');
@@ -430,7 +433,7 @@ export class GameUi {
     editor.type = ['email', 'url', 'number', 'tel'].includes(item.inputType) ? item.inputType : 'text';
     editor.value = String(item.value ?? ''); editor.readOnly = !!item.readOnly;
     if (item.maxLength > 0) editor.maxLength = item.maxLength; else editor.removeAttribute('maxlength');
-    editor.inputMode = item.inputMode || 'text'; editor.setAttribute('aria-label', item.label || 'Text');
+    editor.inputMode = item.inputMode || 'text'; editor.setAttribute('aria-label', item.label ? String(translate(item.label)).replaceAll(VERBATIM, '') : 'Text');
     editor.enterKeyHint = source?.form ? 'go' : 'done'; editor.autocapitalize = source?.autocapitalize || 'off';
     this.placeEditor(item);
     editor.hidden = false; editor.focus({ preventScroll: true });
@@ -447,7 +450,7 @@ export class GameUi {
     const old = new Map([...this.access.children].map(e => [e.dataset.uiId, e]));
     const live = new Set(), placed = [];
     const titleId = '@screen-title', title = this.state.popup?.label || this.model.title || (this.model.type === 'combat' ? 'Mission HUD' : 'Immune Protocol');
-    const entries = [{ id: titleId, kind: 'heading', text: title, rect: { x: 0, y: 0, w: 1, h: 1 } }, ...(this.scene.accessDraw ?? this.scene.draw).filter(item => (item.text || item.label && item.action) && !(item.kind === 'heading' && item.text.toUpperCase() === title.toUpperCase()) && !['panel', 'image', 'preview', 'path', 'scope', 'reticle', 'look', 'scroll'].includes(item.kind)), ...this.scene.hits.filter(item => ['field', 'slider', 'choice', 'stick'].includes(item.kind))];
+    const entries = [{ id: titleId, kind: 'heading', text: title, rect: { x: 0, y: 0, w: 1, h: 1 } }, ...(this.scene.accessDraw ?? this.scene.draw).filter(item => (item.text || item.label && item.action) && !(item.kind === 'heading' && upper(item.text) === upper(title)) && !['panel', 'image', 'preview', 'path', 'scope', 'reticle', 'look', 'scroll'].includes(item.kind)), ...this.scene.hits.filter(item => ['field', 'slider', 'choice', 'stick'].includes(item.kind))];
     entries.forEach((item, index) => {
       const id = item.id ?? '@text:' + index; if (live.has(id)) return; live.add(id);
       const interactive = !!item.action || ['field', 'slider', 'choice', 'stick'].includes(item.kind);
@@ -455,8 +458,8 @@ export class GameUi {
       let el = old.get(id);
       if (!el || el.tagName.toLowerCase() !== tag) { el?.remove(); el = document.createElement(tag); el.dataset.uiId = id; this.access.append(el); }
       placed.push(el);
-      const value = item.kind === 'choice' ? item.options?.find(option => option.value === item.value)?.text ?? item.text : item.kind === 'field' || item.kind === 'slider' ? item.value : item.detail;
-      const label = [...new Set([item.label || item.text, value].filter(v => v != null && v !== '').map(v => String(translate(v)).replaceAll(VERBATIM, '')))].join(': ');
+      const value = item.kind === 'choice' ? item.options?.find(option => option.value === item.value)?.text ?? item.text : item.kind === 'field' ? item.value && verbatim(item.value) : item.kind === 'slider' ? item.value : item.detail;
+      const label = [...new Set([item.label || item.text, value, item.record, item.grade && 'Best grade ' + item.grade].filter(v => v != null && v !== '').map(v => String(translate(v)).replaceAll(VERBATIM, '')))].join(': ');
       if (el.textContent !== label && tag !== 'input') el.textContent = label;
       el.setAttribute('aria-label', label || item.id || 'Control');
       if (interactive) {
@@ -472,10 +475,7 @@ export class GameUi {
     });
     for (const [id, el] of old) if (!live.has(id)) el.remove();
     // Read in the order they are drawn: one kept from the screen before may stand anywhere.
-    const focused = this.access.contains(document.activeElement) ? document.activeElement : null;
-    let next = this.access.firstElementChild;
-    for (const el of placed) if (el === next) next = el.nextElementSibling; else this.access.insertBefore(el, next);
-    if (focused && focused !== document.activeElement) focused.focus({ preventScroll: true });
+    putInOrder(this.access, placed, document.activeElement);
   }
 }
 export const gameUi = new GameUi();

@@ -2,6 +2,7 @@
 // centre-screen announcements, hit and damage feedback, and progress that is saved, such as
 // finishing training. The simulation only reports events; this decides what the player sees
 // and hears.
+import { callsign } from './i18n.mjs';
 import { session } from './session.mjs';
 import { isTouch, pad } from './dom.mjs';
 import { tutorialKey, writeSetting } from './settings-store.mjs';
@@ -224,7 +225,7 @@ function tell(events, audio) {
       if (event.stage === 'collect') {
         audio.play({ type: 'repair', complete: true });
         const collector = session.onlineRun ? session.sim.players?.find(player => player.id === event.playerId) : null;
-        announce('ANTIBODY CACHE SECURED', collector && collector.id !== session.sim.player.id ? 'COLLECTED BY ' + (collector.name || 'TEAMMATE').toUpperCase() : 'SUIT PATCHED · MAGAZINE FULL · +1 GRENADE · +250', 2.2, 'good');
+        announce('ANTIBODY CACHE SECURED', collector && collector.id !== session.sim.player.id ? 'COLLECTED BY ' + (callsign(collector.name) || 'Teammate').toUpperCase() : 'SUIT PATCHED · MAGAZINE FULL · +1 GRENADE · +250', 2.2, 'good');
       }
     }
     // A special the suit holds went off: its mark in the HUD lights up.

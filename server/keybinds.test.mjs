@@ -33,3 +33,9 @@ test('controller bindings: held and pressed from raw masks, swaps, Menu reserved
   resetPadBinds();
   assert.equal(padButtonOf('jump'), 0);
 });
+
+test('each boost on offer is taken from its own side, and the branches of the junction from theirs', async () => {
+  const { PAD_ARROWS, choicePad } = await import('../dist/keybinds.mjs');
+  assert.deepEqual(choicePad(['arc', 'fury', 'luck']).map(way => PAD_ARROWS[way]), ['←', '↑', '→'], 'side by side: left, middle, right');
+  assert.deepEqual(choicePad(null).map(way => PAD_ARROWS[way]), ['←', '→', '↑'], 'Amber left, Teal right, magazines up');
+});

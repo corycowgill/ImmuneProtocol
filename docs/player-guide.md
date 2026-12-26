@@ -79,7 +79,7 @@ Pathogens think for themselves. They see and hear you, remember where you were, 
 
 **Surges.** In Arterial Junction each wave comes as three surges, the last the biggest. Clear the field and the next one is five seconds away, enough to reload and mend a node; leave some alive and it comes about fifteen seconds after the last arrival. The time left shows under the wave counter. Endless in the same arena keeps one unbroken, larger stream.
 
-**Boosts.** At every pause in a mission three cards open under the wave counter: after each wave but the last, and once at the start of Capillary Junction (whose breaks have supplies of their own) and Heart Valve. Take one with **1**, **2** or **3**, the D-pad (left, right, up) or a tap; it lasts until the mission ends. The cards close by themselves after eight seconds, and the fight goes on without one if you ignore them. Every offer holds at least two specials that you do not have yet, never a card that would do nothing for your weapon or this mission, and never the same cards twice running.
+**Boosts.** At every pause in a mission three cards open under the wave counter: after each wave but the last, and once at the start of Capillary Junction (whose breaks have supplies of their own) and Heart Valve. Take one with **1**, **2** or **3**, the D-pad (left, up, right: each card from its own side) or a tap; it lasts until the mission ends. The cards close by themselves after eight seconds, and the fight goes on without one if you ignore them. Every offer holds at least two specials that you do not have yet, never a card that would do nothing for your weapon or this mission, and never the same cards twice running.
 
 | Special | What it does |
 | --- | --- |

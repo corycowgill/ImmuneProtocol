@@ -35,9 +35,11 @@ function paneHeight(ui, nodes, r, label) {
   const content = nodes.filter(Boolean).reduce((sum, node, i) => sum + ui.height(node, inner) + (i ? 12 : 0), 0);
   return Math.min(r.h, content + (label ? 61 : padY * 2));
 }
-// The way back, its words ending on the page's right margin. Wide enough in every language.
+// Wide enough in every language.
+const headButtonWidth = (ui, label, icon) => Math.ceil(ui.measure(upper(label), 14, 700) + label.length * .5 + (icon ? 31 : 0) + 26);
+// The way back, its words ending on the page's right margin.
 function backButton(ui, area, label, icon) {
-  const w = Math.max(76, Math.ceil(ui.measure(upper(label), 14, 700) + label.length * .5 + (icon ? 31 : 0) + 26));
+  const w = Math.max(76, headButtonWidth(ui, label, icon));
   ui.add(button('@back', label, { variant: 'ghost', ...(icon ? { icon } : {}) }), { x: area.x + area.w - w + 12, y: area.y, w, h: 44 });
 }
 
@@ -73,12 +75,12 @@ export function buildUiScreen(model, size, safe, state, measure) {
   else if (model.id === 'armory-dialog' && model.slots) buildArmory(ui, model, area, state);
   else buildDialog(ui, model, area, full, size, state, measure);
   if (state.popup) {
-    const popup = state.popup, start = ui.draw.length, pw = Math.min(620, area.w), px = (w - pw) / 2;
+    const popup = state.popup, start = ui.draw.length, pw = Math.min(620, area.w), px = (w - pw) / 2, closeW = Math.max(100, headButtonWidth(ui, 'Close', 'close'));
     ui.add({ kind: 'panel', color: '#05090ef5', border: '#0000' }, full);
-    const title = heading(popup.label || 'Choose an option', 30), th = ui.height(title, pw - 110), contentY = top + th + 30;
-    ui.add(title, { x: px, y: top + 8, w: pw - 110, h: th });
+    const title = heading(popup.label || 'Choose an option', 30), th = ui.height(title, pw - closeW - 10), contentY = top + th + 30;
+    ui.add(title, { x: px, y: top + 8, w: pw - closeW - 10, h: th });
     ui.hits.length = 0; ui.panes.length = 0;
-    ui.add(button('@close-popup', 'Close', { icon: 'close', variant: 'ghost' }), { x: px + pw - 100, y: top, w: 100, h: 44 });
+    ui.add(button('@close-popup', 'Close', { icon: 'close', variant: 'ghost' }), { x: px + pw - closeW, y: top, w: closeW, h: 44 });
     const options = popup.body?.map(polish) ?? popup.options.map((o, index) => button('@option:' + index, o.text, { selected: o.value === popup.value, disabled: o.disabled, grade: o.grade, record: o.record, height: o.record ? 64 : undefined }));
     pane(ui, 'popup', options, { x: px, y: contentY, w: pw, h: Math.max(40, h - bottom - contentY) });
     scene.accessDraw = ui.draw.slice(start);
@@ -228,7 +230,10 @@ function buildDialog(ui, model, area, full, size, state, measure) {
     if (!phone) { const sideW = Math.min(220, r.w * .24); pane(ui, 'sidebar', sidebar, { ...r, w: sideW }, 'Operations'); content = { ...r, x: r.x + sideW + 20, w: r.w - sideW - 20 }; }
     else { ui.add({ kind: 'choice', id: '@sidebar', action: '@sidebar', text: model.selection, value: '', options: model.sidebar.map(n => ({ value: n.action, text: n.text, disabled: n.disabled, grade: n.grade, record: n.record })), label: '' }, { ...r, h: 48 }); content.y += 60; content.h -= 60; }
     // Why the last deployment came to nothing, above whichever page is open.
-    if (model.notice) { ui.add(text(model.notice.text, 13, '#ffca96'), { x: content.x, y: content.y, w: content.w, h: 36 }); content.y += 44; content.h -= 44; }
+    if (model.notice) {
+      const notice = text(model.notice.text, 13, '#ffca96'), noticeH = ui.height(notice, content.w);
+      ui.add(notice, { x: content.x, y: content.y, w: content.w, h: noticeH }); content.y += noticeH + 10; content.h -= noticeH + 10;
+    }
     const briefing = model.briefing.map(polish).map(n => n.kind === 'image' ? { ...n, height: short ? 96 : 230, cover: true, caption: short ? model.briefing[1]?.text : undefined } : n).filter((n, i) => !short || i !== 1).map(n => short && n.kind === 'text' ? { ...n, size: 13 } : n), config = model.configuration.map(polish);
     if (w >= 1100) { const cw = (content.w - 20) * .48; pane(ui, 'body', briefing, { ...content, w: cw }, 'Mission briefing'); pane(ui, 'configuration', config, { ...content, x: content.x + cw + 20, w: content.w - cw - 20 }, 'Deployment setup'); }
     else { const views = [{ id: 'briefing', text: 'Briefing', body: briefing }, { id: 'configuration', text: 'Loadout', body: config }], current = selectedView(model, state, views); tabsFor(ui, views, current.id, content, full); pane(ui, 'body', current.body, { ...content, y: content.y + 54, h: Math.max(35, content.h - 54) }); }

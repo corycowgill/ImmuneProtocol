@@ -10,7 +10,7 @@ import { ACHIEVEMENT_BY_ID, rewardFor } from './achievements.mjs';
 import { session } from './session.mjs';
 import { byId, setText } from './dom.mjs';
 import { gameUi } from './ui-browser.mjs';
-import { LANGUAGES, LANGUAGE_EVENT, language } from './i18n.mjs';
+import { LANGUAGES, LANGUAGE_EVENT, callsign, language } from './i18n.mjs';
 import { askLanguage, chooseLanguage } from './language.mjs';
 import { COOP_SUITS, SUITS, SUIT_EVENT, savedSuit, saveSuit } from './suits.mjs';
 import { askView, savedView, viewChosen, viewName } from './view-choice.mjs';
@@ -48,11 +48,13 @@ const lastPlayed = at => {
   try { return 'Last deployed ' + new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch { return ''; }
 };
 
+// The name the game gave ("Operator 2") is in the player's language; one of their own stays as typed.
+const shownName = name => /^Operator( \d+)?$/.test(name) ? name : callsign(name);
 // What ui-bindings shows for a profile card and the header chip.
 export function profileCardData(profile) {
   const s = profiles.summary(profile.id);
   return {
-    name: profile.name, src: emblemSrc(profile.emblem), color: profileColor(profile), active: profile.id === profiles.active?.id,
+    name: shownName(profile.name), src: emblemSrc(profile.emblem), color: profileColor(profile), active: profile.id === profiles.active?.id,
     stats: [s.secured + '/' + s.missions + ' missions', s.achievements + '/' + s.totalAchievements + ' achievements', s.points + ' G'],
     detail: (s.best ? 'Best ' + Math.round(s.best).toLocaleString() + ' · ' : '') + lastPlayed(profile.lastPlayed),
   };
@@ -61,7 +63,7 @@ export function profileCardData(profile) {
 function render() {
   const active = profiles.active;
   setText(byId('profile-chip-name'), active?.name ?? 'Operator');
-  byId('profile-open').setAttribute('aria-label', 'Operator: ' + (active?.name ?? '') + '. Switch or manage operators');
+  byId('profile-open').setAttribute('aria-label', 'Switch or manage operators: ' + shownName(active?.name ?? ''));
   list.replaceChildren(...profiles.profiles.map(profile => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -70,7 +72,7 @@ function render() {
     button.setAttribute('aria-checked', String(profile.id === active?.id));
     const card = profileCardData(profile);
     const title = document.createElement('strong');
-    title.textContent = profile.name;
+    title.textContent = shownName(profile.name);
     const detail = document.createElement('span');
     detail.textContent = card.stats.join(' · ') + '. ' + card.detail;
     button.append(title, detail);
@@ -85,8 +87,7 @@ function render() {
     button.setAttribute('aria-checked', String(emblem.id === active?.emblem));
     const reward = rewardFor('emblem', emblem.id), lockedEmblem = reward && !achievements.hasReward('emblem', emblem.id) && emblem.id !== active?.emblem;
     button.disabled = !!lockedEmblem;
-    button.setAttribute('aria-label', emblem.name + ' emblem' + (lockedEmblem ? ', locked: earn ' + ACHIEVEMENT_BY_ID[reward.achievement].name : ''));
-    if (lockedEmblem) button.title = 'Earn ' + ACHIEVEMENT_BY_ID[reward.achievement].name;
+    if (lockedEmblem) button.title = 'Locked · Earn “' + ACHIEVEMENT_BY_ID[reward.achievement].name + '”';
     const image = document.createElement('img');
     image.src = emblem.src;
     image.alt = '';
@@ -104,7 +105,6 @@ function render() {
     button.dataset.suit = id;
     button.setAttribute('role', 'radio');
     button.setAttribute('aria-checked', String(id === worn));
-    button.setAttribute('aria-label', SUITS[id].name + ' suit, ' + SUITS[id].archetype);
     const image = document.createElement('img');
     image.src = 'assets/suits/helmets/' + id + '.webp?v=meshy-1';
     image.alt = '';
@@ -122,7 +122,7 @@ function render() {
   newButton.disabled = !profiles.canCreate;
   setText(byId('profile-new-detail'), profiles.canCreate ? 'Start a fresh save on this device' : 'Up to ' + MAX_PROFILES + ' operators per device');
   deleteButton.hidden = profiles.profiles.length <= 1;
-  setText(done, active && active.name.length <= 10 ? 'Continue as ' + active.name : 'Continue');
+  setText(done, active && active.name.length <= 10 ? 'Continue as ' + shownName(active.name) : 'Continue');
 }
 
 export function switchProfile(id) {

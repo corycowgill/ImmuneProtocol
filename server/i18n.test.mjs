@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { LANGUAGES, preferredLanguage, translate, useLocale } from '../dist/i18n.mjs';
+import { LANGUAGES, callsign, preferredLanguage, translate, upper, useLocale } from '../dist/i18n.mjs';
 import { lines } from '../dist/ui-core.mjs';
 
 const SAMPLE = {
@@ -158,6 +158,18 @@ test('a callsign keeps its spelling and only the remark after it is translated',
   assert.equal(translate('Bertram (you)'), 'Bertram (du)');
   assert.equal(translate('Ready (you)'), 'Ready (du)');
   assert.equal(translate('Bertram (away)'), 'Bertram (away)');
+  useLocale('en', null);
+});
+
+test('a callsign made of a word the game knows stays as typed, alone and inside a longer line', () => {
+  useLocale('es', { strings: { Tiger: 'Tigre', 'BLUE VALVE': 'VÁLVULA AZUL' }, templates: { 'REVIVING {0}': 'REANIMANDO A {0}', '{0} VALVE': 'VÁLVULA {0}' } });
+  const plain = text => text.replaceAll('\u2060', '');
+  assert.equal(translate('Tiger'), 'Tigre', 'the weapon finish');
+  assert.equal(plain(translate(callsign('Tiger'))), 'Tiger');
+  assert.equal(plain(upper(callsign('Tiger'))), 'TIGER');
+  assert.equal(plain(translate('REVIVING ' + callsign('Tiger').toUpperCase())), 'REANIMANDO A TIGER');
+  assert.equal(plain(translate('REVIVING ' + callsign('Blue Valve').toUpperCase())), 'REANIMANDO A BLUE VALVE');
+  assert.equal(callsign(undefined) || 'Teammate', 'Teammate');
   useLocale('en', null);
 });
 

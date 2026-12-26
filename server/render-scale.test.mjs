@@ -414,3 +414,22 @@ test('recorded: a slow card is brought to its screen\'s rate, and a hopeless one
   const sinking = automatic(), [first] = replay(sinking, frames('drowning').slice(0, 6));
   assert.ok(first?.[0] <= .8, `${first}`);
 });
+
+test('a computer once found too slow leaves Low as soon as its graphics card has time to spare, and does not swing', async () => {
+  const kept = new Map();
+  globalThis.localStorage = { get length() { return kept.size; }, key: i => [...kept.keys()][i] ?? null, getItem: key => kept.get(key) ?? null, setItem: (key, value) => { kept.set(key, String(value)); }, removeItem: key => { kept.delete(key); } };
+  const { World } = await import('../dist/world.mjs'), { pictureKey } = await import('../dist/settings-store.mjs');
+  // The marks one timing leaves: `least` is the card's own part of a frame, `most` the whole of it.
+  const judged = (low, quality, least, most, renderScale = { step: 1, plan: [{}, {}], scale: .5, floor: .5 }) => {
+    kept.set(pictureKey, JSON.stringify({ pixels: 921600, step: 0, low }));
+    World.prototype.judgeCard.call({ quality, renderScale, canvas: { width: 1280, height: 720 } }, least, most);
+    return readPicture(kept.get(pictureKey))?.low;
+  };
+  assert.ok(!judged(true, 'low', .2, 4.5), 'a fast card, though the processor takes its usual share');
+  assert.ok(judged(true, 'low', 5, 6), 'a card that only just draws Low stays there');
+  assert.ok(judged(true, 'low', 3, 14), 'and so does a computer whose processor is the slow part');
+  assert.ok(judged(false, 'high', 26, 28), 'the leanest plan at twice its time: Low from the next visit on');
+  for (const least of [2, 4, 12, 24]) assert.ok(!judged(false, 'high', least, least + 4), 'anything faster keeps the full picture: ' + least);
+  assert.ok(!judged(false, 'high', 26, 28, { step: 0, plan: [{}, {}], scale: 1, floor: .5 }), 'with leaner plans still to try');
+  delete globalThis.localStorage;
+});

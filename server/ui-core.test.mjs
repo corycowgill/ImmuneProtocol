@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { UiLayout, UiPointers, fitLine, menuZoom, lines, spacing, inside, intersect, hitTest, nextFocus, rangeValue, stickValue } from '../dist/ui-core.mjs';
+import { useLocale, verbatim } from '../dist/i18n.mjs';
 import { buildUiScreen } from '../dist/ui-screens.mjs';
 import { GameUi } from '../dist/ui-browser.mjs';
 import { CanvasUiRenderer } from '../dist/ui-renderer.mjs';
@@ -179,6 +180,80 @@ test('a label with a line too many is made a little smaller before it is cut sho
   assert.equal(drawn[0].size, 15, 'what fits keeps its size');
 });
 
+test('why a mission did not start is told in whole, above the briefing', () => {
+  const words = 'Could not initialize 3D graphics. Try a browser with WebGL 2 and hardware acceleration enabled.';
+  const dialog = { id: 'mission-dialog', type: 'dialog', title: 'Deployment', selection: 'Artery', sidebar: [btn('artery')], body: [], footer: [btn('deploy')],
+    briefing: [{ kind: 'image', src: 'a' }, { kind: 'heading', text: 'Artery', size: 20 }, { kind: 'text', text: 'Defend' }], configuration: [btn('gear')] };
+  for (const [w, h] of [[320, 568], [390, 664], [844, 390], [960, 540], [1280, 720]]) {
+    const scene = buildUiScreen({ ...dialog, notice: { kind: 'text', text: words } }, { w, h }, safe, state(), measure);
+    const told = scene.draw.find(item => item.text === words), where = w + 'x' + h;
+    assert.ok(told.rect.h >= lines(words, told.rect.w, measure, 13).length * 13 * 1.35, where);
+    for (const { rect: r } of [...scene.panes, ...scene.hits]) { const o = intersect(r, told.rect); assert.ok(o.w <= 0 || o.h <= 0, where); }
+  }
+});
+
+test('a picker names its way out in one line', () => {
+  useLocale('de', { strings: { Close: 'Schließen' }, templates: {} });
+  const popup = { id: '@sidebar', value: '', options: [{ value: 'a', text: 'Artery' }] };
+  const close = buildUiScreen({ id: 'x', type: 'dialog', title: 'X', body: [] }, { w: 390, h: 664 }, safe, { ...state(), popup }, measure).hits.find(hit => hit.id === '@close-popup');
+  // Past the cross and the button's own margins (ui-renderer.mjs).
+  assert.ok(measure('SCHLIESSEN', 15) <= close.rect.w - 31 - 12, close.rect.w);
+  useLocale('en', null);
+});
+
+// Just enough of a page for the list a screen reader goes through. Taking an element out of the page,
+// if only to put it elsewhere, takes the focus from it.
+function listPage() {
+  const page = { activeElement: null };
+  class Element {
+    constructor(tag) { Object.assign(this, { tagName: tag.toUpperCase(), dataset: {}, style: {}, list: [], attributes: {}, textContent: '' }); }
+    get children() { return this.list; }
+    get firstElementChild() { return this.list[0] ?? null; }
+    get nextElementSibling() { return this.parent.list[this.parent.list.indexOf(this) + 1] ?? null; }
+    setAttribute(name, value) { this.attributes[name] = value; }
+    append(el) { this.insertBefore(el, null); }
+    remove() { this.parent?.list.splice(this.parent.list.indexOf(this), 1); this.parent = null; if (page.activeElement === this) page.activeElement = null; }
+    insertBefore(el, next) { el.remove(); this.list.splice(next ? this.list.indexOf(next) : this.list.length, 0, el); el.parent = this; }
+  }
+  page.createElement = tag => new Element(tag);
+  return page;
+}
+const listed = (page, draw, hits = []) => {
+  const ui = new GameUi();
+  ui.access = page.list ??= page.createElement('section');
+  ui.model = { type: 'dialog', title: 'Report' };
+  ui.scene = { draw: draw.map(item => ({ rect: rect(), ...item })), hits };
+  globalThis.document = page;
+  try { ui.syncAccess(); } finally { delete globalThis.document; }
+  return ui.access.children.map(el => el.attributes['aria-label']);
+};
+const say = text => ({ kind: 'text', text });
+
+test('a screen reader goes through a screen in the order it is drawn, whatever stood there before', () => {
+  const page = listPage();
+  assert.deepEqual(listed(page, [say('one'), say('two'), btn('back'), say('three')]), ['Report', 'one', 'two', 'Control back', 'three']);
+  assert.deepEqual(listed(page, [btn('more'), say('four'), btn('back'), { kind: 'grade', text: 'S', label: 'Mission grade', detail: 'S' }, say('five')]),
+    ['Report', 'Control more', 'four', 'Control back', 'Mission grade: S', 'five']);
+  assert.deepEqual(listed(page, [btn('back'), say('six'), btn('more', { grade: 'A' })]), ['Report', 'Control back', 'six', 'Control more: Best grade A']);
+});
+
+test('the control in use keeps the focus while the screen round it is put in order', () => {
+  const page = listPage(), orders = [['a', 'b', 'c', 'd'], ['d', 'c', 'b', 'a'], ['b', 'e', 'a', 'd'], ['e', 'b'], ['a', 'c', 'd', 'b', 'e']];
+  listed(page, orders[0].map(id => btn(id)));
+  const held = page.activeElement = page.list.children.find(el => el.dataset.uiId === 'b');
+  for (const order of [...orders, ...orders.toReversed()]) {
+    assert.deepEqual(listed(page, order.map(id => btn(id))), ['Report', ...order.map(id => 'Control ' + id)]);
+    assert.equal(page.activeElement, held, order.join());
+  }
+});
+
+test('a screen reader hears the interface in the player\'s language, and what they typed as they typed it', () => {
+  useLocale('es', { strings: { Report: 'Informe', Callsign: 'Indicativo', Tiger: 'Tigre', Back: 'Volver', Down: 'Caído' }, templates: {} });
+  const field = { kind: 'field', id: 'name', label: 'Callsign', value: 'Tiger', rect: rect() };
+  assert.deepEqual(listed(listPage(), [{ kind: 'heading', text: 'INFORME' }, btn('back', { text: 'Back' }), { kind: 'node', text: verbatim('Tiger'), detail: 'Down' }], [field]), ['Informe', 'Volver', 'Tiger: Caído', 'Indicativo: Tiger']);
+  useLocale('en', null);
+});
+
 function controllerUi() {
   const ui = new GameUi(), actions = [];
   ui.active = true; ui.model = { type: 'dialog', id: 'settings-dialog', defaultFocus: 'a' };
@@ -313,7 +388,8 @@ test('the boost cards fit every screen in every language, clear of the crosshair
   const marks = SPECIAL_BOOSTS.map(id => ({ name: BOOSTS[id].name, icon: BOOSTS[id].icon, color: BOOSTS[id].color, rank: 1, pulse: 0 }));
   for (const language of ['en', 'es', 'de', 'fr', 'zh', 'zh-TW', 'hi']) {
     const words = language === 'en' ? {} : JSON.parse(readFileSync(new URL('../dist/locales/' + language + '.json', import.meta.url))).strings, say = text => words[text] ?? text;
-    for (const [size, touch] of [[{ w: 844, h: 390 }, true], [{ w: 390, h: 844 }, true], [{ w: 667, h: 375 }, true], [{ w: 360, h: 740 }, true], [{ w: 960, h: 540 }, false], [{ w: 1280, h: 720 }, false], [{ w: 1920, h: 1080 }, false]])
+    // (667x375 without touch controls: a phone with a gamepad.)
+    for (const [size, touch] of [[{ w: 844, h: 390 }, true], [{ w: 390, h: 844 }, true], [{ w: 667, h: 375 }, true], [{ w: 667, h: 375 }, false], [{ w: 360, h: 740 }, true], [{ w: 960, h: 540 }, false], [{ w: 1024, h: 768 }, false], [{ w: 1280, h: 720 }, false], [{ w: 1920, h: 1080 }, false]])
       for (const lanes of size.w >= 960 ? [[], [{ text: 'AMBER 0' }, { text: 'TEAL 0' }]] : [[]]) for (const offer of offers) for (const squad of [undefined, [mate('Bo'), mate('Commander Ada')]]) {
         const cards = offer.map(id => ({ id, detail: say(BOOSTS[id].detail), icon: BOOSTS[id].icon, color: BOOSTS[id].color }));
         const supply = offer.map((id, i) => btn('supply:' + id, { text: say(BOOSTS[id].name), key: touch ? '' : String(i + 1) }));
@@ -335,6 +411,36 @@ test('the boost cards fit every screen in every language, clear of the crosshair
         const others = parts(scene).filter(part => part.variant !== 'boost' && !(part.kind === 'panel' && shown.some(hit => intersect(hit.rect, part.rect).w > 1 && intersect(hit.rect, part.rect).h > 1 && part.rect.w > hit.rect.w * 1.02 && part.rect.x < hit.rect.x && part.rect.y < hit.rect.y)));
         for (const part of others) for (const hit of shown) { const o = intersect(part.rect, hit.rect); assert.ok(o.w <= 1 || o.h <= 1, where + ' covers ' + (part.id ?? part.text ?? part.kind)); }
       }
+  }
+});
+
+test('the name of a boost is told in whole between its mark and its key, with a squad beside the cards', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { BOOSTS, SPECIAL_BOOSTS } = await import('../dist/boosts.mjs');
+  // The headline letters are narrow: the longest of these names measure .453 em a letter in the game.
+  const narrow = (s, size = 14, weight = 500) => String(s).length * size * (weight >= 800 ? .455 : .53);
+  for (const language of ['en', 'es', 'de', 'fr']) {
+    const words = language === 'en' ? {} : JSON.parse(readFileSync(new URL('../dist/locales/' + language + '.json', import.meta.url))).strings, say = text => words[text] ?? text;
+    for (const size of [{ w: 1024, h: 768 }, { w: 1280, h: 720 }, { w: 1920, h: 1080 }]) for (const offer of [SPECIAL_BOOSTS.slice(0, 3), SPECIAL_BOOSTS.slice(3)]) {
+      const cards = offer.map(id => ({ id, detail: say(BOOSTS[id].detail), icon: BOOSTS[id].icon, color: BOOSTS[id].color }));
+      const supply = offer.map((id, i) => btn('supply:' + id, { text: say(BOOSTS[id].name), key: String(i + 1) }));
+      const scene = buildUiScreen(combat(size, false, { supply, boost: { cards, taken: null, left: .8 }, squad: [mate('Bo'), mate('Commander Ada')] }), size, safe, state(), narrow);
+      for (const card of scene.hits.filter(hit => hit.variant === 'boost'))
+        assert.ok(narrow(card.text, card.nameSize, 800) <= card.rect.w - card.inset * 2 - card.mark - 8 - 26, [language, size.w, card.text, card.nameSize, card.rect.w].join(' '));
+    }
+  }
+});
+
+test('the marks of the boosts held keep clear of the touch controls and of each other on every phone', () => {
+  const boosts = ['a', 'b', 'c', 'd', 'e', 'f'].map(name => ({ name, icon: 'dash', color: '#fff', rank: 1, pulse: 0 }));
+  for (const [size, touch] of [...screens, [{ w: 360, h: 640 }, true], [{ w: 320, h: 568 }, true], [{ w: 320, h: 568 }, false], [{ w: 390, h: 664 }, true], [{ w: 640, h: 360 }, true], [{ w: 667, h: 375 }, false]]) {
+    const scene = buildUiScreen(combat(size, touch, { boosts }), size, safe, state(), measure), where = JSON.stringify(size) + touch;
+    const marks = scene.draw.filter(item => item.kind === 'boost');
+    assert.equal(marks.length, boosts.length);
+    for (const [i, { rect: r }] of marks.entries()) {
+      assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= size.w && r.y + r.h <= size.h, where);
+      for (const other of [...parts(scene), ...marks.slice(0, i)]) { const o = intersect(r, other.rect); assert.ok(o.w <= 1 || o.h <= 1, where + ' mark ' + i + ' lies on ' + (other.id ?? other.kind)); }
+    }
   }
 });
 

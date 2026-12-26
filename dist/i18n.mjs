@@ -108,7 +108,8 @@ function fill(template, captures, depth, upper) {
 
 // The translation of `text`, or null when it cannot be placed.
 function lookup(text, depth = 0) {
-  if (!table || depth > MAX_DEPTH) return null;
+  // (A name inside a longer line, "REVIVING TIGER", is marked as well.)
+  if (!table || depth > MAX_DEPTH || text.startsWith(VERBATIM)) return null;
   const direct = table.strings.get(text);
   if (direct !== undefined) return direct;
   const trimmed = text.trim();
@@ -203,6 +204,8 @@ function knownTail(text, depth) {
 // invisible.
 export const VERBATIM = '\u2060';
 export const verbatim = text => VERBATIM + text;
+// A player's name as typed, whatever words it is made of: "Tiger" is no weapon finish.
+export const callsign = name => name ? verbatim(name) : '';
 
 // The text in the current language (or unchanged). Safe to call on text that is already translated.
 export function translate(text) {

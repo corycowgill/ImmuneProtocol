@@ -1,3 +1,4 @@
+import { callsign } from './i18n.mjs';
 import { CHAIN_SECONDS } from './score.mjs';
 
 // Plain HUD data the game hands straight to the canvas interface, without going through the
@@ -142,7 +143,7 @@ export function scoreSnapshot(previous, sim, online, language, translate) {
       const player = i < count ? squad[i] : sim;
       const row = previous.rows[i];
       if (row.score !== Math.round(player.score ?? 0) || row.kills !== (player.kills ?? 0) ||
-          (i < count && (row.name !== (player.name || 'Player') || row.self !== (player.id === sim.player.id)))) {
+          (i < count && (row.name !== (callsign(player.name) || 'Player') || row.self !== (player.id === sim.player.id)))) {
         unchanged = false;
         break;
       }
@@ -152,7 +153,7 @@ export function scoreSnapshot(previous, sim, online, language, translate) {
   const rows = [];
   for (let i = 0; i <= count; i++) {
     const player = i < count ? squad[i] : sim;
-    const name = i < count ? player.name || 'Player' : count ? 'Team' : 'Score';
+    const name = i < count ? callsign(player.name) || 'Player' : count ? 'Team' : 'Score';
     const score = Math.round(player.score ?? 0), kills = player.kills ?? 0;
     rows.push({ name, score, kills, points: score.toLocaleString(),
       killLabel: kills === 1 ? '1 kill' : kills + ' kills',

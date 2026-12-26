@@ -5,7 +5,7 @@
 // hudFeed, which the canvas interface lays out and draws (ui-combat.mjs).
 import { radarSnapshot } from './radar.mjs';
 import { hudFeed, scoreSnapshot, keycap, hitMarks, LOW_SUIT } from './hud-feed.mjs';
-import { language, translate } from './i18n.mjs';
+import { callsign, language, translate } from './i18n.mjs';
 import { grippedBy } from './grip-phage.mjs';
 import './interface-setup.mjs';
 import { JUNCTION_INLETS, RULES } from './simulation.mjs';
@@ -235,7 +235,7 @@ function drawNodes() {
 // The other suits still in the match.
 const allies = sim => session.onlineRun ? (sim.players ?? []).filter(player => player.id !== sim.player.id && player.linked !== false) : [];
 const allyColor = ally => SUITS[ally.suit]?.accent ?? '#b2e8ff';
-const allyName = ally => ally.name || 'Teammate';
+const allyName = ally => callsign(ally.name) || 'Teammate';
 function drawSquad() {
   hudFeed.squad = allies(session.sim).map(ally => ({ id: ally.id, name: allyName(ally), health: ally.downed ? 0 : Math.ceil(ally.health),
     downed: !!ally.downed, revived: ally.downed ? ally.reviveProgress ?? 0 : 0, color: allyColor(ally) }));
@@ -438,7 +438,7 @@ export function drawPlayerScores(results, complete) {
     const name = document.createElement('dt');
     const score = document.createElement('dd');
     const kills = player.kills ?? 0;
-    name.textContent = (player.name || 'Player') + (player.id === session.sim.player.id ? ' (you)' : '');
+    name.textContent = (callsign(player.name) || 'Player') + (player.id === session.sim.player.id ? ' ' + translate('(you)') : '');
     const detail = document.createElement('small');
     detail.className = 'campaign-node-detail';
     const campaignTotal = totals.get(player.id);
@@ -546,9 +546,9 @@ function drawPrompt() {
   const callKey = isTouch && !session.usingGamepad ? 'TAP REPAIR' : 'PRESS ' + press('repair');
   const watching = session.world?.spectate && sim.players?.find(other => other.id === session.world.spectate);
   if (player.downed) prompt = reviveProgress > 0 ? 'BEING REVIVED · ' + Math.floor(reviveProgress * 100) + '%'
-    : watching ? 'WATCHING ' + (watching.name || 'TEAMMATE').toUpperCase() + ' · ' + callKey + ' TO CALL FOR HELP'
+    : watching ? 'WATCHING ' + allyName(watching).toUpperCase() + ' · ' + callKey + ' TO CALL FOR HELP'
       : 'DOWN · ' + callKey + ' TO CALL FOR HELP';
-  else if (revive) prompt = sim.repairing ? 'REVIVING ' + (revive.name || 'TEAMMATE').toUpperCase() : repairKey + ' TO REVIVE ' + (revive.name || 'TEAMMATE').toUpperCase();
+  else if (revive) prompt = sim.repairing ? 'REVIVING ' + allyName(revive).toUpperCase() : repairKey + ' TO REVIVE ' + allyName(revive).toUpperCase();
   else if (repairing && gash && repairingNode === gash) prompt = 'SEALING GASH';
   else if (gash && sim.nearGash) {
     const sealed = Math.floor(100 * (1 - gash.sealRemaining / gash.sealRequired));
@@ -743,7 +743,7 @@ function markField() {
     const label = enemy || ping.kind === 'enemy' ? (ping.enemyName || PATHOGEN_NAMES.get(ping.enemyType) || 'Enemy').toUpperCase()
       : node ? 'DEFEND ' + node.name.toUpperCase() : 'GO HERE';
     targets.push({ kind: 'ping', id: 'ping' + ping.id, x: at.x, y: (at.y ?? 0) + (enemy ? (enemy.radius ?? 1) + .7 : node ? 1.9 : 1.1), z: at.z, label,
-      detail: ping.playerId === sim.player.id ? 'YOUR PING' : (ping.name || 'TEAMMATE').toUpperCase(), color: SUITS[ping.suit]?.accent, priority: 75 });
+      detail: ping.playerId === sim.player.id ? 'YOUR PING' : allyName(ping).toUpperCase(), color: SUITS[ping.suit]?.accent, priority: 75 });
   }
   for (const target of fieldTargets(targets, sim.player, compact)) {
     const distance = metres(target);

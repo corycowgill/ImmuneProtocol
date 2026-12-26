@@ -565,7 +565,8 @@ export class CanvasUiRenderer {
         // The value in the interface's own face, with tabular figures so it does not jitter while dragged.
         this.figures(item.display ?? String(item.value), { x: r.x + 14, y: y + 5, w: r.w - 28, h: 18 }, 13, t.paper, 600);
       } else {
-        this.label(kind === 'choice' ? (item.options?.find(o => o.value === item.value)?.text ?? item.text) : String(item.value || item.placeholder || ''), { x: r.x + 12, y, w: r.w - (kind === 'choice' ? 45 : 24), h: box.h }, 14, kind === 'field' && !item.value ? t.muted : t.paper, 500);
+        // What a player typed is never translated.
+        this.label(kind === 'choice' ? (item.options?.find(o => o.value === item.value)?.text ?? item.text) : item.value ? verbatim(item.value) : String(item.placeholder || ''), { x: r.x + 12, y, w: r.w - (kind === 'choice' ? 45 : 24), h: box.h }, 14, kind === 'field' && !item.value ? t.muted : t.paper, 500);
         if (kind === 'choice') this.icon('down', { x: r.x + r.w - 29, y: y + 14, w: 17, h: 17 }, t.muted);
       }
       return;
@@ -1044,7 +1045,7 @@ export class CanvasUiRenderer {
     const tags = [item.you ? translate('YOU') : null, item.host ? translate('HOST') : null].filter(Boolean).join(' · ');
     if (tags) this.text(tags, { x: r.x + 16, y: r.y + 11, w: r.w - 32, h: 14 }, 10, accent, 700, 'left', 1, 1.2, 'mono', 1.2);
     // A callsign is shown as typed, never translated.
-    this.text(verbatim(upper(item.name)), { x: r.x + 16, y: r.y + (tags ? 27 : 16), w: r.w - 32, h: 28 }, 26, t.paper, 800, 'left', 1, 1.04);
+    this.text(upper(verbatim(item.name)), { x: r.x + 16, y: r.y + (tags ? 27 : 16), w: r.w - 32, h: 28 }, 26, t.paper, 800, 'left', 1, 1.04);
     this.text(upper(item.suit), { x: r.x + 16, y: r.y + (tags ? 56 : 46), w: r.w - 32, h: 16 }, 11, t.muted, 600, 'left', 1, 1.2, 'body', 1.2);
     const state = { ready: ['READY', t.green, '#c8f79426'], preparing: ['NOT READY', '#ffc46b', '#ffc46b1a'], reconnecting: ['RECONNECTING', t.hot, '#ff957e1f'] }[item.state] ?? ['', t.muted, '#0000'];
     const chip = { x: r.x + 16, y: r.y + r.h - 30, w: r.w - 32, h: 20 };
