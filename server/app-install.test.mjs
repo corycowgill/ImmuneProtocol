@@ -98,7 +98,7 @@ async function installed() {
     if (!stores.has(which)) stores.set(which, new Map());
     const held = stores.get(which);
     return { match: async target => held.get(name(target))?.clone(), put: async (target, response) => { held.set(name(target), response); },
-      delete: async target => held.delete(name(target)), keys: async () => [...held.keys()].map(url => ({ url })),
+      delete: async target => held.delete(name(target)), keys: async (target, { ignoreSearch = false } = {}) => [...held.keys()].filter(url => !target || url === name(target) || ignoreSearch && url.split('?')[0] === name(target).split('?')[0]).map(url => ({ url })),
       addAll: async targets => { for (const target of targets) held.set(name(target), await fetch(target)); } };
   };
   const scope = { location: new URL(base + 'sw.js'), addEventListener: (type, listener) => { listeners[type] = listener; }, skipWaiting() {}, clients: { claim() {} }, fetch };
@@ -226,6 +226,62 @@ test('new code asks for the rebuilt model under its new address, and the old one
   assert.equal(await world.get('c', 'assets/suit.glb?v=2'), 'new suit');
   await world.keep('c', ['assets/suit.glb?v=2', 'assets/tissue.webp']);
   assert.deepEqual(await world.held(assets), { 'assets/suit.glb?v=2': 'new suit', 'assets/tissue.webp': 'tissue' });
+});
+
+test('files that a launch does not name follow the deploy too, and the page has one address in the copy', async () => {
+  const world = await installed(), code = await world.stores.get('immune-protocol-code-v1');
+  world.site['viewer.mjs'] = 'first viewer';
+  await world.visit('a');
+  await world.get('a', 'viewer.mjs');
+  await world.keep('a', ['viewer.mjs']);
+  assert.equal((await world.held())['viewer.mjs'], 'first viewer');
+  // An earlier worker kept the page under every address it was opened with.
+  code.set(world.base + '?join=AB12', new Response('an old page'));
+  world.deploy('second');
+  world.site['viewer.mjs'] = 'second viewer';
+  await world.visit('b');
+  assert.deepEqual(Object.values(await world.held()).filter(body => !body.startsWith('second')), []);
+  assert.ok(!('?join=AB12' in await world.held()) && !('index.html' in await world.held()));
+  world.online = false;
+  for (const address of ['', '?join=AB12', 'index.html', 'index.html?join=AB12']) assert.equal(await world.get('c', address, true), 'second', address);
+  assert.equal(await world.get('c', 'viewer.mjs'), 'second viewer');
+});
+
+test('nothing is added to a copy that may be of another deploy', async () => {
+  const world = await installed();
+  await world.visit('a');
+  const whole = await world.held();
+  world.deploy('second');
+  world.site['viewer.mjs'] = 'second viewer';
+  // The worker was stopped and started again while the page was open: it no longer knows what that runs.
+  await world.start();
+  await world.get('b', 'viewer.mjs');
+  await world.keep('b', ['', ...CODE_FILES, 'viewer.mjs']);
+  assert.deepEqual(await world.held(), whole);
+  // A page of the cached code that needed one more file from the server.
+  world.online = false;
+  await world.get('c', '', true);
+  world.online = true;
+  assert.equal(await world.get('c', 'viewer.mjs'), 'second viewer');
+  await world.keep('c', ['', ...CODE_FILES, 'viewer.mjs']);
+  assert.deepEqual(await world.held(), whole);
+});
+
+test('a page whose code is kept lets go of a model\'s earlier version as soon as it has the new one', async () => {
+  const world = await installed(), assets = 'immune-protocol-assets-v1';
+  world.site['assets/drone.glb'] = 'old drone';
+  world.site['assets/drone.glb?v=2'] = 'new drone';
+  await world.visit('a');
+  await world.get('a', 'assets/drone.glb');
+  world.deploy('second');
+  // Until its menu is up the cached code is still the first deploy's, which needs the old one.
+  await world.get('b', '', true);
+  await world.get('b', 'assets/drone.glb?v=2');
+  assert.deepEqual(Object.keys(await world.held(assets)), ['assets/drone.glb', 'assets/drone.glb?v=2']);
+  await world.visit('c');
+  world.stores.get(assets).delete(world.base + 'assets/drone.glb?v=2');
+  await world.get('c', 'assets/drone.glb?v=2');
+  assert.deepEqual(Object.keys(await world.held(assets)), ['assets/drone.glb?v=2']);
 });
 
 test('the page names its own files once, without films or addresses\' extras', () => {

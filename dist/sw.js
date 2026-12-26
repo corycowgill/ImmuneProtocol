@@ -5,7 +5,7 @@
 //   picked up on the next launch, or all from the cache when offline or the network stalls: one
 //   deploy's modules never meet another's. So the cached code is one deploy's too. The page names its
 //   files when its menu is up (offline-copy.mjs), and only then are they copied, together, out of the
-//   browser's own cache.
+//   browser's own cache; what else an earlier visit left there is brought to the same deploy.
 //   Assets (models, textures, music, sounds, fonts): served from the cache at once, and checked
 //   with the server in the background at most once a day. A rebuilt one has a new address
 //   (asset-versions.mjs), so code only gets the file it was written for; the old one goes when the
@@ -18,6 +18,7 @@ const NETWORK_WAIT = 4000;
 const RECHECK = 24 * 60 * 60 * 1000;
 const FETCHED_AT = 'x-immune-cached-at';
 
+const SHELL = ['./', 'index.html', 'boot.mjs', 'loading.css', 'styles.css'];
 const CODE_TYPES = /\.(?:html|mjs|js|css|json|webmanifest)$/;
 const ASSET_TYPES = /\.(?:glb|webp|png|jpg|svg|woff2|mp3|flac|wav)$/;
 
@@ -25,7 +26,7 @@ self.addEventListener('install', event => {
   // The shell, so a launch with no connection still reaches the loading screen. (Not into the copy an
   // earlier worker made: that is whole, and of another deploy.)
   event.waitUntil(caches.open(CODE)
-    .then(async cache => { if (!await cache.match('./')) await cache.addAll(['./', 'index.html', 'boot.mjs', 'loading.css', 'styles.css']); })
+    .then(async cache => { if (!await cache.match('./')) await cache.addAll(SHELL); })
     .catch(() => {})
     .then(() => self.skipWaiting()));
 });
@@ -49,6 +50,9 @@ self.addEventListener('message', event => {
   if (Array.isArray(event.data?.keep)) event.waitUntil(keep(event.data.keep, event.source?.id));
 });
 
+// The one address a page is kept under, whatever it was opened with ('?join=...', 'index.html').
+const pageAddress = href => href.replace(/[?#].*/, '').replace(/\/index\.html$/, '/');
+
 // Which code each open page (or worker of one) runs: 'cached', 'served', or 'kept' for served code that
 // has been copied into the cache. Not known of a page opened before this worker was last started, or
 // before it was installed.
@@ -64,36 +68,48 @@ async function keep(addresses, page) {
   const runs = running.get(page), served = runs === 'served' || runs === 'kept';
   const urls = addresses.map(address => new URL(address, self.location)).filter(url => url.origin === self.location.origin);
   try {
-    // All of the code or none.
-    const cache = await caches.open(CODE), copies = [];
-    for (const { href, pathname } of urls) {
-      if (!pathname.endsWith('/') && !CODE_TYPES.test(pathname)) continue;
-      if (!served && await cache.match(href)) continue;
-      const response = await browserCopy(href);
-      if (response) copies.push([href, new Response(await response.blob(), response)]);
+    const cache = await caches.open(CODE), held = (await cache.keys()).map(request => request.url), copies = [], gone = [];
+    const shell = SHELL.map(address => new URL(address, self.location).href), first = !runs && held.every(href => shell.includes(href));
+    // All of the code or none; and none beside a copy that may be of another deploy.
+    if (served || first) {
+      const named = urls.filter(({ pathname }) => pathname.endsWith('/') || CODE_TYPES.test(pathname)).map(url => url.href);
+      const take = async (href, response) => { if (response) copies.push([href, new Response(await response.blob(), response)]); };
+      for (const href of named) if (served || !held.includes(href)) await take(href, await browserCopy(href));
+      // What an earlier visit used and this one has not: of this deploy as well, or not at all.
+      if (runs === 'served') for (const href of held) {
+        if (named.includes(href)) continue;
+        const response = pageAddress(href) !== href ? null : await fetch(href, { cache: 'no-cache' });
+        if (response?.ok) await take(href, response);
+        else gone.push(href);
+      }
+      for (const [href, copy] of copies) await cache.put(href, copy);
+      for (const href of gone) await cache.delete(href);
+      running.set(page, 'kept');
     }
-    for (const [href, copy] of copies) await cache.put(href, copy);
-    if (served) running.set(page, 'kept');
     await keepAssets(urls.filter(({ pathname }) => ASSET_TYPES.test(pathname)), served);
   } catch { /* Offline again, or no room left: the rest is tried on another visit. */ }
 }
 
 // One at a time, and only what is missing. `tidy`: without their earlier versions.
 async function keepAssets(urls, tidy) {
-  const cache = await caches.open(ASSETS), held = tidy ? (await cache.keys()).map(request => new URL(request.url)) : [];
-  for (const { href, pathname } of urls) {
+  const cache = await caches.open(ASSETS);
+  for (const { href } of urls) {
     if (!await cache.match(href)) {
       const response = await browserCopy(href);
       if (!response) continue;
       await store(cache, href, response);
     }
-    for (const other of held) if (other.pathname === pathname && other.href !== href) await cache.delete(other.href);
+    if (tidy) await dropEarlier(cache, href);
   }
+}
+
+async function dropEarlier(cache, href) {
+  for (const { url } of await cache.keys(href, { ignoreSearch: true })) if (url !== href) await cache.delete(url);
 }
 
 async function code(request, event) {
   const cache = await caches.open(CODE), launch = request.mode === 'navigate';
-  const copy = () => cache.match(request, { ignoreSearch: launch });
+  const copy = () => cache.match(launch ? pageAddress(request.url) : request);
   // The page this opens, or the worker that a page starts.
   const opens = how => { if (event.resultingClientId) running.set(event.resultingClientId, how); };
   const runs = launch ? undefined : running.get(event.clientId);
@@ -134,8 +150,9 @@ async function cacheFirst(request, event) {
   const cache = await caches.open(ASSETS);
   const cached = await cache.match(request);
   const refresh = () => fetch(request, { cache: 'no-cache' }).then(response => {
-    if (response.ok && response.type === 'basic') return store(cache, request, response.clone()).then(() => response);
-    return response;
+    if (!response.ok || response.type !== 'basic') return response;
+    // (Its earlier version may go once the cached code is this page's, and asks for this one too.)
+    return store(cache, request, response.clone()).then(() => running.get(event.clientId) === 'kept' && dropEarlier(cache, request.url)).then(() => response);
   });
   if (!cached) return refresh();
   const age = Date.now() - Number(cached.headers.get(FETCHED_AT) || 0);
