@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scoreSnapshot, noteHit, hitMarks, bannerEase } from '../dist/hud-feed.mjs';
+import { scoreSnapshot, noteHit, hitMarks, bannerEase, noteKill, fadeRun } from '../dist/hud-feed.mjs';
+import { CHAIN_SECONDS } from '../dist/score.mjs';
 
 test('unchanged solo scores reuse formatted text and refresh on visible changes', () => {
   const sim = { score: 10, kills: 1 };
@@ -70,4 +71,16 @@ test('a banner eases in and out, and with reduced motion is simply there', () =>
   assert.equal(bannerEase(0, 3), 0);
   assert.equal(bannerEase(2.99, 3, true), 1);
   assert.equal(bannerEase(0, 3, true), 0);
+});
+
+test('a run of kills counts and adds up while each comes soon enough, and then starts over', () => {
+  const run = { count: 0, points: 0, left: 0, pop: 0 };
+  noteKill(run, 100);
+  fadeRun(run, CHAIN_SECONDS - .1);
+  noteKill(run, 135);
+  assert.deepEqual([run.count, run.points, run.left, run.pop], [2, 235, CHAIN_SECONDS, 1]);
+  fadeRun(run, CHAIN_SECONDS + .1);
+  assert.deepEqual([run.left, run.pop], [0, 0]);
+  noteKill(run, 55);
+  assert.deepEqual([run.count, run.points], [1, 55]);
 });

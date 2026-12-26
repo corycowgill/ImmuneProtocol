@@ -27,6 +27,8 @@ export const musicVolumeKey = 'immune-protocol.music-volume';
 export const effectsVolumeKey = 'immune-protocol.effects-volume';
 // What this device's graphics card was found to hold (World.keepPicture); shared by every profile.
 export const pictureKey = 'immune-protocol.measured-picture';
+// The best grade in each arena at each difficulty (score.mjs).
+export const gradesKey = 'immune-protocol.mission-grades';
 export const briefingsSeenKey = 'immune-protocol.briefings-seen';
 
 export function readSetting(key) {

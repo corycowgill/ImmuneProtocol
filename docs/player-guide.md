@@ -85,10 +85,10 @@ Pathogens think for themselves. They see and hear you, remember where you were, 
 | --- | --- |
 | Cytotoxic rounds | A critical kill bursts and hurts what is near it. |
 | Antibody arc | Every third hit jumps to the nearest pathogen for 70% of its damage. |
-| Phagocyte | A kill within 4.5 m mends 2 suit integrity. |
+| Phagocyte | A kill within 4.5 m mends 1 suit integrity. |
 | Cytokine pulse | Reloading an empty magazine stuns everything within 6 m. |
 | Lysozyme dash | Dashing through a pathogen burns it and throws it aside. |
-| Complement cascade | Each repair pulse strikes the two pathogens nearest the tissue. |
+| Complement cascade | Each repair pulse strikes the three pathogens nearest the tissue. |
 
 The other cards are the weapon charms' own effects: critical zones, damage, reload, magazine, spread and so on. The specials you hold are shown as small marks beside your suit integrity and light up when one goes off. In Endless, where a run outlasts the cards, a special can come again and grows stronger, up to three times. Bosses are never struck by a special.
 
@@ -101,6 +101,8 @@ Nests and caches are marked on screen, with an arrow at the screen edge when the
 **The arenas.** The playable floor is 110 × 154 m, with tissue nodes 40–60 m apart, and pathogens enter 20 m or more from the node they attack. The artery floor is broken up by ten clots that block movement and line of sight for you and force pathogens to flow around them. Tissue organs, villus groves, biofilm mounds and crystal clusters do the same in the organ arenas. When the last pathogen of a wave dies, a short countdown runs before the next wave, the Armory or the mission report, so you can see the area clear.
 
 **Combat feedback.** Shots leave their mark. A round that misses lands where it would really strike the floor, the chamber wall or a clot and leaves a puncture wound in the tissue, with a flash of light, a puff of tissue mist and sparks (the Lancet also chips fragments loose). A pathogen you hit flashes, is knocked back along the shot, sprays its own fluid and keeps the hole you made; fire in one place opens a crater. Holes are dark and wet: only a weak spot glows. A shot that throws sparks instead has met armour or a shield. Rockets burst in a fireball that burns down to drifting smoke, throws sparks and tissue, lights the weapon in your hands and chars the ground; an antibody grenade burns jade. A blast close to you clears fast, so you can still see what it hit. The shotgun's pump and the Lancet's bolt are worked between shots, and spent cases land and lie around you, and a barrel smokes after a long burst. Marks fade after about half a minute. Your muzzle flash lights the tissue around you, and a hit on your own suit jolts the camera (not with reduced motion). Up to three arcs around the crosshair show where recent hits came from, thicker for heavier ones. At 30% or less the suit reading turns red and the edges of the view close in until you recover. Each species has its own death animation, debris and sound, from viruses that swell and rupture to drones that short out and blow apart.
+
+**A run of kills.** Beside the crosshair, clear of it and of a raised sight, each kill shows the points it gave. Fell the next within 1.6 seconds and the points add up, a count (×2, ×3 …) climbs, and a thin line shows the time left to carry the run on. Kills with any weapon, a bash or a grenade count; the turret's do not. The longest run of a mission goes into its grade.
 
 **Pause.** The pause screen shows the wave, score, tissue and objective, and offers **Restart mission**, **Restart from wave N**, Settings, Achievements, the field manual, and **Quit to main menu**, which asks you to press it twice.
 
@@ -179,6 +181,20 @@ Every mission ends with a boss. Once the final wave has sent its last pathogen t
 Boss attacks are read from the boss itself: its windup, glow and sound. While a boss is open to extra damage its skin dulls, its outline beats gold (red on the Colossus, which is that colour already) and heat shows in its splits. The boss bar shows only its name and health, with no attack callouts, danger overlays or countdowns. Ground bosses route around terrain; clots can stop the Titan's charge, cover can break the Macrophage's pull, and the Screamer stays still during its pulse warning. While a boss is using a major attack, fewer minions attack at once. Half-health phases change the pressure but keep readable windups, and the Drill, Colossus and Screamer leave clear punish windows. The Heart colony warns before tearing, and Mega Virus rockets must still reach the exposed core they were aimed at.
 
 ## Checkpoints
+
+**Grades.** A mission you win is graded **S**, **A**, **B** or **C**, whatever its score. The report shows what each part gave out of what it could, and what would lift the weakest:
+
+| Part | Points | Full marks for |
+| --- | --- | --- |
+| Lowest tissue | 30 | The lowest any node fell to, against what a good player keeps in that arena. Mending it later does not take a low point back. |
+| Time | 20 | Finishing as quickly as a good player. The clock stops when the mission is secured, so staying for Overtime costs no time. |
+| Accuracy | 20 | Two shots in three on a pathogen. Practice in the drill does not count. |
+| Best chain | 20 | The longest run of kills. In co-op it is your squad's longest. |
+| Retries | 10 | None, each costs three or four points. In co-op it is suits that went down. |
+
+The deployment screen shows your best grade for the mission at the chosen difficulty, and the mission list its letter. Campaign and Free Mode both count toward it; co-op shows the squad's grade but does not save it, and Endless and Mega Virus practice have none. The score and its records are what they always were.
+
+**When a mission is lost,** the report names what did most of the harm in the last ten seconds to the suit or the tissue that fell, with its picture, how to beat it, and how close you were: what the boss had left, or how many pathogens were left in the wave.
 
 Each wave is a checkpoint. If a mission fails after the first wave, the report offers **Retry from wave N**: the mission resumes at the start of the wave you lost, with the score, kills, boosts, tissue node integrity, turret and junction support exactly as they were when that wave began, and the field cleared. Suits come back with at least half their integrity. **Restart mission** starts over from wave 1. The pause menu also has **Restart from wave N**. In the Bronchial Fork the final airway objective is its own checkpoint, and in Capillary Junction so is Overtime. In co-op, readying up after a loss retries the squad from the checkpoint, with every suit's score and integrity restored.
 
@@ -455,7 +471,7 @@ Each operator card shows missions secured, achievements and points, best score a
 
 | Kept per operator | Shared by the device |
 | --- | --- |
-| Campaign checkpoint and unlocked missions, best score, Endless records, Mega Virus practice unlock, training, briefings and ability hints already seen, weapons, parts and cosmetics, Free Mode field upgrade, difficulty, co-op callsign and suit, achievements and their progress | Graphics, audio levels and mute, look sensitivity, gameplay and accessibility settings, keyboard and controller bindings |
+| Campaign checkpoint and unlocked missions, best score, Endless records, Mega Virus practice unlock, training, briefings and ability hints already seen, weapons, parts and cosmetics, best grades, Free Mode field upgrade, difficulty, co-op callsign and suit, achievements and their progress | Graphics, audio levels and mute, look sensitivity, gameplay and accessibility settings, keyboard and controller bindings |
 
 Saves live in your browser's storage, so clearing site data erases them. Use **Back up operator** to keep a copy. A browser that saved progress before profiles existed moves that save into the first operator, named after its co-op callsign if it had one.
 

@@ -128,3 +128,52 @@ now      arrivals  8  8  2  0  0  8  8  4  0  0  7  8  9                    66-6
          alive     9 15 14  8  3  9 14 14 10  8 12 17 21
 Hard     arrivals  8  8  9  2  7  8  9  6  3  9  5  3  8  6  2               69-77 s
          alive     8 14 22 21 26 30 36 40 38 43 46 45 47 39 14
+
+
+Boosts brought into line, 2026-12-26. With a random card at every offer average hands had gone from 92 to 139 wins of
+192 on Medium outside the first two missions, most of it Phagocyte and Cytotoxic rounds. Now those two give about half
+of what they did (1 suit per close kill for 2; 14 damage within 2.8 m for 24 within 3.2 m), Lysozyme dash burns 70 for
+60 and Complement cascade strikes three pathogens for 80 each, where it struck two for 45. The bot changed with them:
+it now dashes through a crowd when it holds Lysozyme and mends while pathogens are at the tissue when it holds
+Complement, as a player who took the card would. Without a card it plays as before. Average hands, rover, in the heart
+anchor; seed 1; 24 runs a cell.
+
+              Medium: no cards    cards before    cards now
+heart                22/24           23/24          23/24
+lungs                18/24           22/24          24/24
+stomach              14/24           17/24          14/24
+intestines            3/24           16/24          12/24
+colon                18/24           21/24          22/24
+lymph                12/24           19/24          17/24
+ear                  11/24           14/24          11/24
+brain                 0/24            7/24           7/24
+all                  98/192         139/192        130/192
+
+(The first two missions with cards now: artery 21/24, junction 24/24. Novice hands, artery, 12 runs: 9.)
+(Hard with cards now, 12 runs each: artery 5, heart 9, lungs 3, stomach 1, intestines 1, colon 0, lymph 7, ear 2,
+brain 1, which is 29/108; those nine were 45/216 with the cards as they had been. The junction was not played.)
+One card held from the start, 20 runs each:
+              none  Lysozyme  Complement  Phagocyte  Cytotoxic  Arc  Cytokine
+intestines      2         13           5          7          4    7         -
+lymph          10         16          12         15         19   15        11
+
+Mission grades, 2026-12-26 (dist/score.mjs). Medium, a random card at every offer, won runs only: good hands 22 a cell
+at most, average 24, novice 12. In the parts: the lowest any node fell to, the time, the longest chain, the accuracy
+(all medians). A grade never knows which hands played.
+
+              good hands                                     average hands
+              S    A    B    C   the middle run              S    A    B    C   the middle run
+artery       57%  43%   0%   0%  92%  424 s  x12  67%        5%  52%  43%   0%  85%  450 s  x12  63%
+junction     45%  45%   9%   0%  63%  121 s  x15  87%       33%  50%  17%   0%  63%  127 s  x15  88%
+heart        36%   5%  59%   0%  42%  273 s   x9  63%        0%   0%  48%  52%  15%  397 s  x10  56%
+lungs        36%  27%  27%   9%  58%  332 s  x14  58%        4%  25%  50%  21%  42%  356 s  x14  62%
+stomach      30%  40%  30%   0%  31%  272 s  x17  62%       21%  29%  43%   7%  22%  281 s  x17  64%
+intestines   40%  30%  20%  10%  31%  501 s  x17  63%       17%  58%  25%   0%  30%  503 s  x17  64%
+colon        27%  36%  32%   5%  22%  519 s  x22  56%       18%  36%  41%   5%  18%  532 s  x19  57%
+lymph        55%  32%  14%   0%  51%  405 s  x22  60%        6%  18%  59%  18%  26%  434 s  x19  64%
+ear          33%  40%  20%   7%  16%  334 s  x34  68%        0%  36%  45%  18%  25%  342 s  x17  65%
+brain        47%  35%  18%   0%  65%  298 s  x17  82%        0%  71%  29%   0%  51%  312 s  x21  83%
+all          41%  33%  23%   3%                             11%  34%  41%  14%
+novice hands, 32 wins in all ten: S none, A 22%, B 47%, C 31%.
+
+The bot never retries, so its runs all carry the ten points for no retries; each one a player needs costs three or four.

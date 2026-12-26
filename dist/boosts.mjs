@@ -30,12 +30,12 @@ export const BOOST_BREAK = Object.freeze({ open: 8, shown: 1.1, settle: .35, lea
 
 // What a special does at rank 1, 2 and 3. Only Endless lasts long enough to take one twice.
 export const BOOST_POWER = Object.freeze({
-  cytotoxic: Object.freeze([{ damage: 24, radius: 3.2 }, { damage: 38, radius: 3.8 }, { damage: 56, radius: 4.4 }]),
+  cytotoxic: Object.freeze([{ damage: 14, radius: 2.8 }, { damage: 22, radius: 3.4 }, { damage: 34, radius: 4 }]),
   arc: Object.freeze([{ targets: 1, share: .7 }, { targets: 2, share: .7 }, { targets: 3, share: .7 }]),
-  phagocyte: Object.freeze([{ health: 2 }, { health: 3 }, { health: 4 }]),
+  phagocyte: Object.freeze([{ health: 1 }, { health: 1.5 }, { health: 2 }]),
   cytokine: Object.freeze([{ radius: 6, time: 1.3 }, { radius: 7.5, time: 1.7 }, { radius: 9, time: 2.1 }]),
-  lysozyme: Object.freeze([{ damage: 60 }, { damage: 95 }, { damage: 140 }]),
-  complement: Object.freeze([{ damage: 45, targets: 2 }, { damage: 55, targets: 3 }, { damage: 70, targets: 4 }]),
+  lysozyme: Object.freeze([{ damage: 70 }, { damage: 110 }, { damage: 160 }]),
+  complement: Object.freeze([{ damage: 80, targets: 3 }, { damage: 100, targets: 4 }, { damage: 125, targets: 5 }]),
 });
 const ARC_HITS = 3, ARC_REACH = 7, CLOSE = 4.5, COMPLEMENT_REACH = 14, DASH_REACH = 1.1;
 const MAX_RANK = 3;

@@ -103,11 +103,12 @@ class Lightning {
     this.tip = new THREE.Vector3();
   }
 
-  // The colour of the bolts that follow.
-  tint(channel, halo) { this.channel = channel; this.halo = halo; }
+  // The colour of the bolts that follow, and how stout they are: at 1 they thin toward their far end,
+  // at 2 they are twice as thick and carry it nearly all the way.
+  tint(channel, halo, stout = 1) { this.channel = channel; this.halo = halo; this.stout = stout; }
 
   bolt(from, to, width, level, branches = 0, steps = 16, depth = 0) {
-    const { random, batch, along } = this, { points, edges } = this.paths[depth];
+    const { random, batch, along, stout } = this, { points, edges } = this.paths[depth];
     points[0].copy(from); points[steps].copy(to);
     let stray = from.distanceTo(to) * .2;
     for (let span = steps; span > 1; span /= 2, stray *= .52) {
@@ -120,7 +121,7 @@ class Lightning {
       // Never thinner than a couple of pixels, or a distant bolt breaks up into dots; never as thick
       // as a rod when it plays over a body at arm's length; and drawn to a point at its root.
       const far = points[i].distanceTo(batch.eye);
-      return Math.max(Math.min(width, far * .0085) * (1 - .72 * i / steps), far * .0019) * Math.min(1, .12 + i * .44);
+      return Math.max(Math.min(width, far * .0085) * stout * (1 - .72 / stout * i / steps), far * .0019 * stout) * Math.min(1, .12 + i * .44);
     };
     // Each joint has one edge, shared by the pieces on both sides, so the ribbon never gapes.
     for (let i = 0; i <= steps; i++) {
@@ -287,9 +288,12 @@ export class AbilityFX {
       // Bolts from the body that was hit, or from the tissue under the sealer, to each one they reach:
       // from the near side of one to the near side of the other, as both would hide its ends.
       const start = this.struck(at, 1, .2), ends = targets.map(target => this.struck(target, 1, .1));
-      this.shocks.push({ ...start, life: SHOCK * .6, full: SHOCK * .6, targets: ends, light, strays: 0, exact: true });
+      // The arc is a card's whole point and is over in a moment, so it is drawn stouter and stays longer
+      // than the sealer's, and ends in one flash on the pathogen it reached.
+      const arc = id === 'arc', life = SHOCK * (arc ? 1 : .7);
+      this.shocks.push({ ...start, life, full: life, targets: ends, light, strays: 0, exact: true, stout: arc ? 2.2 : 1.4 });
       flare(start, .5, 3);
-      for (const end of ends) { flare(end, .7, 4); sparks(end, 7, 4); }
+      for (const end of ends) { flare(end, arc ? 1.3 : .8, arc ? 6 : 4); sparks(end, arc ? 12 : 8, 5); }
       this.flash(x, y, z, color, reduceMotion ? 5 : 12, .2);
       if (id === 'complement') this.ring(x, ground, z, color, 2.4, .35);
     }
@@ -381,7 +385,7 @@ export class AbilityFX {
     for (const shock of this.shocks) {
       const base = floorHeight(shock.x, shock.z), left = shock.life / (shock.full ?? SHOCK);
       from.set(shock.x, shock.exact ? shock.y : base + .4, shock.z);
-      lightning.tint(shock.light?.channel ?? CHANNEL, shock.light?.halo ?? HALO);
+      lightning.tint(shock.light?.channel ?? CHANNEL, shock.light?.halo ?? HALO, shock.stout);
       for (const target of shock.targets) {
         // Reaches every pathogen at first; the later strokes find only some of them.
         if (!shock.exact && random() > .35 + left) continue;

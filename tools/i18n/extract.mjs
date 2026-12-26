@@ -201,9 +201,9 @@ function decode(text) {
 for (const file of readdirSync(DIST).filter(name => name.endsWith('.mjs') && !SKIP_MODULES.has(name))) scanModule(file);
 scanHtml('index.html');
 
-// Templates that are only a slot and punctuation would match anything; CSS values are never shown.
+// Templates that are only a slot and punctuation would match anything; CSS values and shader keys are never shown.
 for (const template of templates.keys()) {
-  if (letters(template.replace(/\{\d+\}/g, '')) < 3 || /^(?:scale|translate|rotate|rgba?|url)\w*\(|px\b|\.\/|\.wav$/.test(template)) templates.delete(template);
+  if (letters(template.replace(/\{\d+\}/g, '')) < 3 || /^(?:scale|translate|rotate|rgba?|url)\w*\(|px\b|\.\/|\.wav$|\|[a-z]/.test(template)) templates.delete(template);
 }
 
 const sorted = map => Object.fromEntries([...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([text, where]) => [text, [...where].sort().join(',')]));

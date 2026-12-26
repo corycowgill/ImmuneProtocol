@@ -2,6 +2,7 @@ import { uiFrame } from './ui-media.mjs';
 import { FIELD_UPGRADES } from './loadouts.mjs';
 import { hudFeed } from './hud-feed.mjs';
 import { session } from './session.mjs';
+import { missionReport } from './mission-report.mjs';
 import { translate, verbatim } from './i18n.mjs';
 
 const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -229,7 +230,7 @@ export class BrowserUiBindings {
         const number = part('index');
         // A locked operation says under its name how to open it, an endless one the best run there.
         return { ...item, text: part('card-title') || item.text, badge: /^\d+$/.test(number) ? number : undefined,
-          detail: item.disabled ? part('brief') : '', record: root.dataset.mode === 'endless' ? part('status') : '' };
+          detail: item.disabled ? part('brief') : '', record: root.dataset.mode === 'endless' ? part('status') : '', grade: card.dataset.grade };
       });
       model.selection = model.sidebar.find(b => b.selected)?.text;
       model.body = [this.block(this.get('deploy-hero-art')), heading(this.value('mission-preview-title')), { kind: 'text', text: this.value('mission-preview-detail'), size: 14 }, this.block(this.get('deploy-intel')), heading('Expected pathogens'), this.block(this.get('deploy-threats')), this.block(this.get('deploy-difficulty')), heading(this.value('deploy-upgrade-title')), this.block(this.get('deploy-upgrades')), this.block(this.get('deploy-loadout')), this.block(this.get('mission-error'))].filter(Boolean);
@@ -371,6 +372,13 @@ export class BrowserUiBindings {
       model.tone = session.sim?.phase === 'won' ? 'good' : 'bad';
       const art = this.doc.querySelector(`[data-deploy-area="${session.sim?.area}"] img`);
       if (art) model.left = [{ kind: 'image', src: this.resource(art) }];
+      // The verdict (mission-report.mjs): how well it was won, or what it was lost to.
+      const { grade, downfall } = missionReport;
+      if (grade && !this.shown(this.get('campaign-report'))) model.grade = grade;
+      if (downfall) {
+        model.downfall = downfall;
+        if (downfall.src) model.left = [{ kind: 'image', src: downfall.src, portrait: true }];
+      }
     }
     if (id === 'result-dialog' && this.shown(this.get('campaign-reward'))) {
       const metrics = this.block(this.get('result-stats'))?.children ?? [];
@@ -410,7 +418,7 @@ export class BrowserUiBindings {
       mode: feed.wave.mode, wave: feed.wave.value, threats: feed.wave.threats, notes: feed.wave.notes, lanes: feed.wave.lanes, fill: feed.wave.fill,
       banner: feed.banner, outro: feed.outro, prompt: feed.prompt, training: feed.training, hint: feed.hint, forecast: feed.forecast, shielded: feed.shielded,
       health: feed.suit.value, abilities: feed.abilities, call: feed.call, aiming: feed.aiming, shoulder: feed.shoulder,
-      hit: feed.hit, damage: feed.flash, hits: feed.hitMarks,
+      hit: feed.hit, run: feed.run, damage: feed.flash, hits: feed.hitMarks,
       weapon: feed.ammo.label, ammo: String(feed.ammo.count).padStart(2, '0'), ammoState: feed.ammo.message, reload: feed.ammo.reload, reloadKey: feed.reloadKey,
       magazine: { count: feed.ammo.count, size: feed.ammo.size, hidden: feed.ammo.hidden },
       grip: feed.grip && { text: ['Grabbed', 'Bash it off'].join(' · '), key: feed.grip.key },

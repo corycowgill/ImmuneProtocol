@@ -285,17 +285,19 @@ test('lysozyme dash: burns and throws aside whatever it passes through, once a d
   assert.equal(beside.health, 500);
 });
 
-test('complement cascade: a repair pulse strikes the two pathogens nearest the tissue', () => {
+test('complement cascade: a repair pulse strikes the pathogens nearest the tissue, as many as its rank reaches', () => {
   const sim = field(['complement']);
   const node = sim.nodes[0];
   node.health = 40;
   Object.assign(sim.player, { x: node.x, z: node.z + 2.2 });
-  sim.enemies = [6, 8, 10].map(gap => Object.assign(sim.createEnemy('virus', node.x + gap, node.z), { health: 500, maxHealth: 500, stunRemaining: 99 }));
+  sim.enemies = [6, 8, 10, 12].map(gap => Object.assign(sim.createEnemy('virus', node.x + gap, node.z), { health: 500, maxHealth: 500, stunRemaining: 99 }));
   const order = [...sim.enemies];
   let pulses = 0;
   for (let t = 0; t < 1.5 && !pulses; t += DT) { sim.step(DT, { repair: true }); pulses += shown(sim, 'complement').length; }
   assert.equal(pulses, 1);
-  assert.deepEqual(order.map(enemy => 500 - enemy.health), [BOOST_POWER.complement[0].damage, BOOST_POWER.complement[0].damage, 0]);
+  const { damage, targets } = BOOST_POWER.complement[0];
+  assert.equal(targets, 3);
+  assert.deepEqual(order.map(enemy => 500 - enemy.health), [damage, damage, damage, 0]);
 });
 
 test('boosts leave bosses, and colonies behind a shut valve, alone', () => {

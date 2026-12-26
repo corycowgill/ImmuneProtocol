@@ -147,15 +147,25 @@ function buildConfirmation(ui, model, area, full, size) {
   ui.flow([controls], { x: x + pad, y: y + height - actionsH - 18, w: inner, h: actionsH }, full);
 }
 
+// What each part of a mission's grade gave, and what would lift the weakest of them.
+const gradeRows = ({ points, note, parts, tip }) => [section(['Mission grade', points + ' / 100', note].filter(Boolean).join(' · ')),
+  { kind: 'stack', gap: 4, children: parts.map(part => ({ kind: 'grade-part', text: part.name, detail: part.value, points: part.points, most: part.most, height: 22 })) },
+  ...(tip ? [text(tip, 14, '#ffc888')] : [])];
+// What the mission was lost to, how to beat it, and how close it was.
+const downfallRows = ({ label, name, advice, close }) => [section(label), heading(name, 26), text(advice, 15), ...(close ? [text(close, 14, '#ffc888')] : [])];
+
 function buildDialog(ui, model, area, full, size, state, measure) {
   const { w, h } = size, { x, y: top } = area, short = h < 500, phone = w < 650;
-  const titleWidth = area.w - (model.canBack === false ? 0 : 132), nominalSize = short ? 32 : phone ? 36 : 46;
+  const nominalSize = short ? 32 : phone ? 36 : 46, badge = model.grade ? nominalSize + 14 : 0;
+  const titleWidth = area.w - (model.canBack === false ? 0 : 132) - badge;
   const widestWord = Math.max(1, ...upper(model.title).split(/\s+/).map(word => measure(word, nominalSize, 800)));
   const titleSize = Math.max(18, Math.min(nominalSize, nominalSize * titleWidth / widestWord));
-  const titleH = lines(model.title, titleWidth, measure, titleSize, 800).length * titleSize * 1.04;
+  const titleLines = lines(model.title, titleWidth, measure, titleSize, 800), titleH = titleLines.length * titleSize * 1.04;
   const kicker = upper(model.kicker || 'IMMUNE PROTOCOL / FIELD SYSTEMS');
   ui.add({ ...text(kicker, fitLine(kicker, area.w - 112, measure, 10, 500, 7.5, 1.2), T.muted), tracking: 1.2 }, { x, y: top + 1, w: area.w - 112, h: 15 });
   ui.add({ ...heading(model.title, titleSize), color: model.tone === 'good' ? T.green : model.tone === 'bad' ? '#ff977d' : undefined }, { x, y: top + 22, w: titleWidth, h: titleH });
+  // The grade stands at the end of the title.
+  if (badge) ui.add({ kind: 'grade', text: model.grade.letter }, { x: x + Math.max(...titleLines.map(line => measure(upper(line), titleSize, 800))) + 14, y: top + 22 + titleH - titleSize * 1.02, w: titleSize, h: titleSize });
   if (model.canBack !== false) backButton(ui, area, 'Back', 'back');
   let y = Math.round(top + titleH + 38);
   ui.add({ kind: 'rule' }, { x, y: y - 8, w: area.w, h: 1 });
@@ -172,7 +182,8 @@ function buildDialog(ui, model, area, full, size, state, measure) {
   if (model.tabs?.length) { const tabs = grid(model.tabs.map(b => ({ ...polish(b), variant: 'tab', detail: null, height: 44 })), 95, model.tabs.length); ui.flow([tabs], { x, y, w: area.w, h: 44 }, full); y += 56; }
   const bodyH = Math.max(40, h - (h - top - area.h) - footerH - y - 8), r = { x, y, w: area.w, h: bodyH };
   const compactOperators = node => ({ ...node, ...(short && node.variant === 'operator' ? { height: 74, compact: true } : {}), ...(node.children ? { children: node.children.map(compactOperators) } : {}) });
-  const body = model.body.map(polish).map(compactOperators), left = model.left?.map(polish), sidebar = model.sidebar?.map(b => ({ ...polish(b), src: model.id === 'guide-dialog' ? b.src : null, detail: b.disabled ? b.detail : null, size: 14, thumbnail: 40, height: b.disabled && b.detail ? undefined : b.record ? 64 : model.id === 'guide-dialog' ? 56 : 48 }));
+  const verdict = model.downfall ? downfallRows(model.downfall) : model.grade ? gradeRows(model.grade) : [];
+  const body = [...verdict, ...model.body.map(polish)].map(compactOperators), left = model.left?.map(polish), sidebar = model.sidebar?.map(b => ({ ...polish(b), src: model.id === 'guide-dialog' ? b.src : null, detail: b.disabled ? b.detail : null, size: 14, thumbnail: 40, height: b.disabled && b.detail ? undefined : b.record ? 64 : model.id === 'guide-dialog' ? 56 : 48 }));
   if (model.id === 'pause-dialog' && model.pauseActions) {
     if (phone) pane(ui, 'body', [...body, section('Mission controls'), ...model.pauseActions.map(polish)], r);
     else {
@@ -197,6 +208,7 @@ function buildDialog(ui, model, area, full, size, state, measure) {
     const art = !short && !phone && r.h > 460 && model.left?.[0]?.kind === 'image' ? [{ ...model.left[0], cover: true }] : [];
     const summary = [...art, ...model.report.summary.map(polish), button('@report-details', 'Full mission details', { height: 44 })];
     const decision = model.report.options ? [section(model.report.label), grid(model.report.options.map(option => ({ ...polish(option), variant: 'reward', ...(short ? { least: 80 } : {}) })), 145, 2)] : model.report.forecast.map(polish);
+    decision.push(...verdict);
     if (!phone) {
       const sw = Math.min(330, r.w * .34), side = { ...r, w: sw }, main = { ...r, x: x + sw + 24, w: r.w - sw - 24 };
       side.h = main.h = Math.max(paneHeight(ui, summary, side), paneHeight(ui, decision, main));
@@ -229,11 +241,12 @@ function buildDialog(ui, model, area, full, size, state, measure) {
     else { const views = [{ id: 'specimen', text: 'Specimen', body: specimen }, { id: 'intel', text: 'Intel', body: intel }], current = selectedView(model, state, views); tabsFor(ui, views, current.id, content, full); pane(ui, 'body', current.body, { ...content, y: content.y + 54, h: Math.max(35, content.h - 54) }); }
   } else if (model.id === 'result-dialog' && left?.length) {
     // The report beside the mission's own picture, both as tall as the report needs.
-    if (phone) pane(ui, 'body', [...left.map(n => ({ ...n, height: Math.min(170, r.h * .3), cover: true })), ...body], r);
+    const whole = { cover: !left[0].portrait };
+    if (phone) pane(ui, 'body', [...left.map(n => ({ ...n, height: Math.min(170, r.h * .3), ...whole })), ...body], r);
     else {
-      const artW = Math.min(680, r.w * .48), side = { ...r, x: x + artW + 24, w: r.w - artW - 24 };
+      const artW = Math.min(680, r.w * (left[0].portrait ? .36 : .48)), side = { ...r, x: x + artW + 24, w: r.w - artW - 24 };
       side.h = Math.max(Math.min(r.h, artW * 9 / 16), paneHeight(ui, body, side));
-      ui.add({ ...left[0], cover: true }, { ...r, w: artW, h: side.h }); pane(ui, 'body', body, side);
+      ui.add({ ...left[0], ...whole }, { ...r, w: artW, h: side.h }); pane(ui, 'body', body, side);
     }
   } else if (left?.length && !phone) {
     const leftW = Math.min(720, r.w * .57), content = { ...r, x: x + leftW + 24, w: r.w - leftW - 24 };

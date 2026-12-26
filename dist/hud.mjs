@@ -406,6 +406,7 @@ export function resetHud() {
   Object.assign(hudFeed, { score: null, banner: null, outro: null, prompt: null, special: null, training: null, hint: null, forecast: null, boost: null });
   hudFeed.boostPulses.clear();
   hudFeed.hits.length = 0;
+  Object.assign(hudFeed.run, { count: 0, points: 0, left: 0, pop: 0 });
   outroSecond = 0;
   nodeHitUntil.clear();
   countdowns.clear();
@@ -440,6 +441,7 @@ export function drawPlayerScores(results, complete) {
     const campaignTotal = totals.get(player.id);
     // Whole phrases per count, so each language can translate them.
     detail.textContent = (kills === 1 ? '1 pathogen neutralized' : kills + ' pathogens neutralized') +
+      (!complete && player.bestChain > 1 ? ' · Best chain ×' + player.bestChain : '') +
       (!complete && campaignTotal && results.length > 1 ? ' · Campaign ' + Math.round(campaignTotal.score).toLocaleString() : '');
     name.append(detail);
     score.textContent = Math.round(player.score ?? 0).toLocaleString();

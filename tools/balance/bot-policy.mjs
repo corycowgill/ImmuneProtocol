@@ -6,6 +6,7 @@ import { HAZARD_CLEARANCE, groundHeight, terrainFor } from '../../dist/terrain.m
 import { HEART_VALVES } from '../../dist/heart-chamber.mjs';
 import { grippedBy } from '../../dist/grip-phage.mjs';
 import { clearSegment } from '../../dist/ai-navigation.mjs';
+import { ABILITIES, abilityState } from '../../dist/abilities.mjs';
 
 // Solid scenery in the current arena; the bot walks around it instead of pushing into it.
 let obstacles = [];
@@ -351,6 +352,31 @@ export function think(sim, rover, memory, clock) {
   return input;
 }
 
+// Two cards ask for something the rules above never do, and whoever takes one does it: a dash through
+// pathogens that are close together, and mending the tissue while pathogens are at it.
+const LANE = ABILITIES.dash.speed * ABILITIES.dash.time;
+function playCards(sim, input) {
+  const { player, boosts } = sim, clear = sim.enemies.filter(enemy => !enemy.hidden && enemy.type !== 'colony');
+  if (boosts?.includes('lysozyme') && !input.repair && abilityState(sim).dashCooldown === 0) {
+    const through = to => {
+      const reach = distance(to, player) || 1, ux = (to.x - player.x) / reach, uz = (to.z - player.z) / reach;
+      return clear.filter(enemy => {
+        const along = (enemy.x - player.x) * ux + (enemy.z - player.z) * uz;
+        return along > 0 && along < LANE && Math.abs((enemy.x - player.x) * uz - (enemy.z - player.z) * ux) < enemy.radius + .8;
+      }).length;
+    };
+    const lane = clear.filter(enemy => distance(enemy, player) < LANE).map(to => ({ to, met: through(to) })).sort((a, b) => b.met - a.met)[0];
+    if (lane?.met >= 2) { steer(player, lane.to.x, lane.to.z, input, true, []); input.dash = true; }
+  }
+  if (boosts?.includes('complement') && !input.dash) {
+    const torn = sim.nodes.find(node => node.health < 100 && distance(node, player) < 5);
+    if (torn && clear.filter(enemy => distance(enemy, torn) < 12).length >= 2 && !clear.some(enemy => distance(enemy, player) < 3.5)) {
+      input.repair = true;
+      input.fire = false;
+    }
+  }
+}
+
 // How well a scripted player's hands follow what think() decides. `stock` hands are perfect: they snap
 // onto a target in one step and react at once, which hides most of what a person finds hard. The others
 // turn at a limited rate (radians a second), take `react` seconds to start toward a new target, hold an
@@ -371,6 +397,7 @@ export function play(sim, rover, memory, clock, step, hands = null, state = {}, 
   const { player } = sim, { yaw, pitch } = player;
   if (!hands) {
     const input = think(sim, rover, memory, clock);
+    playCards(sim, input);
     if (dodge) { dodgeHazard(sim, input, memory); dodgeBoss(sim, input); }
     return input;
   }
@@ -383,6 +410,7 @@ export function play(sim, rover, memory, clock, step, hands = null, state = {}, 
   if (shooter && distance(shooter, player) < 30) sim.enemies = [shooter];
   const input = think(sim, rover, memory, clock);
   sim.enemies = everyone;
+  playCards(sim, input);
   // A warning is noticed or not once, when it starts.
   if (sim.organ?.phase !== state.phase) {
     state.phase = sim.organ?.phase;

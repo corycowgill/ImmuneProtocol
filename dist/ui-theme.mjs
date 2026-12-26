@@ -9,6 +9,7 @@ export const UI_THEME = Object.freeze({
 const NODE_COLORS = ['#c8f794', '#8fe4dd', '#e7b4ff', '#ffd58a'];
 export const LANE_COLORS = Object.freeze({ left: '#ffbd7e', right: '#8fe4dd' });
 export const DANGER = '#ff6f5a';
+export const GRADE_COLORS = Object.freeze({ S: '#ffd27a', A: '#c8f794', B: '#8fe4dd', C: '#a8b7bf' });
 export const nodeColor = (area, index) => area === 'junction' && index === 0 ? LANE_COLORS.left : NODE_COLORS[index] ?? NODE_COLORS[0];
 // The bundled faces cover Latin script. Chinese and Hindi fall through to the system's own fonts
 // for those scripts, listed after them (each glyph uses the first font that has it).
