@@ -406,6 +406,7 @@ export function resetHud() {
   Object.assign(hudFeed, { score: null, banner: null, outro: null, prompt: null, special: null, training: null, hint: null, forecast: null, boost: null });
   hudFeed.boostPulses.clear();
   hudFeed.hits.length = 0;
+  Object.assign(hudFeed.run, { count: 0, left: 0 });
   outroSecond = 0;
   nodeHitUntil.clear();
   countdowns.clear();

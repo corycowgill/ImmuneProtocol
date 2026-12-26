@@ -8,6 +8,8 @@ export const hudFeed = {
   swapOnly: false,
   // The motion tracker (radar.mjs radarSnapshot), plus the camera's horizontal field of view.
   radar: null,
+  // This suit's kills in quick succession: how many, and the seconds left to carry the run on.
+  run: { count: 0, left: 0 },
   // Set while a Grip Phage clings to the suit: { key } names the bash control (null on touch,
   // where the bash button itself pulses).
   grip: null,
@@ -146,4 +148,14 @@ export function scoreSnapshot(previous, sim, online, language, translate) {
     return (label + ' ' + row.points + '  ·  ' + translate(row.killLabel)).toUpperCase();
   }).join('     ');
   return { language, rows, text };
+}
+
+const CHAIN_SECONDS = 1.6;
+export function noteKill(run) {
+  if (!(run.left > 0)) run.count = 0;
+  run.count++;
+  run.left = CHAIN_SECONDS;
+}
+export function fadeRun(run, dt) {
+  run.left = Math.max(0, run.left - dt);
 }

@@ -142,6 +142,20 @@ const SYNTHESIZED = {
     const debris = noise(1200) * .35 * Math.exp(-t * 3.5) * Math.max(0, Math.sin(t * 41)) ;
     return (crack + boom + debris) * Math.min(1, t / .002) * .8;
   }],
+  // Under each round of the light guns: the push of the recoil, high enough for small speakers to play.
+  'weapon/punch': [.16, t => Math.sin(2 * Math.PI * (92 * t + 118 * .024 * (1 - Math.exp(-t / .024)))) * Math.exp(-t * 26) * Math.min(1, t / .0015)],
+  // A weak point struck: a hard glassy tick on top of the hit.
+  'weapon/crit': [.12, t => (Math.sin(2 * Math.PI * 2950 * t) * .5 + Math.sin(2 * Math.PI * 4430 * t) * .32 + Math.sin(2 * Math.PI * 6120 * t) * .16) *
+    Math.exp(-t * 50) * Math.min(1, t / .0008)],
+  // Kills in quick succession: a short ringing note, played a step higher for each (KILL_STEPS).
+  'weapon/kill-note': [.42, t => (Math.sin(2 * Math.PI * 523.25 * t) * .5 + Math.sin(2 * Math.PI * 1046.5 * t) * .28 + Math.sin(2 * Math.PI * 1569.75 * t) * .1) *
+    Math.exp(-t * 12) * Math.min(1, t / .003)],
+  // The suit wearer's own heart, near the end: lub-dub, more felt than heard.
+  'suit/heartbeat': [.6, t => {
+    const beat = (at, gain) => t < at ? 0 : (Math.sin(2 * Math.PI * (54 * (t - at) + .5 * (1 - Math.exp(-(t - at) / .02)))) +
+      .3 * Math.sin(2 * Math.PI * 108 * (t - at))) * Math.exp(-(t - at) * 18) * Math.min(1, (t - at) / .006) * gain;
+    return beat(0, .8) + beat(.19, .55);
+  }],
   // The pump and the bolt worked between shots, in time with the hands (cyclePose, reload-motion.mjs).
   'weapon/pump': [.55, (t, noise) => {
     const knock = (at, pitch, gain) => t < at ? 0 : (noise(pitch) * .7 + Math.sin(2 * Math.PI * pitch * .12 * (t - at)) * .4) * gain * Math.exp(-(t - at) * 48);
@@ -262,8 +276,69 @@ const SYNTHESIZED = {
     (.6 + .4 * Math.sin(t * 2 * Math.PI * 1.7)) * Math.min(1, t / .2) * Math.min(1, (1.4 - t) / .5)],
 };
 
+// The chamber each arena is heard in: seconds its echo takes to die away (to a thousandth), the gap
+// before the first reflection, how bright the echo starts and how dark it ends (Hz), and how loud it is.
+export const ROOMS = {
+  artery: [1.1, .010, 4200, 800, .5], junction: [1.35, .014, 4200, 800, .5], heart: [1.9, .020, 3000, 500, .58],
+  lungs: [1.6, .016, 6500, 1700, .5], stomach: [2.1, .022, 2600, 420, .6], intestines: [.7, .006, 3600, 1000, .5],
+  colon: [.95, .008, 2400, 480, .5], lymph: [.8, .008, 3000, 800, .42], ear: [1.3, .009, 8000, 2600, .5], brain: [2, .024, 5200, 1200, .52],
+};
+// Low quality and phones hear every arena in the same small way: a third of a second, both ears alike.
+const SMALL_ROOM = [.45, .010, 4200, 900, .42], SMALL_LENGTH = .34;
+
+// A chamber's echo of a single click ('room/<area>/<sample rate>', or 'room/small/...'): a dozen separate
+// early slaps, different at each ear, then noise that darkens as it dies. Both ears' samples in a row,
+// each ear's adding up to the energy of one.
+function roomSamples(area, rate) {
+  const small = area === 'small', ears = small ? 1 : 2;
+  const [decay, gap, bright, dark] = small ? SMALL_ROOM : ROOMS[area] ?? ROOMS.artery;
+  const length = Math.ceil((gap + (small ? SMALL_LENGTH : decay * .8)) * rate), data = new Float32Array(length * ears), first = Math.round(gap * rate);
+  let seed = 90210, sum = 0;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2147483648 - 1);
+  for (let ear = 0; ear < ears; ear++) {
+    const from = ear * length;
+    let low = 0, open = 0;
+    for (let i = first; i < length; i++) {
+      const t = (i - first) / rate, left = 1 - (i - first) / (length - first);
+      if (!((i - first) & 31)) { const k = Math.exp(-t * 3.2 / decay); open = 1 - Math.exp(-2 * Math.PI * (dark + (bright - dark) * k * k) / rate); }
+      low += (random() - low) * open;
+      // (The last tenth fades out, so a tail that is cut short does not end in a step.)
+      data[from + i] = low * Math.min(1, t / .02) * Math.exp(-6.9 * t / decay) * Math.min(1, left * 10);
+    }
+    for (let n = 0; n < 12; n++) {
+      const at = first + Math.round((.002 + .055 * ((n + .5 + random() * .4) / 12)) * rate), gain = .5 * .84 ** n * (random() > 0 ? 1 : -1);
+      for (let i = 0; i < 40 && at + i < length; i++) data[from + at + i] += gain * Math.exp(-i / 7);
+    }
+  }
+  for (const value of data) sum += value * value;
+  const scale = 1 / Math.sqrt(sum / ears);
+  for (let i = 0; i < data.length; i++) data[i] *= scale;
+  return data;
+}
+
+// How far off a sound is decides which way it takes to the ear: from `from` metres on, the treble it
+// keeps (Hz), how much of it is heard directly and how much as echo. The ways are shared, so a sound
+// costs no more nodes than one that is simply played.
+const RANGES = [
+  { from: 0, tone: 20000, direct: 1, echo: .2 }, { from: 8, tone: 10000, direct: .97, echo: .34 },
+  { from: 16, tone: 5600, direct: .9, echo: .55 }, { from: 28, tone: 3200, direct: .78, echo: .8 },
+];
+// What threatens the player keeps its whole level and treble at every distance, a touch more to stand
+// out of the echoes of everything else, and an echo of its own well under it: a wind-up has to read
+// first. Only one at the player's back is a little darker, and louder for it.
+const THREAT = 1.06, THREAT_ECHO = [.12, .2, .28, .36];
+const BEHIND = { tone: .5, shelf: -3.5, from: 2600, level: 1.28 };
+
+// Where a sound comes from for the player: how far off, how far to the left or right (-1 to 1), and
+// whether it is at their back.
+export function heardFrom({ x, z }, { x: px, z: pz, yaw }) {
+  const dx = x - px, dz = z - pz, distance = Math.hypot(dx, dz), sin = Math.sin(yaw), cos = Math.cos(yaw);
+  return { distance, pan: (dx * cos - dz * sin) / Math.max(1, distance), behind: distance > 1.5 && dx * sin + dz * cos > distance * .2 };
+}
+
 // One cue's samples, worked out one by one: up to a tenth of a second for a long one.
 export function samplesOf(name) {
+  if (name.startsWith('room/')) return roomSamples(name.split('/')[1], Number(name.split('/')[2]));
   const [duration, voice] = SYNTHESIZED[name];
   const length = Math.round(duration * SYNTH_RATE), data = new Float32Array(length);
   // One-pole low-passed noise whose cutoff each cue chooses.
@@ -277,6 +352,26 @@ export function samplesOf(name) {
   };
   for (let i = 0; i < length; i++) data[i] = Math.max(-1, Math.min(1, voice(i / SYNTH_RATE, noise)));
   return data;
+}
+
+// The heart is heard below this share of the suit's health, as it is felt (haptics.mjs).
+const LOW_HEALTH = .34;
+// How loud a round of the carbine is, and the recoil under the light guns' rounds.
+const CARBINE = .62, PUNCH = { carbine: .3, pistol: .2 };
+// Semitones above the first note that the kills of a run climb: a pentatonic scale, so no two clash.
+const KILL_STEPS = [0, 2, 4, 7, 9, 12, 14, 16];
+// The kill notes start on the key note of the arena's own theme (semitones from C).
+const KILL_KEYS = {};
+
+// The compressor lets the first instant of a blast through, and that used to clip. Everything passes a
+// soft ceiling last: untouched below `knee`, bent toward `top` above it.
+const CEILING = { range: 4, knee: .72, top: .98 };
+export function ceilingCurve(points = 8193) {
+  const { range, knee, top } = CEILING;
+  return Float32Array.from({ length: points }, (_, i) => {
+    const x = (i / (points - 1) * 2 - 1) * range, size = Math.abs(x);
+    return size <= knee ? x : Math.sign(x) * (knee + (top - knee) * Math.tanh((size - knee) / (top - knee)));
+  });
 }
 
 export class GameAudio {
@@ -303,6 +398,10 @@ export class GameAudio {
     this.branchAt = { left: -Infinity, right: -Infinity };
     this.valveBlockedAt = -Infinity;
     this.enemyCueAt = new Map();
+    this.roomName = this.roomFitted = this.roomSamples = null;
+    this.low = 0;
+    this.heart = null;
+    this.beatAt = 0;
   }
 
   async unlock() {
@@ -317,11 +416,17 @@ export class GameAudio {
       limiter.threshold.value = -14;
       limiter.ratio.value = 7;
       this.master.connect(limiter);
-      limiter.connect(context.destination);
+      const ceilingIn = context.createGain(), ceiling = context.createWaveShaper();
+      ceilingIn.gain.value = 1 / CEILING.range;
+      ceiling.curve = ceilingCurve();
+      limiter.connect(ceilingIn);
+      ceilingIn.connect(ceiling);
+      ceiling.connect(context.destination);
 
       this.effectsBus = context.createGain();
       this.effectsBus.gain.value = 0;
       this.effectsBus.connect(this.master);
+      this.buildStage();
     }
 
     try {
@@ -332,6 +437,118 @@ export class GameAudio {
     const buffers = await this.prepare();
     this.setActive(this.active);
     this.startMusic(buffers);
+    this.fitRoom();
+  }
+
+  // The sound stage: the ways a sound takes through the arena to the ear. All of it ends in the effects
+  // bus, so the effects slider, mute and a paused game govern the echo too. Music and the arena's own
+  // hum have a filter that closes in when the suit is failing; the fight itself is never muffled.
+  buildStage() {
+    const { context } = this;
+    const gain = (value, to) => { const node = context.createGain(); node.gain.value = value; node.connect(to); return node; };
+    const filter = (type, frequency) => {
+      const node = context.createBiquadFilter();
+      node.type = type;
+      node.frequency.value = Math.min(frequency, context.sampleRate * .45);
+      node.Q.value = .4;
+      return node;
+    };
+    this.musicBus = gain(1, this.master);
+    this.musicTone = filter('lowpass', 20000);
+    this.musicTone.connect(this.musicBus);
+    this.roomLevel = gain(0, this.effectsBus);
+    this.room = context.createConvolver();
+    this.room.normalize = false;
+    this.room.connect(this.roomLevel);
+    this.roomIn = filter('highpass', 190); // An echo that carries no rumble.
+    this.roomIn.connect(this.room);
+    const way = (direct, echo, start = context.createGain()) => {
+      start.connect(gain(direct, this.effectsBus));
+      start.connect(gain(echo, this.roomIn));
+      return start;
+    };
+    this.suitWay = way(1, .3);
+    this.worldWays = RANGES.map(({ tone, direct, echo }) => [tone, tone * BEHIND.tone].map(open => way(direct, echo, open < 20000 ? filter('lowpass', open) : undefined)));
+    this.threatWays = THREAT_ECHO.map(echo => {
+      const shelf = filter('highshelf', BEHIND.from);
+      shelf.gain.value = BEHIND.shelf;
+      return [way(THREAT, echo), way(BEHIND.level, echo, shelf)];
+    });
+  }
+
+  // The way for a sound `event.distance` metres off, in front of the player or at their back.
+  wayOf(event, ways = this.worldWays) {
+    const distance = event.distance ?? 0;
+    let range = 0;
+    while (range + 1 < RANGES.length && distance >= RANGES[range + 1].from) range++;
+    return ways[range][event.behind ? 1 : 0];
+  }
+
+  // The arena's own echo, worked out while the mission loads. `small` is for Low quality and phones.
+  setRoom(area, small = false) {
+    const name = small ? 'small' : Object.hasOwn(ROOMS, area) ? area : 'artery';
+    if (this.roomName === name) return Promise.resolve();
+    this.roomName = name;
+    this.roomSamples = null;
+    return this.fitRoom();
+  }
+  async fitRoom() {
+    const { context, roomName: name } = this;
+    if (!context || !name || this.roomFitted === name) return;
+    const cue = 'room/' + name + '/' + context.sampleRate;
+    try {
+      const data = this.roomSamples ??= await offThread('cue', cue).catch(() => rest().then(() => samplesOf('room/small/' + context.sampleRate)));
+      if (this.roomName !== name || this.roomFitted === name) return;
+      const ears = data.length > context.sampleRate * .6 ? 2 : 1, length = data.length / ears;
+      const buffer = context.createBuffer(ears, length, context.sampleRate);
+      for (let ear = 0; ear < ears; ear++) buffer.getChannelData(ear).set(data.subarray(ear * length, (ear + 1) * length));
+      // One ear's echo is worked out once, for both.
+      this.room.channelCountMode = ears === 1 ? 'explicit' : 'clamped-max';
+      this.room.channelCount = ears;
+      this.room.buffer = buffer;
+      this.roomLevel.gain.value = ears === 1 ? SMALL_ROOM[4] : ROOMS[name][4];
+      this.roomFitted = name;
+    } catch {
+      // Without its echo an arena sounds as it used to.
+      if (this.roomLevel) this.roomLevel.gain.value = 0;
+    }
+  }
+
+  // Runs once a frame of play with the suit's state. Below a third of its health the music and the
+  // arena's hum close in and the wearer's heart is heard, in step with the controller's (haptics.mjs);
+  // both let go at once when the suit is mended.
+  vitals({ health = 100, maxHealth = 100, alive = true } = {}) {
+    if (this.context?.state !== 'running' || !this.musicTone) return;
+    const now = this.context.currentTime, fraction = health / Math.max(1, maxHealth);
+    const low = this.active && alive && health > 0 && fraction < LOW_HEALTH ? 1 - fraction / LOW_HEALTH : 0;
+    if (!low) { this.easeOff(); return; }
+    if (Math.abs(low - this.low) > .04 || !this.low) {
+      this.low = low;
+      this.musicTone.frequency.setTargetAtTime(2600 * .3 ** low, now, .3);
+    }
+    if (now < this.beatAt) return;
+    this.heart = this.playSample('suit/heartbeat', .26 + .2 * low);
+    this.beatAt = now + 1.05 - .47 * low;
+  }
+  // Out of danger, dead, paused or in a menu: the heart stops, even in the middle of a beat, and the music opens.
+  easeOff() {
+    const now = this.context.currentTime;
+    if (this.low) this.musicTone.frequency.setTargetAtTime(Math.min(20000, this.context.sampleRate * .45), now, .12);
+    this.low = 0;
+    if (!this.heart) return;
+    const { source, gain } = this.heart;
+    this.heart = null;
+    gain.gain.setTargetAtTime(0, now, .012);
+    try { source.stop(now + .08); } catch { /* It has ended by itself. */ }
+  }
+
+  // Lowers the music to `level` for `hold` seconds and lets it back in over `back`.
+  dipMusic(level, hold, back) {
+    if (this.context?.state !== 'running' || !this.musicBus) return;
+    const { gain } = this.musicBus, now = this.context.currentTime;
+    gain.cancelScheduledValues(now);
+    gain.setTargetAtTime(level, now, .05);
+    gain.setTargetAtTime(1, now + hold, back / 3);
   }
 
   setMuted(muted) {
@@ -399,7 +616,7 @@ export class GameAudio {
       source.buffer = buffer;
       source.loop = true;
       source.connect(gain);
-      gain.connect(this.master);
+      gain.connect(this.musicTone);
       source.start(start);
       return [{ mode, volume, gain }];
     });
@@ -471,7 +688,7 @@ export class GameAudio {
     if (themed && !theme.source && this.musicMode === 'combat') {
       theme.gain = this.context.createGain();
       theme.gain.gain.value = 0;
-      theme.gain.connect(this.master);
+      theme.gain.connect(this.musicTone);
       theme.source = this.context.createBufferSource();
       theme.source.buffer = theme.buffer;
       theme.source.loop = true;
@@ -492,7 +709,7 @@ export class GameAudio {
     if (!this.context) return;
     const now = this.context.currentTime;
     this.effectsBus.gain.setTargetAtTime(active ? this.effectsLevel : 0, now, 0.045);
-    if (!active) this.stopRepair();
+    if (!active) { this.stopRepair(); this.easeOff(); }
     this.syncRoom();
   }
 
@@ -529,7 +746,7 @@ export class GameAudio {
 
   syncRoom() {
     if (this.active && !this.roomVoice) {
-      this.roomVoice = this.playSample('field/arterial-bed', 0, { loop: true, bus: this.master });
+      this.roomVoice = this.playSample('field/arterial-bed', 0, { loop: true, bus: this.musicTone });
     }
     this.roomVoice?.gain.gain.setTargetAtTime(this.active ? 0.29 * this.ambienceLevel : 0, this.context.currentTime, 0.14);
   }
@@ -569,7 +786,7 @@ export class GameAudio {
     this.deathAt.set(name, { at: now, count });
     const attenuation = 1 / (1 + Math.max(0, (event.distance ?? 0) - 4) * .07);
     this.playSample(name, volume * attenuation * (event.teammate ? .8 : 1) / (1 + count * .5), {
-      pan: this.spatialPan(event), rate: rate * (.92 + Math.random() * .16),
+      pan: this.spatialPan(event), rate: rate * (.92 + Math.random() * .16) * (event.slow ? .72 : 1), bus: this.wayOf(event),
     });
   }
 
@@ -601,23 +818,28 @@ export class GameAudio {
 
   play(event) {
     if (this.context?.state !== 'running') return;
+    const suit = this.suitWay;
     switch (event.type) {
+      case 'lastKill':
+        // The wave's last pathogen is down and time holds its breath: the music steps back, then returns.
+        this.dipMusic(.22, event.hold ?? .5, event.final ? 2.4 : 1.6);
+        break;
       case 'dash':
-        this.playSample('suit/dash', event.teammate ? .3 : .62, { pan: event.teammate ? this.spatialPan(event) : -event.side * .25, rate: .95 + Math.random() * .1 });
+        this.playSample('suit/dash', event.teammate ? .3 : .62, { pan: event.teammate ? this.spatialPan(event) : -event.side * .25, rate: .95 + Math.random() * .1, bus: event.teammate ? this.wayOf(event) : suit });
         break;
       case 'jump':
-        if (!event.teammate) this.playSample('suit/jump', .42, { rate: .95 + Math.random() * .1 });
+        if (!event.teammate) this.playSample('suit/jump', .42, { rate: .95 + Math.random() * .1, bus: suit });
         break;
       case 'step':
         // Your own footsteps, a touch different each time; softer crouched.
         if (!event.teammate) {
           const name = this.samples.has('suit/step-' + event.surface) ? 'suit/step-' + event.surface : 'suit/step-flesh';
-          this.playSample(name, event.crouched ? .14 : .24, { rate: .9 + Math.random() * .2 });
+          this.playSample(name, event.crouched ? .14 : .24, { rate: .9 + Math.random() * .2, bus: suit });
         }
         break;
       case 'slide':
         if (!event.teammate) {
-          if (!this.playSample('suit/slide', .55, { rate: .95 + Math.random() * .1 })) this.playSample('suit/dash', .45, { rate: .7 });
+          if (!this.playSample('suit/slide', .55, { rate: .95 + Math.random() * .1, bus: suit })) this.playSample('suit/dash', .45, { rate: .7 });
         }
         break;
       case 'crouch':
@@ -625,21 +847,21 @@ export class GameAudio {
         break;
       case 'mantle':
         // Gauntlets on the ledge, then the haul up.
-        if (!event.teammate) this.playSample('suit/land', .38, { rate: 1.25 + Math.random() * .1 });
+        if (!event.teammate) this.playSample('suit/land', .38, { rate: 1.25 + Math.random() * .1, bus: suit });
         break;
       case 'land':
-        if (!event.teammate) this.playSample('suit/land', Math.min(.75, .25 + event.speed * .07), { rate: .9 + Math.random() * .15 });
+        if (!event.teammate) this.playSample('suit/land', Math.min(.75, .25 + event.speed * .07), { rate: .9 + Math.random() * .15, bus: suit });
         break;
       case 'dodge':
         if (!event.teammate) this.playSample('suit/dodge', .7, { bus: this.master });
         break;
       case 'melee':
-        if (event.stage === 'swing') this.playSample('suit/bash-swing', event.teammate ? .25 : .5, { pan: event.teammate ? this.spatialPan(event) : 0, rate: .95 + Math.random() * .12 });
-        if (event.hits) this.playSample('suit/bash-hit', event.teammate ? .4 : .85, { pan: event.teammate ? this.spatialPan(event) : 0, rate: .9 + Math.random() * .15 });
+        if (event.stage === 'swing') this.playSample('suit/bash-swing', event.teammate ? .25 : .5, { pan: event.teammate ? this.spatialPan(event) : 0, rate: .95 + Math.random() * .12, bus: event.teammate ? this.wayOf(event) : suit });
+        if (event.hits) this.playSample('suit/bash-hit', event.teammate ? .4 : .85, { pan: event.teammate ? this.spatialPan(event) : 0, rate: .9 + Math.random() * .15, bus: event.teammate ? this.wayOf(event) : suit });
         break;
       case 'throw':
         if (event.stage === 'release') this.playSample('suit/throw', event.teammate ? .3 : .55, { pan: this.spatialPan(event) });
-        else if (event.stage === 'bounce') this.playSample('suit/bounce', .4 / (1 + (event.distance ?? 0) * .06), { pan: this.spatialPan(event), rate: event.kind === 'stun' ? .8 : 1.05 });
+        else if (event.stage === 'bounce') this.playSample('suit/bounce', .4 / (1 + (event.distance ?? 0) * .06), { pan: this.spatialPan(event), rate: event.kind === 'stun' ? .8 : 1.05, bus: this.wayOf(event) });
         else if (event.stage === 'empty' && !event.teammate) this.playSample('suit/empty', .5);
         break;
       case 'visor':
@@ -648,14 +870,14 @@ export class GameAudio {
         else this.playSample(event.stage === 'wipe' ? 'suit/wipe' : 'suit/goo', event.stage === 'wipe' ? .55 : .7, { rate: .94 + Math.random() * .12 });
         break;
       case 'stun':
-        this.playSample('suit/stun', .95 / (1 + (event.distance ?? 0) * .03), { pan: this.spatialPan(event) });
+        this.playSample('suit/stun', .95 / (1 + (event.distance ?? 0) * .03), { pan: this.spatialPan(event), bus: this.wayOf(event) });
         break;
       case 'boost': {
         if (event.stage === 'take') { this.playSample('weapon/reload-complete', .5, { rate: 1.3 }); break; }
         // The specials borrow the sounds nearest to what they do, higher and well under a shot.
         const [name, volume, rate] = { cytotoxic: ['weapon/explosion', .34, 1.55], arc: ['suit/stun', .24, 1.6], cytokine: ['suit/stun', .5, .9],
           phagocyte: ['field/repair-pulse', .26, 1.4], lysozyme: ['field/engulf', .42, 1.45], complement: ['suit/stun', .22, 1.3] }[event.id] ?? [];
-        if (name) this.playSample(name, volume / (1 + (event.distance ?? 0) * .05), { pan: this.spatialPan(event), rate: rate * (.94 + Math.random() * .12) });
+        if (name) this.playSample(name, volume / (1 + (event.distance ?? 0) * .05), { pan: this.spatialPan(event), rate: rate * (.94 + Math.random() * .12), bus: this.wayOf(event) });
         break;
       }
       case 'shot': {
@@ -664,16 +886,18 @@ export class GameAudio {
         const voice = { sniper: 'weapon/sniper', shotgun: 'weapon/shotgun', pistol: 'weapon/pistol', launcher: 'weapon/rocket' }[event.weapon];
         if (voice && this.samples.has(voice)) {
           const volume = event.teammate ? .5 / (1 + (event.distance ?? 0) * .085) : voice === 'weapon/pistol' ? .5 : .78;
-          this.playSample(voice, volume, { pan: this.spatialPan(event), rate: .96 + Math.random() * .08 });
+          this.playSample(voice, volume, { pan: this.spatialPan(event), rate: .96 + Math.random() * .08, bus: event.teammate ? this.wayOf(event) : suit });
+          if (voice === 'weapon/pistol' && !event.teammate) this.playSample('weapon/punch', PUNCH.pistol, { rate: 1.45, bus: suit });
           const action = event.teammate ? null : { sniper: 'weapon/bolt', shotgun: 'weapon/pump' }[event.weapon];
-          if (action) this.playSample(action, .3);
+          if (action) this.playSample(action, .3, { bus: suit });
           break;
         }
         const readyShots = SHOTS.filter(name => this.samples.has(name));
         if (!readyShots.length) break;
         const sample = readyShots[this.shotIndex++ % readyShots.length];
-        const volume = event.teammate ? .48 / (1 + (event.distance ?? 0) * .085) : .66;
-        this.playSample(sample, volume, { pan: this.spatialPan(event), rate: 0.97 + Math.random() * .06 });
+        const volume = event.teammate ? .48 / (1 + (event.distance ?? 0) * .085) : CARBINE;
+        this.playSample(sample, volume, { pan: this.spatialPan(event), rate: 0.97 + Math.random() * .06, bus: event.teammate ? this.wayOf(event) : suit });
+        if (!event.teammate) this.playSample('weapon/punch', PUNCH.carbine, { rate: .97 + Math.random() * .06, bus: suit });
         break;
       }
       case 'turret': {
@@ -685,7 +909,7 @@ export class GameAudio {
         } else if (event.stage === 'fire') {
           const attenuation = 1 / (1 + (event.distance ?? 0) * .085);
           // Automatic fire: quieter per shot than the old single slug, like a teammate's carbine.
-          this.playSample('weapon/shot-3', .3 * attenuation, { pan, rate: .86 + Math.random() * .1 });
+          this.playSample('weapon/shot-3', .3 * attenuation, { pan, rate: .86 + Math.random() * .1, bus: this.wayOf(event) });
         }
         break;
       }
@@ -699,14 +923,14 @@ export class GameAudio {
       }
       case 'explosion': {
         const attenuation = 1 / (1 + (event.distance ?? 0) * .03);
-        this.playSample('weapon/explosion', .95 * attenuation, { pan: this.spatialPan(event), rate: .92 + Math.random() * .12 });
+        this.playSample('weapon/explosion', .95 * attenuation, { pan: this.spatialPan(event), rate: .92 + Math.random() * .12, bus: this.wayOf(event) });
         break;
       }
       case 'swap':
-        if (!event.teammate) this.playSample('weapon/swap', .45, { rate: event.weapon === 'pistol' ? 1.15 : event.weapon === 'launcher' ? .8 : 1 });
+        if (!event.teammate) this.playSample('weapon/swap', .45, { rate: event.weapon === 'pistol' ? 1.15 : event.weapon === 'launcher' ? .8 : 1, bus: suit });
         break;
       case 'dry':
-        this.playSample('weapon/dry', 0.42);
+        this.playSample('weapon/dry', 0.42, { bus: suit });
         break;
       case 'hit':
         // Shots the Mega Nano Bot turns: a zap off its shield, a ping off its armour.
@@ -719,22 +943,26 @@ export class GameAudio {
           break;
         }
         if (!event.lethal) this.playSample('weapon/hit', event.source === 'turret' ? .18 : event.crit ? .43 : .36, { pan: this.spatialPan(event) });
+        if (event.crit && !event.lethal && event.source !== 'turret') this.playSample('weapon/crit', .22, { rate: .97 + Math.random() * .06 });
         break;
       case 'kill':
         if (event.pylon) { this.playSample('nanobot/pylon-break', .6, { pan: this.spatialPan(event) }); break; }
-        if (event.source === 'immune') this.playSample('field/engulf', .5, { pan: this.spatialPan(event), rate: .9 + Math.random() * .2 });
+        if (event.source === 'immune') this.playSample('field/engulf', .5, { pan: this.spatialPan(event), rate: .9 + Math.random() * .2, bus: this.wayOf(event) });
         else if (!event.teammate) this.playSample('weapon/kill', event.source === 'turret' ? .25 : .45, { pan: this.spatialPan(event) });
+        // A lone kill sounds as ever. One soon after another adds a note, a step higher for each (hudFeed.run).
+        if (event.run > 1) this.playSample('weapon/kill-note', .13 + .012 * Math.min(event.run, 8), {
+          rate: 2 ** (((KILL_KEYS[this.roomName] ?? 0) + KILL_STEPS[Math.min(event.run, KILL_STEPS.length + 1) - 2]) / 12), bus: suit });
         this.playDeath(event);
         break;
       case 'levelBoss':
         if (event.boss === 'nanobot') {
           const cue = NANOBOT_CUES[event.stage === 'ability' ? event.ability : event.stage];
-          if (cue) this.playSample('nanobot/' + cue[0], cue[1], { pan: this.spatialPan(event) * .6, bus: cue[1] > .7 ? this.master : this.effectsBus });
+          if (cue) this.playSample('nanobot/' + cue[0], cue[1], { pan: this.spatialPan(event) * .6, bus: cue[1] > .7 ? this.master : this.wayOf(event, this.threatWays) });
           break;
         }
         if (event.stage === 'defeated') this.playSample('death/boss', .9, { pan: this.spatialPan(event) * .6, bus: this.master });
         else if (event.stage === 'ability' && event.ability === 'devour') {
-          this.playSample('field/engulf', .45, { pan: this.spatialPan(event), rate: .75 + Math.random() * .1 });
+          this.playSample('field/engulf', .45, { pan: this.spatialPan(event), rate: .75 + Math.random() * .1, bus: this.wayOf(event, this.threatWays) });
         }
         break;
       case 'outro':
@@ -770,7 +998,7 @@ export class GameAudio {
         if (now - (this.enemyCueAt.get(name) ?? -Infinity) < .14) break;
         const distance = event.distance ?? 0;
         const attenuation = 1 / (1 + Math.max(0, distance - 3) * .085);
-        if (this.playSample(name, volume * attenuation, { pan: this.spatialPan(event), rate })) {
+        if (this.playSample(name, volume * attenuation, { pan: this.spatialPan(event), rate, bus: this.wayOf(event, this.threatWays) })) {
           this.enemyCueAt.set(name, now);
         }
         break;
@@ -782,6 +1010,7 @@ export class GameAudio {
           this.playSample(cue[Number(active)], active ? .49 : .36, {
             pan: this.spatialPan(event) * .72,
             rate: cue[2],
+            bus: this.wayOf(event, this.threatWays),
           });
         }
         break;
@@ -794,9 +1023,9 @@ export class GameAudio {
         }
         break;
       case 'boss': {
-        const pan = this.spatialPan(event) * .75;
-        if (event.stage === 'phase') this.playSample('field/mega-pulse', .63, { pan, rate: .82 });
-        else if (event.stage === 'warning') this.playSample('field/mega-pulse', .56, { pan, rate: 1 });
+        const pan = this.spatialPan(event) * .75, threat = this.wayOf(event, this.threatWays);
+        if (event.stage === 'phase') this.playSample('field/mega-pulse', .63, { pan, rate: .82, bus: threat });
+        else if (event.stage === 'warning') this.playSample('field/mega-pulse', .56, { pan, rate: 1, bus: threat });
         else if (event.stage === 'expose') this.playSample('field/mega-membrane', .52, { pan });
         else if (event.stage === 'defeated') this.playSample('field/mega-collapse', .62, { pan });
         else if (event.stage === 'block' && this.context.currentTime - this.valveBlockedAt >= .14) {
@@ -854,8 +1083,8 @@ export class GameAudio {
         break;
       }
       case 'reload':
-        if (event.stage === 'complete') this.playSample('weapon/reload-complete', 0.46);
-        else this.playSample('weapon/reload-start', 0.49);
+        if (event.stage === 'complete') this.playSample('weapon/reload-complete', 0.46, { bus: suit });
+        else this.playSample('weapon/reload-start', 0.49, { bus: suit });
         break;
       case 'repairStart':
         this.repairing = true;

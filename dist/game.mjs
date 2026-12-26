@@ -46,7 +46,7 @@ import { keepForOffline } from './offline-copy.mjs';
 import { byId, isTouch, reducedMotion, pad, clamp, setText } from './dom.mjs';
 import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, qualityKey, checkpointKey, unlockedKey, practiceLoadoutKey, weaponLoadoutKey, weaponModKey, weaponFinishKey, coopNameKey, megaVirusKey, musicVolumeKey, effectsVolumeKey, readSetting, writeSetting, profiles } from './settings-store.mjs';
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
-import { hudFeed } from './hud-feed.mjs';
+import { fadeRun, hudFeed } from './hud-feed.mjs';
 import { translate } from './i18n.mjs';
 import { game, touchTurret, junctionSupply, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
 import { announce, applyEvents, clearAnnouncement, nextAnnouncement } from './field-events.mjs';
@@ -848,11 +848,12 @@ async function launch(area, run = null, drill = null, onlineState = null, checkp
     const mission = missionFor(area, { bossPractice: !!drill?.bossPractice, online: Boolean(onlineState),
       weaponLoadout: onlineState ? nextSim.weaponLoadout : session.weaponLoadout });
     session.world = await untilLoaded(() => loader.mission(mission, (value, label) => loadingScreen.progress(value, label)));
+    const room = session.audio.setRoom(area, LOW_MEMORY || isTouch || session.world.quality === 'low');
     await loader.firstFrame(nextSim);
     loadingScreen.progress(99, 'Insertion site ready');
     // Give the level's theme a moment to finish decoding; a slow connection falls back
     // to the shared combat cue rather than holding the player on the loading screen.
-    await Promise.race([levelMusic, new Promise(resolve => setTimeout(resolve, 4000))]);
+    await Promise.race([Promise.all([levelMusic, room]), new Promise(resolve => setTimeout(resolve, 4000))]);
     if (!onlineState) nextSim.start(checkpoint);
     session.sim = nextSim;
     session.onlineRun = Boolean(onlineState);
@@ -1561,6 +1562,7 @@ function playFrame(now) {
     session.shieldedTimer = Math.max(0, session.shieldedTimer - dt);
     session.killTimer = Math.max(0, session.killTimer - dt);
     session.damageTimer = Math.max(0, session.damageTimer - dt);
+    fadeRun(hudFeed.run, dt);
     if (session.announcementTimer > 0) {
       session.announcementTimer -= dt;
       if (session.announcementTimer <= 0) nextAnnouncement();
@@ -1593,10 +1595,12 @@ function playFrame(now) {
       session.world.spectate = session.onlineRun ? spectateTarget(session.sim, session.world.spectate, controls.fireTap || controls.swapTap) : null;
       updateAbilityHints(simDt);
       const suit = session.sim.player;
-      session.haptics.update(now, {
+      const vitals = {
         health: suit.health, maxHealth: suit.maxHealth ?? 100, aiming: input.aim,
         alive: suit.health > 0 && session.sim.phase !== 'won' && session.sim.phase !== 'lost',
-      });
+      };
+      session.haptics.update(now, vitals);
+      session.audio.vitals(vitals);
       controls.fireTap = false;
       controls.reloadTap = false;
       controls.deployTap = false;

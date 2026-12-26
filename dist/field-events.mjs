@@ -6,10 +6,11 @@ import { session } from './session.mjs';
 import { isTouch, pad } from './dom.mjs';
 import { tutorialKey, writeSetting } from './settings-store.mjs';
 import { branches, nodeHitUntil } from './hud.mjs';
-import { hudFeed, keycap, noteHit } from './hud-feed.mjs';
+import { hudFeed, keycap, noteHit, noteKill } from './hud-feed.mjs';
 import { actionKey, padActionKey } from './keybinds.mjs';
 import { achievements } from './achievement-system.mjs';
 import { LEVEL_BOSSES } from './level-bosses.mjs';
+import { heardFrom } from './audio.mjs';
 
 // The centre announcement. `tone` sets its colour and weight: '' for news, 'good' for something won,
 // 'danger' for something that needs an answer now.
@@ -87,28 +88,25 @@ function observe(events, clock) {
   });
 }
 
+const OWN_KILLS = new Set(['player', 'melee', 'grenade', 'stun', 'boost']);
 // One step's events, with `audio` to play their sounds.
 function tell(events, audio) {
   for (const event of events) {
     const teammate = session.onlineRun && event.playerId && event.playerId !== session.sim.player.id;
+    // Counted before it sounds, so what plays with a kill can tell how far the run has come. Turrets and
+    // drones have their own tally.
+    const ownKill = event.type === 'kill' && !teammate && OWN_KILLS.has(event.source);
+    if (ownKill) noteKill(hudFeed.run, event.points);
     if (audio !== SILENT) session.haptics?.event(event, { player: session.sim.player, teammate: !!teammate });
     if (teammate) {
       if (event.type === 'shot') {
         const actor = session.sim.players.find(player => player.id === event.playerId);
-        if (actor) {
-          const dx = actor.x - session.sim.player.x;
-          const dz = actor.z - session.sim.player.z;
-          const distance = Math.hypot(dx, dz);
-          const pan = (dx * Math.cos(session.sim.player.yaw) - dz * Math.sin(session.sim.player.yaw)) / Math.max(1, distance);
-          audio.play({ type: 'shot', teammate: true, distance, pan, weapon: event.weapon, pellet: event.pellet, blast: event.blast });
-        }
+        if (actor) audio.play({ type: 'shot', teammate: true, ...heardFrom(actor, session.sim.player), weapon: event.weapon, pellet: event.pellet, blast: event.blast });
         continue;
       }
       if ((event.type === 'kill' || event.type === 'boost') && Number.isFinite(event.x)) {
         // A teammate's kill skips the confirmation tick but the pathogen still dies audibly; their boosts sound from where they are.
-        const { x, z, yaw } = session.sim.player;
-        const dx = event.x - x, dz = event.z - z, distance = Math.hypot(dx, dz);
-        audio.play({ ...event, teammate: true, distance, pan: (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / Math.max(1, distance) });
+        audio.play({ ...event, teammate: true, ...heardFrom(event, session.sim.player) });
         continue;
       }
       if (['dry', 'reload', 'hit', 'kill', 'repairStart', 'repairStop', 'swap'].includes(event.type) ||
@@ -151,12 +149,9 @@ function tell(events, audio) {
       audio.play({ type: 'wave', stage: 'start' });
     }
     if (['branch', 'valve', 'enemyAttack', 'damage', 'hit', 'kill', 'turret', 'drone', 'organ', 'guard', 'boss', 'levelBoss', 'airway', 'gastric', 'explosion', 'stun', 'throw', 'melee', 'dash', 'jump', 'land', 'mantle', 'slide', 'crouch', 'dodge'].includes(event.type) && Number.isFinite(event.x)) {
-      const { x, z, yaw } = session.sim.player;
-      const dx = event.x - x;
-      const dz = event.z - z;
-      const distance = Math.hypot(dx, dz);
-      const pan = (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / Math.max(1, distance);
-      audio.play({ ...event, pan, distance, teammate: !!teammate });
+      const heard = { ...event, ...heardFrom(event, session.sim.player), teammate: !!teammate };
+      if (event.type === 'kill') heard.run = ownKill ? hudFeed.run.count : 0;
+      audio.play(heard);
     } else if (event.type !== 'mission' && event.type !== 'ping' && !event.echo) audio.play(event);
     if (event.type === 'boss') {
       if (event.stage === 'defeated') {
