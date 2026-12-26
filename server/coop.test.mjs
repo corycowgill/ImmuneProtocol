@@ -812,3 +812,27 @@ test('state packets drop server-only enemy fields and round everything but the l
   assert.ok(Math.abs(sent.enemies[0].x - state.enemies[0].x) <= 5e-4);
   assert.equal(sim.enemies[0].x, soldier.x, 'rounding never touches the live simulation');
 });
+
+test('a device that cannot draw the miniaturization lab still gets its room, as a plain list', async t => {
+  const element = () => ({
+    dataset: {}, style: { setProperty() {} }, rows: [], names: new Set(), append() {}, prepend() {}, before() {}, setAttribute() {}, addEventListener() {},
+    get classList() { return { add: name => this.names.add(name), remove: name => this.names.delete(name), toggle: (name, on) => on ? this.names.add(name) : this.names.delete(name) }; },
+    replaceChildren(...rows) { this.rows = rows; },
+  });
+  const page = Object.fromEntries(['coop-lobby', 'coop-dialog', 'coop-roster', 'coop-title', 'coop-intro'].map(id => [id, element()])), made = [];
+  Object.assign(page['coop-dialog'], { open: true });
+  Object.assign(page['coop-lobby'], { hidden: false });
+  const { document: previous, MutationObserver: observer } = globalThis;
+  t.after(() => Object.assign(globalThis, { document: previous, MutationObserver: observer }));
+  t.mock.method(console, 'warn', () => {});
+  globalThis.document = { getElementById: id => page[id] ?? null, createElement: tag => { const node = element(); made.push(node); return Object.assign(node, { tag }); } };
+  globalThis.MutationObserver = class { observe() {} };
+  const { attachLobby } = await import('../dist/coop-lobby.mjs');
+  const player = { id: 'a', name: 'Ana', connected: true, ready: false, suit: 'wraith' };
+  const lobby = attachLobby(Object.assign(new EventTarget(), {
+    connected: true, session: { id: 'a' }, localPlayer: player, room: { phase: 'lobby', ownerId: 'a', players: [player] },
+  }));
+  await lobby.prepare();
+  assert.equal(page['coop-roster'].names.has('coop-roster-replaced'), false, 'the list the lab replaces is back');
+  assert.equal(made.find(node => node.className === 'coop-bay-roster').rows[0].dataset.name, 'Ana');
+});

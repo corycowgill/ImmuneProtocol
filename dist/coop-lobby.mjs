@@ -230,7 +230,12 @@ export function attachLobby(client) {
   async function prepareResources() {
     preparing = true;
     await loadSuitModels();
-    if (!await buildBay()) throw new Error('Could not prepare the miniaturization lab renderer');
+    // A device that has no second 3D view to give plays all the same: its squad is a plain list (see noBay).
+    if (!await buildBay()) {
+      preparing = false;
+      sync();
+      return;
+    }
     await bay.prepare();
     modelsRequested = true;
     // A room made meanwhile was waiting for this. The portraits below are still drawn in pieces.
