@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Simulation, suitScenery, arenaObstacles, JUNCTION_INLETS, ARENA } from '../dist/simulation.mjs';
 import { ARTERY_STREAM, ARTERY_VESSELS, ARTERY_VESSEL_SCALE, JUNCTION_VEIN, arteryVesselFootprints, curvePoint, vesselRadius } from '../dist/artery-vessels.mjs';
-import { baseFloorHeight, floorHeight, setTerrainArea, wallMargin } from '../dist/arena-scene.mjs';
+import { baseFloorHeight, floorHeight, roomSteps, setTerrainArea, wallMargin } from '../dist/arena-scene.mjs';
 import { roofHeight } from '../dist/landmarks.mjs';
 import { createLevelProps } from '../dist/level-props.mjs';
 import { solidGround } from '../dist/solids.mjs';
@@ -185,30 +185,62 @@ test('scenery is moved clear of the edge a suit can walk to, straight out and no
   }
 });
 
-// Every spot a metre apart that a suit can stand on, and the edge all round, with its eye where it
-// stands and where a jump takes it: counted by how many surfaces of a form lie over the eye facing
-// up less those facing down, which is above zero only inside it.
-test('no suit stands with its eye inside the scenery of an organ', () => {
-  for (const area of ['lungs', 'stomach', 'intestines', 'colon']) {
+// The bloodstream's own scenery round its chambers (the organs' is organ-world.mjs).
+function bloodstreamDetails(area) {
+  const steps = roomSteps(new THREE.Scene(), new THREE.Texture(), new THREE.Texture(), null, () => .5);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value[area + 'Details'];
+}
+// How many times a form closes round a point: near 1 inside it and near 0 outside, whatever end it
+// leaves open out of sight.
+const turned = new THREE.Matrix4(), copyAt = new THREE.Matrix4(), corner = [0, 1, 2].map(() => new THREE.Vector3());
+function closesRound({ mesh, copy }, x, y, z) {
+  turned.copy(mesh.matrixWorld);
+  if (mesh.isInstancedMesh) { mesh.getMatrixAt(copy, copyAt); turned.multiply(copyAt); }
+  const { index, attributes: { position } } = mesh.geometry, [a, b, c] = corner;
+  let sum = 0;
+  for (let i = 0; i < (index?.count ?? position.count); i += 3) {
+    corner.forEach((point, j) => {
+      point.fromBufferAttribute(position, index ? index.getX(i + j) : i + j).applyMatrix4(turned);
+      point.x -= x; point.y -= y; point.z -= z;
+    });
+    const la = a.length(), lb = b.length(), lc = c.length();
+    sum += Math.atan2(a.x * (b.y * c.z - b.z * c.y) - a.y * (b.x * c.z - b.z * c.x) + a.z * (b.x * c.y - b.y * c.x),
+      la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb);
+  }
+  return sum / (2 * Math.PI);
+}
+
+// Every spot a metre apart that a suit can stand on, the edge all round, and up against everything
+// that stops it, with its eye where it stands and where a jump takes it. A place is looked at closely
+// where more surfaces of a form lie over the eye facing up than down.
+for (const area of ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain']) {
+  test(`no suit stands with its eye inside the scenery: ${area}`, () => {
+    setTerrainArea(area);
     const sim = new Simulation(area, { ai: { seed: 1 } });
     sim.start(); sim.tutorial = null;
     const { nodes, obstacles } = sim, props = createLevelProps(area, { glow: null, floorHeight, nodes, obstacles, keepOff: terrainFootprints(terrainFor(area)) });
-    const organ = createOrganEnvironment(area, { membraneMaps: () => ({}), floorHeight, glow: null, nodes });
+    const own = ['artery', 'junction', 'heart'].includes(area) ? bloodstreamDetails(area)
+      : createOrganEnvironment(area, { membraneMaps: () => ({}), floorHeight, glow: null, nodes }).root;
+    // (White blood cells drift through the arena, and a suit through them: World shows that.)
+    const cellsAdrift = new Set((props.root.userData.leukocytes ?? []).map(({ body }) => body.parent));
     const cells = new Map(), corners = [0, 1, 2].map(() => new THREE.Vector3()), matrix = new THREE.Matrix4(), instance = new THREE.Matrix4();
-    for (const root of [props.root, organ.root]) {
+    for (const root of [props.root, own]) {
       root.updateMatrixWorld(true);
       root.traverse(mesh => {
-        if (!mesh.isMesh || !mesh.visible || mesh.material.transparent || mesh.material.side !== THREE.FrontSide) return;
+        if (!mesh.isMesh || !mesh.visible || mesh.material.transparent || mesh.material.side !== THREE.FrontSide || cellsAdrift.has(mesh.parent)) return;
         const { index, attributes: { position } } = mesh.geometry;
         for (let copy = 0; copy < (mesh.isInstancedMesh ? mesh.count : 1); copy++) {
           matrix.copy(mesh.matrixWorld);
           if (mesh.isInstancedMesh) { mesh.getMatrixAt(copy, instance); matrix.multiply(instance); }
+          const form = { mesh, copy };
           for (let i = 0; i < (index?.count ?? position.count); i += 3) {
             const [a, b, c] = corners.map((corner, j) => corner.fromBufferAttribute(position, index ? index.getX(i + j) : i + j).applyMatrix4(matrix));
             if (Math.max(a.y, b.y, c.y) < 1.7) continue;
             const area2 = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
             if (Math.abs(area2) < 1e-9) continue;
-            const flat = [a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, area2, mesh];
+            const flat = [a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, area2, form];
             for (let u = Math.floor(Math.min(a.x, b.x, c.x) / 2); u <= Math.max(a.x, b.x, c.x) / 2; u++) {
               for (let v = Math.floor(Math.min(a.z, b.z, c.z) / 2); v <= Math.max(a.z, b.z, c.z) / 2; v++) {
                 const key = u * 1000 + v;
@@ -221,28 +253,33 @@ test('no suit stands with its eye inside the scenery of an organ', () => {
     }
     const spots = Array.from({ length: 360 }, (_, i) => [Math.cos(i / 180 * Math.PI) * ARENA.x * .9999, Math.sin(i / 180 * Math.PI) * ARENA.z * .9999]);
     for (let x = -54.5; x < 55; x++) for (let z = -76.5; z < 77; z++) if (Math.hypot(x / ARENA.x, z / ARENA.z) < 1) spots.push([x, z]);
+    for (const [x, z, r] of obstacles) for (let i = 0; i < 24; i++) {
+      const place = { x: x + Math.cos(i / 12 * Math.PI) * r * .9, z: z + Math.sin(i / 12 * Math.PI) * r * .9 };
+      sim.confineToArena(place, true);
+      spots.push([place.x, place.z]);
+    }
     const bad = [];
     let stood = 0;
     for (const [x, z] of spots) {
       const place = { x, z };
       sim.confineToArena(place, true);
-      if (Math.hypot(place.x - x, place.z - z) > 1e-6) continue;
+      if (Math.hypot(place.x - x, place.z - z) > 1e-3) continue;
       stood++;
       const under = Math.max(groundHeight(sim.terrain, x, z, 0), solidGround(sim.solids, x, z, 9, .15), 0);
       for (const eye of [under + 1.7, under + 2.8]) {
         const inside = new Map();
-        for (const [ax, ay, az, bx, by, bz, cx, cy, cz, area2, mesh] of cells.get(Math.floor(x / 2) * 1000 + Math.floor(z / 2)) ?? []) {
+        for (const [ax, ay, az, bx, by, bz, cx, cy, cz, area2, form] of cells.get(Math.floor(x / 2) * 1000 + Math.floor(z / 2)) ?? []) {
           const v = ((x - ax) * (cz - az) - (z - az) * (cx - ax)) / area2, w = ((bx - ax) * (z - az) - (bz - az) * (x - ax)) / area2;
           if (v < 0 || w < 0 || v + w > 1 || ay + (by - ay) * v + (cy - ay) * w < eye) continue;
-          inside.set(mesh, (inside.get(mesh) ?? 0) - Math.sign(area2));
+          inside.set(form, (inside.get(form) ?? 0) - Math.sign(area2));
         }
-        if ([...inside.values()].some(count => count > 0)) { bad.push(`${x.toFixed(1)}, ${z.toFixed(1)} up ${eye.toFixed(1)}`); break; }
+        if ([...inside].some(([form, count]) => count > 0 && closesRound(form, x, eye, z) > .5)) { bad.push(`${x.toFixed(1)}, ${z.toFixed(1)} up ${eye.toFixed(1)}`); break; }
       }
     }
-    // A few are the legs of the colon's phages, a hand thick.
-    assert.ok(stood > 10000 && bad.length <= 6, `${area}: ${bad.length} of ${stood} places, such as ${bad.slice(0, 6).join('; ')}`);
-  }
-});
+    // A few are the legs of the colon's phages, a hair of the inner ear or a nerve fibre, a hand thick.
+    assert.ok(stood > 10000 && bad.length <= 6, `${bad.length} of ${stood} places, such as ${bad.slice(0, 6).join('; ')}`);
+  });
+}
 
 test("the colon's phages set their feet down past the edge a suit can walk to", () => {
   const { root } = createLevelProps('colon', { glow: null, floorHeight });

@@ -749,18 +749,20 @@ function makeLymph(root, skin, lobe, random, glow) {
   const follicles = [];
   for (let i = 0; i < 8; i++) {
     const angle = i / 8 * TAU + .3;
-    const radius = 3.4 + random() * 1.6;
-    follicles.push([Math.cos(angle) * 26, radius * .85 + .3 + random() * 2.2, Math.sin(angle) * 36, radius]);
+    const radius = 3.4 + random() * 1.6, x = Math.cos(angle) * 26, z = Math.sin(angle) * 36;
+    // They lean in over the floor, so they hang clear of a suit's head in a jump.
+    const clear = eyeOver('lymph', x * WIDE, z * WIDE, radius * WIDE) / HIGH;
+    follicles.push([x, Math.max(radius * .85 + .3 + random() * 2.2, clear + radius * .72), z, radius, clear]);
   }
   const lymphocytes = chunkInstances(instances(root, lobe.small, skin(0xf4eef4, { roughness: .4, clearcoat: .8, sheen: .8, sheenColor: 0xe0ecff,
     emissive: 0x4a5878, emissiveIntensity: .35 }),
     follicles.length * 70, index => {
-      const [x, y, z, radius] = follicles[Math.floor(index / 70)];
+      const [x, y, z, radius, clear] = follicles[Math.floor(index / 70)];
       const phi = index * 2.39996;
       const h = (index % 70) / 69 * 2 - 1;
       const r = Math.sqrt(1 - h * h) * radius * (.75 + random() * .3);
       const size = .32 + random() * .16;
-      return { position: [x + Math.cos(phi) * r, y + h * radius * .8, z + Math.sin(phi) * r],
+      return { position: [x + Math.cos(phi) * r, Math.max(y + h * radius * .8, clear + size * 1.1), z + Math.sin(phi) * r],
         scale: [size, size, size], angles: [random(), random(), random()], brightness: .78 + random() * .22 };
     }), { cell: 20 });
   // The germinal centre at the heart of each: a deep blue glass ball crowded with dividing cells.
@@ -799,24 +801,23 @@ function makeLymph(root, skin, lobe, random, glow) {
 }
 
 function makeEar(root, skin, lobe, random, glow) {
-  const cochlea = new THREE.Group();
-  cochlea.position.set(0, 5.5, -26);
-  cochlea.rotation.set(-.09, .08, -.15);
-  root.add(cochlea);
+  // The cochlea hangs over the floor, every turn of it clear of a suit's head in a jump. Its mouth
+  // comes up out of the ground past the edge, behind it.
+  const hung = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-.09, .08, -.11)).setPosition(0, 8.2, -26);
   const coil = [];
   const cartilage = [];
   for (let i = 0; i <= 64; i++) {
     const t = i / 64;
     const angle = t * TAU * 2.46 - Math.PI * .81;
-    const width = 10 * (1 - t) ** 1.15 + .8;
-    const point = [Math.cos(angle) * width, Math.sin(angle) * width * .61, -t * 2.5 + .32 * Math.sin(angle)];
-    coil.push(point);
-    cartilage.push([point[0] * .98, point[1] * .98, point[2] + .62]);
+    const width = 8.9 * (1 - t) ** 1.15 + .8;
+    const point = new THREE.Vector3(Math.cos(angle) * width, Math.sin(angle) * width * .5, -t * 2.5 + .32 * Math.sin(angle));
+    cartilage.push(new THREE.Vector3(point.x * .98, point.y * .98, point.z + .62).applyMatrix4(hung).toArray());
+    coil.push(point.applyMatrix4(hung).toArray());
   }
-  // Its mouth comes up out of the floor.
-  coil.unshift([coil[0][0] - 3.4, coil[0][1] - 3.6, -.6]);
-  place(cochlea, tube(coil, t => 1.3 - .55 * t, 115, 13, { ends: [0, .8] }), skin(0xd4b8b8, { clearcoat: .88, roughness: .30 }), 0, 0, 0);
-  place(cochlea, tube(cartilage, .25, 104, 7), skin(0xb97577), 0, 0, 0);
+  const [mouthX, mouthZ] = outside(-19, -33, 1.5);
+  coil.unshift([mouthX, -1.6, mouthZ], [mouthX, 3.4, mouthZ], [-14.5, 6.6, -31]);
+  place(root, tube(coil, t => 1.3 - .55 * t, 115, 13, { ends: [0, .8] }), skin(0xd4b8b8, { clearcoat: .88, roughness: .30 }), 0, 0, 0);
+  place(root, tube(cartilage, .25, 104, 7), skin(0xb97577), 0, 0, 0);
   const canalArches = [];
   for (const side of [-1, 1]) {
     for (let i = 0; i < 3; i++) {
@@ -824,7 +825,9 @@ function makeEar(root, skin, lobe, random, glow) {
       // The semicircular canals: up out of the floor by the wall, over, and home to the vestibule
       // behind the cochlea, each swelling into its ampulla just before it joins.
       const thick = .68 + i * .11;
-      canalArches.push(tube([[side * 23.2, -2.6, z + 10.4], [side * 25, 4, z + 5],
+      // (They stand past the edge a suit can walk to until they clear its head.)
+      const [footX, footZ] = outside(side * 23.2, z + 10.4, thick), [kneeX, kneeZ] = outside(side * 25, z + 5, thick);
+      canalArches.push(tube([[footX, -2.6, footZ], [kneeX, 4, kneeZ],
         [side * 22.4, 8, z - 3], [side * 18, 10.8, z - 7], [side * 10, 11.8, z - 7.8],
         [side * 6, 8.2, -27.5 - i], [side * 1.4, 5.6 - i * .5, -28.6]], t => thick * (1 + .95 * Math.exp(-(((t - .85) / .05) ** 2))), 44, 11, { ends: [0, 0] }));
     }
@@ -895,7 +898,9 @@ function makeBrain(root, skin, lobe, random, glow) {
   for (const side of [-1, 1]) {
     for (let i = 0; i < 6; i++) {
       const x = side * (6.6 + i * 4.0), swell = random() * TAU;
-      gyri.push(tube([[x * .78, -1.5, -39], [x * .8, 3.6, -37], [x, 7, -35], [x + side * 1.3, 10.5, -29], [x * .95, 12.2, -24],
+      // (Their feet stand past the edge a suit can walk to, up to where they clear its head.)
+      const [footX, footZ] = outside(x * .78, -39, 1);
+      gyri.push(tube([[footX, -1.5, footZ], [footX, 3.6, footZ], [x, 7, -35], [x + side * 1.3, 10.5, -29], [x * .95, 12.2, -24],
         [x - side * 1.9, 12.8, -19], [x + side * 1.4, 13.8, -14], [x * 1.05, 16.2, -8], [x * 1.05, 18.5, -5]], t => .84 * (1 + .16 * Math.sin(t * 34 + swell)), 38, 11, { ends: [0, 0] }));
     }
   }
