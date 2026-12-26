@@ -174,10 +174,11 @@ function openGround(sim, point, radius) {
     vessels ??= arteryVesselFootprints(5.5, 0);
     if (vessels.some(([x, z, reach]) => Math.hypot(x - point.x, z - point.z) < reach + radius * .8)) return false;
   }
-  // Nor down through the roof of the lungs behind the great bronchi that hang under it.
+  // Nor down through the roof of the lungs behind the great bronchi that hang under it (the whole hole
+  // in view beside them, not only its middle).
   if (sim.area === 'lungs') {
     bronchi ??= lungBronchusFootprints();
-    if (bronchi.some(([x, z, reach]) => Math.hypot(x - point.x, z - point.z) < reach + 5)) return false;
+    if (bronchi.some(([x, z, reach]) => Math.hypot(x - point.x, z - point.z) < reach + radius + 5)) return false;
   }
   if (sim.groundUnder(point) > .3) return false;
   for (let i = 0; i < 8; i++) {

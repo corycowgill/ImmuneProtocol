@@ -8,6 +8,8 @@ import { clearSegment } from '../dist/ai-navigation.mjs';
 import { ENTRANCE, LEVEL_BOSSES, BOSS_FLOATS, SCREAMER_SPOTS, entryPoint, spawnLevelBoss, stepLevelBoss, levelBossStatus } from '../dist/level-bosses.mjs';
 import { createBrainBoss, hitBrainBoss, stepBrainBoss } from '../dist/brain-boss.mjs';
 import { telegraphOutline } from '../dist/boss-telegraphs.mjs';
+import { LUNG_BRONCHUS, curvePoint } from '../dist/artery-vessels.mjs';
+import { roofHeight, roofScale } from '../dist/landmarks.mjs';
 
 const DT = 1 / 60;
 function fixture(area = 'artery', obstacles = [], sim = new Simulation(area)) {
@@ -315,6 +317,31 @@ test('a boss breaks in on open ground in front of the squad, clear of everything
     }
     sim.ai.dispose();
   }
+});
+
+test('the Mold Crown drops out of the lungs\' roof beside the bronchi, not behind them', () => {
+  const sim = new Simulation('lungs'), { radius } = LEVEL_BOSSES.lungs, across = 1.45 * 1.3, up = 1.22 * 1.15;
+  sim.start(); sim.enemies = [];
+  // The pipes as organ-world.mjs draws them.
+  const pipes = [-1, 1].flatMap(side => Array.from({ length: 121 }, (_, i) => {
+    const [x, y, z] = curvePoint(LUNG_BRONCHUS.points, i / 120);
+    return { x: side * x * across, y: y * up, z: z * across, r: (LUNG_BRONCHUS.radius + LUNG_BRONCHUS.widens * i / 120) * across };
+  }));
+  const hidden = (from, hole) => pipes.some(pipe => {
+    const way = [hole.x - from.x, hole.y - from.y, hole.z - from.z], long = way.reduce((sum, v) => sum + v * v, 0);
+    const t = Math.max(0, Math.min(1, ((pipe.x - from.x) * way[0] + (pipe.y - from.y) * way[1] + (pipe.z - from.z) * way[2]) / long));
+    return Math.hypot(from.x + way[0] * t - pipe.x, from.y + way[1] * t - pipe.y, from.z + way[2] * t - pipe.z) < pipe.r;
+  });
+  let behind = 0, places = 0;
+  for (let x = -36; x <= 36; x += 9) for (let z = -54; z <= 54; z += 9) for (const yaw of [.4, 2.5, 4.6]) {
+    const at = sim.ai.navigation.project({ x, z });
+    Object.assign(sim.player, at, { yaw });
+    const point = entryPoint(sim, radius, ENTRANCE.flown), y = roofHeight(point.x, point.z, roofScale('lungs')) - .5;
+    places++;
+    if (hidden({ x: at.x, y: 1.7, z: at.z }, { ...point, y })) behind++;
+  }
+  assert.ok(behind / places < .04, `${behind} of ${places} behind a bronchus`);
+  sim.ai.dispose();
 });
 
 test('a boss breaks in ahead of the suit when the ground there is open', () => {
