@@ -126,12 +126,12 @@ function tell(events, audio) {
     if (event.type === 'suit' && event.stage === 'revive') {
       const revived = session.sim.players?.find(player => player.id === event.targetId);
       if (event.targetId === session.sim.player.id) announce('SUIT REVIVED', 'BACK IN THE FIGHT', 2.5, 'good');
-      else if (!teammate) announce('TEAMMATE REVIVED', (revived?.name || 'Teammate').toUpperCase() + ' IS BACK UP', 2.2, 'good');
+      else if (!teammate) announce('TEAMMATE REVIVED', (callsign(revived?.name) || 'Teammate').toUpperCase() + ' IS BACK UP', 2.2, 'good');
     }
     // A ping clicks for the whole squad; the marker itself is drawn from the snapshot (hud.mjs).
     if (event.type === 'ping') audio.play({ type: 'ping', own: !teammate });
     if (event.type === 'suit' && teammate) {
-      const name = (event.name || 'Teammate').toUpperCase();
+      const name = (callsign(event.name) || 'Teammate').toUpperCase();
       if (event.stage === 'disconnected') announce('TEAMMATE DISCONNECTED', name + ' IS RECONNECTING', 2.6);
       if (event.stage === 'rejoined') announce('TEAMMATE REJOINED', name + ' IS BACK IN THE FIGHT', 2.4);
       if (event.stage === 'joined') announce('TEAMMATE JOINED', name + ' DROPPED IN', 2.4);

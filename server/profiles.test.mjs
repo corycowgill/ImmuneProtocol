@@ -66,6 +66,8 @@ test('names are trimmed, unique and limited; up to eight operators', () => {
   const profiles = make(new MemoryStorage());
   assert.equal(cleanProfileName('  Major\n  Tom  '), 'Major Tom');
   assert.equal(cleanProfileName('x'.repeat(40)).length, 16);
+  assert.equal(cleanProfileName('x'.repeat(15) + '\u{1f9a0}'), 'x'.repeat(15), 'no half of an emoji');
+  assert.equal(cleanProfileName('x'.repeat(11) + '\u{1f9a0}', 12), 'x'.repeat(11), 'nor when a restored one is cut for its number');
   const a = profiles.create('Medic');
   assert.equal(profiles.create('medic').name, 'Operator 3', 'a taken name falls back to a free one');
   assert.equal(profiles.rename(a.id, '   '), null);

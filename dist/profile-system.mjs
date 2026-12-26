@@ -48,13 +48,11 @@ const lastPlayed = at => {
   try { return 'Last deployed ' + new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch { return ''; }
 };
 
-// The name the game gave ("Operator 2") is in the player's language; one of their own stays as typed.
-const shownName = name => /^Operator( \d+)?$/.test(name) ? name : callsign(name);
 // What ui-bindings shows for a profile card and the header chip.
 export function profileCardData(profile) {
   const s = profiles.summary(profile.id);
   return {
-    name: shownName(profile.name), src: emblemSrc(profile.emblem), color: profileColor(profile), active: profile.id === profiles.active?.id,
+    name: callsign(profile.name), src: emblemSrc(profile.emblem), color: profileColor(profile), active: profile.id === profiles.active?.id,
     stats: [s.secured + '/' + s.missions + ' missions', s.achievements + '/' + s.totalAchievements + ' achievements', s.points + ' G'],
     detail: (s.best ? 'Best ' + Math.round(s.best).toLocaleString() + ' · ' : '') + lastPlayed(profile.lastPlayed),
   };
@@ -63,7 +61,7 @@ export function profileCardData(profile) {
 function render() {
   const active = profiles.active;
   setText(byId('profile-chip-name'), active?.name ?? 'Operator');
-  byId('profile-open').setAttribute('aria-label', 'Switch or manage operators: ' + shownName(active?.name ?? ''));
+  byId('profile-open').setAttribute('aria-label', 'Switch or manage operators: ' + callsign(active?.name ?? ''));
   list.replaceChildren(...profiles.profiles.map(profile => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -72,7 +70,7 @@ function render() {
     button.setAttribute('aria-checked', String(profile.id === active?.id));
     const card = profileCardData(profile);
     const title = document.createElement('strong');
-    title.textContent = shownName(profile.name);
+    title.textContent = callsign(profile.name);
     const detail = document.createElement('span');
     detail.textContent = card.stats.join(' · ') + '. ' + card.detail;
     button.append(title, detail);
@@ -122,7 +120,7 @@ function render() {
   newButton.disabled = !profiles.canCreate;
   setText(byId('profile-new-detail'), profiles.canCreate ? 'Start a fresh save on this device' : 'Up to ' + MAX_PROFILES + ' operators per device');
   deleteButton.hidden = profiles.profiles.length <= 1;
-  setText(done, active && active.name.length <= 10 ? 'Continue as ' + shownName(active.name) : 'Continue');
+  setText(done, active && active.name.length <= 10 ? 'Continue as ' + callsign(active.name) : 'Continue');
 }
 
 export function switchProfile(id) {
@@ -193,7 +191,7 @@ byId('profile-view').addEventListener('click', () => askView().then(render));
 
 deleteButton.addEventListener('click', () => {
   const active = profiles.active, s = profiles.summary(active.id);
-  setText(byId('profile-delete-detail'), 'This removes ' + active.name + '’s campaign progress (' + s.secured + ' of ' + s.missions +
+  setText(byId('profile-delete-detail'), 'This removes ' + callsign(active.name) + '’s campaign progress (' + s.secured + ' of ' + s.missions +
     ' missions), loadout, best score and ' + s.achievements + ' achievements from this browser. It cannot be undone.');
   deleteDialog.showModal();
 });
@@ -222,7 +220,7 @@ byId('profile-export').addEventListener('click', () => {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-  setText(nameNote, 'Backup of ' + backup.operator.name + ' downloaded. Use Restore from backup to load it on this or another device.');
+  setText(nameNote, 'Backup of ' + callsign(backup.operator.name) + ' downloaded. Use Restore from backup to load it on this or another device.');
 });
 
 const importFile = byId('profile-import-file');
@@ -242,7 +240,7 @@ importFile.addEventListener('change', async () => {
   profiles.select(result.profile.id);
   dispatchEvent(new Event(PROFILE_EVENT));
   render();
-  setText(nameNote, 'Restored ' + result.profile.name + ' from the backup and switched to them.');
+  setText(nameNote, 'Restored ' + callsign(result.profile.name) + ' from the backup and switched to them.');
 });
 
 done.addEventListener('click', () => dialog.close());

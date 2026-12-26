@@ -52,8 +52,9 @@ const EMBLEM_IDS = new Set(PROFILE_EMBLEMS.map(emblem => emblem.id));
 // Accent colours for the emblem ring, so operators are told apart at a glance.
 export const PROFILE_COLORS = Object.freeze(['#c8f794', '#8fe4dd', '#ffb37a', '#dbafef', '#ff8fae', '#f4c94e', '#9cc3ff', '#ff977d']);
 
-export function cleanProfileName(value) {
-  return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, PROFILE_NAME_LENGTH);
+export function cleanProfileName(value, length = PROFILE_NAME_LENGTH) {
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, length)
+    .replace(/[\ud800-\udbff]$/, ''); // (Half of an emoji.)
 }
 
 export function profileKey(id, key) {
@@ -238,7 +239,7 @@ export class ProfileStore {
     const entries = Object.entries(data.save).filter(([key, value]) => allowed.has(key) && typeof value === 'string' && value.length <= MAX_VALUE);
     if (!entries.length) return { error: 'That backup has no saved progress in it.' };
     let name = cleanProfileName(data.operator?.name) || this.nextName();
-    for (let n = 2; this.nameTaken(name); n++) name = cleanProfileName(cleanProfileName(data.operator?.name).slice(0, PROFILE_NAME_LENGTH - 4) + ' (' + n + ')');
+    for (let n = 2; this.nameTaken(name); n++) name = cleanProfileName(cleanProfileName(data.operator?.name, PROFILE_NAME_LENGTH - 4) + ' (' + n + ')');
     const profile = this.create(name);
     if (!profile) return { error: 'The backup could not be restored.' };
     if (EMBLEM_IDS.has(data.operator?.emblem)) profile.emblem = data.operator.emblem;

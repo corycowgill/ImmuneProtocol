@@ -170,6 +170,16 @@ test('a callsign made of a word the game knows stays as typed, alone and inside 
   assert.equal(plain(translate('REVIVING ' + callsign('Tiger').toUpperCase())), 'REANIMANDO A TIGER');
   assert.equal(plain(translate('REVIVING ' + callsign('Blue Valve').toUpperCase())), 'REANIMANDO A BLUE VALVE');
   assert.equal(callsign(undefined) || 'Teammate', 'Teammate');
+  // A line that begins with one is translated round it.
+  useLocale('es', { strings: { Tiger: 'Tigre', Moss: 'Musgo', 'IS RECONNECTING': 'SE ESTÁ RECONECTANDO' }, templates: { '{0} reconnecting · {1}s': '{0} reconectando · {1} s', '{0} IS RECONNECTING': '{0} SE ESTÁ RECONECTANDO', 'This removes {0}’s progress': 'Esto elimina el progreso de {0}' } });
+  assert.equal(plain(translate(callsign('Tiger') + ' reconnecting · 23s')), 'Tiger reconectando · 23 s');
+  assert.equal(plain(translate(callsign('Tiger') + ' / ' + callsign('Moss') + ' reconnecting · 23s')), 'Tiger / Moss reconectando · 23 s');
+  assert.equal(plain(translate(callsign('Tiger').toUpperCase() + ' IS RECONNECTING')), 'TIGER SE ESTÁ RECONECTANDO');
+  assert.equal(plain(translate('This removes ' + callsign('Tiger') + '’s progress')), 'Esto elimina el progreso de Tiger');
+  // The names the game gives itself are in the player's language.
+  useLocale('es', { strings: { Operator: 'Operador' }, templates: { 'Operator {0}': 'Operador {0}', '{0} reconnecting · {1}s': '{0} reconectando · {1} s' } });
+  assert.equal(translate(callsign('Operator 2')), 'Operador 2');
+  assert.equal(translate(callsign('Operator 2') + ' reconnecting · 23s'), 'Operador 2 reconectando · 23 s');
   useLocale('en', null);
 });
 

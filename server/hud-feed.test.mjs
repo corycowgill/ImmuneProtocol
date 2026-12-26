@@ -28,7 +28,7 @@ test('co-op scores follow player mutations, local identity, roster and language'
   assert.equal(swapped.rows[1].self, true);
   sim.players[1].score = 8;
   const updated = read(swapped);
-  assert.match(updated.text, /JO 8/);
+  assert.match(updated.text.replaceAll('\u2060', ''), /JO 8/); // (Without the marks round a name.)
   assert.match(read(updated, 'es').text, /EQUIPO 5/);
   sim.players.pop();
   assert.equal(read(updated).rows.length, 2);

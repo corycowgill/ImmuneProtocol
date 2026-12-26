@@ -319,6 +319,20 @@ test('a boss breaks in on open ground in front of the squad, clear of everything
   }
 });
 
+test('the Otolith Screamer comes through the roof clear of the cochlea', () => {
+  const sim = new Simulation('ear'), { radius } = LEVEL_BOSSES.ear;
+  sim.start(); sim.enemies = [];
+  for (let x = -36; x <= 36; x += 12) for (let z = -60; z <= 60; z += 12) for (const yaw of [0, 1.6, 3.1, 4.7]) {
+    const at = sim.ai.navigation.project({ x, z });
+    Object.assign(sim.player, at, { yaw });
+    const point = entryPoint(sim, radius, ENTRANCE.flown);
+    // (Its coils hang from about -20 to 20 across, from -44 to -54 along; what stands beyond is behind them.)
+    assert.ok(point.z >= -36 || Math.abs(point.x) >= 20 + radius, JSON.stringify({ x, z, yaw, point }));
+    assert.ok(Math.hypot(point.x - at.x, point.z - at.z) < 45, 'in reach of the eye');
+  }
+  sim.ai.dispose();
+});
+
 test('the Mold Crown drops out of the lungs\' roof beside the bronchi, not behind them', () => {
   const sim = new Simulation('lungs'), { radius } = LEVEL_BOSSES.lungs, across = 1.45 * 1.3, up = 1.22 * 1.15;
   sim.start(); sim.enemies = [];

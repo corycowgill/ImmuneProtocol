@@ -109,7 +109,7 @@ function fill(template, captures, depth, upper) {
 // The translation of `text`, or null when it cannot be placed.
 function lookup(text, depth = 0) {
   // (A name inside a longer line, "REVIVING TIGER", is marked as well.)
-  if (!table || depth > MAX_DEPTH || text.startsWith(VERBATIM)) return null;
+  if (!table || depth > MAX_DEPTH || asTyped(text)) return null;
   const direct = table.strings.get(text);
   if (direct !== undefined) return direct;
   const trimmed = text.trim();
@@ -204,14 +204,20 @@ function knownTail(text, depth) {
 // invisible.
 export const VERBATIM = '\u2060';
 export const verbatim = text => VERBATIM + text;
-// A player's name as typed, whatever words it is made of: "Tiger" is no weapon finish.
-export const callsign = name => name ? verbatim(name) : '';
+// A player's name as typed, whatever words it is made of: "Tiger" is no weapon finish. Marked at both ends,
+// so that a line that begins with one ("Tiger reconnecting") is translated round it.
+// (Not the ones the game gives itself, which are in the player's language.)
+export const callsign = name => !name ? '' : /^(?:Operator(?: \d+)?|Nano soldier)$/.test(name) ? name : VERBATIM + name + VERBATIM;
+function asTyped(text) {
+  const end = text.startsWith(VERBATIM) ? text.indexOf(VERBATIM, 1) : 0;
+  return end < 0 || end > 0 && end === text.length - 1;
+}
 
 // The text in the current language (or unchanged). Safe to call on text that is already translated.
 export function translate(text) {
   if (current === DEFAULT_LANGUAGE || !table || text == null || text === '') return text;
   const source = typeof text === 'string' ? text : String(text);
-  if (source.startsWith(VERBATIM)) return source;
+  if (asTyped(source)) return source;
   const cached = cache.get(source);
   if (cached !== undefined) return cached;
   const result = lookup(source) ?? source;

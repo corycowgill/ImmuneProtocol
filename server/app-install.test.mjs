@@ -73,12 +73,13 @@ test('the offline cache serves the game\'s code and assets, and leaves videos, r
 });
 
 // sw.js again: with caches that remember, a browser's own cache, and a server whose files a deploy
-// changes. `slow`: addresses it never answers.
+// changes. `slow`: addresses it never answers. `delay`: how many milliseconds it takes over a file.
 async function installed() {
   const base = 'https://example.test/ImmuneProtocol/', listeners = {}, stores = new Map(), browser = new Map(), asked = [];
-  const world = { base, asked, slow: new Set(), online: true, site: {}, stores, reopened: [] };
+  const world = { base, asked, slow: new Set(), delay: {}, online: true, site: {}, stores, reopened: [] };
   const name = target => new URL(target.url ?? target, base).href;
-  const answer = body => Object.defineProperty(new Response(body), 'type', { value: 'basic' });
+  // (With the headers GitHub Pages sends.)
+  const answer = body => Object.defineProperty(new Response(body, { headers: { etag: `"${String(body).slice(0, 9)}"`, 'cache-control': 'max-age=600' } }), 'type', { value: 'basic' });
   let open = 0;
   world.most = 0;
   async function fetch(target, { cache = 'default' } = {}) {
@@ -89,6 +90,7 @@ async function installed() {
       await new Promise(resolve => setTimeout(resolve, 1));
       if (cache === 'force-cache' && browser.has(url)) return answer(browser.get(url));
       if (world.slow.has(url)) await new Promise(() => {});
+      if (world.delay[url.slice(base.length)]) await new Promise(resolve => setTimeout(resolve, world.delay[url.slice(base.length)]));
       if (!world.online) throw new TypeError('offline');
       browser.set(url, world.site[url.slice(base.length)] ?? 'missing');
       return answer(browser.get(url));
@@ -105,7 +107,7 @@ async function installed() {
     clients: { claim() {}, get: async id => ({ id, url: base, navigate: async () => { world.reopened.push(id); } }) } };
   // Two seconds pass in 30 ms, by the clock as well.
   const began = Date.now(), clock = { now: () => began + (Date.now() - began) * 2000 / 30 };
-  Object.assign(scope, { URL, Headers, Response, Date: clock, Promise, Array, String, Number, Map, clearTimeout, setTimeout: (work, wait) => setTimeout(work, wait && 30), caches: { open: openStore } });
+  Object.assign(scope, { URL, Headers, Response, Date: clock, Promise, Array, String, Number, Map, clearTimeout, setTimeout: (work, wait) => setTimeout(work, wait * 30 / 2000), caches: { open: openStore } });
   world.start = async () => {
     const fresh = { ...scope };
     fresh.self = fresh;
@@ -118,7 +120,9 @@ async function installed() {
     let answered;
     listeners.fetch({ request: { url: base + file, method: 'GET', mode: launch ? 'navigate' : 'cors', headers: new Headers() },
       clientId: launch ? '' : page, resultingClientId: launch ? page : '', respondWith: work => { answered = work; }, waitUntil() {} });
-    return (await answered).text();
+    const response = await answered;
+    world.control = response.headers.get('cache-control');
+    return response.text();
   };
   // A page opens, runs its code, and once its menu is up names what it fetched.
   world.visit = async (page, { menu = true } = {}) => {
@@ -230,6 +234,70 @@ test('a page of the copy asks for its code apart from what the server sent the p
   assert.ok(asked.length > 170);
   assert.deepEqual(asked.filter(tag => !tag.includes(' crossorigin="use-credentials" ')), []);
   assert.equal(copy.replaceAll('crossorigin="use-credentials" ', ''), page, 'and nothing else is changed');
+});
+
+test('a page is told to ask for its code each time, or the next one would get this deploy\'s out of the browser\'s memory', async () => {
+  const world = await installed();
+  await world.visit('a');
+  await world.get('b', '', true);
+  assert.equal(await world.get('b', 'game.mjs'), 'first');
+  assert.equal(world.control, 'no-cache', 'from the server');
+  world.online = false;
+  await world.get('c', '', true);
+  assert.equal(await world.get('c', 'game.mjs'), 'first');
+  assert.equal(world.control, 'no-cache', 'and from the copy');
+  world.online = true;
+  world.site['viewer.mjs'] = 'first';
+  assert.equal(await world.get('c', 'viewer.mjs'), 'first');
+  assert.equal(world.control, 'no-cache', 'and what the copy does not hold');
+});
+
+test('a deploy that comes out while a page loads does not get into the copy of the one before', async () => {
+  const world = await installed();
+  await world.visit('a');
+  world.deploy('second');
+  assert.deepEqual(await world.visit('b', { menu: false }), every('second'));
+  world.deploy('third');
+  await world.get('b-worker', 'world.mjs'); // As the loading worker does, a moment after the page.
+  await world.get('b', 'game.mjs');
+  await world.keep('b', ['', ...CODE_FILES]);
+  assert.deepEqual([...new Set(Object.values(await world.held()))], ['first'], 'whole, if old');
+  world.online = false;
+  assert.deepEqual(await world.visit('c'), every('first'));
+  world.online = true;
+  assert.deepEqual(await world.visit('d'), every('third'));
+  assert.deepEqual([...new Set(Object.values(await world.held()))], ['third']);
+});
+
+test('a player on a slow line gets the new deploy with the launch after the one that did not wait for it', async () => {
+  const world = await installed(), late = new Promise(resolve => setTimeout(resolve, 200));
+  await world.visit('a');
+  world.delay[''] = 100; // Nearly seven seconds by the worker's clock.
+  assert.deepEqual(await world.visit('b'), every('first'));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.ok(!Object.hasOwn(await world.held(), 'late'), 'nothing new was missed');
+  world.deploy('second');
+  assert.deepEqual(await world.visit('c'), every('first'), 'not waited for');
+  await late;
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.deepEqual(await world.visit('d'), every('second'));
+  const held = await world.held();
+  assert.equal(held['game.mjs'], 'second');
+  assert.ok(!Object.hasOwn(held, 'late'));
+});
+
+test('a launch waits longer for a new deploy once, not every time', async () => {
+  const world = await installed(), launch = async page => {
+    const began = performance.now(), got = await world.get(page, '', true), took = performance.now() - began;
+    await new Promise(resolve => setTimeout(resolve, 500 - took));
+    return [got, took > 150];
+  };
+  await world.visit('a');
+  world.deploy('second');
+  world.delay[''] = 400; // Longer than the patient launch waits as well.
+  assert.deepEqual([await launch('b'), await launch('c'), await launch('d'), await launch('e')], [['first', false], ['first', true], ['first', false], ['first', false]]);
+  world.deploy('third');
+  assert.deepEqual([await launch('f'), await launch('g'), await launch('h')], [['first', false], ['first', true], ['first', false]]);
 });
 
 test('a page on a slow line is waited for as long as anything still comes', async () => {

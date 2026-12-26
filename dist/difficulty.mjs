@@ -28,11 +28,11 @@ export const DIFFICULTIES = Object.freeze({
   }),
   hard: Object.freeze({
     name: 'Hard',
-    summary: 'For veterans. Bigger, tougher waves arrive faster and hit harder, and repairs are slower.',
+    summary: 'For veterans. Bigger, tougher waves hit harder, and repairs are slower.',
     changes: [
-      'More pathogens in half of the missions (half as many again in the first), and faster waves in half',
+      'More pathogens in most missions (half as many again in the first), and faster waves in some',
       'Pathogens and the Mega Virus have 15% more health',
-      'Tissue and your suit take up to 15% more damage (hazards included)',
+      'Tissue and your suit take up to 20% more damage (hazards included)',
       'Repair pulses restore 15% less tissue',
       'Faster tactical reactions, stronger colony coordination and at most seven ordinary high-pressure attacks',
       'One auto-turret placement per mission',
@@ -90,6 +90,11 @@ export const MISSION_TUNING = Object.freeze({
 // and good) and boost cards. Endless keeps the numbers its records were set with, and a squad, which
 // has two or three suits for the same waves, keeps the tuning above.
 export const SOLO_RELIEF = Object.freeze({
+  // Medium spares a suit more here than Easy spares it everywhere, so Easy goes further still.
+  easy: Object.freeze({
+    intestines: Object.freeze({ cadence: 1.5, tissueDamage: .45 }),
+    colon: Object.freeze({ cadence: 1.7, tissueDamage: .45 }),
+  }),
   medium: Object.freeze({
     stomach: Object.freeze({ tissueDamage: .75 }),
     intestines: Object.freeze({ tissueDamage: .56, suitDamage: .9 }),

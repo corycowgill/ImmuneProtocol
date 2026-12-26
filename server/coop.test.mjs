@@ -633,6 +633,36 @@ test('difficulty reshapes solo missions and leaves scripted encounters intact', 
   assert.ok(Math.abs(100 - suit.player.health - 10 * .22 * DIFFICULTIES.hard.suitDamage) < 1e-9);
 });
 
+test('Easy is easier than Medium for a lone suit in every arena, in every way', () => {
+  for (const area of CAMPAIGN_AREAS) {
+    const [easy, medium] = ['easy', 'medium'].map(level => ({ ...DIFFICULTIES[level], ...MISSION_TUNING[level]?.[area], ...SOLO_RELIEF[level]?.[area] }));
+    for (const part of ['tissueDamage', 'suitDamage', 'enemyHealth']) assert.ok(easy[part] < medium[part], area + ' ' + part);
+    assert.ok(easy.cadence > medium.cadence && easy.repair > medium.repair && easy.turrets > medium.turrets, area);
+  }
+});
+
+test('the Hard card promises no more than Hard does', () => {
+  const { summary, changes } = DIFFICULTIES.hard;
+  assert.equal(changes[0], 'More pathogens in most missions (half as many again in the first), and faster waves in some');
+  assert.doesNotMatch(summary, /faster/);
+  const arrivals = sim => sim.missions.reduce((sum, wave) => sum + (wave.arrivals ?? wave.species ?? []).length, 0);
+  const pace = sim => sim.missions[0].cadence;
+  const against = CAMPAIGN_AREAS.map(area => {
+    const [medium, hard] = ['medium', 'hard'].map(level => applyDifficulty(new Simulation(area), level));
+    return { area, more: arrivals(hard) / arrivals(medium), pace: pace(hard) / pace(medium) };
+  });
+  const more = against.filter(mission => mission.more > 1.01), faster = against.filter(mission => mission.pace < .99);
+  assert.ok(more.length > against.length / 2, 'most: ' + more.length);
+  assert.ok(faster.length >= 2 && faster.length < against.length / 2, 'some: ' + faster.length);
+  assert.ok(Math.abs(against.find(mission => mission.area === 'artery').more - 1.5) < .05);
+  assert.match(changes[2], /up to 20% more damage/);
+  for (const area of CAMPAIGN_AREAS) {
+    const cap = new Simulation(area).nodes.length > 2 ? 1 : Infinity;
+    const [medium, hard] = ['medium', 'hard'].map(level => ({ ...DIFFICULTIES[level], ...MISSION_TUNING[level][area], ...SOLO_RELIEF[level][area] }));
+    assert.ok(Math.min(cap, hard.tissueDamage) / Math.min(cap, medium.tissueDamage) < 1.201 && hard.suitDamage / medium.suitDamage < 1.201, area);
+  }
+});
+
 test('a lone suit is spared a little in the hardest missions; Endless and squads keep their numbers', () => {
   // What ten points against a node and against a suit come to, and how fast the first wave arrives.
   const toll = (sim, level) => {
@@ -646,7 +676,7 @@ test('a lone suit is spared a little in the hardest missions; Endless and squads
   const squad = area => new CoopSimulation([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], area);
   const near = (value, wanted, what) => assert.ok(Math.abs(value - wanted) < 1e-9, `${what}: ${value} for ${wanted}`);
   for (const [level, missions] of Object.entries(SOLO_RELIEF)) for (const [area, relief] of Object.entries(missions)) {
-    const before = { ...DIFFICULTIES[level], ...MISSION_TUNING[level][area] }, now = { ...before, ...relief }, name = level + ' ' + area;
+    const before = { ...DIFFICULTIES[level], ...MISSION_TUNING[level]?.[area] }, now = { ...before, ...relief }, name = level + ' ' + area;
     assert.ok(now.tissueDamage <= before.tissueDamage && now.suitDamage <= before.suitDamage && now.cadence >= before.cadence, name + ' only ever eases');
     assert.deepEqual([now.enemyHealth, now.extra, now.drop], [before.enemyHealth, before.extra, before.drop], name);
     // As much again as on Medium at the least, so Hard stays the harder of the two.

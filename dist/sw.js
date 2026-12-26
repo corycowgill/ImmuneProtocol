@@ -15,6 +15,8 @@ const CODE = 'immune-protocol-code-v1';
 const ASSETS = 'immune-protocol-assets-v1';
 const KEEP = [CODE, ASSETS];
 const NETWORK_WAIT = 4000;
+// Marks that the server had another deploy to give when a launch had stopped waiting for it.
+const LATE = new URL('late', self.location).href, WAITED = 'waited for ';
 const RECHECK = 24 * 60 * 60 * 1000;
 const FETCHED_AT = 'x-immune-cached-at';
 
@@ -62,6 +64,10 @@ const pageAddress = href => href.replace(/[?#].*/, '').replace(/\/index\.html$/,
 const running = new Map();
 // The page itself as it was served: the browser may hold an older one under the address it is kept by.
 const opened = new Map();
+// And which version of each code file it was sent (`given`): a deploy that comes out while the page loads
+// may leave newer ones in the browser's cache.
+const given = new Map();
+const version = response => response.headers.get('etag')?.replace(/^W\//, '') ?? null;
 // A server that goes silent after it served the page never fails, and its page may still be blank. Once
 // nothing at all has come for this long, the page is opened again from the copy, if there is one. Only while
 // it is being opened: later there is a menu, or a mission, to lose.
@@ -98,13 +104,20 @@ async function keep(addresses, page) {
   const runs = running.get(page), served = runs === 'served' || runs === 'kept';
   const urls = addresses.map(address => new URL(address, self.location)).filter(url => url.origin === self.location.origin);
   try {
-    const cache = await caches.open(CODE), held = (await cache.keys()).map(request => request.url), copies = [], gone = [];
+    const cache = await caches.open(CODE);
+    if (served) await cache.delete(LATE);
+    const held = (await cache.keys()).map(request => request.url), copies = [], gone = [];
     const shell = SHELL.map(address => new URL(address, self.location).href), first = !runs && held.every(href => shell.includes(href));
     // All of the code or none; and none beside a copy that may be of another deploy.
     if (served || first) {
       const named = urls.filter(({ pathname }) => pathname.endsWith('/') || CODE_TYPES.test(pathname)).map(url => url.href);
       const take = async (href, response) => { if (response) copies.push([href, new Response(await response.blob(), response)]); };
-      for (const href of named) if (served || !held.includes(href)) await take(href, href.endsWith('/') && opened.get(page)?.clone() || await browserCopy(href));
+      for (const href of named) if (served || !held.includes(href)) {
+        const response = href.endsWith('/') && opened.get(page)?.clone() || await browserCopy(href), sent = given.get(page);
+        // Not the one the page is running: the copy stays as it is, whole.
+        if (response && sent?.has(href) && sent.get(href) !== version(response)) return;
+        await take(href, response);
+      }
       // What an earlier visit used and this one has not: of this deploy as well, or not at all.
       if (runs === 'served') for (const href of held) {
         if (named.includes(href)) continue;
@@ -116,6 +129,7 @@ async function keep(addresses, page) {
       for (const href of gone) await cache.delete(href);
       running.set(page, 'kept');
       opened.delete(page);
+      given.delete(page);
     }
     await keepAssets(urls.filter(({ pathname }) => ASSET_TYPES.test(pathname)), served);
   } catch { /* Offline again, or no room left: the rest is tried on another visit. */ }
@@ -139,8 +153,16 @@ async function dropEarlier(cache, href) {
 }
 
 // A browser keeps the code of the last page in memory and hands it to the next in the same tab without
-// asking here, so the copy would be mixed with what the server sent a moment ago, and the other way round.
-// Code asked for with credentials is a file of its own to it, so a page of the copy asks for all of its that way.
+// asking here, for as long as the server's headers allow: ten minutes in which a page would run the code of
+// the deploy before it, whatever is reloaded. So it is told to ask each time.
+function askAgain(response) {
+  if (!response?.ok) return response;
+  const headers = new Headers(response.headers);
+  headers.set('cache-control', 'no-cache');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+// Nor may it take the copy's code for what the server sent a moment ago, or the other way round. Code asked
+// for with credentials is a file of its own to it, so a page of the copy asks for all of its that way.
 const APART = /<script (?=src=|type="module")|<link (?=rel="(?:modulepreload|stylesheet)")/g;
 async function apart(page) {
   return new Response((await page.text()).replace(APART, '$&crossorigin="use-credentials" '), { headers: page.headers });
@@ -150,19 +172,23 @@ async function code(request, event) {
   const cache = await caches.open(CODE), launch = request.mode === 'navigate';
   const copy = async () => {
     const held = await cache.match(launch ? pageAddress(request.url) : request);
-    return launch && held ? apart(held) : held;
+    return launch && held ? apart(held) : askAgain(held);
   };
   // The page this opens, or the worker that a page starts.
   const opens = how => { if (event.resultingClientId) running.set(event.resultingClientId, how); };
   const served = response => {
-    if (launch) { opens('served'); opening.add(event.resultingClientId); }
+    if (launch) { opens('served'); opening.add(event.resultingClientId); given.set(event.resultingClientId, new Map()); }
+    else if (response.ok) {
+      const sent = given.get(event.clientId);
+      if (sent && !sent.has(request.url)) sent.set(request.url, version(response));
+    }
     if (launch && response.ok) opened.set(event.resultingClientId, response.clone());
-    return response;
+    return launch ? response : askAgain(response);
   };
   const runs = launch ? undefined : running.get(event.clientId);
   if (runs) opens(runs);
   // (A page that is 'kept' has the very code it runs in the cache.)
-  if (runs === 'cached' || runs === 'kept') return await copy() ?? fetch(request);
+  if (runs === 'cached' || runs === 'kept') return await copy() ?? askAgain(await fetch(request, { cache: 'no-cache' }));
   if (launch && lost) {
     lost = false;
     const cached = await copy();
@@ -175,8 +201,13 @@ async function code(request, event) {
   if (opening.has(event.clientId)) orFromTheCopy(network, event.clientId);
   try {
     // A stalled network falls back to the cached copy rather than leaving the launch hanging; once
-    // launched from the server, the rest comes from there too.
-    const first = await (runs ? network : Promise.race([network, new Promise(resolve => setTimeout(resolve, NETWORK_WAIT))]));
+    // launched from the server, the rest comes from there too. (After a launch that gave up on a new deploy
+    // too soon the next is patient, or a player on a slow line would stay on the old one for good. Once for
+    // each deploy: on a line slower than that, every launch would only take longer.)
+    const late = launch && await (await cache.match(LATE))?.text(), patient = late && !late.startsWith(WAITED);
+    if (patient) await cache.put(LATE, new Response(WAITED + late));
+    const wait = patient ? 4 * NETWORK_WAIT : NETWORK_WAIT;
+    const first = await (runs ? network : Promise.race([network, new Promise(resolve => setTimeout(resolve, wait))]));
     if (first) return served(first);
   } catch (error) {
     // (The next launch runs the copy: this one's code did not all come.)
@@ -188,7 +219,13 @@ async function code(request, event) {
   }
   const cached = await copy();
   if (!cached) return served(await network);
-  if (launch) opens('cached');
+  if (launch) {
+    opens('cached');
+    event.waitUntil(network.then(async late => {
+      const missed = version(late), known = await (await cache.match(LATE))?.text();
+      if (late.ok && missed && missed !== version(cached) && known !== WAITED + missed) await cache.put(LATE, new Response(missed));
+    }).catch(() => {}));
+  }
   return cached;
 }
 

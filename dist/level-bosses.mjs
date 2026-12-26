@@ -180,6 +180,8 @@ function openGround(sim, point, radius) {
     bronchi ??= lungBronchusFootprints();
     if (bronchi.some(([x, z, reach]) => Math.hypot(x - point.x, z - point.z) < reach + radius + 5)) return false;
   }
+  // Nor behind or above the ear's cochlea, which hangs over the far end of the floor (organ-world.mjs makeEar).
+  if (sim.area === 'ear' && point.z < -36 && Math.abs(point.x) < 20 + radius) return false;
   if (sim.groundUnder(point) > .3) return false;
   for (let i = 0; i < 8; i++) {
     if (sim.groundUnder({ x: point.x + Math.cos(i * TAU / 8) * radius, z: point.z + Math.sin(i * TAU / 8) * radius }) > .3) return false;
