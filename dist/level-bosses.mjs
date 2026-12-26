@@ -35,7 +35,7 @@ export const LEVEL_BOSSES = Object.freeze({
     hint: 'IT REGROWS · KEEP FIRING AND BACK OFF THE SLAM' },
   lymph: { id: 'macrophage', model: 'boss-macrophage', name: 'Rogue Macrophage', health: 5600, radius: 2.6, y: 2.6, scale: 3.8, score: 2500,
     hint: 'SHOOT IT TO BREAK ITS PULL' },
-  ear: { id: 'screamer', model: 'boss-screamer', name: 'Otolith Screamer', health: 3700, radius: 2.3, y: 5.0, scale: 3.2, score: 2500,
+  ear: { id: 'screamer', model: 'boss-screamer', name: 'Otolith Screamer', health: 3400, radius: 2.3, y: 5.0, scale: 3.2, score: 2500,
     hint: 'GET BEHIND COVER BEFORE EACH PULSE' },
 });
 
