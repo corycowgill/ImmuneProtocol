@@ -150,6 +150,20 @@ test('a page off the co-op server finds the public server, waiting while it wake
   globalThis.fetch = async url => String(url).startsWith('http://127.0.0.1:8017') ? healthy : Promise.reject(new TypeError('no'));
   assert.equal(await findCoopServer({ origin: 'http://127.0.0.1:8017', hostname: '127.0.0.1' }), 'http://127.0.0.1:8017');
   assert.equal(await findCoopServer({ origin: 'http://localhost:9000', hostname: 'localhost' }), null);
+  // A server that has moved on is told apart at once; one still on the version before is waited for.
+  let version = COOP_PROTOCOL_VERSION + 1, newer = 0;
+  waited = 0;
+  globalThis.fetch = async url => {
+    if (!String(url).startsWith(PUBLIC_COOP_ORIGIN)) throw new TypeError('no');
+    const protocol = version;
+    if (version < COOP_PROTOCOL_VERSION) version = COOP_PROTOCOL_VERSION;
+    return { ...healthy, json: async () => ({ ok: true, service: 'immune-protocol-coop', protocol }) };
+  };
+  assert.equal(await findCoopServer(pages, { onWaiting: () => waited++, onNewer: () => newer++ }), null);
+  assert.deepEqual([waited, newer], [0, 1], 'the lab asks for a reload without waiting');
+  version = COOP_PROTOCOL_VERSION - 1;
+  assert.equal(await findCoopServer(pages, { onWaiting: () => waited++, onNewer: () => newer++ }), PUBLIC_COOP_ORIGIN);
+  assert.deepEqual([waited, newer], [1, 1]);
 });
 
 test('each of two players takes a boost for their own suit, over real sockets', async t => {

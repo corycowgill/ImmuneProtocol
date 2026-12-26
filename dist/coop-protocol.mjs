@@ -1,5 +1,6 @@
 export const COOP_SERVICE = 'immune-protocol-coop';
-export const COOP_PROTOCOL_VERSION = 3;
+// Raise it when a page and a server a version apart would not play the same match (a moved wall, a new rule).
+export const COOP_PROTOCOL_VERSION = 4;
 export const COOP_MIN_PLAYERS = 2;
 export const COOP_MAX_PLAYERS = 3;
 export const COOP_TICK_RATE = 30;

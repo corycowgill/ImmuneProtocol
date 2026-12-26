@@ -1129,6 +1129,7 @@
   "Open drain": "ड्रेन खोलें",
   "Open the drain": "ड्रेन खोलें",
   "The game server is not answering. Close and reopen online co-op to try again.": "गेम सर्वर जवाब नहीं दे रहा है। फिर से कोशिश करने के लिए ऑनलाइन को-ऑप बंद करके दोबारा खोलें।",
+  "A newer version of the game is out. Reload this page to play online co-op.": "गेम का नया संस्करण आ गया है। ऑनलाइन को-ऑप खेलने के लिए यह पेज फिर से लोड करें।",
   "Waking the game server… This can take up to a minute.": "गेम सर्वर को जगाया जा रहा है… इसमें एक मिनट तक लग सकता है।",
   "OPENING": "खुल रहा है",
   "OPENING DRAIN VALVE": "ड्रेन वाल्व खुल रहा है",

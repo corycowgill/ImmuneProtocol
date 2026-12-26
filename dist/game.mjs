@@ -750,16 +750,19 @@ async function openCoop() {
   coopDialog.showModal();
   coopDialog.scrollTop = 0;
   byId('coop-title').focus({ preventScroll: true });
+  let newer = false;
   if (!coopHost) {
     setCoopStatus('Finding the game server…');
     coopHost = await findCoopServer(location, {
+      onNewer: () => { newer = true; },
       onWaiting: () => coopDialog.open && setCoopStatus('Waking the game server… This can take up to a minute.'),
     });
   }
   if (!coopDialog.open) return;
   coopDialog.dataset.offline = String(!coopHost);
   if (!coopHost) {
-    setCoopStatus('The game server is not answering. Close and reopen online co-op to try again.');
+    setCoopStatus(newer ? 'A newer version of the game is out. Reload this page to play online co-op.'
+      : 'The game server is not answering. Close and reopen online co-op to try again.');
     return;
   }
   if (code) coopCode.value = code;

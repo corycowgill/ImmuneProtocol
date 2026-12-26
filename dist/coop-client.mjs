@@ -63,12 +63,14 @@ export function savedCoopSession(code) {
   } catch { return null; }
 }
 
+// Whether a server this page can play on answers there; 'newer' when it runs a later version of the game.
 async function serverAnswers(origin, timeout) {
   try {
     const response = await fetch(new URL(COOP_HEALTH_PATH, origin), { cache: 'no-store', signal: AbortSignal.timeout(timeout) });
     if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return false;
     const health = await response.json();
-    return health.ok && health.service === COOP_SERVICE && health.protocol === COOP_PROTOCOL_VERSION;
+    if (!health.ok || health.service !== COOP_SERVICE) return false;
+    return health.protocol > COOP_PROTOCOL_VERSION ? 'newer' : health.protocol === COOP_PROTOCOL_VERSION;
   } catch { return false; }
 }
 
@@ -78,16 +80,22 @@ const WAKE_LIMIT_MS = 90_000;
 
 // Where co-op connects. A page served by the co-op server plays there; a copy of the game on
 // any other site (GitHub Pages, a static host) stays on that site and only opens its co-op
-// connection to the public server (publicCoopOrigin), waking it if it is asleep. onWaiting is told once the first check fails, so the lab can say why it waits.
+// connection to the public server (publicCoopOrigin), waking it if it is asleep. onWaiting is told once the first check fails, so the lab can say why it waits;
+// a server with an older version is about to be replaced and is waited for like one asleep. onNewer is told
+// when the server has moved on and only loading the page again will do.
 // Resolves to the server's origin, or null.
-export async function findCoopServer(page = location, { onWaiting, wakeLimit = WAKE_LIMIT_MS } = {}) {
-  if (await serverAnswers(page.origin, 6000)) return page.origin;
+export async function findCoopServer(page = location, { onWaiting, onNewer, wakeLimit = WAKE_LIMIT_MS } = {}) {
+  const here = await serverAnswers(page.origin, 6000);
+  if (here === 'newer') onNewer?.();
+  if (here) return here === true ? page.origin : null;
   const server = publicCoopOrigin();
   if (!server || LOCAL_HOSTS.has(page.hostname) || page.origin === server) return null;
   const until = Date.now() + wakeLimit;
   let told = false;
   while (true) {
-    if (await serverAnswers(server, 20_000)) return server;
+    const there = await serverAnswers(server, 20_000);
+    if (there === 'newer') onNewer?.();
+    if (there) return there === true ? server : null;
     if (Date.now() >= until) return null;
     if (!told) onWaiting?.();
     told = true;
