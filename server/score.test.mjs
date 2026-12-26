@@ -144,6 +144,9 @@ test('co-op grades the squad, counts suits down, and sends either only with the 
   fell(sim, add(sim, 'virus', 0, 0), 'grenade', second);
   assert.equal(sim.events.findLast(event => event.type === 'kill').playerId, 'b', 'a grenade is its thrower\'s');
   assert.deepEqual([first.player.bestChain, second.player.bestChain], [0, 1]);
+  const thrown = [];
+  for (let t = 0; t < 4 && !thrown.length; t += DT) { sim.step(DT, t ? {} : { b: { stun: true } }); thrown.push(...sim.events.filter(event => event.type === 'stun')); }
+  assert.equal(thrown[0]?.playerId, 'b', 'and so is a stun charge');
   first.player.health = 0;
   sim.step(DT, {});
   assert.equal(sim.tally.downs, 1);

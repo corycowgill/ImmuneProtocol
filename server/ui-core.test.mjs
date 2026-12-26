@@ -588,8 +588,12 @@ test('the run of kills stands clear of the crosshair and a raised sight, and goe
   for (const size of sizes) {
     const item = draw(size, { run });
     assert.deepEqual([item.points, item.times], ['+435', '×3']);
+    assert.equal(item.scale, undefined, 'placed in screen pixels, so not zoomed with the layout again');
     assert.ok(item.rect.x >= size.w / 2 + 60 && item.rect.y + item.rect.h <= size.h / 2, size.w + 'x' + size.h);
     assert.ok(item.rect.x + item.rect.w <= size.w);
+    // The housing of a raised sight reaches about a seventh of the window's height to each side.
+    const raised = draw(size, { run, aiming: true });
+    assert.ok(raised.rect.x >= Math.min(size.w - 96, size.w / 2 + size.h * .15) && raised.rect.x + raised.rect.w <= size.w, size.w + 'x' + size.h + ' sights up');
     assert.equal(draw(size, { run: { ...run, left: 0 } }), undefined);
     assert.equal(draw(size, { run: { ...run, count: 1, points: 0 } }), undefined, 'one worthless kill says nothing');
   }

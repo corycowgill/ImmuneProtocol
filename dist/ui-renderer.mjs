@@ -783,7 +783,7 @@ export class CanvasUiRenderer {
   // The run of kills beside the crosshair: its points, how many, and the time left to add another. It
   // stays put while it grows, and is gone with the run.
   run(item, r) {
-    const c = this.c, k = item.scale, color = item.count >= 8 ? '#ff8f78' : item.count >= 4 ? '#ffc888' : '#f2f6ee';
+    const c = this.c, k = item.size, color = item.count >= 8 ? '#ff8f78' : item.count >= 4 ? '#ffc888' : '#f2f6ee';
     c.save();
     c.globalAlpha *= Math.min(1, item.left * 4.5) * .94;
     this.text(item.points, r, 14 * k, item.times ? '#dfe9e2' : color, 700, 'left', 1, 1.2, undefined, .2, true);

@@ -51,19 +51,20 @@ export function causeOfLoss(ledger, nodeId, clock) {
 // What each part can give; together they make 100.
 export const GRADE_PARTS = Object.freeze({ tissue: 30, time: 20, accuracy: 20, chain: 20, downs: 10 });
 // The least a letter takes. Best first.
-export const GRADE_LINES = Object.freeze([['S', 85], ['A', 70], ['B', 50], ['C', 0]]);
+export const GRADE_LINES = Object.freeze([['S', 90], ['A', 75], ['B', 55], ['C', 0]]);
 export const gradeLetter = points => GRADE_LINES.find(([, least]) => points >= least)[0];
 
-// What a very good run of each arena comes to: the tissue no node fell below (percent), its time
-// (seconds) and its longest chain. Set from measured runs (tools/performance/difficulty-curve.txt):
-// they differ because the arenas do, and they are the same on every difficulty.
+// What a good run of each arena comes to: the tissue no node fell below (percent), its time (seconds)
+// and its longest chain. Set from measured runs on Medium (tools/performance/difficulty-curve.txt), so
+// that good hands reach an S in every arena and average ones seldom do. They are the same on every
+// difficulty.
 const PAR = Object.freeze({
-  artery: [90, 420, 12], junction: [75, 122, 15], heart: [45, 280, 10], lungs: [60, 340, 15], stomach: [40, 272, 18],
-  intestines: [45, 490, 20], colon: [30, 515, 22], lymph: [55, 400, 22], ear: [30, 335, 30], brain: [70, 300, 22],
+  artery: [95, 415, 12], junction: [70, 120, 16], heart: [40, 245, 9], lungs: [60, 320, 15], stomach: [35, 265, 18],
+  intestines: [30, 475, 20], colon: [25, 515, 23], lymph: [50, 395, 24], ear: [20, 325, 34], brain: [65, 290, 20],
 });
 
 // Time gives nothing once a mission takes this much longer than its par.
-const SLOW = 1.2;
+const SLOW = 1.1;
 const share = (value, none, full) => Math.min(1, Math.max(0, (value - none) / (full - none)));
 
 // Grades a finished mission from the Simulation, or a co-op client's view of it. In co-op it is the
