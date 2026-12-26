@@ -50,7 +50,8 @@ function term(list, name, value, detail) {
 }
 
 // endless: { record } for an Endless deployment, which shows the arena's best run instead of a wave count.
-export function drawIntel(list, threats, area, bossPractice, endless = null) {
+// grade: the best grade here at the chosen difficulty, or null.
+export function drawIntel(list, threats, area, bossPractice, endless = null, grade = null) {
   const info = missionIntel(area, bossPractice);
   list.replaceChildren();
   if (endless) {
@@ -59,6 +60,7 @@ export function drawIntel(list, threats, area, bossPractice, endless = null) {
     term(list, 'Best run', record ? 'Wave ' + record.waves : '—', record ? Math.round(record.score).toLocaleString() + ' score' : 'No runs yet');
   } else term(list, 'Waves', info.waves);
   term(list, 'Tissue nodes', String(info.nodes));
+  if (!endless && !bossPractice) term(list, 'Best grade', grade ? grade.letter : '—', grade ? grade.points + ' / 100' : 'Not secured yet');
   if (info.hazard) term(list, 'Hazard', info.hazard.name, info.hazard.detail);
   threats.replaceChildren(...(bossPractice ? [{ type: 'mega', name: 'Mega Virus' }, ...info.threats] : info.threats)
     .map(({ type, name }) => {

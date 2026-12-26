@@ -6,6 +6,7 @@
 //   npm run balance -- --hands average --player rover   a person's hands (stock, good, average or novice)
 //   npm run balance -- --seed 7                      the same dice every time
 //   npm run balance -- --boosts none                 never take a boost between waves (random is the default)
+//   npm run balance -- --boosts lysozyme             hold that one from the start and take no other
 //   npm run balance -- --json                        one line of JSON per run, then the table
 //
 // Both strategies aim with the same imperfect, range-dependent accuracy and only engage within 40 m.
@@ -19,6 +20,7 @@
 import { Simulation } from '../../dist/simulation.mjs';
 import { CAMPAIGN_AREAS } from '../../dist/coop-protocol.mjs';
 import { DIFFICULTIES, applyDifficulty } from '../../dist/difficulty.mjs';
+import { BOOSTS } from '../../dist/boosts.mjs';
 import { loadoutWithCompanion, normalizeWeaponLoadout } from '../../dist/weapon-mods.mjs';
 import { HANDS, distance, pickBoost, play as decide, setObstacles } from './bot-policy.mjs';
 
@@ -66,6 +68,7 @@ function play(area, difficulty, rover, trial) {
   if (process.env.BALANCE_REPAIR) fresh.repairAmount = Number(process.env.BALANCE_REPAIR);
   const sim = applyDifficulty(fresh, difficulty);
   sim.start();
+  if (held) { sim.boosts = [held]; sim.setWeaponLoadout(sim.weaponLoadout); }
   if (process.env.BALANCE_DRONE && sim.drone) {
     const [suitHeal, tissueHeal] = process.env.BALANCE_DRONE.split(',').map(Number);
     Object.assign(sim.drone.stats, { suitHeal, tissueHeal });
@@ -84,7 +87,7 @@ function play(area, difficulty, rover, trial) {
       break;
     }
     const input = decide(sim, rover, memory, clock, STEP, HANDS[options.hands], hands, !process.env.BALANCE_NO_DODGE);
-    const taken = options.boosts === 'none' ? null : pickBoost(sim, choice, clock);
+    const taken = options.boosts !== 'random' ? null : pickBoost(sim, choice, clock);
     if (taken) boosts.push(taken);
     // A turret goes down early; a drone just follows (the control would station it).
     if (!deployed && !sim.drone && sim.phase === 'combat' && clock > 3) input.deploy = deployed = true;
@@ -130,11 +133,15 @@ function play(area, difficulty, rover, trial) {
   if (process.env.BOT_DEBUG && sim.phase !== 'won') console.log(area, difficulty, sim.phase, 'wave', sim.wave, 'failed', sim.failedNode?.name, 'hp', Math.round(sim.player.health), 't', Math.round(clock));
   const won = sim.phase === 'won';
   if (options.json) console.log(JSON.stringify({ area, difficulty, player: rover ? 'rover' : 'anchor', hands: options.hands, trial, won, minutes: +(clock / 60).toFixed(2),
-    wave: sim.wave, lost: won ? '' : sim.failedNode?.name ?? (sim.phase === 'lost' ? 'suit' : 'time'), lowest: Math.round(lowest), kills: sim.kills, score: Math.round(sim.score), peak, boosts }));
+    wave: sim.wave, lost: won ? '' : sim.failedNode?.name ?? (sim.phase === 'lost' ? 'suit' : 'time'), lowest: Math.round(lowest), kills: sim.kills, score: Math.round(sim.score), peak, boosts,
+    chain: sim.player.bestChain, shots: sim.tally.shots, hits: sim.tally.hits, floor: +sim.tally.lowest.toFixed(1), clock: +(sim.tally.secured ?? sim.clock).toFixed(1) }));
   return { won, lowest, minutes: clock / 60, suitLost: sim.phase === 'lost' && !sim.failedNode };
 }
 
 const options = parse(process.argv.slice(2));
+// The one card every run holds from the start, or none.
+const held = Object.hasOwn(BOOSTS, options.boosts) ? options.boosts : null;
+if (!held && !['random', 'none'].includes(options.boosts)) throw new Error('--boosts is random, none or one of ' + Object.keys(BOOSTS).join(', '));
 // BALANCE_REPAIR=11 or BALANCE_DRONE=1,1 try other sealer or drone numbers without editing the game.
 if (process.env.BALANCE_REPAIR || process.env.BALANCE_DRONE) {
   console.log('Experimental numbers:', JSON.stringify({ repair: process.env.BALANCE_REPAIR, drone: process.env.BALANCE_DRONE }));

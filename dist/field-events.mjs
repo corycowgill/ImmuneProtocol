@@ -6,7 +6,7 @@ import { session } from './session.mjs';
 import { isTouch, pad } from './dom.mjs';
 import { tutorialKey, writeSetting } from './settings-store.mjs';
 import { branches, nodeHitUntil } from './hud.mjs';
-import { hudFeed, keycap, noteHit } from './hud-feed.mjs';
+import { hudFeed, keycap, noteHit, noteKill } from './hud-feed.mjs';
 import { actionKey, padActionKey } from './keybinds.mjs';
 import { achievements } from './achievement-system.mjs';
 import { LEVEL_BOSSES } from './level-bosses.mjs';
@@ -50,12 +50,17 @@ export function clearAnnouncement() {
 // dialog (extraction) is not counted twice.
 let observedStep = null;
 
+// Seconds.
+const HIT_MARK = .19;
 // Over in a moment: nothing to tell once that moment has passed. Every other event changes what the
 // player has to know (a wave, a boss, a suit, a gash, an objective) and is told however late it comes.
 const MOMENTARY = new Set(['shot', 'hit', 'kill', 'damage', 'enemyAttack', 'explosion', 'stun', 'throw', 'melee', 'dash', 'jump', 'land', 'mantle',
   'slide', 'crouch', 'step', 'dodge', 'reload', 'swap', 'dry', 'repair', 'repairStart', 'repairStop', 'guard', 'grip', 'ping', 'surge', 'turret', 'drone', 'boost']);
 const lasting = event => event.type === 'kill' ? event.enemyType === 'colony' : !MOMENTARY.has(event.type) && event.stage !== 'ability';
 const SILENT = { play() {} };
+const OWN_KILLS = new Set(['player', 'melee', 'grenade', 'stun', 'boost']);
+// What marks the crosshair: a rocket's splash, a grenade and a bash land as surely as a bullet.
+const OWN_HITS = new Set(['player', 'melee', 'grenade']);
 
 export function applyEvents() {
   const { events, missed } = session.sim;
@@ -91,6 +96,10 @@ function observe(events, clock) {
 function tell(events, audio) {
   for (const event of events) {
     const teammate = session.onlineRun && event.playerId && event.playerId !== session.sim.player.id;
+    // Counted before it sounds, so what plays with a kill can tell how far the run has come. Turrets and
+    // drones have their own tally.
+    const ownKill = event.type === 'kill' && !teammate && OWN_KILLS.has(event.source);
+    if (ownKill) noteKill(hudFeed.run, event.points);
     if (audio !== SILENT) session.haptics?.event(event, { player: session.sim.player, teammate: !!teammate });
     if (teammate) {
       if (event.type === 'shot') {
@@ -259,13 +268,12 @@ function tell(events, audio) {
       session.shieldedTimer = 1.1;
       session.shieldedBy = event.blocked;
     }
-    if (event.type === 'shot' && event.hit) {
-      session.hitTimer = 0.19;
-      hudFeed.hit.crit = Boolean(event.crit);
+    if (event.type === 'shot' ? event.hit : event.type === 'hit' && event.damage > 0 && OWN_HITS.has(event.source)) {
+      // One critical pellet marks the whole blast.
+      hudFeed.hit.crit = Boolean(event.crit) || (hudFeed.hit.crit && session.hitTimer === HIT_MARK);
+      session.hitTimer = HIT_MARK;
     }
-    if (event.type === 'kill' && event.source === 'player' && (event.playerId == null || event.playerId === session.sim.player.id)) {
-      session.killTimer = 0.34;
-    }
+    if (ownKill) session.killTimer = 0.34;
     if (event.type === 'damage' && event.target === 'player' && (event.playerId == null || event.playerId === session.sim.player.id)) {
       session.damageTimer = 0.46;
       // Where the hit came from, for the directional indicator.

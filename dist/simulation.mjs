@@ -18,6 +18,7 @@ import { suitSolids, climbable, solidSpan, solidTopAt, raySolids } from './solid
 import { HAZARD_CLEARANCE, RESONANCE_CLEARANCE, groundHeight, onMovingGround, terrainFor, terrainFootprints } from './terrain.mjs';
 import { companionOf, createDrone, stepDrones, toggleDrone } from './companions.mjs';
 import { CROUCH, abilityState, dodges, knockBack, moveAbilities, settleOnTerrain, restockThrowables, throwItems, updateThrowables, useMelee } from './abilities.mjs';
+import { causeOfLoss, chainKill, freshTally, knownTally, noteHarm } from './score.mjs';
 import { BOOST_BREAK, boostBuffs, boostDash, boostHit, boostKill, boostReload, boostRepair, closeOffer, freshBoosts, knownBoosts, offerBoosts } from './boosts.mjs';
 import {
   DEFAULT_WEAPON_STATS, WEAPON_SLOTS, TURRET_BASE, SEALER_BASE, legacyWeaponLoadout, normalizeTurretBuild, turretStats, loadoutInSlot, magazineCapacity, normalizeWeaponLoadout,
@@ -711,6 +712,8 @@ export class Simulation {
     if (choice === 'extract') {
       this.endMission('won');
     } else {
+      // Overtime is a dare: it costs the grade no time.
+      this.tally.secured ??= this.clock;
       this.overtime = true;
       this.settling = false;
       this.junctionGashOpened = false;
@@ -741,8 +744,13 @@ export class Simulation {
     this.configuredWeapon = weaponStats(this.weaponLoadout);
     this.player = {
       x: this.valve ? HEART_ENTRY.x : 0, y: 1.7, z: this.valve ? HEART_ENTRY.z : grow(this.area === 'junction' ? 20 : 26), yaw: 0, pitch: 0,
-      health: RULES.health, ammo: this.magazineSize, score: 0, kills: 0,
+      health: RULES.health, ammo: this.magazineSize, score: 0, kills: 0, bestChain: 0,
     };
+    this.chain = null;
+    this.tally = freshTally();
+    // Recent harm, and once the mission is lost, what did it.
+    this.harm = [];
+    this.downfall = null;
     if (this.organMission) [this.player.x, this.player.z] = this.organMission.entry;
     this.nodes = TISSUE_NODES[this.area].map(node => ({ ...node, health: RULES.tissue, underAttack: false }));
     this.objective = this.nodes[0];
@@ -932,9 +940,10 @@ export class Simulation {
       encounterSeed: this.encounterSeed,
       score: this.score,
       kills: this.kills,
+      tally: { ...this.tally },
       nodes: Object.fromEntries(this.nodes.map(node => [node.id, node.health])),
       suits: this.squadSuits().map(({ player, turret, turretCharges, boosts, lastBoostOffer }) => ({
-        id: player.id ?? null, health: player.health, score: player.score ?? 0, kills: player.kills ?? 0,
+        id: player.id ?? null, health: player.health, score: player.score ?? 0, kills: player.kills ?? 0, bestChain: player.bestChain ?? 0,
         boosts: [...boosts], lastBoostOffer: lastBoostOffer && [...lastBoostOffer],
         turretCharges, turret: turret ? { x: turret.x, y: turret.y, z: turret.z, yaw: turret.yaw, pitch: turret.pitch, build: turret.build } : null,
       })),
@@ -953,6 +962,9 @@ export class Simulation {
     this.clock = checkpoint.clock;
     this.score = checkpoint.score;
     this.kills = checkpoint.kills;
+    // A retry is a suit lost, whatever ended the attempt.
+    this.tally = knownTally(checkpoint.tally);
+    this.tally.downs += 1;
     for (const node of this.nodes) node.health = checkpoint.nodes[node.id] ?? node.health;
     this.turretCharges = checkpoint.turretCharges;
     // The turret keeps the build it was placed with (older checkpoints fall back to the loadout's).
@@ -997,6 +1009,7 @@ export class Simulation {
       player.health = Math.max(RULES.health / 2, record.health);
       player.score = record.score;
       player.kills = record.kills;
+      player.bestChain = record.bestChain ?? 0;
       // Boosts earned up to here come back with it (checkpoints from before there were any have none).
       suit.boosts = knownBoosts(record.boosts);
       suit.lastBoostOffer = knownBoosts(record.lastBoostOffer);
@@ -1041,6 +1054,7 @@ export class Simulation {
       this.overtimeBonus = JUNCTION_OVERTIME.bonus;
       this.score += this.overtimeBonus;
     }
+    if (outcome === 'lost') this.downfall = causeOfLoss(this.harm, this.failedNode?.id ?? null, this.clock);
     this.phase = outcome;
     this.projectiles.length = 0;
     this.events.push({ type: 'mission', outcome, reason, nodeId: this.failedNode?.id });
@@ -1955,11 +1969,14 @@ export class Simulation {
     player.ammo -= 1;
     suit.fireCooldown = Math.min(0, suit.fireCooldown) + weapon.interval;
     const spread = aiming ? weapon.aimSpread : weapon.hipSpread;
+    let hit = false;
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this.aimRay(player, this.tutorial ? 0 : spread);
       if (weapon.projectileSpeed) this.launchRocket(suit, ray);
-      else this.fireRay(suit, ray, aiming, pellet);
+      else if (this.fireRay(suit, ray, aiming, pellet)) hit = true;
     }
+    // Training shots are not marked.
+    if (!this.tutorial) { this.tally.shots++; if (hit) this.tally.hits++; }
   }
 
   // A direction inside a cone of `spread` radians around the crosshair.
@@ -2066,6 +2083,7 @@ export class Simulation {
     return { target, critical, distance, impact, bossHit, blocked };
   }
 
+  // Returns whether it hit something it can hurt.
   fireRay(suit, ray, aiming, pellet) {
     const { player, weapon } = suit;
     const { target, critical, distance, impact, bossHit, blocked } = this.traceRay(player, ray, aiming, weapon);
@@ -2082,15 +2100,16 @@ export class Simulation {
       }
       this.events.push({ type: 'shot', weapon: kind, pellet, hit: bossHit.vulnerable, crit: bossHit.vulnerable, ...impact });
       hitBrainBoss(this, bossHit, impact, weapon.bodyDamage * falloff / DEFAULT_WEAPON_STATS.bodyDamage, suit);
-      return;
+      return bossHit.vulnerable;
     }
     if (target?.type === 'guard' && guardFaces(target, player)) {
       this.events.push({ type: 'shot', weapon: kind, pellet, hit: false, crit: false, ...impact });
       this.blockGuardHit(target, impact, 'player');
-      return;
+      return false;
     }
     this.events.push({ type: 'shot', weapon: kind, pellet, hit: Boolean(target), crit: critical, ...impact });
     if (target) this.hitEnemy(target, (critical ? weapon.criticalDamage : weapon.bodyDamage) * falloff, critical, impact, 'player', suit);
+    return Boolean(target);
   }
 
   // Rockets travel visibly and burst where the ray ends; damage lands when they arrive.
@@ -2117,10 +2136,12 @@ export class Simulation {
   detonate({ owner, target, bossHit, impact, weapon }) {
     this.ai.emit('explosion', impact, { radius: 46 });
     const radius = weapon.splashRadius;
+    let hit = false;
     this.events.push({ type: 'explosion', radius, ...impact });
     if (bossHit?.vulnerable && this.boss) {
       const accepted = hitBrainBoss(this, bossHit, impact, (weapon.bodyDamage + weapon.splashDamage) / DEFAULT_WEAPON_STATS.bodyDamage, owner);
       if (accepted) this.events.push({ type: 'shot', weapon: 'launcher', blast: true, hit: true, crit: true, ...impact });
+      hit = !!accepted;
     }
     // Splash ignores Shellback armour; the pathogen it struck takes the direct hit too.
     for (const enemy of [...this.enemies]) {
@@ -2132,7 +2153,9 @@ export class Simulation {
       const splash = gap > radius ? 0 : weapon.splashDamage * (1 - .55 * gap / radius);
       const point = { x: enemy.x, y: enemy.y, z: enemy.z };
       this.hitEnemy(enemy, splash + (direct ? weapon.bodyDamage : 0), direct, point, 'player', owner);
+      hit = true;
     }
+    if (hit && !this.tutorial) this.tally.hits++;
   }
 
   blockGuardHit(guard, impact, source) {
@@ -2145,17 +2168,21 @@ export class Simulation {
     const player = suit?.player;
     if (!player) return;
     player.score = (player.score ?? 0) + points;
-    if (kill) player.kills = (player.kills ?? 0) + 1;
+    if (!kill) return;
+    player.kills = (player.kills ?? 0) + 1;
+    chainKill(suit, this.clock);
   }
 
   hitEnemy(target, damage, critical, impact, source, suit = null, direct = false) {
     if (target.health <= 0 || target.hidden) return;
+    // Whose work it is: a grenade bursts long after the step its thrower acted in.
+    const by = suit?.player?.id != null ? { playerId: suit.player.id } : {};
     // A part that relays its hits (the Mega Nano Bot's brain) passes them to its host, or turns
     // them while it is shielded.
     if (target.relayTo != null) {
       const host = this.enemies.find(enemy => enemy.id === target.relayTo);
       if (!host || !(target.relayScale > 0)) {
-        this.events.push({ type: 'hit', id: target.id, damage: 0, blocked: 'shield', source, ...impact, ...(suit?.id != null ? { playerId: suit.id } : {}) });
+        this.events.push({ type: 'hit', id: target.id, damage: 0, blocked: 'shield', source, ...impact, ...by });
         return;
       }
       // The weak point is not armoured: its hits skip the hull's damage scale.
@@ -2165,7 +2192,7 @@ export class Simulation {
     if (!direct) damage *= target.damageScale ?? 1;
     // A boss that takes nothing (the Mega Nano Bot behind its shield) says so, for the HUD.
     if (target.boss && damage <= 0) {
-      this.events.push({ type: 'hit', id: target.id, damage: 0, blocked: 'armour', source, ...impact, ...(suit?.id != null ? { playerId: suit.id } : {}) });
+      this.events.push({ type: 'hit', id: target.id, damage: 0, blocked: 'armour', source, ...impact, ...by });
       return;
     }
     if (target.boss) target.damageTaken += damage;
@@ -2174,7 +2201,7 @@ export class Simulation {
     this.ai.damage(target, suit?.player);
     const lethal = target.health <= 0;
     if (lethal && target.action === 'cling') releaseCling(this, target, 'killed');
-    this.events.push({ type: 'hit', id: target.id, damage, crit: critical, lethal, source, ...impact });
+    this.events.push({ type: 'hit', id: target.id, damage, crit: critical, lethal, source, ...impact, ...by });
     if (suit && source === 'player' && !lethal) boostHit(this, suit, target, damage);
     if (!lethal) return;
 
@@ -2183,11 +2210,11 @@ export class Simulation {
     this.enemies.splice(this.enemies.indexOf(target), 1);
     this.kills += 1;
     const score = Math.round((target.score ?? (target.fragment ? FRAGMENT.score : target.tutorial ? SPECIES.virus.score : SPECIES[target.type].score)) * (target.scoreScale ?? 1));
-    this.score += score + (critical ? 35 : 0);
-    this.creditPlayer(suit, score + (critical ? 35 : 0), true);
+    const points = score + (critical ? 35 : 0);
+    this.score += points;
+    this.creditPlayer(suit, points, true);
     this.events.push({
-      type: 'kill', id: target.id, enemyType: target.type, source, x: target.x, y: target.y, z: target.z,
-      ...(suit?.id != null ? { playerId: suit.id } : {}),
+      type: 'kill', id: target.id, enemyType: target.type, source, points, x: target.x, y: target.y, z: target.z, ...by,
       ...(target.boss ? { boss: target.boss } : target.pylonOf != null ? { pylon: true } : target.segmentOf ? { segment: true } : target.nest ? { nest: true } : {}),
       ...(target.elite ? { elite: target.elite } : {}),
     });
@@ -2400,6 +2427,7 @@ export class Simulation {
     this.ai.emit('biological', node, { radius: 18 });
     node.underAttack = true;
     node.health = Math.max(0, node.health - amount);
+    this.tally.lowest = Math.min(this.tally.lowest, node.health);
     if (node.health === 0) this.failedNode ??= node;
   }
 
@@ -2414,6 +2442,7 @@ export class Simulation {
       const scale = boss ? BOSS_SUIT_DAMAGE : WAVE_SUIT_DAMAGE;
       player.health = Math.max(0, player.health - amount * scale);
       this.ai.director.recentDamage += amount * scale;
+      noteHarm(this.harm, enemy, { player, amount: amount * scale, clock: this.clock });
     } else {
       if (!node || node.health <= 0) return;
       if (this.organ?.phase === 'active' && this.organ.nodeId === node.id) {
@@ -2422,6 +2451,7 @@ export class Simulation {
       amount *= this.nodes.length > 2 ? THREE_NODE_TISSUE_DAMAGE : this.organMission ? ORGAN_TISSUE_DAMAGE : 1;
       amount *= boss ? BOSS_TISSUE_DAMAGE : WAVE_TISSUE_DAMAGE;
       this.damageNode(node, amount);
+      noteHarm(this.harm, enemy, { node, amount, clock: this.clock });
     }
     const impact = { type: 'damage', target, amount, id: enemy.id, x: origin.x, y: origin.y, z: origin.z };
     if (player?.id != null) impact.playerId = player.id;

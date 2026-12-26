@@ -164,3 +164,21 @@ test('only your own turret reports to you', () => {
     assert.notEqual(title(), '', 'yours: ' + stage);
   }
 });
+
+test('the crosshair marks what this suit hits and fells by any means, and nobody else\'s', () => {
+  const sim = play(new Simulation('artery', { ai: { seed: 3 }, encounterSeed: 3 }), true);
+  const tell = (...events) => { Object.assign(session, { hitTimer: 0, killTimer: 0 }); sim.events = events; applyEvents(); return [session.hitTimer > 0, session.killTimer > 0, hudFeed.run.count]; };
+  const at = { x: 0, y: 1, z: 0 }, fresh = () => { hudFeed.run = { count: 0, points: 0, left: 0, pop: 0 }; };
+  for (const source of ['player', 'melee', 'grenade']) {
+    fresh();
+    assert.deepEqual(tell({ type: 'hit', source, damage: 20, playerId: 1, ...at }), [true, false, 0], source);
+    assert.deepEqual(tell({ type: 'kill', enemyType: 'virus', source, points: 100, playerId: 1, ...at }), [false, true, 1], source);
+    assert.equal(hudFeed.run.points, 100);
+  }
+  fresh();
+  assert.deepEqual(tell({ type: 'kill', enemyType: 'virus', source: 'grenade', points: 100, playerId: 2, ...at }), [false, false, 0], 'a teammate\'s');
+  assert.deepEqual(tell({ type: 'kill', enemyType: 'virus', source: 'turret', points: 100, playerId: 1, ...at }), [false, false, 0], 'a turret\'s');
+  assert.deepEqual(tell({ type: 'hit', source: 'player', damage: 0, blocked: 'shield', playerId: 1, ...at }).slice(0, 1), [false], 'a blocked shot');
+  resetHud();
+  assert.equal(hudFeed.run.left, 0);
+});

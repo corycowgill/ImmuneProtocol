@@ -9,6 +9,7 @@
 import { translate, upper } from './i18n.mjs';
 import { clamp, fitLine, lines, spacing } from './ui-core.mjs';
 import { LOW_SUIT, bannerEase, keycap } from './hud-feed.mjs';
+import { CHAIN_SECONDS } from './score.mjs';
 import { compactHud, edgePoint, placeLabels } from './hud-layout.mjs';
 import { DANGER, UI_THEME as T } from './ui-theme.mjs';
 
@@ -69,6 +70,13 @@ export function buildCombat(ui, model, area, full, size, state) {
   // The crosshair opens with the weapon's real spread, so it keeps screen pixels.
   const hit = d.hit?.strength || 0, sighted = d.scope || d.aiming && !d.shoulder;
   if (!sighted || hit) ui.add({ kind: 'reticle', offset: d.spread, hit, crit: d.hit?.crit, kill: d.hit?.kill || 0, aiming: sighted, color: '#eaf8d4' }, { x: size.w / 2 - 40, y: size.h / 2 - 40, w: 80, h: 80 });
+  // What the last kills were worth.
+  const { run } = d, place = runPlace(d, size.w / scale, size.h / scale, compact);
+  if (place) {
+    const points = run.points ? '+' + run.points.toLocaleString() : '', times = run.count > 1 ? '×' + run.count : '';
+    ui.add({ kind: 'run', text: '', points, times, count: run.count, left: run.left / CHAIN_SECONDS, pop: state.still ? 0 : run.pop, scale: compact ? .86 : scale },
+      { x: place.x * scale, y: place.y * scale, w: place.w * scale, h: place.h * scale });
+  }
   // A lost mission's closing shot has the screen to itself. Fire still skips it, seen or not.
   const shown = glide(state, 'hud', d.closing ? 0 : 1, 420);
   if (shown === 0) ui.draw.length = 0;
@@ -473,6 +481,11 @@ function boostPanel(ui, d, { compact: phone, w, h }, { portrait, area, y, end, b
   if (!d.boost.taken) ui.add({ kind: 'meter', text: '', detail: '', value: d.boost.left, max: 1, color: T.green, thick: 2 }, { x, y: r.y + r.h - pad - 1, w: inner, h: 6 });
 }
 
+// Where the run of kills is told, while there is one: up and to the right of the crosshair, clear of
+// what is aimed at, of the barrel and of a raised sight's housing.
+const runPlace = ({ run }, w, h, compact) => run?.left > 0 && (run.points || run.count > 1)
+  ? { x: w / 2 + (compact ? 64 : 88), y: h / 2 - (compact ? 56 : 70), w: 92, h: 46 } : null;
+
 const smooth = (value, from, to) => { const t = clamp((value - from) / (to - from), 0, 1); return t * t * (3 - 2 * t); };
 
 // Everything marked in the world, in one pass: a pin in view with its name and range, or a tag at
@@ -508,8 +521,8 @@ function worldLabels(ui, d, { compact, state, start, px, w, h, x, top, bottom },
   }
   state.labels ??= new Map();
   // Text also stays off the crosshair.
-  const cx = w / 2, cy = h / 2, clear = compact ? 30 : 40;
-  placeLabels(placed, { keepOut: [...blocked, { x: cx - clear, y: cy - clear, w: clear * 2, h: clear * 2 }], bounds: { x: 2, y: top + 2, w: w - 4, h: Math.max(60, (compact ? edgeBottom : viewBottom) - top) }, memory: state.now == null ? undefined : state.labels });
+  const cx = w / 2, cy = h / 2, clear = compact ? 30 : 40, run = runPlace(d, w, h, compact);
+  placeLabels(placed, { keepOut: [...blocked, ...(run ? [run] : []), { x: cx - clear, y: cy - clear, w: clear * 2, h: clear * 2 }], bounds: { x: 2, y: top + 2, w: w - 4, h: Math.max(60, (compact ? edgeBottom : viewBottom) - top) }, memory: state.now == null ? undefined : state.labels });
   for (const label of placed) {
     const { marker, edge, rect } = label;
     let ink = 1;

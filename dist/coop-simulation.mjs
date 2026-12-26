@@ -54,7 +54,8 @@ class CoopSuit {
     Object.assign(this, freshBoosts());
     this.weaponLoadout = Object.freeze(normalizeWeaponLoadout({ ...weaponLoadout, slot: 'primary' }));
     this.configuredWeapon = weaponStats(this.weaponLoadout);
-    this.player = { id, name, suit: normalizeSuit(suit), ammo: this.magazineSize, score: 0, kills: 0, linked: true };
+    this.player = { id, name, suit: normalizeSuit(suit), ammo: this.magazineSize, score: 0, kills: 0, bestChain: 0, linked: true };
+    this.chain = null;
     this.resetPose(RULES.health);
   }
 
@@ -440,6 +441,7 @@ export class CoopSimulation extends Simulation {
       for (const member of this.suits) if (member.reviveTarget === suit) this.stopRevive(member);
       suit.clearActions();
       suit.player.downed = true;
+      this.tally.downs++;
       suit.player.aiming = false;
       this.events.push({ type: 'suit', stage: 'down', playerId });
     }
@@ -515,6 +517,8 @@ export class CoopSimulation extends Simulation {
       area: this.area, difficulty: this.difficulty ?? 'medium', endless: this.endless ? { wave: this.wave } : null,
       phase: this.phase, clock: this.clock, wave: this.wave, waves: this.waves, remaining: this.remaining,
       intermission: this.intermission, score: this.score, kills: this.kills, tissue: this.tissue,
+      // For the report only, so nothing is sent for them while the match runs.
+      ...(this.phase === 'won' ? { tally: { ...this.tally } } : this.phase === 'lost' ? { downfall: this.downfall } : {}),
       checkpoint: this.checkpoint ? { stage: this.checkpoint.stage, wave: this.checkpoint.wave } : null,
       localPlayerId: id,
       player: { ...player },

@@ -101,6 +101,8 @@ function installDifficultyPicker(document) {
       button.tabIndex = checked ? 0 : -1;
     }
     describe(id);
+    // The deployment screen shows the grades earned at this difficulty.
+    dispatchEvent(new Event('immune-protocol:difficulty'));
   };
   for (const [index, button] of buttons.entries()) {
     const id = button.dataset.difficulty;

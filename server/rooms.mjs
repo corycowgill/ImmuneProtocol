@@ -5,6 +5,7 @@ import { CoopSimulation } from '../dist/coop-simulation.mjs';
 import { DEFAULT_DIFFICULTY, DIFFICULTIES, applyDifficulty } from '../dist/difficulty.mjs';
 import { ENDLESS_AREAS, applyEndless } from '../dist/endless.mjs';
 import { normalizeWeaponLoadout } from '../dist/weapon-mods.mjs';
+import { gradeMission } from '../dist/score.mjs';
 
 const INPUT_TIMEOUT = 750;
 const TICK_MS = 1000 / TICK_RATE;
@@ -486,7 +487,7 @@ export class CoopRooms {
         const { area, tissue, score, kills } = sim;
         const nodes = sim.nodes.map(({ name, health }) => ({ name, health }));
         const players = sim.players.map(({ id, name, score, kills }) => ({ id, name, score, kills }));
-        room.results.push({ area, tissue, score, kills, nodes, players });
+        room.results.push({ area, tissue, score, kills, nodes, players, grade: gradeMission(sim)?.letter });
       }
       room.phase = 'finished';
       room.touchedAt = now;

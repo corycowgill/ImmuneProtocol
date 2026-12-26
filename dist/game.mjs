@@ -27,6 +27,8 @@ import { COOP_MIN_PLAYERS, COOP_MAX_PLAYERS, CAMPAIGN_AREAS, COOP_CODE_ALPHABET,
 import { GamepadInput } from './gamepad.mjs';
 import { GamepadMenu } from './gamepad-menu.mjs';
 import { currentDifficulty } from './level-hud.mjs';
+import { downfallReport, gradeReport, missionReport } from './mission-report.mjs';
+import { parseGrades, recordGrade } from './score.mjs';
 import { DIFFICULTIES } from './difficulty.mjs';
 import { COSMETIC_SLOTS, cosmeticArt, drawWeaponHud, weaponName } from './arsenal-ui.mjs';
 import { createArmoryScreen } from './armory-screen.mjs';
@@ -44,9 +46,9 @@ import { clearAbilityHints, reloadAbilityHints, resetAbilityHints, updateAbility
 import { briefingPlaying, playCampaignBriefing, playCampaignEnding, playCredits, playMissionBriefing } from './campaign-briefing.mjs';
 import { keepForOffline } from './offline-copy.mjs';
 import { byId, isTouch, reducedMotion, pad, clamp, setText } from './dom.mjs';
-import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, qualityKey, checkpointKey, unlockedKey, practiceLoadoutKey, weaponLoadoutKey, weaponModKey, weaponFinishKey, coopNameKey, megaVirusKey, musicVolumeKey, effectsVolumeKey, readSetting, writeSetting, profiles } from './settings-store.mjs';
+import { bestKey, muteKey, junctionKey, heartKey, tutorialKey, sensitivityKey, qualityKey, checkpointKey, unlockedKey, practiceLoadoutKey, weaponLoadoutKey, weaponModKey, weaponFinishKey, coopNameKey, megaVirusKey, gradesKey, musicVolumeKey, effectsVolumeKey, readSetting, writeSetting, profiles } from './settings-store.mjs';
 import { campaignAreas, missions, missionName, nextMission } from './mission-text.mjs';
-import { hudFeed } from './hud-feed.mjs';
+import { fadeRun, hudFeed } from './hud-feed.mjs';
 import { translate } from './i18n.mjs';
 import { game, touchTurret, supplyButtons, drawJunctionStatus, drawTurretHud, resetHud, drawPlayerScores, drawHud, drawMarkers, drawBranches, drawCombatFeedback } from './hud.mjs';
 import { announce, applyEvents, clearAnnouncement, nextAnnouncement } from './field-events.mjs';
@@ -1110,6 +1112,23 @@ function endlessBest(area) {
   return record ? 'Best: wave ' + record.waves : '';
 }
 
+// The best grades at the chosen difficulty, on the list of missions and in the briefing of the one picked.
+const bestGrades = () => parseGrades(readSetting(gradesKey), campaignAreas);
+function drawGrades() {
+  const grades = deployment.mode === 'endless' ? {} : bestGrades();
+  for (const entry of missionEntries) entry.button.dataset.grade = entry.bossPractice ? '' : grades[entry.area]?.[currentDifficulty()]?.letter ?? '';
+}
+function drawBriefingIntel(entry) {
+  const endlessMode = deployment.mode === 'endless';
+  drawIntel(byId('deploy-intel'), byId('deploy-threats'), entry.area, entry.bossPractice,
+    endlessMode ? { endless: true, record: endlessRecords()[entry.area] } : undefined, bestGrades()[entry.area]?.[currentDifficulty()]);
+}
+addEventListener('immune-protocol:difficulty', () => {
+  if (!missionDialog.open) return;
+  drawGrades();
+  drawBriefingIntel(selectedPracticeMission);
+});
+
 function openDeployment(mode, run = null) {
   deployment = { mode, run };
   missionDialog.dataset.mode = mode;
@@ -1120,7 +1139,7 @@ function openDeployment(mode, run = null) {
     ? 'Campaign · Mission ' + (next + 1) + ' of ' + campaignAreas.length : endlessMode ? 'Endless' : 'Free Mode');
   setText(byId('mission-intro'), endlessMode
     ? 'Hold one arena for as long as you can. Every wave is bigger, faster and tougher, and the boss returns every ' + ENDLESS_RULES.bossEvery + ' waves.'
-    : mode === 'free' ? 'Replay any mission. Campaign saves and records stay separate.'
+    : mode === 'free' ? 'Replay any mission to raise its grade. Your campaign save stays as it is.'
     : next ? 'Your checkpoint is saved. Continue, or pick any mission you have reached to replay it.'
       : unlockedMission ? 'Begin from the bloodstream, or pick any mission you have reached. Skipped missions score nothing.'
         : 'Ten missions from the bloodstream to the brain. Review the briefing and your kit, then begin.');
@@ -1140,6 +1159,7 @@ function openDeployment(mode, run = null) {
     // Endless runs only in arenas with plain wave rosters, so the others leave the gallery.
     entry.button.closest('li')?.toggleAttribute('hidden', endlessMode && !isEndlessArea(entry.area));
   }
+  drawGrades();
   drawLoadout(byId('deploy-loadout'), session.weaponLoadout);
   displayMissionAccess();
   missionDialog.showModal();
@@ -1175,7 +1195,7 @@ function selectPracticeMission(entry) {
   setText(byId('deploy-hero-kicker'), entry.bossPractice ? 'Boss practice · Neural Cortex'
     : endlessMode ? 'Endless · ' + (record ? 'Best wave ' + record.waves : 'No runs yet')
       : 'Mission ' + String(campaignAreas.indexOf(entry.area) + 1).padStart(2, '0') + ' of ' + campaignAreas.length);
-  drawIntel(byId('deploy-intel'), byId('deploy-threats'), entry.area, entry.bossPractice, endlessMode ? { endless: true, record } : undefined);
+  drawBriefingIntel(entry);
   practiceDeploy.setAttribute('aria-label', 'Deploy to ' + name);
   missionError.hidden = true;
   entry.button.focus();
@@ -1198,7 +1218,7 @@ async function startCampaign() {
 
 function missionResult() {
   const nodes = session.sim.nodes.map(({ name, health }) => ({ name, health }));
-  return { area: session.sim.area, tissue: session.sim.tissue, nodes, score: session.sim.score, kills: session.sim.kills };
+  return { area: session.sim.area, tissue: session.sim.tissue, nodes, score: session.sim.score, kills: session.sim.kills, grade: missionReport.grade?.letter };
 }
 
 function continueMission() {
@@ -1245,7 +1265,8 @@ function drawCampaignReport(results) {
     const title = document.createElement('dt');
     const tissue = document.createElement('dd');
     title.textContent = missionName(result.area);
-    tissue.textContent = Math.round(result.tissue) + '%';
+    // Missions played before there were grades have none.
+    tissue.textContent = (result.grade ? result.grade + ' · ' : '') + Math.round(result.tissue) + '%';
     const breakdown = document.createElement('small');
     breakdown.className = 'campaign-node-detail';
     breakdown.textContent = result.nodes.map(node => translate(node.name) + ' ' + Math.ceil(node.health) + '%').join(' · ');
@@ -1327,6 +1348,14 @@ function keepBackdrop() {
   }
 }
 
+// The best grade in an arena stays on record, for each difficulty. A squad's grade is not one suit's.
+function keepGrade(grade) {
+  const { area, difficulty } = session.sim, { letter, points } = grade;
+  const { grades, best, previous } = recordGrade(bestGrades(), { area, difficulty, letter, points });
+  if (best) writeSetting(gradesKey, JSON.stringify(grades));
+  if (previous) grade.note = best ? 'New best' : 'Best grade ' + previous.letter;
+}
+
 function finish() {
   if (missionOutro) endMissionOutro();
   keepBackdrop();
@@ -1365,6 +1394,9 @@ function finish() {
     if (!LOW_MEMORY) session.audio.setLevel(next);
   }
   const complete = Boolean((campaign || session.onlineRun) && won && !next);
+  missionReport.grade = won && !bossPractice ? gradeReport(session.sim, session.onlineRun) : null;
+  missionReport.downfall = won ? null : downfallReport(session.sim);
+  if (missionReport.grade && !session.onlineRun) keepGrade(missionReport.grade);
   if (campaign && next && campaignAreas.indexOf(next) > unlockedMission) {
     unlockedMission = campaignAreas.indexOf(next);
     writeSetting(unlockedKey, next);
@@ -1402,6 +1434,8 @@ function finish() {
     else detail = next ? '' : allNodes + ' survived.';
     if (next) detail = [detail, missionName(next) + ' is open for deployment.'].filter(Boolean).join(' ');
   }
+  // What it was lost to stands above this, by name.
+  else if (missionReport.downfall) detail = '';
   else if (session.sim.overtime) {
     const cause = session.sim.failedNode ? session.sim.failedNode.name + ' failed.' : 'Your suit failed.';
     detail = cause + (resume ? '' : ' Redeploy to retry Capillary Junction from Wave 1.');
@@ -1417,7 +1451,7 @@ function finish() {
     else if (endless.best) detail += ' New best for this arena.';
     else if (endless.previous) detail += endless.previous.waves === 1 ? ' Your best is 1 wave.' : ' Your best is ' + endless.previous.waves + ' waves.';
   }
-  byId('result-detail').textContent = detail;
+  byId('result-detail').textContent = detail.trim();
   const result = missionResult();
   const results = complete ? (session.onlineRun ? coopClient.room.results : [...campaign.results, result]) : [result];
   byId('result-score').textContent = Math.round(results.reduce((sum, result) => sum + result.score, 0)).toLocaleString();
@@ -1560,6 +1594,7 @@ function playFrame(now) {
     session.hitTimer = Math.max(0, session.hitTimer - dt);
     session.shieldedTimer = Math.max(0, session.shieldedTimer - dt);
     session.killTimer = Math.max(0, session.killTimer - dt);
+    fadeRun(hudFeed.run, dt);
     session.damageTimer = Math.max(0, session.damageTimer - dt);
     if (session.announcementTimer > 0) {
       session.announcementTimer -= dt;

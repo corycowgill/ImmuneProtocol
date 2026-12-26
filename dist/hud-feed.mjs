@@ -1,3 +1,5 @@
+import { CHAIN_SECONDS } from './score.mjs';
+
 // Plain HUD data the game hands straight to the canvas interface, without going through the
 // page's hidden HTML. New HUD readouts belong here, so the interface carries over to platforms
 // with no DOM. The game writes it each frame (hud.mjs drawHud); ui-bindings.mjs reads it.
@@ -63,6 +65,9 @@ export const hudFeed = {
   shoulder: false,
   // The hit marker: strength and kill fade from 1 to 0.
   hit: { strength: 0, kill: 0, crit: false },
+  // This suit's kills in quick succession, by any means of its own (noteKill): how many, what they were
+  // worth, and the seconds left to carry the run on. At nought it is over. `pop` falls from 1 with each kill.
+  run: { count: 0, points: 0, left: 0, pop: 0 },
   flash: 0,
   // The last hits on this suit, newest first: [{ x, z, amount, until }] (see noteHit), and the
   // marks they draw.
@@ -77,6 +82,18 @@ export const keycap = name => KEYCAP + name + KEYCAP;
 
 export const LOW_SUIT = 30;
 const HIT_SECONDS = 1.1, MAX_HITS = 3;
+
+export function noteKill(run, points = 0) {
+  if (!(run.left > 0)) run.count = run.points = 0;
+  run.count++;
+  run.points += points;
+  run.left = CHAIN_SECONDS;
+  run.pop = 1;
+}
+export function fadeRun(run, dt) {
+  run.left = Math.max(0, run.left - dt);
+  run.pop = Math.max(0, run.pop - dt / .14);
+}
 
 // Remembers a hit for the direction indicator. Hits from nearly the same bearing join one mark that
 // grows with the damage; otherwise the three newest bearings show at once.

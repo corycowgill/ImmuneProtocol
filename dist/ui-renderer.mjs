@@ -1,6 +1,6 @@
 import { CJK, isNonLatin, translate, upper, verbatim } from './i18n.mjs';
 import { fitLine, fitSize, lines, spacing, intersect, clamp } from './ui-core.mjs';
-import { DANGER, UI_THEME, nodeColor, uiFace, uiLineHeight } from './ui-theme.mjs';
+import { DANGER, GRADE_COLORS, UI_THEME, nodeColor, uiFace, uiLineHeight } from './ui-theme.mjs';
 import { TIERS } from './achievements.mjs';
 import { KEYCAP, keycap } from './hud-feed.mjs';
 
@@ -361,6 +361,20 @@ export class CanvasUiRenderer {
       this.text(upper(item.text), { ...r, h: 18 }, 11, t.muted, 600, 'left', 1, 1.3, 'body', 1.4);
       return this.box({ x: r.x, y: r.y + r.h - 3, w: r.w, h: 1 }, t.line, null, 0);
     }
+    if (kind === 'grade') {
+      const color = GRADE_COLORS[item.text] ?? t.muted;
+      this.box(r, color + '1f', color);
+      return this.text(item.text, { ...r, y: r.y + r.h * .1 }, r.h * .82, color, 800, 'center', 1, 1.04);
+    }
+    if (kind === 'grade-part') {
+      // Its name, what it came to, and how much of what it can give it gave.
+      const name = r.w * .32, value = r.w * .15, given = Math.min(76, r.w * .2), track = { x: r.x + name + value + 12, y: r.y + r.h / 2 - 2, w: r.w - name - value - given - 12, h: 4 };
+      this.centred(item.text, { x: r.x, y: r.y, w: name, h: r.h }, 13, '#cfdad8', 500);
+      this.centred(item.detail, { x: r.x + name, y: r.y, w: value, h: r.h }, 14, t.paper, 700, 'right');
+      this.box(track, '#ffffff1a', null, 2);
+      this.box({ ...track, w: track.w * item.points / item.most }, item.points === item.most ? t.green : '#ffc888', null, 2);
+      return this.centred(item.points + ' / ' + item.most, { x: r.x + r.w - given, y: r.y, w: given, h: r.h }, 13, t.muted, 600, 'right');
+    }
     if (kind === 'icon') return this.icon(item.icon, r, item.color);
     if (kind === 'image' || kind === 'preview') {
       this.box(r, '#0c151cbd', t.line); this.image(item.src, r, item.cover);
@@ -523,6 +537,8 @@ export class CanvasUiRenderer {
       } else if (item.src) { const tw = item.thumbnail ?? 64; this.image(item.src, { x: r.x + 6, y: r.y + 6, w: tw, h: r.h - 12 }); textRect.x += tw + 12; textRect.w -= tw + 12; }
       if (item.swatch) { this.box({ x: r.x + r.w - 34, y: r.y + 10, w: 24, h: 24 }, item.swatch, '#ffffff60'); textRect.w -= 32; }
       if (item.selected != null && !tab) textRect.w -= 20;
+      // The best grade earned there, at the end of a mission's line.
+      if (item.grade) { this.text(item.grade, { x: textRect.x + textRect.w - 18, y: r.y + (r.h - 20) / 2, w: 18, h: 20 }, 19, GRADE_COLORS[item.grade] ?? t.muted, 800, 'center', 1, 1.04); textRect.w -= 24; }
       const size = item.size ?? 16, caps = !item.detail && !item.src && !item.swatch && String(item.text ?? '').length <= 26;
       // An arena's best endless run stands on a line of its own under the name.
       const record = item.record ? 16 : 0;
@@ -678,6 +694,7 @@ export class CanvasUiRenderer {
       c.beginPath(); c.arc(x + (state.stick?.x ?? 0) * r.w * .34, y - (state.stick?.z ?? 0) * r.w * .34, 18, 0, Math.PI * 2); c.fillStyle = '#c8f7948c'; c.fill(); return;
     }
     if (kind === 'reticle') return this.reticle(item, r);
+    if (kind === 'run') return this.run(item, r);
     if (kind === 'vitals') return this.vitals(item);
     if (kind === 'marker') return this.marker(item, r);
     if (kind === 'node') return this.nodeRow(item, r);
@@ -761,6 +778,22 @@ export class CanvasUiRenderer {
       for (const sx of [-1, 1]) for (const sy of [-1, 1]) { c.moveTo(x + sx * inner * .7071, y + sy * inner * .7071); c.lineTo(x + sx * outer * .7071, y + sy * outer * .7071); }
     }, color, kill ? 2.6 : item.crit ? 2.2 : 1.8, .6);
     if (kill) { c.strokeStyle = `rgba(255,84,66,${.55 * kill})`; c.lineWidth = 1.4; c.beginPath(); c.arc(x, y, outer + 5 - kill * 4, 0, Math.PI * 2); c.stroke(); }
+    c.restore();
+  }
+  // The run of kills beside the crosshair: its points, how many, and the time left to add another. It
+  // stays put while it grows, and is gone with the run.
+  run(item, r) {
+    const c = this.c, k = item.scale, color = item.count >= 8 ? '#ff8f78' : item.count >= 4 ? '#ffc888' : '#f2f6ee';
+    c.save();
+    c.globalAlpha *= Math.min(1, item.left * 4.5) * .94;
+    this.text(item.points, r, 14 * k, item.times ? '#dfe9e2' : color, 700, 'left', 1, 1.2, undefined, .2, true);
+    if (item.times) {
+      const size = (25 + 5 * item.pop) * k;
+      this.text(item.times, { x: r.x, y: r.y + 17 * k - 2.5 * item.pop * k, w: r.w, h: 30 * k }, size, color, 800, 'left', 1, 1, undefined, 0, true);
+      const bar = { x: r.x, y: r.y + 44 * k, w: 38 * k, h: 2 * k };
+      this.box({ x: bar.x - 1, y: bar.y - 1, w: bar.w + 2, h: bar.h + 2 }, '#04080a80');
+      this.box({ ...bar, w: bar.w * item.left }, color);
+    }
     c.restore();
   }
   // Screen-edge feedback. The tissue is already red, so it darkens as well as tints: a vignette on

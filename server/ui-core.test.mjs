@@ -559,3 +559,38 @@ test('a briefing\'s film shows from underneath the canvas, which draws only its 
     assert.ok(!studio.film && studio.draw.some(item => item.kind === 'image'));
   }
 });
+
+test('a mission report shows the grade beside its title and what each part gave, and a lost one its cause first', () => {
+  const grade = { letter: 'A', points: 78, note: 'New best', tip: 'Seal a node while its wound is small.', parts: ['Lowest tissue', 'Time', 'Accuracy', 'Best chain', 'Retries'].map(name => ({ name, value: '50%', points: 10, most: 20 })) };
+  const base = { id: 'result-dialog', type: 'dialog', footer: ['replay', 'armory', 'menu'].map((id, i) => btn(id, { primary: !i })), left: [{ kind: 'image', src: 'media:art' }], body: [{ kind: 'text', text: 'Capillary Junction is open.', size: 14 }] };
+  for (const size of sizes) for (const title of ['Artery secured', 'Arteriengabelung und Kapillarbett gesichert']) {
+    const scene = buildUiScreen({ ...base, title, grade }, size, safe, state(), measure);
+    const badge = scene.draw.find(item => item.kind === 'grade').rect, back = scene.hits.find(item => item.action === 'back')?.rect;
+    assert.ok(badge.x + badge.w <= size.w && badge.y >= 0, title + ' at ' + size.w);
+    if (back) assert.ok(badge.x + badge.w <= back.x || badge.y >= back.y + back.h, 'clear of Back at ' + size.w);
+    assert.equal(scene.draw.filter(item => item.kind === 'grade-part').length, 5);
+  }
+  const downfall = { label: 'Suit lost to', name: 'Virion', advice: 'Step sideways during the windup and it sails past.', close: '7 pathogens left in wave 4 of 5.' };
+  for (const size of sizes) {
+    const scene = buildUiScreen({ ...base, title: 'Mission failed', downfall, left: [{ kind: 'image', src: 'a.webp', portrait: true }] }, size, safe, state(), measure);
+    const at = words => scene.draw.findIndex(item => item.text === words);
+    assert.ok(at('VIRION') > 0 && at('VIRION') < at(downfall.advice) && at(downfall.advice) < at(downfall.close) && at(downfall.close) < at('Capillary Junction is open.'));
+    assert.ok(!scene.draw.find(item => item.src === 'a.webp').cover, 'the whole of it is shown');
+    // The way back into the fight is the main button.
+    const primary = scene.hits.filter(item => item.primary);
+    assert.deepEqual(primary.map(item => item.id), ['replay']);
+  }
+});
+
+test('the run of kills stands clear of the crosshair and a raised sight, and goes when it ends', () => {
+  const run = { count: 3, points: 435, left: 1, pop: 1 };
+  const draw = (size, extra) => buildUiScreen(combat(size, false, extra), size, safe, state(), measure).draw.find(item => item.kind === 'run');
+  for (const size of sizes) {
+    const item = draw(size, { run });
+    assert.deepEqual([item.points, item.times], ['+435', '×3']);
+    assert.ok(item.rect.x >= size.w / 2 + 60 && item.rect.y + item.rect.h <= size.h / 2, size.w + 'x' + size.h);
+    assert.ok(item.rect.x + item.rect.w <= size.w);
+    assert.equal(draw(size, { run: { ...run, left: 0 } }), undefined);
+    assert.equal(draw(size, { run: { ...run, count: 1, points: 0 } }), undefined, 'one worthless kill says nothing');
+  }
+});
