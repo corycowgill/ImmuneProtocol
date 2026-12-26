@@ -255,7 +255,8 @@ function limb(points, r0, r1, a0, a1, segments, radial, { flare = 0, start = 0 }
 }
 
 // A branching tree of limbs (a dendrite, a bronchiole, a fibre network). `surface(point)` can pin
-// each joint to a surface (the roof) instead of letting it wander freely.
+// each joint to a surface (the roof) instead of letting it wander freely; `clear(point)` only moves it
+// out of the way.
 function branching(random, start, direction, options, parts, tips, depth = options.depth, length = options.length,
   radius = options.radius, along = options.along ?? 0) {
   const points = [start.clone()];
@@ -269,6 +270,7 @@ function branching(random, start, direction, options, parts, tips, depth = optio
     heading.normalize();
     at.addScaledVector(heading, length / steps);
     options.surface?.(at);
+    options.clear?.(at);
     points.push(at.clone());
   }
   const end = Math.max(options.minRadius ?? .03, radius * options.taper);
@@ -419,13 +421,14 @@ export function crystalShard(random, height, width) {
 }
 
 // Crystals burst from a common root: the tallest stand upright in the middle, the rest lean out
-// round them, shorter the further out, with a skirt of small ones breaking the line of the floor.
-export function crystalBurst(random, parts, { x, y = 0, z, spread, height, width, count }) {
+// round them (`tilt`: how far), shorter the further out, with a skirt of small ones breaking the line
+// of the floor.
+export function crystalBurst(random, parts, { x, y = 0, z, spread, height, width, count, tilt = 1 }) {
   for (let i = 0; i < count; i++) {
     const out = i ? Math.min(1, (i + random()) / count * 1.15) : .12, angle = i * 2.39996 + random() * .7;
     const tall = height * (1 - out * .72) * (.75 + random() * .4);
     const shard = crystalShard(random, tall, width * (1 - out * .55) * (.7 + random() * .5));
-    const lean = out * (.35 + random() * .3);
+    const lean = out * (.35 + random() * .3) * tilt;
     matrix.makeRotationFromEuler(euler.set(Math.sin(angle) * lean, random() * TAU, -Math.cos(angle) * lean, 'XZY'));
     euler.order = 'XYZ';
     matrix.setPosition(x + Math.cos(angle) * out * spread, y - .35, z + Math.sin(angle) * out * spread);
@@ -1035,7 +1038,8 @@ function schools(root, random, { geometry, color, glow, strength = .6, schoolCou
 // An arch of a giant medical stent spanning the arena from wall to wall at `z`: two rails braced
 // by a zigzag lattice, with a chase of running lights.
 const STENT_ARCHES = [-grow(17), grow(17)];
-const stentHalf = z => FLOOR_X * Math.sqrt(Math.max(0, 1 - (z / FLOOR_Z) ** 2)) * 1.01;
+// (Wide enough that both rails come down past the edge a suit can walk to.)
+const stentHalf = z => FLOOR_X * Math.sqrt(Math.max(0, 1 - (z / FLOOR_Z) ** 2)) * 1.06;
 function stentArch(root, time, z, place) {
   const half = stentHalf(z);
   const height = Math.min(roofHeight(0, z) - 2, 21);
@@ -1787,8 +1791,15 @@ function brain(root, random, time, place) {
   // spreading over the roof, action potentials racing out along them.
   const spots = wallSpots(random, 'brain', 6, { min: .93, max: .98, avoid: [[0, grow(-16), 26]] });
   const parts = [], somas = [];
+  // No limb reaches in over the floor a suit walks below the height of its head in a jump.
+  const clear = at => {
+    const [x, z] = beyondRim(at.x, at.z, 1.1), low = 1 - THREE.MathUtils.smoothstep(at.y, 3.6, 5.4);
+    at.set(THREE.MathUtils.lerp(at.x, x, low), at.y, THREE.MathUtils.lerp(at.z, z, low));
+  };
   for (const spot of spots) {
     const radius = 1.8 + random() * .8;
+    // (Their bodies stand past the edge a suit can walk to.)
+    [spot.x, spot.z] = beyondRim(spot.x, spot.z, radius * 1.16 + .5);
     const y = floorAt(place, spot.x, spot.z) + 2.5 + random() * 2.5;
     const center = new THREE.Vector3(spot.x, y, spot.z);
     focus.push([spot.x, y + 3, spot.z]);
@@ -1801,15 +1812,15 @@ function brain(root, random, time, place) {
     const offset = random() * 40;
     // Up the wall and over the roof.
     branching(random, center, new THREE.Vector3(spot.inward.x * .5, 1, spot.inward.z * .5), {
-      depth: 4, length: 5.5, radius: radius * .42, taper: .66, shrink: .82, spread: .7, wander: .4, lift: .08, extra: .3, along: offset,
+      depth: 4, length: 5.5, radius: radius * .42, taper: .66, shrink: .82, spread: .7, wander: .4, lift: .08, extra: .3, along: offset, clear,
     }, parts, []);
-    // Along the wall on both sides, and down into the floor.
+    // Along the wall on both sides, and down into the floor behind it.
     for (const side of [-1, 1]) {
       const along = new THREE.Vector3(-spot.inward.z * side, .25, spot.inward.x * side);
-      branching(random, center, along, { depth: 3, length: 4.5, radius: radius * .3, taper: .64, shrink: .8, spread: .8, wander: .5, extra: .3, along: offset }, parts, []);
+      branching(random, center, along, { depth: 3, length: 4.5, radius: radius * .3, taper: .64, shrink: .8, spread: .8, wander: .5, extra: .3, along: offset, clear }, parts, []);
     }
-    branching(random, center, new THREE.Vector3(spot.inward.x * .6, -1, spot.inward.z * .6), {
-      depth: 2, length: 2.6, radius: radius * .32, taper: .6, shrink: .8, spread: .9, wander: .4, along: offset,
+    branching(random, center, new THREE.Vector3(spot.inward.x * -.4, -1, spot.inward.z * -.4), {
+      depth: 2, length: 2.6, radius: radius * .32, taper: .6, shrink: .8, spread: .9, wander: .4, along: offset, clear,
     }, parts, []);
   }
   // Long axons crossing the roof between neighbouring neurons.

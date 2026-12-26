@@ -533,7 +533,7 @@ function ear(root, random, place, time) {
   // Cochlear coils winding up the walls.
   const coils = [];
   for (let i = 0; i < 8; i++) {
-    const [cx, cz] = place.rim(1.0, 1.06);
+    const [cx, cz] = beyondRim(...place.rim(1.0, 1.06), 2.6 + .55 + .3);
     const points = [];
     for (let k = 0; k <= 40; k++) {
       const t = k / 40, a = t * TAU * 2.6, r = 2.6 * (1 - t * .75);

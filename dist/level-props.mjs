@@ -1039,7 +1039,11 @@ function neuralWeb(root, glow, time, random, nodes, obstacles) {
     const angle = random() * TAU;
     const high = random() < .55;
     const scale = high ? .6 + random() * .35 : .98 + random() * .06;
-    somas.push(new THREE.Vector3(Math.cos(angle) * (FLOOR_X + 2) * scale, high ? 9 + random() * 10 : 1.5 + random() * 5, Math.sin(angle) * (FLOOR_Z + 3) * scale));
+    const y = high ? 9 + random() * 10 : 1.5 + random() * 5;
+    const x = Math.cos(angle) * (FLOOR_X + 2) * scale, z = Math.sin(angle) * (FLOOR_Z + 3) * scale;
+    // The low ones, up to 2.6 m thick, stand past the edge a suit can walk to.
+    const [outX, outZ] = high ? [x, z] : beyondRim(x, z, 3);
+    somas.push(new THREE.Vector3(outX, y, outZ));
   }
   const somaSkin = bioMaterial('neural', [2, 2], { color: 0xcdb6c9, roughness: .36, clearcoat: .8, sheen: .8,
     sheenColor: 0xead6f4, emissive: 0x3a1a5a, emissiveIntensity: .22 });
@@ -1344,7 +1348,8 @@ function organPillars(root, area, obstacles, random) {
     // Otoconia: calcite crystals of the vestibular organs, burst from the floor in clusters.
     const shards = [];
     for (const [x, z, size] of obstacles) {
-      crystalBurst(random, shards, { x, z, spread: size * .72, height: size * (2.4 + random() * .8), width: size * .3, count: 13 });
+      // (Within the round of what stops a suit, or its eye would be inside the ones that lean out.)
+      crystalBurst(random, shards, { x, z, spread: size * .6, height: size * (2.4 + random() * .8), width: size * .3, count: 13, tilt: .65 });
     }
     const crystal = new THREE.Mesh(mergeGeometries(shards), crystalStone({ value: 0 }, { color: 0xb8dcf4, glow: 0x3f9ad8, strength: 1.1 }));
     crystal.name = 'otoconia-clusters';
@@ -1361,7 +1366,8 @@ function organPillars(root, area, obstacles, random) {
         for (let k = 0; k <= 13; k++) {
           const t = k / 13, twist = angle + t * 3.4, climb = Math.min(1, t * 1.36);
           // Drawn in at the waist, thrown wide at both ends; the last quarter runs out along the roof.
-          const r = size * (.5 + .55 * Math.exp(-t * 9) + reach * Math.max(0, t - .55) ** 1.5 * 3.3);
+          // (The roots spread below a suit's eye: at its height the pillar is no wider than what stops it.)
+          const r = size * (.5 + .55 * Math.exp(-t * 16) + reach * Math.max(0, t - .55) ** 1.5 * 3.3);
           const px = x + Math.cos(twist) * r, pz = z + Math.sin(twist) * r;
           points.push([px, -.6 + climb ** .92 * (roofHeight(px, pz, roofScale(area)) + .5), pz]);
         }

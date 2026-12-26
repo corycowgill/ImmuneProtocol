@@ -502,7 +502,8 @@ function makeJunction(scene, skin, glow) {
       tubeGeometry(JUNCTION_VEIN.points.map(([x, y, z]) => new THREE.Vector3(x * side, y, z)), JUNCTION_VEIN.radius, JUNCTION_VEIN.tip, 40, 10),
       tubeGeometry(points([[17.5, 6.6, -4.9], [15.5, 6.5, -7.6], [12.8, 6.1, -10.2],
         [10.1, 5.7, -13.4], [9.1, 5.2, -16.4], [9.47, 4.25, -18.42]]), .39, .3, 24, 8),
-      tubeGeometry(points([[21.6, -1, -11.9], [21, 0, -12], [19.7, 2.1, -12.3], [18, 3.9, -13.5],
+      // (This one stands past the edge a suit can walk to until it clears its head.)
+      tubeGeometry(points([[24, -1, -13], [23.7, .6, -13.1], [22.9, 3, -13.5], [19, 4.4, -13.7],
         [16.2, 5.05, -14.9], [14.5, 5.75, -16], [12.7, 5.95, -16.3]]), .48, .4, 28, 8),
       tubeGeometry(points([[10.6, -.7, -16.2], [9.3, .08, -17.1], [7.7, .21, -18.4], [5.7, .31, -19.6],
         [3.7, .3, -21.7], [2, .15, -26.6], [1.4, -.7, -28.8]]), .39, .49, 22, 8),
@@ -534,7 +535,7 @@ function makeJunction(scene, skin, glow) {
   addMesh(junction, joinTubes(veins), vein);
 
   const ridge = addMesh(junction, texturedLobe(1, 56, 40, .12), lip,
-    new THREE.Vector3(.35, 9.4, -25.3), [5.4, 5.8, 4.4]);
+    new THREE.Vector3(.35, 9.7, -25.3), [5.4, 5.5, 4.4]);
   ridge.rotation.set(.11, -.23, -.17);
   return junction;
 }
@@ -580,7 +581,7 @@ function makeHeartChamber(scene, skin, glow, random) {
   const chordae = [], intoRoof = (x, z) => new THREE.Vector3(x, roofHeight(x, z, roofScale('heart')) + .1 + random() * .4, z);
   for (const [x, z, radius] of HEART_OBSTACLES.slice(HEART_VALVES.length * 4, HEART_VALVES.length * 4 + 4)) {
     // (Its widest bulge stays inside what stops a suit, or the eye could get in behind its skin.)
-    addMesh(chamber, lobe, papillary, new THREE.Vector3(x, 1.6, z), [radius * .94, 3.4, radius * .94]);
+    addMesh(chamber, lobe, papillary, new THREE.Vector3(x, 1.6, z), [radius * .88, 3.4, radius * .88]);
     addMesh(chamber, lobe, papillary, new THREE.Vector3(x * .99, 4.4, z * .99), [radius * .78, 2.3, radius * .78])
       .rotation.set(.1, random() * TAU, .08);
     addMesh(chamber, lobe, muscle, new THREE.Vector3(x, .2, z), [radius * 1.5, .9, radius * 1.5]);
