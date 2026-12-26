@@ -8,7 +8,7 @@
 // than it needs, and sinks towards the lower lip, which is what stands behind them from most of the floor.
 import * as THREE from './vendor/three.module.js';
 import { ARTERY_MOUTH, ARTERY_STREAM, curvePoint, mouthPlace, mouthRadius } from './artery-vessels.mjs';
-import { VESSEL_BEAT, closedNormals, wallMargin, wallVein } from './arena-scene.mjs';
+import { ROOFLINE, VESSEL_BEAT, closedNormals, wallMargin, wallTint, wallVein } from './arena-scene.mjs';
 import { patchShell } from './ground-fx.mjs';
 import { bioMaterial, mergeGeometries, redCellGeometry, seeded } from './level-props.mjs';
 import { roofHeight } from './landmarks.mjs';
@@ -70,6 +70,7 @@ function* lipGeometry() {
       const angle = column / COLUMNS * TAU, edge = lipHeight(out, angle);
       fronts[row][column] = down ? THREE.MathUtils.lerp(edge, -DEPTH, down) : edge;
     }
+    if (row % 8 === 7) yield;
   }
   yield;
   // How far in front of the mouth's plane the chamber's wall stands, at each outer row: there the lips
@@ -80,7 +81,9 @@ function* lipGeometry() {
     const wall = new Float32Array(COLUMNS);
     for (let column = 0; column < COLUMNS; column++) {
       const angle = column / COLUMNS * TAU, r = mouthRadius(angle) + out;
+      // (Low down the line starts beneath the floor, and comes up out of it on its way to the wall.)
       let front = 9;
+      while (front > -26 && toArena(Math.cos(angle) * r, Math.sin(angle) * r, front, scratch).y < -.3) front -= .5;
       while (front > -26 && !outside(toArena(Math.cos(angle) * r, Math.sin(angle) * r, front, scratch))) front -= .5;
       wall[column] = front;
     }
@@ -93,7 +96,7 @@ function* lipGeometry() {
       // (It keeps its folds as it rises.)
       fronts[row][column] = THREE.MathUtils.lerp(own + meet * Math.max(0, mean + .9 - own * .6), mean - .9, sink);
     }
-    if (row % 4 === 0) yield;
+    yield;
   }
   const position = new Float32Array(count * 3), uv = new Float32Array(count * 2), index = [];
   let round = 0;
@@ -110,6 +113,7 @@ function* lipGeometry() {
       if (row && column) index.push(i - width - 1, i - 1, i - width, i - width, i - 1, i);
     }
     round += edge * TAU / COLUMNS;
+    if (column % 72 === 71) yield;
   }
   // A whole number of tiles round it, at about the scale of the wall's own.
   const tiles = Math.round(round / 4.6);
@@ -118,12 +122,14 @@ function* lipGeometry() {
   geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geometry.setIndex(index);
+  yield;
   closedNormals(geometry, COLUMNS, false);
   yield;
   // Where they run out on the wall they are lit as it is, so that no line shows where they meet.
   const { normal } = geometry.attributes, own = new THREE.Vector3(), wall = new THREE.Vector3(), e = .3;
   for (let row = FIRST; row < ROWS.length; row++) {
-    const blend = THREE.MathUtils.smoothstep(ROWS[row][0], 5.4, 7.6);
+    const blend = THREE.MathUtils.smoothstep(ROWS[row][0], 5, 7.4);
+    if (row % 3 === 0) yield;
     if (blend) for (let i = row * width; i < (row + 1) * width; i++) {
       const { x, y, z } = toArena(position[i * 3], position[i * 3 + 1], position[i * 3 + 2], scratch);
       if (y < .8) wall.set(0, 1, 0);
@@ -137,7 +143,7 @@ function* lipGeometry() {
 }
 
 // Roots of the same muscle that run out from the lips over the wall, and fine vessels between them.
-function rootGeometry(random) {
+function* rootGeometry(random) {
   const roots = [], at = new THREE.Vector3(), toMouth = new THREE.Matrix4().makeRotationX(ARTERY_MOUTH.tilt).setPosition(ARTERY_MOUTH.x, ARTERY_MOUTH.y, ARTERY_MOUTH.z).invert();
   const back = [[-1.25, -.9], [-1, .25], [-.58, .84], [0, 1.05], [.58, .84], [1, .25], [1.25, -.9]];
   for (let i = 0; i < 22; i++) {
@@ -148,6 +154,7 @@ function rootGeometry(random) {
     const heading = Math.atan2(Math.cos(turn), Math.sin(turn)) + (random() - .5) * .5;
     const angle = Math.atan2(at.z / 92, at.x / 66);
     roots.push(wallVein({ angle, height: at.y, heading, length: strong ? 10 + random() * 8 : 7 + random() * 6, radius: strong ? .55 + random() * .4 : .2 + random() * .12, step: strong ? .9 : .7, back }, random).geometry.applyMatrix4(toMouth));
+    yield;
   }
   return mergeGeometries(roots);
 }
@@ -155,9 +162,10 @@ function rootGeometry(random) {
 // What the shell's shader and the light in the flesh need at each corner: `color` as the wall has it (pale
 // on the crests, dark in the creases), and `mouthLit`: how much of the light gets there, and how far the
 // beat moves it.
-function lightLips(geometry, rows, width) {
-  const { position, normal } = geometry.attributes, color = new Float32Array(position.count * 3), lit = new Float32Array(position.count * 2);
+function* lightLips(geometry, rows, width) {
+  const { position, normal } = geometry.attributes, color = new Float32Array(position.count * 3), at = new THREE.Vector3(), tint = new THREE.Color(), lit = new Float32Array(position.count * 2);
   for (let i = 0; i < position.count; i++) {
+    if (i % 900 === 899) yield;
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i), row = rows ? Math.floor(i / width) : -1;
     const [out, down] = row < 0 ? [Math.hypot(x, y) - mouthRadius(Math.atan2(y, x)), 0] : rows[row];
     // Straight from the opening on to whatever faces it, and through the thin edge.
@@ -170,8 +178,12 @@ function lightLips(geometry, rows, width) {
     if (row > 1 && row < rows.length - 2) for (const step of [1, 2]) low = Math.max(low, (position.getZ(i - step * width) + position.getZ(i + step * width)) * .5 - z);
     if (row >= 0) { const column = i % width, start = i - column, near = step => position.getZ(start + (column + step + width - 1) % (width - 1)); low = Math.max(low, ((near(-3) + near(3)) * .5 - z) * 1.4); }
     // And the further out, the less light finds its way there.
-    const shade = THREE.MathUtils.clamp(1 - low * 2.6, .04, 1) * (1 - .55 * THREE.MathUtils.smoothstep(out, 1.5, 5.6) + .5 * THREE.MathUtils.smoothstep(out, 5.8, 7.8)) * (row < 0 ? .9 : 1);
-    color.set([.08 + .82 * shade, .03 + .74 * shade, .03 + .7 * shade], i * 3);
+    const shade = THREE.MathUtils.clamp(1 - low * 2.6, .04, 1) * (1 - .55 * THREE.MathUtils.smoothstep(out, 1.5, 5.6));
+    // Where they run out on the wall they have its own colour, and its shade under the roof.
+    toArena(x, y, z, at);
+    wallTint(tint, Math.atan2(at.z / 92, at.x / 66), at.y, at.x, at.y, at.z).multiplyScalar(THREE.MathUtils.lerp(ROOFLINE.shade, 1, THREE.MathUtils.smoothstep(roofHeight(at.x, at.z, 1) - at.y, 0, ROOFLINE.wall)));
+    const wall = row < 0 ? 1 : THREE.MathUtils.smoothstep(out, 5, 7.4), own = [.08 + .82 * shade, .03 + .74 * shade, .03 + .7 * shade];
+    color.set([tint.r, tint.g, tint.b].map((value, k) => THREE.MathUtils.lerp(own[k], value, wall)), i * 3);
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
   geometry.setAttribute('mouthLit', new THREE.BufferAttribute(lit, 2));
@@ -195,7 +207,7 @@ const CLEAR_GLSL = /* glsl */ `
 function lipSkin(uniforms, shell) {
   const skin = shell?.skin.clone() ?? bioMaterial('mucosa', [1, 1], { color: 0xc48890, vertexColors: true });
   skin.side = THREE.FrontSide;
-  if (shell) patchShell(skin, { area: 'artery', kind: 'wall', detail: shell.detail, sheenStrength: .25, foot: 1.6 });
+  if (shell) patchShell(skin, { area: 'artery', kind: 'wall', detail: shell.detail, sheenStrength: .25 });
   const { onBeforeCompile } = skin, key = skin.customProgramCacheKey;
   skin.onBeforeCompile = (shader, renderer) => {
     onBeforeCompile.call(skin, shader, renderer);
@@ -247,7 +259,7 @@ function leafletPose(open) {
   return position;
 }
 
-function leafletGeometry() {
+function* leafletGeometry() {
   const rows = INWARD + CORD.length, index = [], sheet = [], uv = [];
   for (let leaf = 0; leaf < 3; leaf++) for (let row = 0; row <= rows; row++) for (let column = 0; column <= ACROSS; column++) {
     const v = column / ACROSS, u = Math.min(1, row / INWARD);
@@ -265,7 +277,9 @@ function leafletGeometry() {
     geometry.computeVertexNormals();
     return geometry;
   };
-  const rest = pose(0), { position, normal } = pose(1).attributes;
+  const rest = pose(0);
+  yield;
+  const { position, normal } = pose(1).attributes;
   rest.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   rest.setAttribute('sheet', new THREE.Float32BufferAttribute(sheet, 3));
   rest.morphAttributes = { position: [position], normal: [normal] };
@@ -405,8 +419,9 @@ function lightShafts(uniforms) {
       varying vec3 vAir; varying float vNear; uniform vec3 centre;
       void main() {
         vAir = position;
-        // (The halo's sheet stands close to the wall, and would show where it runs into it.)
-        vNear = position.z < centre.z + 8. ? smoothstep(8., 40., cameraPosition.z - position.z) : smoothstep(4., 22., cameraPosition.z - position.z);
+        // (The halo's sheet stands close to the wall, and would show where it runs into it. From the far end
+        // of the chamber there is more haze to shine on.)
+        vNear = position.z < centre.z + 8. ? smoothstep(8., 40., cameraPosition.z - position.z) * (1. + .8 * smoothstep(55., 105., cameraPosition.z - position.z)) : smoothstep(4., 22., cameraPosition.z - position.z);
         gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: /* glsl */ `
@@ -537,20 +552,24 @@ export function* arteryMouthSteps(root, { shell = null, random = seeded(7411) } 
   mouth.rotation.x = ARTERY_MOUTH.tilt;
   root.add(mouth);
   const { geometry: lips, fronts } = yield* lipGeometry();
-  lightLips(lips, ROWS, COLUMNS + 1);
+  yield* lightLips(lips, ROWS, COLUMNS + 1);
   yield;
-  const roots = lightLips(rootGeometry(random), null, 0);
+  const roots = yield* rootGeometry(random);
+  yield;
+  yield* lightLips(roots, null, 0);
   yield;
   const flesh = new THREE.Mesh(mergeGeometries([lips, roots]), lipSkin(uniforms, shell));
   flesh.name = 'mouth-lips';
   yield;
-  const leaflets = new THREE.Mesh(leafletGeometry(), leafletSkin(uniforms));
+  const leaflets = new THREE.Mesh(yield* leafletGeometry(), leafletSkin(uniforms));
   leaflets.name = 'mouth-leaflets';
   const beyond = passage(uniforms, rich);
   beyond.name = 'mouth-passage';
   mouth.add(flesh, leaflets, beyond);
   yield;
-  const shafts = lightShafts(uniforms), blood = bloodStream(uniforms, random);
+  const shafts = lightShafts(uniforms);
+  yield;
+  const blood = bloodStream(uniforms, random);
   shafts.name = 'mouth-shafts';
   root.add(shafts, blood);
   const light = new THREE.PointLight(HEALTHY_LIGHT, 0, 62, 1.6);
