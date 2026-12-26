@@ -203,7 +203,8 @@ export function entryPoint(sim, radius = 2.6) {
       if (!inSight && (best || fallback || searches <= 0)) continue;
       if (!openGround(sim, point, radius)) continue;
       if (!inSight) { if (searches-- > 0 && sim.ai.navigation.path(suit, point)) fallback = point; continue; }
-      let score = -(out - distances[0]) * .012;
+      // (Best with nothing across any part of the body, not only its middle.)
+      let score = -(out - distances[0]) * .012 + (sim.ai.navigation.clear(suit, point, radius) ? .3 : 0);
       for (const other of seen) {
         const bearing = Math.atan2(other.x - point.x, other.z - point.z) - (other.yaw ?? 0);
         const off = Math.abs(bearing - TAU * Math.round(bearing / TAU));
