@@ -360,8 +360,9 @@ const LOW_HEALTH = .34;
 const CARBINE = .62, PUNCH = { carbine: .3, pistol: .2 };
 // Semitones above the first note that the kills of a run climb: a pentatonic scale, so no two clash.
 const KILL_STEPS = [0, 2, 4, 7, 9, 12, 14, 16];
-// The kill notes start on the key note of the arena's own theme (semitones from C).
-const KILL_KEYS = {};
+// That scale fits themes in A minor; semitones to move it by for those in D and in G minor (the other
+// arenas' themes hold no key clearly enough to be out of tune with).
+const KILL_KEYS = { heart: 2, brain: 2, ear: -2 };
 
 // The compressor lets the first instant of a blast through, and that used to clip. Everything passes a
 // soft ceiling last: untouched below `knee`, bent toward `top` above it.
@@ -951,7 +952,7 @@ export class GameAudio {
         else if (!event.teammate) this.playSample('weapon/kill', event.source === 'turret' ? .25 : .45, { pan: this.spatialPan(event) });
         // A lone kill sounds as ever. One soon after another adds a note, a step higher for each (hudFeed.run).
         if (event.run > 1) this.playSample('weapon/kill-note', .13 + .012 * Math.min(event.run, 8), {
-          rate: 2 ** (((KILL_KEYS[this.roomName] ?? 0) + KILL_STEPS[Math.min(event.run, KILL_STEPS.length + 1) - 2]) / 12), bus: suit });
+          rate: 2 ** (((KILL_KEYS[this.levelTheme?.area] ?? 0) + KILL_STEPS[Math.min(event.run, KILL_STEPS.length + 1) - 2]) / 12), bus: suit });
         this.playDeath(event);
         break;
       case 'levelBoss':
