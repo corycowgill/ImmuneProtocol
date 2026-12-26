@@ -1,5 +1,9 @@
 const byId = id => document.getElementById(id);
-export const paintLoading = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+// (A background tab paints nothing and gets no frame until it is looked at: its loading goes on without.)
+export const paintLoading = () => new Promise(resolve => {
+  requestAnimationFrame(() => setTimeout(resolve, 0));
+  setTimeout(resolve, 1000);
+});
 const quotes = [
   'Please keep all arms and legs inside the bloodstream.',
   'You are now smaller than the fine print in your insurance policy.',

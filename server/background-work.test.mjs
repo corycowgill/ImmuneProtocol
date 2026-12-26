@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { paintLoading } from '../dist/loading-screen.mjs';
 import { Dropped, URGENT, WorkLane, allAtOnce, bitByBit, playIs, quiet, rest } from '../dist/background-work.mjs';
 import { WEAPON_SKINS } from '../dist/weapon-mods.mjs';
 import { drawSkin, skinPixels } from '../dist/weapon-skins.mjs';
@@ -106,4 +107,10 @@ test('the worker\'s finishes are the ones the page would paint, and the quick on
     assert.deepEqual(pixels, here, id);
     assert.ok(new Set(pixels).size > 4, id + ' is a picture');
   }
+});
+
+test('loading goes on in a background tab, which gets no animation frame', { timeout: 5000 }, async () => {
+  const { requestAnimationFrame } = globalThis;
+  globalThis.requestAnimationFrame = () => 0;
+  try { await paintLoading(); } finally { globalThis.requestAnimationFrame = requestAnimationFrame; }
 });
