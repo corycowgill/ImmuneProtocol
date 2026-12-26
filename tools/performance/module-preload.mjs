@@ -1,4 +1,4 @@
-// The modules a launch needs, in the order they are found from dist/boot.mjs, for the
+// The modules a launch needs, those of the loading screen first and then in the order they are found, for the
 // <link rel="modulepreload"> list in dist/index.html: with it the browser asks for them all at once
 // instead of a level of imports at a time. After adding or removing a module:
 //   node tools/performance/module-preload.mjs --write
@@ -12,13 +12,14 @@ const LINK = /^ *<link rel="modulepreload" href="([^"]+)">\n/gm;
 const IMPORTS = /^\s*(?:import|export)\s(?:[^'";]*?\sfrom\s*)?['"](\.[^'"]+)['"]/gm;
 const SMALL = /(?:^|[;}])\s*(?:import|export)\s*(?:[\w*${},\s]*from\s*)?['"](\.[^'"]+)['"]/g; // Minified vendor files.
 
-export function launchModules() {
-  const found = new Set([START]);
+// `whole`: with what the start-up file fetches once the loading screen is up. Without, only what has to
+// be in before its first line can run.
+export function launchModules({ whole = true } = {}) {
+  const found = new Set(whole ? launchModules({ whole: false }) : [START]);
   for (const path of found) {
     const source = readFileSync(new URL(path, dist), 'utf8');
     const paths = [...source.matchAll(path.startsWith('vendor/') ? SMALL : IMPORTS)].map(match => match[1]);
-    // The start-up file fetches the rest once the loading screen is up.
-    if (path === START) paths.push(...[...source.matchAll(/await import\('([^']+)'\)/g)].map(match => match[1]));
+    if (whole && path === START) paths.push(...[...source.matchAll(/await import\('([^']+)'\)/g)].map(match => match[1]));
     for (const next of paths) found.add(new URL(next, new URL(path, dist)).href.slice(dist.href.length));
   }
   return [...found];

@@ -467,14 +467,20 @@ const picture = async src => {
 };
 
 async function prepareGame() {
+  const after = ms => new Promise(resolve => setTimeout(resolve, ms));
   await paintLoading();
   try {
     const world = loader.start();
     world.then(made => { session.world = made; }, () => {});
-    await Promise.all([
+    // Its own pictures and fonts, for as long as a player would wait for those: the menu shows a later one
+    // when it comes.
+    const dressed = Promise.all([
       picture('./assets/hero.webp'), picture(FIELD_UPGRADE_ART),
       ...missionThumbnails.map(image => image.decode().catch(() => { image.hidden = true; })),
       document.fonts.ready,
+    ]);
+    await Promise.all([
+      Promise.race([dressed, after(10000)]),
       // A browser that has no WebGL 2 says so here, not at the first deployment.
       Promise.race([world, paintLoading()]),
     ]);
@@ -490,6 +496,9 @@ async function prepareGame() {
       if (intro.open) intro.addEventListener('close', openCoop, { once: true });
       else openCoop();
     } else promptOperatorAtStartup(byId('studio-intro'));
+    keepForOffline().catch(() => {});
+    // (Pictures still on their way would come behind all of the models.)
+    await Promise.race([dressed.catch(() => {}), after(60000)]);
     loader.everythingElse(likelyMission, [
       // The co-op lab, the other suits and the pathogens of later missions.
       async () => { await Promise.all([loadLab(), loadSuitModels()]); },

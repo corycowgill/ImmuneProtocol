@@ -53,7 +53,8 @@ export function askLanguage() {
         button.append(detail);
       }
       button.addEventListener('click', async () => {
-        await chooseLanguage(id);
+        // On a line gone silent the text changes whenever it comes, and the player goes on.
+        await Promise.race([chooseLanguage(id), new Promise(done => setTimeout(done, 5000))]);
         dialog.close();
         resolve(id);
       });

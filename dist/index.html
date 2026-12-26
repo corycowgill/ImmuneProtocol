@@ -16,6 +16,8 @@
   <meta name="apple-mobile-web-app-title" content="Immune Protocol">
   <link rel="preload" as="image" href="assets/hero.webp">
   <link rel="preload" as="image" href="assets/loading-patrol.webp">
+  <!-- The page's own markup waits for this one, so it is asked for before the long list of modules below. -->
+  <script src="intro/hallucinated-intro.js"></script>
   <link rel="stylesheet" href="loading.css">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="interface.css">
@@ -28,8 +30,6 @@
   <link rel="modulepreload" href="boot.mjs">
   <link rel="modulepreload" href="loading-screen.mjs">
   <link rel="modulepreload" href="ui-browser.mjs">
-  <link rel="modulepreload" href="intro/start.js">
-  <link rel="modulepreload" href="game.mjs">
   <link rel="modulepreload" href="ui-renderer.mjs">
   <link rel="modulepreload" href="ui-bindings.mjs">
   <link rel="modulepreload" href="ui-screens.mjs">
@@ -37,14 +37,26 @@
   <link rel="modulepreload" href="ui-media.mjs">
   <link rel="modulepreload" href="i18n.mjs">
   <link rel="modulepreload" href="language.mjs">
+  <link rel="modulepreload" href="ui-theme.mjs">
+  <link rel="modulepreload" href="achievements.mjs">
+  <link rel="modulepreload" href="hud-feed.mjs">
+  <link rel="modulepreload" href="loadouts.mjs">
+  <link rel="modulepreload" href="session.mjs">
+  <link rel="modulepreload" href="keybinds.mjs">
+  <link rel="modulepreload" href="ui-combat.mjs">
+  <link rel="modulepreload" href="settings-store.mjs">
+  <link rel="modulepreload" href="score.mjs">
+  <link rel="modulepreload" href="hud-layout.mjs">
+  <link rel="modulepreload" href="profiles.mjs">
+  <link rel="modulepreload" href="asset-versions.mjs">
+  <link rel="modulepreload" href="intro/start.js">
+  <link rel="modulepreload" href="game.mjs">
   <link rel="modulepreload" href="graphics-presets.mjs">
   <link rel="modulepreload" href="render-scale.mjs">
   <link rel="modulepreload" href="simulation.mjs">
-  <link rel="modulepreload" href="asset-versions.mjs">
   <link rel="modulepreload" href="aim-assist.mjs">
   <link rel="modulepreload" href="ai-debug.mjs">
   <link rel="modulepreload" href="organs.mjs">
-  <link rel="modulepreload" href="loadouts.mjs">
   <link rel="modulepreload" href="weapon-mods.mjs">
   <link rel="modulepreload" href="armory-art.mjs">
   <link rel="modulepreload" href="game-loading.mjs">
@@ -62,7 +74,6 @@
   <link rel="modulepreload" href="gamepad-menu.mjs">
   <link rel="modulepreload" href="level-hud.mjs">
   <link rel="modulepreload" href="mission-report.mjs">
-  <link rel="modulepreload" href="score.mjs">
   <link rel="modulepreload" href="difficulty.mjs">
   <link rel="modulepreload" href="arsenal-ui.mjs">
   <link rel="modulepreload" href="armory-screen.mjs">
@@ -71,18 +82,14 @@
   <link rel="modulepreload" href="deployment.mjs">
   <link rel="modulepreload" href="endless.mjs">
   <link rel="modulepreload" href="interface-setup.mjs">
-  <link rel="modulepreload" href="session.mjs">
   <link rel="modulepreload" href="game-settings.mjs">
   <link rel="modulepreload" href="view-choice.mjs">
-  <link rel="modulepreload" href="keybinds.mjs">
   <link rel="modulepreload" href="keybind-settings.mjs">
   <link rel="modulepreload" href="ability-hints.mjs">
   <link rel="modulepreload" href="campaign-briefing.mjs">
   <link rel="modulepreload" href="offline-copy.mjs">
   <link rel="modulepreload" href="dom.mjs">
-  <link rel="modulepreload" href="settings-store.mjs">
   <link rel="modulepreload" href="mission-text.mjs">
-  <link rel="modulepreload" href="hud-feed.mjs">
   <link rel="modulepreload" href="hud.mjs">
   <link rel="modulepreload" href="field-events.mjs">
   <link rel="modulepreload" href="controls.mjs">
@@ -91,9 +98,6 @@
   <link rel="modulepreload" href="achievement-system.mjs">
   <link rel="modulepreload" href="profile-system.mjs">
   <link rel="modulepreload" href="armory-menu.mjs">
-  <link rel="modulepreload" href="ui-theme.mjs">
-  <link rel="modulepreload" href="achievements.mjs">
-  <link rel="modulepreload" href="ui-combat.mjs">
   <link rel="modulepreload" href="arena-scale.mjs">
   <link rel="modulepreload" href="artery-vessels.mjs">
   <link rel="modulepreload" href="tactical-ai.mjs">
@@ -137,9 +141,7 @@
   <link rel="modulepreload" href="coop-lobby.mjs">
   <link rel="modulepreload" href="weapon-skins.mjs">
   <link rel="modulepreload" href="microscope-view.mjs">
-  <link rel="modulepreload" href="profiles.mjs">
   <link rel="modulepreload" href="radar.mjs">
-  <link rel="modulepreload" href="hud-layout.mjs">
   <link rel="modulepreload" href="press-memory.mjs">
   <link rel="modulepreload" href="achievement-ui.mjs">
   <link rel="modulepreload" href="carbine.mjs">
@@ -188,7 +190,6 @@
   <link rel="modulepreload" href="nanobot-view.mjs">
   <link rel="modulepreload" href="reload-motion.mjs">
   <style>a.brand{color:inherit;text-decoration:none}a.brand:hover>span,a.brand:focus-visible>span{color:var(--green);text-decoration:underline;text-underline-offset:3px}</style>
-  <script src="intro/hallucinated-intro.js"></script>
 </head>
 <body>
   <dialog id="studio-intro" aria-label="Hallucinated Games studio intro">
@@ -968,24 +969,29 @@
   </main>
   <script>
     // boot.mjs itself, or a module it stands on, may be what never comes: refused, or a line gone silent.
-    // Says so once no file has arrived for 20 seconds. Should the rest come after all, the game goes on.
+    // Says so once no file has arrived for 30 seconds (the font alone takes 24 on a line of 15 KB/s). Should the rest come after all, the game goes on.
     window.bootLost = () => {
       const byId = id => document.getElementById(id), retry = byId('startup-retry');
-      clearInterval(window.bootWatch);
-      if (!retry.hidden) return;
+      // (Not once the game's code is in: see boot.mjs.)
+      if (!window.bootWatch || !retry.hidden) return;
+      window.bootWatch = clearInterval(window.bootWatch);
       byId('startup-status').textContent = 'The lab lost its connection. Check your connection and retry loading.';
       byId('startup-load').setAttribute('aria-busy', 'false');
       retry.hidden = false;
       retry.onclick = () => location.reload();
     };
+    // Counted in seconds the page was looked at and running: a tab in the background, or a device that slept,
+    // has not waited in vain.
     window.bootWatch = (() => {
-      let had = 0, since = performance.now();
+      let had = 0, still = 0;
       return setInterval(() => {
         const files = performance.getEntriesByType('resource').length;
-        if (files !== had) { had = files; since = performance.now(); }
-        else if (performance.now() - since > 20000) window.bootLost();
+        if (files !== had) { had = files; still = 0; }
+        else if (!document.hidden && ++still > 30) window.bootLost();
       }, 1000);
     })();
+    // Modules of two deploys that do not fit together: boot.mjs cannot run to say so.
+    addEventListener('error', ({ error }) => { if (error instanceof SyntaxError) window.bootLost(); });
   </script>
   <script type="module" src="boot.mjs" onerror="bootLost()"></script>
 </body>
