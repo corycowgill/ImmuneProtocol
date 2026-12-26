@@ -674,7 +674,7 @@ const SHELL_MAP = /* glsl */ `
       // 19 m up (above that they are exactly dry, so the noise is not worked out there).
       if (sw.y < 19.) {
         float streak = shellNoise(vec3(sw.x * .55, sw.y * .035, sw.z * .55)) * .7 + shellNoise(vec3(sw.x * 1.6, sw.y * .09, sw.z * 1.6)) * .3;
-        shellWet = smoothstep(.56, .78, streak) * (1. - smoothstep(4., 19., sw.y));
+        shellWet = smoothstep(.56, .78, streak) * smoothstep(19., 4., sw.y);
       }
       // Fluid gathered along the foot of the wall, its edge wavering as it laps. The tide line
       // never rises past .83 m, so higher up it adds nothing.
