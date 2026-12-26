@@ -15,8 +15,8 @@ import * as THREE from './vendor/three.module.js';
 // player's feet to where the fight is, and what lies between stands dark against it. The shafts from
 // the roof (level-props.mjs) fall from the same side.
 export const KEY_LIGHT = Object.freeze({
-  artery: [0, 14, 1.5], junction: [-27, 17, 1.4], heart: [-9, 21, 1.05], lungs: [-24, 26, 1.1], stomach: [-32, 16, 1.2],
-  intestines: [-17, 19, 1.05], colon: [-27, 22, 1.15], lymph: [-40, 18, 1.45], ear: [-34, 18, 1.05], brain: [-29, 16, 1.2],
+  artery: [0, 14, 1.5], junction: [-27, 17, 1.2], heart: [-9, 21, 1.05], lungs: [-24, 26, 1.1], stomach: [-32, 16, 1.2],
+  intestines: [-17, 19, 1.05], colon: [-27, 22, 1.15], lymph: [-40, 18, 1.45], ear: [-34, 18, 1.05], brain: [-29, 16, 1.05],
 });
 // The way to that light, as a unit vector.
 export function keyDirection(area, out = new THREE.Vector3()) {

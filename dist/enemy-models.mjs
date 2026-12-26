@@ -76,7 +76,7 @@ const RIM = {
 };
 // A boss is several times their size: it fills as much of the view at 40 m as they do at 12, so it
 // needs far less of a rim, and too much of one turns it to glass.
-export const PATHOGEN_RIM = Object.freeze({ range: [4, 18], far: 3.3, lift: [.12, .74], machine: .85, boss: Object.freeze({ strength: .4, size: 3.2 }) });
+export const PATHOGEN_RIM = Object.freeze({ range: [4, 18], far: 3.3, lift: [.12, .74], machine: .85, rot: .6, boss: Object.freeze({ strength: .4, size: 3.2 }) });
 // `share`: how much of the outline at a distance is the species' own colour. Less where the tissue is
 // as warm, or as cold, as half of them.
 export function setPathogenRim(color, strength, back = null, share = .58) {
@@ -90,6 +90,13 @@ export function setPathogenRim(color, strength, back = null, share = .58) {
   RIM.backColor.value.setRGB(r, g, b).lerp(WHITE.setRGB(grey, grey, grey), .5).multiplyScalar(Math.min(1.4, back.intensity));
 }
 const WHITE = new THREE.Color();
+// Rot is darker than the tissue it has eaten, and a body's shaded side would sink into it: the outline
+// of one that stands there burns brighter. `rot`: 0 to 1 (infection.mjs rottenAt). Not for a boss,
+// which kills the ground under it wherever it goes.
+export function rimOnRot(material, rot) {
+  const body = material?.rimBody;
+  if (body && !material.userData.bossRim) body.value.x = (material.userData.kin == null ? PATHOGEN_RIM.machine : 1) * (1 + PATHOGEN_RIM.rot * rot);
+}
 export function addPathogenRim(material, boss = material?.userData.bossRim) {
   if (!material || material.userData.pathogenRim || !('emissive' in material)) return material;
   material.userData.pathogenRim = true;
@@ -103,7 +110,7 @@ export function addPathogenRim(material, boss = material?.userData.bossRim) {
   material.userData.bossRim = !!boss;
   // Without a kin's colour (machines, bosses) the outline stays the arena's; white hulls need less of it.
   const { kin } = material.userData;
-  const rimBody = { value: new THREE.Vector2(...(boss ? [PATHOGEN_RIM.boss.strength, 1 / PATHOGEN_RIM.boss.size] : [kin == null ? PATHOGEN_RIM.machine : 1, 1])) };
+  const rimBody = material.rimBody = { value: new THREE.Vector2(...(boss ? [PATHOGEN_RIM.boss.strength, 1 / PATHOGEN_RIM.boss.size] : [kin == null ? PATHOGEN_RIM.machine : 1, 1])) };
   const rimKin = kin == null ? RIM.pathogenRim : { value: new THREE.Color(kin) };
   const { range, far, lift } = PATHOGEN_RIM;
   // A boss is walked up to, and its scan's finest detail is a hand across.

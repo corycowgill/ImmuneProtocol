@@ -61,7 +61,7 @@ import { savedSuit } from './suits.mjs';
 import { COOP_MAX_PLAYERS } from './coop-protocol.mjs';
 import { DEFAULT_WEAPON_LOADOUT, WEAPON_ORDER, WEAPON_SLOTS, loadoutWithWeapon } from './weapon-mods.mjs';
 import { Simulation, arenaObstacles, JUNCTION_GASH_SITES, JUNCTION_INLETS, OBJECTIVE, SPECIES, TISSUE_NODES } from './simulation.mjs';
-import { ENEMY_MODELS, animatePathogen, needEnemyModel, pathogenMotion, setMachineGrime, setPathogenRim } from './enemy-models.mjs';
+import { ENEMY_MODELS, animatePathogen, needEnemyModel, pathogenMotion, rimOnRot, setMachineGrime, setPathogenRim } from './enemy-models.mjs';
 
 // The rim light per arena, on pathogens and on the weapon in hand: a colour neither the arena's lit
 // ground nor its shadow has, so both outlines stand clear of whatever is behind them. Ice in the
@@ -1835,6 +1835,7 @@ export class World {
     if (this.thirdPerson) suits.push(player);
     for (const mate of sim.players ?? []) if (mate.id !== player.id && mate.health > 0) suits.push(mate);
     this.updateEnemies(sim.enemies, dt, reduceMotion);
+    for (const { skin, enemy } of this.enemyViews.values()) if (enemy) rimOnRot(skin?.material, this.infection.rottenAt(enemy.x, enemy.z));
     this.deaths.update(dt, reduceMotion);
     this.frameDelta = dt;
     this.impacts.update(dt);

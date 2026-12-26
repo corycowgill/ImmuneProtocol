@@ -8,6 +8,7 @@ import { KEY_LIGHT, keyDirection } from '../dist/tissue-light.mjs';
 import { Simulation, TISSUE_NODES } from '../dist/simulation.mjs';
 import { createTerrainView } from '../dist/terrain-view.mjs';
 import { terrainFor } from '../dist/terrain.mjs';
+import { addPathogenRim, rimOnRot } from '../dist/enemy-models.mjs';
 
 const AREAS = ['artery', 'junction', 'heart', 'lungs', 'stomach', 'intestines', 'colon', 'lymph', 'ear', 'brain'];
 // The fight as any suit knows it, a co-op guest's included: no more than this is ever read.
@@ -79,6 +80,21 @@ test('the ground is rolled out over the sides of raised blocks, so nothing drawn
     });
     assert.ok(checked > 20, area);
   }
+});
+
+test('a body that stands on rot burns brighter along its outline, and a boss does not', () => {
+  const infection = new Infection(), sim = fight('lymph'), [node] = sim.nodes;
+  infection.setArea('lymph');
+  for (const each of sim.nodes) each.health = 100;
+  node.health = 20; sim.remaining = 0; infection.settle(sim);
+  const site = infection.nodes[0];
+  assert.equal(infection.rottenAt(node.x, node.z), 1);
+  assert.equal(infection.rottenAt(node.x + site.reach + 3, node.z), 0);
+  const body = addPathogenRim(new THREE.MeshPhysicalMaterial()), boss = addPathogenRim(new THREE.MeshPhysicalMaterial(), true), own = body.rimBody.value.x, bossOwn = boss.rimBody.value.x;
+  rimOnRot(body, 1); rimOnRot(boss, 1);
+  assert.ok(body.rimBody.value.x > own * 1.3); assert.equal(boss.rimBody.value.x, bossOwn);
+  rimOnRot(body, 0); assert.equal(body.rimBody.value.x, own);
+  assert.doesNotThrow(() => rimOnRot(undefined, 1));
 });
 
 test('the healing front shakes droplets off the tissue near the suit, and none with reduced motion', () => {

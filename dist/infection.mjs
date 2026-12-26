@@ -407,6 +407,13 @@ export class Infection {
     this.write(reduceMotion);
   }
 
+  // How rotten the ground is at a place, 0 to 1, but for the raggedness of its edge.
+  rottenAt(x, z) {
+    let most = 0;
+    for (const list of [this.nodes, this.front, this.steps]) for (const site of list)
+      if (site.reach > .05) most = Math.max(most, (site.reach - Math.hypot(x - site.x, z - site.z) + .5) / 2.5);
+    return Math.min(1, most) * this.fade;
+  }
   // The front shakes droplets off the tissue it frees, where it passes near the eye: `lift(x, z)` for each.
   shed(eye, dt, random, lift) {
     const { healing } = this;
