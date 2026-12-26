@@ -128,7 +128,7 @@ export const LIFE_GLSL = COMMON + DEAD + /* glsl */ `
       mat2 spin = mat2(turn.x, -turn.y, turn.y, turn.x) * (.5 / turn.z);
       vec4 field = sharp ? textureGrad(lifeMap, spin * d + .5, spin * dx, spin * dy)
         : textureLod(lifeMap, spin * d + .5, log2(max(1., pixel * float(textureSize(lifeMap, 0).x) / turn.z)));
-      float edge = site.z - field.b * turn.z, over = min(1., site.z * .25) * smoothstep(.92, .7, away);
+      float edge = site.z - field.b * turn.z, over = min(1., site.z * .25) * (1. - smoothstep(.7, .92, away));
       // The healing front takes the rot with it.
       if (lifeWave.w > 0. && turn.w > .5) { float ahead = distance(at, lifeWave.xy) - lifeWave.z; edge = min(edge, ahead); over *= step(0., ahead); }
       // The blotches are the field's own unevenness. (One patch's run into the next one's toward its
@@ -137,7 +137,7 @@ export const LIFE_GLSL = COMMON + DEAD + /* glsl */ `
       if (field.r > 0.) {
         // How far off its middle, against its own half width; thinner than a pixel it fades instead.
         // The veins grow finer the further they run ahead of the rot, and are gone before the bruise is.
-        float wide = (${HALF[0]} + ${HALF[1]} * field.g) * slim * (1. - .9 * smoothstep(-.6, -${AHEAD.toFixed(1)}, edge)), soft = wide + pixel / (${VEIN} * turn.z);
+        float wide = (${HALF[0]} + ${HALF[1]} * field.g) * slim * (.1 + .9 * smoothstep(-${AHEAD.toFixed(1)}, -.6, edge)), soft = wide + pixel / (${VEIN} * turn.z);
         float beyond = (1. - field.r) / soft;
         if (beyond < lifeVeinAt) { lifeVeinAt = beyond; lifeVeinPatch = i; lifeVeined = wide / soft * smoothstep(.04, .3, field.g); thick = field.g; outward = away; beside = edge; lively = site.w; }
       }
