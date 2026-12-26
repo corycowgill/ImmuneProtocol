@@ -165,7 +165,8 @@ function openGround(sim, point, radius) {
   const stands = [...sim.nodes.map(node => [node, 12]), ...sim.enemies.filter(enemy => enemy.nest).map(nest => [nest, room + 4])];
   if (sim.gastric) stands.push([sim.gastric.intake, room + 3], [sim.gastric.drain, room + 3]);
   for (const turret of sim.turrets) stands.push([turret, room + 2]);
-  for (const { drone } of sim.activeSuits()) if (drone) stands.push([drone, room + 2]);
+  // (A suit that is down lies there waiting for its squad.)
+  for (const { drone, player } of sim.activeSuits()) stands.push([drone, room + 2], [player, room + 6]);
   if (stands.some(([thing, gap]) => thing && Math.hypot(thing.x - point.x, thing.z - point.z) < gap)) return false;
   // Not up through one of the artery's great vessels either.
   if (sim.area === 'artery') {
@@ -218,7 +219,7 @@ export function entryPoint(sim, radius = 2.6) {
 export function spawnLevelBoss(sim, design = LEVEL_BOSSES[sim.area]) {
   if (!design) return null;
   // The Mega Nano Bot flies in from beyond the roof on its own terms (nanobot-boss.mjs).
-  const flown = design.id === 'nanobot', { x, z } = entryPoint(sim, design.radius);
+  const flown = design.id === 'nanobot', { x, z } = flown ? { x: 0, z: 0 } : entryPoint(sim, design.radius);
   const boss = sim.createEnemy(design.model, x, z, weakestNode(sim), design);
   // More suits means more guns on it.
   const strength = 1 + .7 * (sim.activeSuits().length - 1);

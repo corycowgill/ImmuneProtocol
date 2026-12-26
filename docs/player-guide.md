@@ -160,7 +160,7 @@ It has three phases (above two thirds of its health, above one third, and the re
 
 ## Bosses
 
-Every mission ends with a boss. Once the final wave has sent its last pathogen the boss arrives, a health bar replaces the wave counter, and the wave cannot clear until it is dead. Killing one scores 2,500 for the suit that lands the last shot (the Mega Nano Bot, 5,000). Bosses have more health against a larger co-op squad.
+Every mission ends with a boss. Once the final wave has sent its last pathogen the boss breaks in, usually 22 to 28 metres in front of you: the floor swells and tears open under it, or it drops through the roof if it flies. A health bar replaces the wave counter and fills while it comes through. It does not attack until it has roared, about 2.7 seconds after the first tremor, and it cannot be killed before then, though shots at it already do some damage. The wave cannot clear until it is dead. Killing one scores 2,500 for the suit that lands the last shot (the Mega Nano Bot, 5,000). Bosses have more health against a larger co-op squad.
 
 | Mission | Boss | How it fights | How to beat it |
 | --- | --- | --- | --- |
@@ -367,6 +367,8 @@ Every arena has raised ground. The suit walks up steps under 0.42 m and up ramps
 | Lymph Node | A three-tier lookout in the middle of the follicle. |
 | Inner Ear | The cochlea: a spiral stair to a 2.5 m perch. A turret on the perch stands above the resonance and never jams. |
 | Neural Cortex | A walkway of raised synapse pads between the nodes, each a jump apart. |
+
+**How pathogens come in.** Pathogens squeeze up through the floor at their inlets or push out of the arena's openings; soldiers and drones drop from above. It takes a little over half a second. Until they are through they neither move nor attack, and shots count in full.
 
 **White blood cells.** Friendly neutrophils patrol the bloodstream, colon and lymph node arenas, hunting stray bacteria, and the lymph node's macrophage roams its follicle. They are harmless, and you can walk straight through one. Inside, the view fills with milky cytoplasm; coming out, the visor is left coated in plasm that sags and drips for a moment before your suit wipes it off with the off hand (your weapon dips while it does), leaving a few streaks that clear on their own. **Visor cracks.** As your suit integrity falls, the visor glass cracks: the first at 70%, toward the edge of the glass, then more at 52%, 36%, 22% and 10%, the last near the middle of your view. Healing back above a crack's level (the medic drone, an antibody cache) seals it with a flash of green sealant. A pathogen that pounces onto your suit does the same with its own fluid (a Grip Phage keeps it there for as long as it clings): it splats across the visor, stays there while the pathogen is still on you, and is wiped off once you are free. Spat globs leave a lighter splat. With **Reduce motion** on, the goo stays still and the visor clears without the hand.
 

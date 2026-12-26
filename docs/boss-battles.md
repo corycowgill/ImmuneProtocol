@@ -21,6 +21,10 @@ The main defects were ground bosses walking through solid terrain; charges relyi
 
 All eight mission bosses announce a monotonic second phase at half health; healing does not reset it. This changes timing/pattern pressure rather than silently raising damage or health. The Heart and Mega Virus retain their own existing phase systems.
 
+## Entrances
+
+Every mission boss but the Heart's colonies, which are rooted, breaks into the arena (`ENTRANCE` in `level-bosses.mjs`): the tissue bulges for 0.35 s, the boss comes through by 1.05 s, roars, and fights from 2.7 s. `entryPoint` chooses where: open ground 22 to 28 m from a living suit, near the middle of its view, in sight, clear of solids, nodes, suits, turrets, drones and nests, and reachable; nearer, farther, or an inlet only when there is no such place. Until it fights a boss takes a quarter of the damage and keeps nine tenths of its health. Because it no longer walks in from the far end, some numbers were moved to keep each fight as long and as dangerous as it was: the health of the Leech (3,200 to 2,900), Colossus (3,300 to 5,500), Macrophage (3,800 to 5,600) and Screamer (3,200 to 3,700), and the first attack of the Mold Crown, Drill and Screamer.
+
 ## Shared implementation
 
 `boss-tactics.mjs` holds enhanced 360-degree boss vision (75 m maximum), cover checks, four-second last sightings, recent-attacker threat and a preference for the current co-op target. A sighting or damage origin is copied into memory; hidden players are not live chase references. Charge and pull victims are explicitly locked by their attack state machines. Navigation is cached in a WeakMap outside snapshots, using the existing visibility graph with each ground boss's full radius. Flying and burrowing movement keep their existing constraints. There is no second boss update loop.

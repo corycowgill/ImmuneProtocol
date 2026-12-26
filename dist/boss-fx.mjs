@@ -292,6 +292,15 @@ export class BossFX {
     }
   }
 
+  // Torn tissue flung from a breach, or (`up` 0) falling out of one overhead.
+  rubble(x, y, z, radius, up) {
+    for (let i = 0; i < 26; i++) {
+      const clod = i % 3 === 0;
+      this.world.deaths?.chunk({ x: x + (this.random() - .5) * radius, y, z: z + (this.random() - .5) * radius }, clod ? 0xa04038 : i % 3 === 1 ? 0x7a2c28 : 0x46181a,
+        { shape: i % 5 ? 'blob' : 'shard', size: clod ? .7 + this.random() * .5 : .38 + this.random() * .4, speed: 3 + this.random() * 5, up: 1 + up * ((clod ? 5 : 7) + this.random() * 5), life: 2.8 });
+    }
+  }
+
   // A jolt for the camera, fading with distance from it.
   jolt(x, z, amount, reach = 30) {
     const camera = this.world.camera?.position;
@@ -338,11 +347,7 @@ export class BossFX {
         // A column over the hole and a skirt round it, lit from under.
         if (!above) { this.dust(x, z, radius * .6, 14, 4.6, 8.5); this.dust(x, z, radius * 1.25, 14, 3.6, 2); }
         this.world.explosions?.glare(x, above ? event.y - 1 : floor + 1.4, z, 0xff4a22, { reach: radius, peak: above ? 90 : 170 });
-        for (let i = 0; i < 26; i++) {
-          const clod = i % 3 === 0;
-          this.world.deaths?.chunk({ x: x + (this.random() - .5) * radius, y: above ? event.y - 2 : floor + .4, z: z + (this.random() - .5) * radius }, clod ? 0xa04038 : i % 3 === 1 ? 0x7a2c28 : 0x46181a,
-            { shape: i % 5 ? 'blob' : 'shard', size: clod ? .7 + this.random() * .5 : .38 + this.random() * .4, speed: 3 + this.random() * 5, up: above ? 1 : (clod ? 6 : 8) + this.random() * 5, life: 2.8 });
-        }
+        this.rubble(x, above ? event.y - 2 : floor + .4, z, radius, above ? 0 : 1);
         this.jolt(x, z, .85, FELT);
         break;
       }
@@ -387,6 +392,13 @@ export class BossFX {
     const kind = event.stage === 'ability' ? event.ability : event.stage;
     const ground = floorHeight(x, z);
     switch (kind) {
+      case 'arrive':
+        // It cuts its way in through the roof, and what it cut comes down before it.
+        this.breaches.open(x, z, { radius: 4, swell: .12, hold: 3.4, roof: true });
+        if (reduceMotion) break;
+        this.rubble(x, (event.y ?? 16) + 2, z, 4, 0);
+        this.jolt(x, z, .55, FELT);
+        break;
       case 'shield-down':
         // The bubble bursts: a cyan shatter in the air, a ring across the floor and a jolt.
         this.world.burst?.(x, event.y ?? ground + 6, z, 0x9ff6ff, reduceMotion ? 20 : 110, 9);

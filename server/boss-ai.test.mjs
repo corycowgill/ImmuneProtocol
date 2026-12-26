@@ -334,6 +334,13 @@ test('a squad all sees the boss break in, and it comes up under none of them', (
   const point = entryPoint(sim, 3);
   for (const player of sim.players) assert.ok(Math.hypot(player.x - point.x, player.z - point.z) >= ENTRANCE.near - .1);
   assert.ok(sim.players.filter(player => clearSegment(sim.obstacles, player, point, 0)).length >= 2);
+  // One that is down on the very spot is still somebody there.
+  const [, second, third] = sim.players;
+  Object.assign(second, { health: 0, x: 40, z: 60 });
+  Object.assign(third, { health: 0, x: 40, z: 60 });
+  Object.assign(second, entryPoint(sim, 3));
+  const moved = entryPoint(sim, 3);
+  assert.ok(Math.hypot(second.x - moved.x, second.z - moved.z) > 8, 'nor does it come up under a suit that is down');
 });
 
 for (const area of arenas) test(`${LEVEL_BOSSES[area].name}: it comes through, roars and only then fights`, () => {

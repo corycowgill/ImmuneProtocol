@@ -77,7 +77,7 @@ function comeIn(world, enemy, view, reduceMotion) {
 // The pose of a body `enemy.arriving` seconds from being through: how large, and how far under its place.
 export function comingPose(enemy, reduceMotion = false) {
   const k = 1 - enemy.arriving / ARRIVAL.time, up = through(enemy, .12, .72);
-  const spring = reduceMotion ? 0 : Math.sin(clamp((k - .6) / .4, 0, 1) * Math.PI) * .16;
+  const spring = reduceMotion || enemy.way === 'above' ? 0 : Math.sin(clamp((k - .6) / .4, 0, 1) * Math.PI) * .16;
   return { size: lerp(COMING.small, 1, up) + spring, down: enemy.way === 'floor' ? 1 - up : 0 };
 }
 

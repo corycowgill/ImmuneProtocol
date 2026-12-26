@@ -25,6 +25,8 @@ const CORE = new THREE.Color(0xff7a22), OPEN = new THREE.Color(0xffc04a);
 // Gold is lost on the Colossus, which is that colour already: it opens red-hot.
 const OPEN_ON = Object.freeze({ colossus: new THREE.Color(0xff3a1a) });
 const EMBER = Object.freeze({ thrombus: .55 });
+// How far the skin itself lights up as it roars its way in: a dark clot takes it, a pale worm goes white.
+const BLAZE = Object.freeze({ thrombus: 1.8, tapeworm: 0 });
 const { clamp, damp } = THREE.MathUtils;
 
 // The warnings whose end is a blow landing on the floor in front of (or under) the boss.
@@ -394,7 +396,7 @@ export function poseBoss(world, enemy, view, dt, reduceMotion) {
     sx *= coming.sx; sy *= coming.sy; sz *= coming.sz;
     pitch += coming.pitch; roll += coming.roll;
     roar = Math.max(roar, coming.roar);
-    glow += 1.8 * coming.roar;
+    glow += (BLAZE[enemy.boss] ?? .8) * coming.roar;
     if (!reduceMotion) {
       const e = coming.roar;
       pitch -= .24 * e; lift += .1 * scale * e;
