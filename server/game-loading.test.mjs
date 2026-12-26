@@ -7,7 +7,7 @@ import { areaModels } from '../dist/world-preparation.mjs';
 const soon = () => new Promise(resolve => setTimeout(resolve, 5));
 const current = () => ({ quality: 'high', options: {} });
 
-test('a mission\'s pathogens are asked for at once, not when the World is there to hold them', async () => {
+test('a mission\'s pathogens are asked for while the World is still being built', async () => {
   const { fetch } = globalThis, asked = new Set();
   globalThis.fetch = url => { asked.add(url); return new Promise(() => {}); };
   try {

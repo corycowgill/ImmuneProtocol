@@ -9,7 +9,8 @@
 // floats, so the code that cuts, joins and tears them reads what it always did. (Eight-bit normals,
 // gltf-transform's own choice, are a degree off, on weapons held at the eye.) Each file is then read
 // back and compared with what it was made from (compare.mjs), and only written if nothing moved further
-// than LIMITS allow. After it, run `node tools/assets/versions.mjs`: a changed file needs a new version.
+// than LIMITS allow, and if it saves anything: a packed file is left alone. After it, run
+// `node tools/assets/versions.mjs`: a changed file needs a new version.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -79,11 +80,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const file = named.length ? name : fileURLToPath(new URL(name, assets));
     const before = readFileSync(file), after = await repack(before);
     const { found, worst } = compare(await io.readBinary(before), await io.readBinary(after));
-    const sent = bytes => (gzipSync(bytes).length / 1024).toFixed(0).padStart(5) + ' KB';
-    console.log(`${name.padEnd(34)} ${sent(before)} sent, now ${sent(after)}  ${Object.entries(worst).map(([kind, off]) => `${kind} ${off.toPrecision(2)}`).join(', ')}`);
+    // As the web host sends it.
+    const [was, now] = [before, after].map(bytes => Math.round(gzipSync(bytes).length / 1024));
+    console.log(`${name.padEnd(34)} ${was} KB sent, now ${now} KB  ${Object.entries(worst).map(([kind, off]) => `${kind} ${off.toPrecision(2)}`).join(', ')}`);
     if (found.length) {
       console.error('  NOT WRITTEN: ' + found.slice(0, 8).join('\n  '));
       process.exitCode = 1;
-    } else if (!process.argv.includes('--check')) writeFileSync(file, after);
+    } else if (now > was * .98) console.log('  Left as it is: it is packed already.');
+    else if (!process.argv.includes('--check')) writeFileSync(file, after);
   }
 }

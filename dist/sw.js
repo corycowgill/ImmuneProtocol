@@ -100,7 +100,8 @@ async function code(request, event) {
   if (runs) opens(runs);
   if (runs === 'cached') return await copy() ?? fetch(request);
   // 'no-cache': asks the server whether its copy is still good, which the browser would not for ten minutes.
-  const network = fetch(request, { cache: 'no-cache' });
+  // (A page's own request takes no options in some browsers, so it is asked for by its address.)
+  const network = launch ? fetch(request.url, { cache: 'no-cache', credentials: 'include', redirect: 'manual' }) : fetch(request, { cache: 'no-cache' });
   network.catch(() => {});
   try {
     // A stalled network falls back to the cached copy rather than leaving the launch hanging; once

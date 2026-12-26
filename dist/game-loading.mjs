@@ -72,10 +72,10 @@ export class GameLoading {
   async fetchMission(mission, rank) {
     const { area, online } = mission, world = this.start(), types = areaModels(area), suit = savedSuit();
     const weapons = loadWeaponModels(), drone = loadDroneModel(), body = needRiggedSuit(suit);
-    // Asked for at once, not when the World is there to hold them: they are most of the download, and
-    // are unpacked (and simplified in the worker) while it is being built. (Last: a phone fetches one
-    // file at a time.)
-    Promise.all(types.map(needEnemyModel)).catch(() => {});
+    // Not when the World is there to hold them: they are most of the download, and are unpacked (and
+    // simplified in the worker) while it is being built. Only the weapons go first, which the arena
+    // waits for (ground).
+    weapons.then(() => Promise.all(types.map(needEnemyModel))).catch(() => {});
     const dressed = Promise.all([world, body]).then(async () => {
       await armsReady();
       // The suit had not arrived when the arms were first put on.
