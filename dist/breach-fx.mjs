@@ -6,10 +6,12 @@
 // single instanced draw, and none at all when there is none.
 import * as THREE from './vendor/three.module.js';
 import { floorTint, groundLevel } from './arena-scene.mjs';
-import { roofHeight, roofScale } from './landmarks.mjs';
+import { ROOF_GLSL, roofHeight, roofScale } from './landmarks.mjs';
+import { CAUSTICS } from './surface-fx.mjs';
+import { SHEET, SHEET_GLSL } from './ground-sheet.mjs';
 
 const HOLES = 14;
-const AROUND = 30, FLAPS = 11, FLAP_ROWS = 5;
+const AROUND = 30, FLAPS = 11, FLAP_ROWS = 6, ACROSS = [-1, -.5, 0, .5, 1];
 const { clamp } = THREE.MathUtils;
 const ease = t => t * t * (3 - 2 * t);
 // The ground round the hole from its outer edge in: how far out (the lip at 1) and how high, shut and
@@ -48,15 +50,16 @@ function holeGeometry() {
       const lean = 1.35 - 2.1 * v;
       if (row) { out += Math.cos(lean) * long / FLAP_ROWS; up += Math.sin(lean) * long / FLAP_ROWS; }
       const flat = 1.02 * wide * (1 - v * .96), arch = .24 + .35 * Math.sin(Math.min(1, v * 1.05) * Math.PI / 2);
-      for (const side of [-1, 0, 1]) {
-        const across = side * broad * taper;
+      for (const side of ACROSS) {
+        // Its edges are ragged, and curl up as it dries.
+        const across = side * broad * taper * (1 + .16 * Math.sin(row * 2.6 + flap * 1.9 + side * 2)), curl = side * side * (.05 + .1 * v);
         const spread = (reach, half) => [Math.cos(angle) * reach - Math.sin(angle) * half, Math.sin(angle) * reach + Math.cos(angle) * half];
         const [sx, sz] = spread(flat, across * (1 - v * .7)), [ox, oz] = spread(out, across);
         put(0, sx, arch + .02, sz, color.copy(SKIN).lerp(STRAINED, v));
-        put(1, ox, up + (side ? .05 : 0), oz, color.copy(SKIN).lerp(RAW, .35 + .45 * v).multiplyScalar(side ? .85 : 1.05));
+        put(1, ox, up + curl, oz, color.copy(SKIN).lerp(RAW, .4 + .5 * v).multiplyScalar(1.05 - .3 * side * side));
       }
-      if (row) for (const side of [0, 1]) {
-        const a = first + (row - 1) * 3 + side, b = a + 3;
+      if (row) for (let side = 0; side < ACROSS.length - 1; side++) {
+        const a = first + (row - 1) * ACROSS.length + side, b = a + ACROSS.length;
         index.push(a, b, a + 1, a + 1, b, b + 1);
       }
     }
@@ -77,7 +80,8 @@ function holeGeometry() {
 }
 
 // The skin wears the arena's own floor: its tissue, laid by where in the world it is (as the floor's own
-// is, arena-scene.mjs), and its colour there. It dies as the rot comes out of the hole.
+// is, arena-scene.mjs), as dark or pale as the paint is there, and lying on the ground as it is drawn
+// (ground-sheet.mjs). It dies as the rot comes out of the hole.
 const FLOOR_UV = 4.6, DEAD = .42;
 const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 blank.colorSpace = THREE.SRGBColorSpace;
@@ -89,25 +93,44 @@ export class BreachFX {
     this.world = world;
     this.holes = [];
     const geometry = holeGeometry();
+    this.roof = { value: 1 };
     this.state = new THREE.InstancedBufferAttribute(new Float32Array(HOLES), 1).setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('gape', this.state);
     this.material = new THREE.MeshStandardMaterial({ map: blank, vertexColors: true, roughness: .72, metalness: 0, side: THREE.DoubleSide });
     this.material.onBeforeCompile = shader => {
-      shader.vertexShader = 'attribute vec3 shutPosition, shutNormal, shutColor;\nattribute float gape;\n' + shader.vertexShader
+      Object.assign(shader.uniforms, SHEET, { breachRoof: this.roof });
+      shader.vertexShader = SHEET_GLSL + ROOF_GLSL + 'uniform float breachRoof;\nattribute vec3 shutPosition, shutNormal, shutColor;\nattribute float gape;\nvarying vec3 vBreachTone;\n' + shader.vertexShader
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(mix(shutNormal, normal, clamp(gape, 0.0, 1.0)));')
         .replace('#include <begin_vertex>', `vec3 transformed = mix(shutPosition, position, gape);
-          // It stops nobody, so what stands at arm's length lies down: it never closes over a suit's eye.
-          transformed.y *= mix(.12, 1.0, smoothstep(1.6, 4.2, distance((modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz, cameraPosition)));`)
+          mat4 breachPlace = modelMatrix * instanceMatrix;
+          vec3 breachWorld = (breachPlace * vec4(transformed, 1.0)).xyz;
+          // It stops nobody, so what stands tall at arm's length lies down: it never closes over a suit's eye.
+          // (What is no higher than a boot stays as it is, or the floor would come up through the hole.)
+          float breachScale = max(length(breachPlace[1].xyz), .001), breachTall = transformed.y * breachScale;
+          if (breachTall > .4) transformed.y = mix(.4 + (breachTall - .4) * .08, breachTall, smoothstep(1.6, 4.2, distance(breachWorld, cameraPosition))) / breachScale;
+          // In the floor it lies on the ground as that is drawn, and is as dark or pale as the ground there;
+          // in the roof it follows the roof's swells, which would hang through it.
+          vBreachTone = vec3(1.0);
+          if (breachPlace[1].y > 0.0) {
+            transformed.y += (drawnGround(breachWorld.xz).a - drawnGround(breachPlace[3].xz).a) / breachScale;
+            vBreachTone = min(vec3(4.0), floorTone(breachWorld.xz).rgb / max(sheetColor * textureLod(sheetMap, vec2(.5), 16.0).rgb, vec3(.01)));
+          } else transformed.y -= (roofHeight(breachWorld.xz, breachRoof) - roofHeight(breachPlace[3].xz, breachRoof)) / breachScale; // (it hangs upside down)`)
         .replace('#include <uv_vertex>', `#include <uv_vertex>
-          vec4 breachWorld = modelMatrix * instanceMatrix * vec4(mix(shutPosition, position, gape), 1.0);
-          vMapUv = (mapTransform * vec3(breachWorld.xz / ${FLOOR_UV}, 1.0)).xy;`)
+          vMapUv = (mapTransform * vec3((modelMatrix * instanceMatrix * vec4(mix(shutPosition, position, gape), 1.0)).xz / ${FLOOR_UV}, 1.0)).xy;`)
         .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb *= mix(shutColor, color, clamp(gape, 0.0, 1.0)) / max(color, vec3(.001));');
-      // The dark inside shines no more than it is lit, or the arena's key light paints it white.
-      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+      shader.fragmentShader = 'varying vec3 vBreachTone;\n' + shader.fragmentShader
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vBreachTone;')
+        // The dark inside shines no more than it is lit, or the arena's key light paints it white.
+        .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         float breachShine = min(1., 1.6 * max(vColor.r, max(vColor.g, vColor.b)));
         material.specularColor *= breachShine;
-        material.specularF90 *= breachShine;`);
+        material.specularF90 *= breachShine;`)
+        // The light that ripples over the floor falls on its torn skin too, as on any raised ground:
+        // spread out, and dimmer with the slope (surface-fx.mjs causticTerm).
+        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= diffuseColor.rgb * mix(.35, 1., max(0., inverseTransformDirection(normalize(vNormal), viewMatrix).y));');
     };
+    // Lit as the living floor is: light goes into the torn skin and through it (tissue-light.mjs).
+    this.material.defines.TISSUE_SSS = '';
     this.material.customProgramCacheKey = () => 'breach';
     this.mesh = new THREE.InstancedMesh(geometry, this.material, HOLES);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -129,6 +152,9 @@ export class BreachFX {
     if (!floor?.color) return;
     this.material.color.copy(floor.color);
     this.material.map = floor.map ?? blank;
+    const [strength, light] = CAUSTICS[this.world.area] ?? CAUSTICS.artery;
+    this.roof.value = roofScale(this.world.area);
+    this.material.emissive.setHex(light).multiplyScalar(strength);
   }
 
   // A hole `radius` metres to its lip, which bulges for `swell` seconds, splits, stands open for `hold`
@@ -136,7 +162,7 @@ export class BreachFX {
   open(x, z, { radius, swell = .35, hold = 4, close = 3, roof = false }) {
     // A pack takes turns; a boss's own hole always has a place.
     if (this.holes.length >= (radius > 1.8 ? HOLES : HOLES - 2)) { if (radius > 1.8) this.holes.shift(); else return false; }
-    const y = roof ? roofHeight(x, z, roofScale(this.world.area)) + .2 : groundLevel(x, z, this.world.clock ?? 0);
+    const y = roof ? roofHeight(x, z, roofScale(this.world.area)) - .05 : groundLevel(x, z, this.world.clock ?? 0);
     if (!this.holes.length) this.wearFloor();
     this.holes.push({ x, y, z, radius, swell, hold, close, roof, age: 0, yaw: Math.random() * Math.PI * 2 });
     return true;
@@ -164,7 +190,7 @@ export class BreachFX {
       size.set(wide, radius * high * (1 - shut), wide);
       euler.set(roof ? Math.PI : 0, yaw, 0);
       this.mesh.setMatrixAt(count, matrix.compose(place.set(x, y - (roof ? -.3 : .3) * radius * shut, z), turn.setFromEuler(euler), size));
-      this.mesh.setColorAt(count, floorTint(tint, x, z).multiplyScalar(roof ? .7 : 1 - DEAD * ease(clamp(t / 1.8, 0, 1)) * (radius > 1.8 ? 1 : .4)));
+      this.mesh.setColorAt(count, roof ? floorTint(tint, x, z).multiplyScalar(.7) : tint.setScalar(1 - DEAD * ease(clamp(t / 1.8, 0, 1)) * (radius > 1.8 ? 1 : .4)));
       this.state.array[count++] = gape * (1 - .6 * shut);
     }
     this.mesh.visible = count > 0;
