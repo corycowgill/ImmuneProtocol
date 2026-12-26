@@ -11,7 +11,8 @@ try {
   await import('./intro/start.js');
   await paintLoading();
   await import('./game.mjs');
-  clearInterval(globalThis.bootWatch);
+  // (The page's own watch for a line gone silent, in index.html.)
+  globalThis.bootWatch = clearInterval(globalThis.bootWatch);
 } catch (error) {
   console.error('Could not load Immune Protocol', error);
   // The first visit after a deploy can be answered by the worker of the deploy before, which mixes the two.

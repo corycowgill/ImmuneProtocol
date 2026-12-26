@@ -76,7 +76,7 @@ test('the offline cache serves the game\'s code and assets, and leaves videos, r
 // changes. `slow`: addresses it never answers.
 async function installed() {
   const base = 'https://example.test/ImmuneProtocol/', listeners = {}, stores = new Map(), browser = new Map(), asked = [];
-  const world = { base, asked, slow: new Set(), online: true, site: {}, stores };
+  const world = { base, asked, slow: new Set(), online: true, site: {}, stores, reopened: [] };
   const name = target => new URL(target.url ?? target, base).href;
   const answer = body => Object.defineProperty(new Response(body), 'type', { value: 'basic' });
   let open = 0;
@@ -101,8 +101,11 @@ async function installed() {
       delete: async target => held.delete(name(target)), keys: async (target, { ignoreSearch = false } = {}) => [...held.keys()].filter(url => !target || url === name(target) || ignoreSearch && url.split('?')[0] === name(target).split('?')[0]).map(url => ({ url })),
       addAll: async targets => { for (const target of targets) held.set(name(target), await fetch(target)); } };
   };
-  const scope = { location: new URL(base + 'sw.js'), addEventListener: (type, listener) => { listeners[type] = listener; }, skipWaiting() {}, clients: { claim() {} }, fetch };
-  Object.assign(scope, { URL, Headers, Response, Date, Promise, Array, String, Number, Map, clearTimeout, setTimeout: (work, wait) => setTimeout(work, wait && 30), caches: { open: openStore } });
+  const scope = { location: new URL(base + 'sw.js'), addEventListener: (type, listener) => { listeners[type] = listener; }, skipWaiting() {}, fetch,
+    clients: { claim() {}, get: async id => ({ id, url: base, navigate: async () => { world.reopened.push(id); } }) } };
+  // Two seconds pass in 30 ms, by the clock as well.
+  const began = Date.now(), clock = { now: () => began + (Date.now() - began) * 2000 / 30 };
+  Object.assign(scope, { URL, Headers, Response, Date: clock, Promise, Array, String, Number, Map, clearTimeout, setTimeout: (work, wait) => setTimeout(work, wait && 30), caches: { open: openStore } });
   world.start = async () => {
     const fresh = { ...scope };
     fresh.self = fresh;
@@ -195,6 +198,61 @@ test('a launch that loses the connection before its menu fails, to be tried agai
   await world.visit('d');
   world.online = false;
   assert.equal(await world.get('d', 'world.mjs'), 'second');
+});
+
+const moment = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('a page on a line gone silent before its menu is opened again from the copy, once', async () => {
+  const world = await installed(), { base } = world;
+  await world.visit('a');
+  world.deploy('second');
+  for (const file of CODE_FILES) world.slow.add(base + file);
+  await world.get('b', '', true);
+  for (const file of CODE_FILES) world.get('b', file).catch(() => {});
+  await moment(60);
+  assert.deepEqual(world.reopened, [], 'not before it has waited');
+  for (let i = 0; i < 100 && !world.reopened.length; i++) await moment(20);
+  await moment(60);
+  assert.deepEqual(world.reopened, ['b']);
+  assert.deepEqual(await world.visit('c'), every('first'), 'and that one runs the copy');
+  await moment(200);
+  assert.deepEqual(world.reopened, ['b'], 'which has nothing to wait for');
+});
+
+test('a page on a slow line is waited for as long as anything still comes', async () => {
+  const world = await installed(), { base } = world;
+  await world.visit('a');
+  world.deploy('second');
+  for (const file of CODE_FILES) world.slow.add(base + file);
+  await world.get('b', '', true);
+  world.get('b', 'world.mjs').catch(() => {});
+  for (let i = 0; i < 6; i++) {
+    await moment(70);
+    await world.get('b', 'viewer.mjs?' + i);
+  }
+  assert.deepEqual(world.reopened, []);
+});
+
+test('a page whose menu is up is never taken away, whatever does not come', async () => {
+  const world = await installed(), { base } = world;
+  world.site['viewer.mjs'] = 'first viewer';
+  await world.visit('a');
+  await world.get('a', 'viewer.mjs');
+  await world.keep('a', ['viewer.mjs']);
+  world.deploy('second');
+  await world.visit('b', { menu: false });
+  // Its files cannot all be copied: the line is gone just then.
+  world.slow.add(base + 'viewer.mjs').add(base + 'loading-worker.mjs');
+  world.keep('b', ['', ...CODE_FILES]);
+  await moment(150);
+  world.get('b', 'loading-worker.mjs').catch(() => {});
+  await moment(300);
+  assert.deepEqual(world.reopened, []);
+  // One refused later is no reason to give the next launch the old code.
+  world.online = false;
+  await world.get('b', 'levels.mjs').catch(() => {});
+  world.online = true;
+  assert.equal(await world.get('c', '', true), 'second');
 });
 
 test('a new worker leaves the copy an earlier one made whole', async () => {

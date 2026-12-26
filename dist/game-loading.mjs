@@ -16,7 +16,6 @@ import { COOP_SUITS, hdSuitsAllowed, loadHdSuit, needRiggedSuit, savedSuit, suit
 import { armsReady, wearSuit, wornFirstPersonSuit } from './first-person-arms.mjs';
 import { loadBench, prepareArmoryArt } from './armory-art.mjs';
 import { WEAPON_TYPES, normalizeWeaponLoadout } from './weapon-mods.mjs';
-import { keepForOffline } from './offline-copy.mjs';
 
 const WORLD = 9, AHEAD = 8, SETTINGS = 20;
 // Downloads take the first part of a deployment's loading bar when there is anything to download.
@@ -209,7 +208,6 @@ export class GameLoading {
   // `likely()`: the mission the menu's main button leads to. `finally`: what the game adds.
   async everythingElse(likely, last = []) {
     const { lane } = this;
-    keepForOffline().catch(() => {});
     const saving = navigator.connection?.saveData;
     const steps = [
       // (The World with it.)

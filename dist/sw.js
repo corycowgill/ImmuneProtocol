@@ -47,7 +47,10 @@ self.addEventListener('fetch', event => {
 });
 
 self.addEventListener('message', event => {
-  if (Array.isArray(event.data?.keep)) event.waitUntil(keep(event.data.keep, event.source?.id));
+  if (!Array.isArray(event.data?.keep)) return;
+  // Its menu is up.
+  opening.delete(event.source?.id);
+  event.waitUntil(keep(event.data.keep, event.source?.id));
 });
 
 // The one address a page is kept under, whatever it was opened with ('?join=...', 'index.html').
@@ -60,24 +63,29 @@ const running = new Map();
 // The page itself as it was served: the browser may hold an older one under the address it is kept by.
 const opened = new Map();
 // A server that goes silent after it served the page never fails, and its page may still be blank. Once
-// nothing at all has come for this long, the page is opened again from the copy, if there is one.
+// nothing at all has come for this long, the page is opened again from the copy, if there is one. Only while
+// it is being opened: later there is a menu, or a mission, to lose.
 const SILENCE = 8000;
+const opening = new Set();
 let heard = 0, lost = false;
 async function orFromTheCopy(network, page) {
   let here = false;
-  network.catch(() => {}).then(() => { here = true; heard = Date.now(); });
-  while (!here && !lost) {
+  network.catch(() => {}).then(() => { here = true; heard++; });
+  // (In steps, since the clock also runs while the device sleeps.)
+  for (let last = heard, still = 0; still < 4; still++) {
     await new Promise(resolve => setTimeout(resolve, SILENCE / 4));
-    if (here || lost || Date.now() - heard < SILENCE) continue;
-    try {
-      // (Whole, and not just the shell.)
-      const client = await self.clients.get(page);
-      if (!client || running.get(page) !== 'served' || !await (await caches.open(CODE)).match('game.mjs')) return;
-      lost = true;
-      await client.navigate(client.url);
-    } catch { /* The page says so itself (boot.mjs). */ }
-    return;
+    if (here || lost || !opening.has(page)) return;
+    if (heard !== last) { last = heard; still = -1; }
   }
+  try {
+    // (Whole, and not just the shell.)
+    const client = await self.clients.get(page);
+    if (!client || !await (await caches.open(CODE)).match('game.mjs')) return;
+    // (Once: every file that did not come waits here.)
+    if (!opening.delete(page)) return;
+    lost = true;
+    await client.navigate(client.url);
+  } catch { /* The page says so itself (index.html). */ }
 }
 
 // 'force-cache' takes the browser's copy, the very version the page is running, without asking the server.
@@ -136,7 +144,7 @@ async function code(request, event) {
   // The page this opens, or the worker that a page starts.
   const opens = how => { if (event.resultingClientId) running.set(event.resultingClientId, how); };
   const served = response => {
-    if (launch) { opens('served'); heard = Date.now(); }
+    if (launch) { opens('served'); opening.add(event.resultingClientId); }
     if (launch && response.ok) opened.set(event.resultingClientId, response.clone());
     return response;
   };
@@ -153,7 +161,7 @@ async function code(request, event) {
   // (A page's own request takes no options in some browsers, so it is asked for by its address.)
   const network = launch ? fetch(request.url, { cache: 'no-cache', credentials: 'include', redirect: 'manual' }) : fetch(request, { cache: 'no-cache' });
   network.catch(() => {});
-  if (runs === 'served') orFromTheCopy(network, event.clientId);
+  if (opening.has(event.clientId)) orFromTheCopy(network, event.clientId);
   try {
     // A stalled network falls back to the cached copy rather than leaving the launch hanging; once
     // launched from the server, the rest comes from there too.
@@ -161,7 +169,7 @@ async function code(request, event) {
     if (first) return served(first);
   } catch (error) {
     // (The next launch runs the copy: this one's code did not all come.)
-    if (runs === 'served') lost = true;
+    if (opening.has(event.clientId)) lost = true;
     const cached = runs === 'served' ? null : await copy();
     if (!cached) throw error;
     if (launch) opens('cached');
