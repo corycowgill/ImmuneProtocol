@@ -1,5 +1,6 @@
-// The body shows who is winning. Patches of infection spread over the tissue: wet black rot with a
-// torn, crusted edge, a bruise running ahead of it, and thin veins that carry a slow pulse outward.
+// The body shows who is winning. Patches of infection spread over the tissue: dark rot in the bruise
+// colours of the arena it eats, islands of living tissue holding out in it, a torn, crusted edge, a
+// stain running ahead of it, and thin veins under the skin that carry a slow pulse outward.
 //   - A wave pours in from the inlets it arrives by and creeps down the lanes toward the nodes; every
 //     pathogen killed drives it back a little, and with the last one it is where it began.
 //   - Round each tissue node it grows as the node's integrity falls, and shrinks as it is sealed.
@@ -38,24 +39,24 @@ const HOLD = ['-.015', '.004'];
 // ember: light in the cracks near the edge. rate: how fast the pulse runs; spark: how short and sharp.
 export const DISEASE = Object.freeze({
   // Sepsis: violet and wet on crimson, with dark threads under the skin ahead of it.
-  artery: { rot: [.5, .2, .52], taint: [.8, .34, .3], crust: [.86, .34, .26], bruise: [.62, .3, .72], stale: [.88, .68, .78], vein: [.85, .22, .62], heal: [.5, 1, .72], dry: 0, fuzz: [0, 0, 0], ember: .08, rate: 1, spark: 7 },
-  // The same, colder: blue lips and slate.
-  junction: { rot: [.32, .25, .55], taint: [.46, .42, .74], crust: [.74, .36, .46], bruise: [.54, .34, .78], stale: [.84, .68, .84], vein: [.5, .32, .95], heal: [.5, 1, .82], dry: 0, fuzz: [0, 0, 0], ember: .08, rate: 1, spark: 7 },
-  // Wine, and the yellow of an old bruise.
-  heart: { rot: [.55, .16, .34], taint: [.92, .5, .2], crust: [.9, .46, .24], bruise: [.66, .28, .5], stale: [.9, .7, .6], vein: [.95, .34, .4], heal: [.62, 1, .66], dry: 0, fuzz: [0, 0, 0], ember: .12, rate: 1.4, spark: 5 },
+  artery: { rot: [.5, .2, .52], taint: [1, .34, 1.05], crust: [.86, .34, .26], bruise: [.62, .3, .72], stale: [.88, .68, .78], vein: [.85, .22, .62], heal: [.5, 1, .72], dry: 0, fuzz: [0, 0, 0], ember: .08, rate: 1, spark: 7 },
+  // The same, colder: slate and blue lips.
+  junction: { rot: [.32, .25, .55], taint: [.48, .62, 1.3], crust: [.74, .36, .46], bruise: [.54, .34, .78], stale: [.84, .68, .84], vein: [.5, .32, .95], heal: [.5, 1, .82], dry: 0, fuzz: [0, 0, 0], ember: .08, rate: 1, spark: 7 },
+  // The yellow of an old bruise on wine.
+  heart: { rot: [.55, .24, .22], taint: [1.45, .92, .2], crust: [.9, .46, .24], bruise: [.66, .28, .5], stale: [.9, .7, .6], vein: [.95, .34, .4], heal: [.62, 1, .66], dry: 0, fuzz: [0, 0, 0], ember: .12, rate: 1.4, spark: 5 },
   // Mould on rose: slate mauve, then grey-green under pale velvet, its threads hardly lit.
-  lungs: { rot: [.27, .27, .37], taint: [.38, .5, .25], crust: [.84, .74, .6], bruise: [.68, .6, .7], stale: [.92, .92, .8], vein: [.4, .6, .36], heal: [.5, .95, 1], dry: 1, fuzz: [.2, .3, .17], ember: 0, rate: .6, spark: 4 },
+  lungs: { rot: [.27, .27, .37], taint: [.42, .62, .28], crust: [.84, .74, .6], bruise: [.68, .6, .7], stale: [.92, .92, .8], vein: [.4, .6, .36], heal: [.5, .95, 1], dry: 1, fuzz: [.2, .3, .17], ember: 0, rate: .6, spark: 4 },
   // Rot: umber and bile, soft and greasy, with something sour in the cracks.
-  stomach: { rot: [.55, .3, .12], taint: [.7, .72, .14], crust: [.95, .58, .24], bruise: [.7, .5, .32], stale: [.86, .76, .42], vein: [.95, .4, .06], heal: [.56, 1, .62], dry: .1, fuzz: [0, 0, 0], ember: .22, rate: .7, spark: 6 },
+  stomach: { rot: [.55, .3, .12], taint: [.85, .9, .15], crust: [.95, .58, .24], bruise: [.7, .5, .32], stale: [.86, .76, .42], vein: [.95, .4, .06], heal: [.56, 1, .62], dry: .1, fuzz: [0, 0, 0], ember: .22, rate: .7, spark: 6 },
   // Plum on coral, olive where it is young.
-  intestines: { rot: [.5, .22, .42], taint: [.72, .62, .22], crust: [.9, .58, .36], bruise: [.68, .44, .6], stale: [.96, .84, .58], vein: [.6, .68, .14], heal: [.6, 1, .7], dry: 0, fuzz: [0, 0, 0], ember: .16, rate: .8, spark: 6 },
+  intestines: { rot: [.5, .22, .42], taint: [.8, .78, .22], crust: [.9, .58, .36], bruise: [.68, .44, .6], stale: [.96, .84, .58], vein: [.6, .68, .14], heal: [.6, 1, .7], dry: 0, fuzz: [0, 0, 0], ember: .16, rate: .8, spark: 6 },
   // Bottle green on copper.
-  colon: { rot: [.2, .46, .16], taint: [.62, .62, .16], crust: [.86, .62, .36], bruise: [.56, .56, .44], stale: [.86, .84, .6], vein: [.56, .34, .9], heal: [.62, 1, .8], dry: .1, fuzz: [0, 0, 0], ember: .15, rate: .7, spark: 6 },
+  colon: { rot: [.2, .46, .16], taint: [.56, .85, .18], crust: [.86, .62, .36], bruise: [.56, .56, .44], stale: [.86, .84, .6], vein: [.56, .34, .9], heal: [.62, 1, .8], dry: .1, fuzz: [0, 0, 0], ember: .15, rate: .7, spark: 6 },
   // Indigo on ivory, with straw-coloured rims.
-  lymph: { rot: [.34, .32, .55], taint: [.86, .76, .42], crust: [.9, .78, .52], bruise: [.62, .6, .82], stale: [.92, .9, .74], vein: [.78, .62, .18], heal: [1, .9, .56], dry: .2, fuzz: [0, 0, 0], ember: .12, rate: .8, spark: 6 },
+  lymph: { rot: [.34, .32, .55], taint: [.82, .7, .3], crust: [.9, .78, .52], bruise: [.62, .6, .82], stale: [.92, .9, .74], vein: [.78, .62, .18], heal: [1, .9, .56], dry: .2, fuzz: [0, 0, 0], ember: .12, rate: .8, spark: 6 },
   // Nerves on fire: petrol ground gone to rust, cracked, with sparks that race along the threads.
-  ear: { rot: [.2, .36, .5], taint: [.86, .52, .34], crust: [.95, .6, .42], bruise: [.6, .62, .74], stale: [.88, .86, .84], vein: [1.1, .44, .18], heal: [1, .86, .5], dry: .5, fuzz: [0, 0, 0], ember: .36, rate: 1.8, spark: 14 },
-  brain: { rot: [.42, .2, .55], taint: [.9, .36, .4], crust: [.95, .5, .46], bruise: [.64, .4, .72], stale: [.88, .74, .88], vein: [1.3, .5, .14], heal: [.5, .9, 1], dry: .5, fuzz: [0, 0, 0], ember: .5, rate: 2.6, spark: 22 },
+  ear: { rot: [.2, .36, .5], taint: [.9, .52, .3], crust: [.95, .6, .42], bruise: [.6, .62, .74], stale: [.88, .86, .84], vein: [1.1, .44, .18], heal: [1, .86, .5], dry: .5, fuzz: [0, 0, 0], ember: .36, rate: 1.8, spark: 14 },
+  brain: { rot: [.42, .2, .55], taint: [1.1, .4, .42], crust: [.95, .5, .46], bruise: [.64, .4, .72], stale: [.88, .74, .88], vein: [1.3, .5, .14], heal: [.5, .9, 1], dry: .5, fuzz: [0, 0, 0], ember: .5, rate: 2.6, spark: 22 },
 });
 // How light the floor's own picture is on the whole (the mean of its three channels, as light). What
 // is lighter than that is a ridge, what is darker a hollow.

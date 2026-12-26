@@ -30,7 +30,6 @@ import { floorLayout } from './floor-layout.mjs';
 import { ARENA_GROWTH } from './arena-scale.mjs';
 import { bioTexture } from './bio-textures.mjs';
 import { LIFE, LIFE_GLSL } from './infection.mjs';
-import { keyDirection } from './tissue-light.mjs';
 
 const TAU = Math.PI * 2;
 // Metres of floor to one tile of its texture (arena-scene.mjs floorGeometry, terrain-view.mjs).
@@ -43,12 +42,11 @@ const CHAMBER = [Math.round(51 * ARENA_GROWTH), Math.round(71 * ARENA_GROWTH)];
 // multipliers on the floor's own colour; wet is how much of the floor is glossy; inner is the light
 // that comes through the walls and the canopy where they are thin (innerRoof: the canopy's own,
 // where the roof is to stay darker than the walls), and beat how far a heartbeat swells it; shadow,
-// where given, is what is left of the floor's colour outside the pools of light round the nodes,
-// and road how far the film near the eye leans toward the key light (GROUND_ROAD).
+// where given, is what is left of the floor's colour outside the pools of light round the nodes.
 export const GROUND = Object.freeze({
-  artery: { shadow: [.5, .4, .62], inner: [.44, .038, .032], innerRoof: [.3, .03, .035], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.56, .23, .28], surface: 'leukocyte', wet: .5, veins: 80, road: .14 },
-  junction: { shadow: [.42, .36, .6], inner: [.42, .04, .06], innerRoof: [.2, .025, .05], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.5, .22, .3], surface: 'leukocyte', wet: .45, veins: 70, road: .14 },
-  heart: { shadow: [.44, .34, .54], inner: [.36, .026, .05], innerRoof: [.2, .018, .035], beat: .45, vein: [.46, .14, .16], stain: [.5, .22, .25], second: [.42, .16, .2], surface: 'leukocyte', wet: .5, veins: 60, road: .14 },
+  artery: { shadow: [.5, .4, .62], inner: [.44, .038, .032], innerRoof: [.3, .03, .035], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.56, .23, .28], surface: 'leukocyte', wet: .5, veins: 80 },
+  junction: { shadow: [.42, .36, .6], inner: [.42, .04, .06], innerRoof: [.2, .025, .05], vein: [.5, .16, .18], stain: [.62, .32, .32], second: [.5, .22, .3], surface: 'leukocyte', wet: .45, veins: 70 },
+  heart: { shadow: [.44, .34, .54], inner: [.36, .026, .05], innerRoof: [.2, .018, .035], beat: .45, vein: [.46, .14, .16], stain: [.5, .22, .25], second: [.42, .16, .2], surface: 'leukocyte', wet: .5, veins: 60 },
   lungs: { shadow: [.74, .6, .68], inner: [.105, .055, .1], innerRoof: [.065, .045, .085], vein: [.72, .3, .42], stain: [.92, .78, .84], second: [1.06, .88, .92], surface: 'neural', wet: .15, veins: 90 },
   stomach: { shadow: [1, .95, .62], inner: [.13, .035, .01], innerRoof: [.06, .03, .008], vein: [.6, .3, .2], stain: [.86, .72, .42], second: [1.1, 1, .7], surface: 'biofilm', wet: .65, veins: 50 },
   intestines: { shadow: [1, .82, .88], inner: [.12, .03, .09], innerRoof: [.075, .022, .07], vein: [.5, .17, .3], stain: [.72, .5, .6], second: [.78, .58, .7], surface: 'leukocyte', wet: .55, veins: 70 },
@@ -398,7 +396,7 @@ const GROUND_GLSL = NO_TILE_GLSL + LIFE_GLSL + /* glsl */ `
   varying vec3 vGroundWorld;
   uniform sampler2D groundMacro, groundMask, groundSecondMap;
   uniform vec2 groundExtent;
-  uniform vec3 groundSecond, groundGlow, groundRoad;
+  uniform vec3 groundSecond, groundGlow;
   uniform float groundOn, groundDetail;
 `;
 
@@ -500,14 +498,6 @@ const COAT = film => /* glsl */ `#include <clearcoat_normal_fragment_begin>
     clearcoatNormal = normalize(mix(clearcoatNormal, normal, mix(.7, .06, ${film})));
   #endif`;
 
-// The key light stands low beyond the first node, so on level fluid its shine would end some way off
-// and leave the ground at the player's feet dull. Near the eye the film leans toward the light by a
-// hair, which draws the road of light on up to where the player stands.
-const GROUND_ROAD = /* glsl */ `
-  #ifdef USE_CLEARCOAT
-    clearcoatNormal = normalize(clearcoatNormal + (viewMatrix * vec4(groundRoad, 0.)).xyz * (1. - smoothstep(3., 16., length(vViewPosition))));
-  #endif`;
-
 // The grooves between cells are crevices: rougher inside, and with most of the surroundings
 // hidden from them, so their reflection is spread and dimmed (specular occlusion).
 const CREVICE = name => /* glsl */ `
@@ -540,7 +530,6 @@ export function patchGround(material, { time, area, maps, detail }) {
     groundExtent: { value: new THREE.Vector2(hx, hz) },
     groundSecond: { value: new THREE.Vector3(...palette.second) },
     groundGlow: { value: new THREE.Vector3(...(palette.glow ?? [0, 0, 0])) },
-    groundRoad: { value: keyDirection(area).setY(0).normalize().multiplyScalar(palette.road ?? 0) },
   };
   material.userData.ground = uniforms;
   material.onBeforeCompile = shader => {
@@ -550,7 +539,7 @@ export function patchGround(material, { time, area, maps, detail }) {
     shader.fragmentShader = GROUND_GLSL + CAUSTIC_GLSL + shader.fragmentShader
       .replace('#include <map_fragment>', MAP_FRAGMENT)
       .replace('#include <normal_fragment_maps>', NORMAL_FRAGMENT)
-      .replace('#include <clearcoat_normal_fragment_begin>', COAT('groundFilm') + GROUND_ROAD)
+      .replace('#include <clearcoat_normal_fragment_begin>', COAT('groundFilm'))
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${causticTerm('vGroundWorld')}
         ${palette.glow ? GROUND_GLOW : ''}

@@ -36,7 +36,7 @@ const BLOOD = {
   },
   heart: {
     background: 0x12060c, fog: 0x280e24, density: .018, wall: 0xa87488, roof: 0x6c4054,
-    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 55,
+    sky: 0xb890b0, ground: 0x3a2238, ambient: .8, fill: 0x8f8cf0, fillLight: .95, back: 0xffb9a0, backLight: 1.2, warm: 55, warmAt: [-7, 4, -3],
   },
 };
 import { terrainFor, terrainFootprints } from './terrain.mjs';
