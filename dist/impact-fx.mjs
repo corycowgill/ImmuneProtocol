@@ -229,14 +229,18 @@ export class ImpactFX {
   // Marches a ray to the first solid surface it meets: the floor, the chamber wall or an obstacle.
   // Returns { point, normal, kind } or null within `reach` metres.
   surfaceHit(origin, direction, reach) {
-    const obstacles = this.world.obstacles ?? [];
+    const obstacles = this.world.obstacles ?? [], mouth = this.world.props?.root.userData.mouth;
     const step = .45;
     let previous = 0;
     for (let t = step; t <= reach; t += step) {
       const x = origin.x + direction.x * t, y = origin.y + direction.y * t, z = origin.z + direction.z * t;
       let kind = null;
+      // The artery's great mouth stands before its wall: a shot into the light behind it leaves no mark.
+      const met = mouth?.at(x, y, z);
+      if (met === 'light') return null;
       if (y <= this.ground(x, z)) kind = 'floor';
-      else if (wallMargin(x, y, z) <= 0) kind = 'wall';
+      else if (met === 'flesh') kind = 'mouth';
+      else if (met !== 'clear' && wallMargin(x, y, z) <= 0) kind = 'wall';
       else {
         for (const [ox, oz, radius] of obstacles) {
           if (y < radius * 1.6 && Math.hypot(x - ox, z - oz) < radius * .92) { kind = 'obstacle'; break; }
@@ -248,7 +252,7 @@ export class ImpactFX {
       for (let i = 0; i < 6; i++) {
         const mid = (low + high) / 2;
         const mx = origin.x + direction.x * mid, my = origin.y + direction.y * mid, mz = origin.z + direction.z * mid;
-        const solid = kind === 'floor' ? my <= this.ground(mx, mz) : kind === 'wall' ? wallMargin(mx, my, mz) <= 0
+        const solid = kind === 'floor' ? my <= this.ground(mx, mz) : kind === 'wall' ? wallMargin(mx, my, mz) <= 0 : kind === 'mouth' ? mouth.at(mx, my, mz) === 'flesh'
           : obstacles.some(([ox, oz, radius]) => my < radius * 1.6 && Math.hypot(mx - ox, mz - oz) < radius * .92);
         if (solid) high = mid; else low = mid;
       }
@@ -258,7 +262,8 @@ export class ImpactFX {
         const e = .2;
         normal.set(this.ground(point.x - e, point.z) - this.ground(point.x + e, point.z), 2 * e,
           this.ground(point.x, point.z - e) - this.ground(point.x, point.z + e)).normalize();
-      } else if (kind === 'wall') normal.set(-point.x / 66 ** 2, 0, -point.z / 92 ** 2).normalize();
+      } else if (kind === 'mouth') mouth.facing(point, normal);
+      else if (kind === 'wall') normal.set(-point.x / 66 ** 2, 0, -point.z / 92 ** 2).normalize();
       else {
         const [ox, oz] = obstacles.find(([ox, oz, radius]) => Math.hypot(point.x - ox, point.z - oz) < radius * 1.05) ?? [point.x, point.z - 1];
         normal.set(point.x - ox, .3, point.z - oz).normalize();

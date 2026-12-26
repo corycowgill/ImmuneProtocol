@@ -10,7 +10,7 @@ import { membraneMaps } from './arena-textures.mjs';
 import { floorTerrainHeight, groundHeight, terrainFor } from './terrain.mjs';
 import { PLAQUE_TINTS } from './terrain-view.mjs';
 import { LOW_MEMORY } from './asset-loading.mjs';
-import { seeded, strand, thinUpClose } from './level-props.mjs';
+import { seeded, strand } from './level-props.mjs';
 import { roofHeight, roofScale } from './landmarks.mjs';
 import { FLOOR_PADS, GroundShadowMaterial, PAD_INNER, PAD_OUTER, groundRing, layRing, shadowGrid } from './ground-ring.mjs';
 import { leavesCover } from './post-fx.mjs';
@@ -168,11 +168,19 @@ export function floorTint(color, x, z, raised = 0) {
   return plaque > 0 ? color.lerp(PLAQUE.setRGB(...plaqueTint).multiplyScalar(1.45 + p * .08), plaque * .55) : color;
 }
 
+// Light reaches the crests and dies in the creases between the wall's columns, which gives the far
+// wall its depth without a light or a shadow map: pale crests, deep red creases.
+export function wallTint(color, angle, height, x, y, z) {
+  const crest = wallColumn(angle, height), depth = .3 + .7 * Math.min(1, crest * 1.5);
+  const mottling = Math.sin(x * .47 + z * .26 - y * .9) * .1 + Math.cos(z * .71 + x * .12 + y * .62) * .08;
+  return color.setRGB((.9 + mottling) * (.55 + .45 * depth) + .12 * crest, (.7 + mottling) * depth + .1 * crest, (.66 + mottling * .7) * depth + .08 * crest);
+}
+
 export function wallGeometry() {
   const geometry = new THREE.PlaneGeometry(1, 1, WALL_COLUMNS, WALL_ROWS);
   const vertices = geometry.attributes.position;
   const uv = geometry.attributes.uv;
-  const colors = new Float32Array(vertices.count * 3);
+  const colors = new Float32Array(vertices.count * 3), tint = new THREE.Color();
   // The tissue tile goes round a whole number of times, at the floor's own scale.
   const tiles = Math.round(Math.PI * (CHAMBER_WIDTH + CHAMBER_DEPTH) / 4.6);
   for (let i = 0; i < vertices.count; i++) {
@@ -181,13 +189,7 @@ export function wallGeometry() {
     const { x, y, z } = wallPosition(angle, height);
     vertices.setXYZ(i, x, y, z);
     uv.setXY(i, turn * tiles, height / 4.6);
-    // Light reaches the crests and dies in the creases between the columns, which gives the far
-    // wall its depth without a light or a shadow map: pale crests, deep red creases.
-    const crest = wallColumn(angle, height), depth = .3 + .7 * Math.min(1, crest * 1.5);
-    const mottling = Math.sin(x * .47 + z * .26 - y * .9) * .1 + Math.cos(z * .71 + x * .12 + y * .62) * .08;
-    colors[i * 3] = (.9 + mottling) * (.55 + .45 * depth) + .12 * crest;
-    colors[i * 3 + 1] = (.7 + mottling) * depth + .1 * crest;
-    colors[i * 3 + 2] = (.66 + mottling * .7) * depth + .08 * crest;
+    wallTint(tint, angle, height, x, y, z).toArray(colors, i * 3);
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return closedNormals(geometry, WALL_COLUMNS);
@@ -211,7 +213,7 @@ export function roofGeometry() {
 // up, which drew a hard edge round the whole chamber. Both sink into the same shade along that line,
 // and turn their faces to meet in it, so it reads as the hollow where the one folds into the other.
 // Where it runs depends on how far the arena squashes its roof, so it is laid afresh for each.
-const ROOFLINE = { wall: 5, roof: 8, shade: .1 };
+export const ROOFLINE = { wall: 5, roof: 8, shade: .1 };
 export function shadeRoofline(wall, roof, scale) {
   const point = new THREE.Vector3(), turned = new THREE.Vector3();
   const lay = (geometry, reach, below) => {
@@ -348,7 +350,7 @@ function drawnWall(angle, height, out = new THREE.Vector3()) {
 // that shows is made: a rounded back whose edges go into the wall.
 const VEIN_BACK = [[-1.25, -.9], [-1, .25], [-.58, .84], [0, 1.05], [.58, .84], [1, .25], [1.25, -.9]];
 const TWIG_BACK = [[-1.25, -.8], [-.8, .6], [0, 1], [.8, .6], [1.25, -.8]];
-function wallVein({ angle, height, heading, length, radius, step, back, foot }, random) {
+export function wallVein({ angle, height, heading, length, radius, step, back, foot }, random) {
   const rings = Math.max(4, Math.ceil(length / step)), width = back.length;
   const position = new Float32Array((rings + 1) * width * 3), uv = new Float32Array((rings + 1) * width * 2), index = [];
   const at = new THREE.Vector3(), here = new THREE.Vector3(), ahead = new THREE.Vector3(), aside = new THREE.Vector3(), out = new THREE.Vector3();
@@ -657,16 +659,6 @@ export function* roomSteps(scene, tile, normal, glow, random) {
   // (The wall's vessels used to draw this many numbers: what follows keeps its places.)
   for (let i = 0; i < 1330; i++) random();
 
-  const bulb = new THREE.PointLight(0xffb07c, 200, 34, 2);
-  bulb.position.set(3.5, 3.8, -30.5);
-  arteryDetails.add(bulb);
-  const backGlow = thinUpClose(sprite(glow, 0xffae65, 18, .75), 9, 24);
-  backGlow.position.set(3.4, 3.6, -32);
-  arteryDetails.add(backGlow);
-  const filament = sprite(glow, 0xffe5aa, 3.5, .82);
-  filament.position.set(3.5, 3.8, -31.2);
-  filament.scale.y *= 2.25;
-  arteryDetails.add(filament);
   arteryDetails.scale.set(...ARTERY_VESSEL_SCALE);
 
   yield;

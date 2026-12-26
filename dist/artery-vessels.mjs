@@ -5,8 +5,8 @@ import { ARENA_GROWTH } from './arena-scale.mjs';
 
 // Control points in the vessel group's own space, and each vessel's radius there. None has a cut end
 // in sight: each rises out of the floor, the wall or a larger vessel, and runs on until it is lost in
-// the wall, the roof (about y 17 to 21 here), another vessel or the valve's ring. And none runs
-// through the overhead river (level-props.mjs): they pass over it, under it or stop short of it.
+// the wall, the roof (about y 17 to 21 here), another vessel or the lips of the great mouth. And none runs
+// through the blood that pours over the chamber (ARTERY_STREAM): they pass over it, under it or stop short of it.
 export const ARTERY_VESSELS = Object.freeze([
   { points: [[-21.9, -2.4, 27.4], [-21, 1, 25], [-19, 7, 19], [-16.5, 11, 12], [-10, 16.4, 6], [-1, 17.4, 2], [12, 15.4, -2], [20, 10.6, -10], [25.5, 8.6, -14], [30, 8.2, -17]], radius: .86, sunk: 5.4 },
   { points: [[-19, 6.8, 19], [-15, 7.7, 11], [-10, 9.4, 7], [-6.4, 12.8, 5], [-4.6, 17, 3.4]], radius: .46 },
@@ -15,7 +15,7 @@ export const ARTERY_VESSELS = Object.freeze([
   { points: [[19, 2.4, 12], [17, 3.8, 8], [13, 5.5, 7], [10, 5.9, 5.5], [8.4, 7.4, 2.2], [7.4, 9.8, -2.1]], radius: .39 },
   { points: [[18, 5.6, 5.5], [16.5, 6.7, -.5], [16.5, 7.7, -5], [15, 7.8, -11], [13, 7.2, -15.4], [15, 6.4, -18.6]], radius: .44 },
   { points: [[-17, -2.4, -24.6], [-16, 0, -24], [-13, 5, -22], [-11, 8, -20.6], [-6, 13, -23], [0, 15.2, -26], [6.6, 13, -28.4], [12, 9.8, -27.6], [16, 8.2, -25.6], [20.5, 6.8, -27.5], [25.5, 6.4, -31]], radius: .64, sunk: 6.9 },
-  { points: [[-13, 5, -22], [-10, 4.1, -24], [-9, 3.4, -27], [-7, 3.4, -30.4], [-4, 4.4, -33.2]], radius: .23 },
+  { points: [[-13, 5, -22], [-11.6, 3.4, -23.4], [-11.6, 2.5, -26.6], [-10.2, 3.4, -30.6], [-8.6, 5.6, -33.6], [-7.1, 7.6, -37.2]], radius: .4 },
   { points: [[12.3, -2.6, -29.6], [13, 1.5, -28], [15, 3.9, -25], [15, 6.2, -19], [19, 10, -13], [22.1, 9.7, -11.7]], radius: .58 },
   { points: [[11.7, -2.4, -30.2], [12, 1.3, -29], [11, 2.7, -27], [10, 3.4, -25], [8, 4.8, -24], [7.4, 8, -25.6], [8.6, 12, -28.4]], radius: .29 },
   { points: [[-10.6, -2.4, 29.6], [-11, 2.2, 28], [-13, 6, 25], [-13, 9.1, 20], [-8, 13, 17], [2, 15, 18], [6.6, 17.2, 19.6], [10, 21.5, 21]], radius: .57, sunk: 2.5 },
@@ -34,16 +34,39 @@ export function vesselRadius({ points, radius, sunk }, along, length) {
   return radius * (1 - Math.pow(along, 1.6) * (1 - VESSEL_TIP)) * foot * mouth;
 }
 
-// The great valve at the head of the chamber: its centre in the arena, and the two muscular rings
-// it is drawn as (level-props.mjs valveGate): radius, thickness and how far each sits along z. They
-// stand on the floor, so a suit is stopped by them there (solids.mjs).
-export const ARTERY_VALVE = Object.freeze({
-  x: 0, y: 9, z: -57 * ARENA_GROWTH, radius: 8.5,
-  rings: Object.freeze([
-    Object.freeze({ radius: 8.5, tube: 8.5 * .17, z: 0 }),
-    Object.freeze({ radius: 8.5 * 1.22, tube: 8.5 * .26, z: -8.5 * .25 }),
-  ]),
+// The great mouth at the head of the chamber, where the heart's blood comes in (artery-mouth.mjs draws
+// it): the aortic valve seen from the vessel's side. Its centre in the arena, how far it leans over the
+// floor, half its width and height, the posts the three leaflets hang between (angles from the right,
+// counted upwards), and how far the closed leaflets reach in. All of it stands beyond the edge of the
+// floor a suit can walk, by more than its lips are thick, so nothing here has to stop one.
+export const ARTERY_MOUTH = Object.freeze({
+  x: .6, y: 9.9, z: -80.5, tilt: .6, width: 15.4, height: 8.9, posts: Object.freeze([.42, 2.45, 4.5]), reach: Object.freeze([.64, .58, .66]),
 });
+// How far the opening's edge is from its centre at an angle, in metres. It bulges behind each leaflet
+// and draws in at the posts; no two of its three bays are alike.
+export function mouthRadius(angle) {
+  const { width, height, posts } = ARTERY_MOUTH;
+  let shape = 1 + .035 * Math.sin(2 * angle + 1) + .022 * Math.sin(5 * angle + .6);
+  for (const post of posts) shape -= .16 * Math.exp(-((Math.atan2(Math.sin(angle - post), Math.cos(angle - post)) / .3) ** 2));
+  return shape / Math.hypot(Math.cos(angle) / width, Math.sin(angle) / height);
+}
+// The course of the blood that pours out of it, from inside the mouth up over the chamber and the place
+// the suit starts at, and into the wall behind it. The great vessels keep clear of it by its radius.
+export const ARTERY_STREAM = Object.freeze({
+  radius: 3.4,
+  points: Object.freeze([[.6, 8.6, -85], [.2, 10.4, -73], [-3, 12.6, -56], [-12, 13.4, -31], [-11, 13.8, 2], [2, 13.4, 30], [26, 11, 58], [46.8, 8, 85.8]]),
+});
+// A point of the arena in the mouth's own frame: { angle, out (metres outside the opening's edge,
+// negative within it), front (metres in front of the plane it lies in) }.
+export function mouthPlace(x, y, z, place = {}) {
+  const across = x - ARTERY_MOUTH.x, up = y - ARTERY_MOUTH.y, ahead = z - ARTERY_MOUTH.z, c = Math.cos(ARTERY_MOUTH.tilt), s = Math.sin(ARTERY_MOUTH.tilt);
+  const rise = up * c + ahead * s;
+  place.angle = Math.atan2(rise, across);
+  place.out = Math.hypot(across, rise) - mouthRadius(place.angle);
+  place.front = ahead * c - up * s;
+  return place;
+}
+
 // The vein that comes down to the floor beside each of the junction's two tunnels (arena-scene.mjs
 // makeJunction): the right-hand one, in the arena; the other is its mirror image. It rises out of the
 // floor, leans over the outside of the tunnel and thins out as it goes. A suit is stopped by its foot

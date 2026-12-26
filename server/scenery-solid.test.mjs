@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Simulation, suitScenery, arenaObstacles, JUNCTION_INLETS, ARENA } from '../dist/simulation.mjs';
-import { ARTERY_VALVE, ARTERY_VESSELS, ARTERY_VESSEL_SCALE, JUNCTION_VEIN, arteryVesselFootprints, curvePoint, vesselRadius } from '../dist/artery-vessels.mjs';
+import { ARTERY_STREAM, ARTERY_VESSELS, ARTERY_VESSEL_SCALE, JUNCTION_VEIN, arteryVesselFootprints, curvePoint, vesselRadius } from '../dist/artery-vessels.mjs';
 import { baseFloorHeight, floorHeight, setTerrainArea, wallMargin } from '../dist/arena-scene.mjs';
 import { roofHeight } from '../dist/landmarks.mjs';
 import { createLevelProps } from '../dist/level-props.mjs';
@@ -14,6 +14,9 @@ import { createOrganEnvironment } from '../dist/organ-world.mjs';
 import { groundHeight, terrainFootprints, terrainFor } from '../dist/terrain.mjs';
 
 const DT = 1 / 60;
+// The artery's great mouth as it is drawn (artery-mouth.mjs): what a point of the arena is in.
+let greatMouth = null;
+const inLips = (x, y, z) => (greatMouth ??= createLevelProps('artery', { glow: null, floorHeight: () => 0, nodes: [], obstacles: [] }).root.userData.mouth).at(x, y, z) === 'flesh';
 const inside = (circles, x, z, margin = 0) => circles.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r + margin);
 
 test('the artery\'s great vessels are solid where they come down to the floor', () => {
@@ -80,19 +83,19 @@ test('no great vessel shows a cut end: each comes out of something and runs into
       const inWall = -wallMargin(end.x, end.y, end.z) * 60 > wide;
       const inRoof = end.y - end.r * SY > roofHeight(end.x, end.z, 1);
       const inVessel = courses.some((other, k) => k !== index && other.some(point => Math.hypot(...point.own.map((value, axis) => value - end.own[axis])) + end.r <= point.r + .02));
-      const inValve = ARTERY_VALVE.rings.some(ring => Math.hypot(Math.hypot(end.x - ARTERY_VALVE.x, end.y - ARTERY_VALVE.y) - ring.radius, end.z - ARTERY_VALVE.z - ring.z) + wide < ring.tube);
-      assert.ok(inFloor || inWall || inRoof || inVessel || inValve, `vessel ${index} ${name} hangs open at ${[end.x, end.y, end.z].map(value => value.toFixed(1))}`);
+      const inMouth = [[0, 0], [wide, 0], [-wide, 0], [0, wide], [0, -wide]].every(([dx, dy]) => inLips(end.x + dx, end.y + dy, end.z + wide * .5));
+      assert.ok(inFloor || inWall || inRoof || inVessel || inMouth, `vessel ${index} ${name} hangs open at ${[end.x, end.y, end.z].map(value => value.toFixed(1))}`);
     }
   });
 });
 
-test('the great vessels pass clear of the overhead river and of the crystals at the wall', () => {
+test('the great vessels pass clear of the blood that pours over the chamber and of the crystals at the wall', () => {
   const props = createLevelProps('artery', { glow: null, floorHeight: () => 0, nodes: [], obstacles: arenaObstacles('artery') });
   const courses = vesselCourses().map(course => course.filter(({ y, r }) => y + r * SY > 0));
-  const { path, radius } = props.root.getObjectByName('river-sheath').geometry.parameters, stream = path.getSpacedPoints(200);
+  const { points, radius } = ARTERY_STREAM, stream = Array.from({ length: 401 }, (_, i) => curvePoint(points, i / 400));
   courses.forEach((course, index) => {
-    const gap = Math.min(...course.flatMap(({ x, y, z, r }) => stream.map(point => Math.hypot(point.x - x, point.y - y, point.z - z) - radius - r * SX)));
-    assert.ok(gap > 0, `vessel ${index} cuts ${-gap.toFixed(2)} m into the river`);
+    const gap = Math.min(...course.flatMap(({ x, y, z, r }) => stream.map(point => Math.hypot(point[0] - x, point[1] - y, point[2] - z) - radius - r * SX)));
+    assert.ok(gap > 0, `vessel ${index} cuts ${-gap.toFixed(2)} m into the stream`);
   });
   for (const name of ['cholesterol-crystals', 'cholesterol-plaques']) {
     const { position } = props.root.getObjectByName(name).geometry.attributes;
@@ -114,20 +117,19 @@ test('the heart\'s river runs out of one wall and into the other', () => {
   }
 });
 
-test('a suit cannot walk into the feet of the artery\'s great valve', () => {
+test('the artery\'s great mouth stands beyond the floor: a suit walks up under it and never into its lips', () => {
   const sim = new Simulation('artery', { ai: { seed: 2 } });
   sim.start(); sim.tutorial = null; sim.phase = 'combat'; sim.enemies = []; sim.spawnCountdown = 1e9;
-  const inRing = ({ x, z }, y) => ARTERY_VALVE.rings.some(ring => Math.hypot(Math.hypot(x - ARTERY_VALVE.x, y - ARTERY_VALVE.y) - ring.radius, z - ARTERY_VALVE.z - ring.z) < ring.tube - .15);
-  for (const side of [-1, 1]) for (const x of [4.6, 5.8, 7, 8.5]) {
-    Object.assign(sim.player, { x: x * side, z: -66, yaw: 0, pitch: 0 });
+  for (let x = -24; x <= 24; x += 4) {
+    Object.assign(sim.player, { x, z: -58, yaw: 0, pitch: 0 });
     Object.assign(sim.ability ?? {}, { feet: 0, airborne: false, vy: 0, mantle: null });
-    for (let i = 0; i < 150; i++) { sim.events = []; sim.clock += DT; sim.movePlayer(DT, { moveZ: 1 }); }
+    for (let i = 0; i < 240; i++) { sim.events = []; sim.clock += DT; sim.movePlayer(DT, { moveZ: 1 }); }
     const feet = sim.player.feet ?? 0;
-    for (const height of [.4, 1, 1.7]) assert.ok(!inRing(sim.player, feet + height), `inside the ring at ${sim.player.x.toFixed(1)}, ${sim.player.z.toFixed(1)}`);
-    assert.ok(sim.player.z < -70, 'and is let up to it');
+    for (const height of [.4, 1, 1.7, 2.4]) for (const near of [0, .5]) assert.ok(!inLips(sim.player.x, feet + height, sim.player.z - near), `inside the lips at ${sim.player.x.toFixed(1)}, ${sim.player.z.toFixed(1)}`);
+    assert.ok(sim.player.z < -60, 'and is let up to it');
   }
-  // The way in from the insertion point, and past the valve to either side, stays open.
-  for (let x = -40; x <= 40; x += 1) assert.equal(solidGround(sim.solids.filter(solid => solid.kind === 'tube' && Math.abs(solid.x) < 12 && solid.z < -70), x, -70, 0), 0);
+  // Nothing on the floor before it stands in the way from the insertion point.
+  for (let x = -14; x <= 14; x += 1) assert.equal(solidGround(sim.solids.filter(solid => solid.kind === 'tube' && Math.abs(solid.x) < 12 && solid.z < -70), x, -70, 0), 0);
 });
 
 test('a turret is never set down inside a great vessel', () => {
@@ -276,7 +278,7 @@ test('an organ swells into its hazard and out of it: nothing jumps as the phase 
   }
 });
 
-test('no walk, jump or climb takes a suit\'s eye into the rings of the artery\'s great valve', () => {
+test('no walk, jump or climb takes a suit\'s eye into the lips of the artery\'s great mouth', () => {
   const sim = new Simulation('artery', { ai: { seed: 1 } });
   sim.start(); sim.tutorial = null; sim.phase = 'combat'; sim.enemies = []; sim.spawnCountdown = 1e9;
   let seed = 7, climbed = 0;
@@ -290,13 +292,10 @@ test('no walk, jump or climb takes a suit\'s eye into the rings of the artery\'s
       sim.events = []; sim.clock += 1 / 30;
       sim.movePlayer(1 / 30, { moveZ: 1, moveX: random() < .3 ? (random() - .5) * 2 : 0, jump: random() < .05 });
       climbed = Math.max(climbed, player.feet ?? 0);
-      for (const { radius, tube, z } of ARTERY_VALVE.rings) {
-        const off = Math.hypot(Math.hypot(player.x - ARTERY_VALVE.x, player.y - ARTERY_VALVE.y) - radius, player.z - ARTERY_VALVE.z - z);
-        assert.ok(off > tube, `${(tube - off).toFixed(2)} m inside a ring at ${[player.x, player.y, player.z].map(value => value.toFixed(1))}`);
-      }
+      assert.ok(!inLips(player.x, player.y, player.z - .1), `inside the lips at ${[player.x, player.y, player.z].map(value => value.toFixed(1))}`);
     }
   }
-  assert.ok(climbed > 1.5 && climbed < 4.5, `and the saddle between them is still climbed, to ${climbed.toFixed(1)} m`);
+  assert.ok(climbed > 1.5 && climbed < 4.5, `and it did jump there, to ${climbed.toFixed(1)} m`);
 });
 
 test('the vein that comes down beside each of the junction\'s tunnels stops a suit', () => {
@@ -318,7 +317,7 @@ test('the vein that comes down beside each of the junction\'s tunnels stops a su
 });
 
 test('a suit that is dragged into a wall of the scenery stays on the floor and walks out', () => {
-  for (const [area, x, z] of [['artery', 5, -75], ['junction', 48.4, -17]]) {
+  for (const [area, x, z] of [['junction', 48.4, -17]]) {
     const sim = new Simulation(area, { ai: { seed: 2 } });
     sim.start(); sim.tutorial = null; sim.phase = 'combat'; sim.enemies = []; sim.spawnCountdown = 1e9;
     assert.ok(solidGround(sim.solids, x, z, 0) > 100, area + ': it is in there');

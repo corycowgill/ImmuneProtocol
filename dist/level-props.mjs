@@ -1,5 +1,5 @@
 import { arteryClotHeight } from './solids.mjs';
-import { ARTERY_VALVE } from './artery-vessels.mjs';
+import { arteryMouthSteps } from './artery-mouth.mjs';
 import * as THREE from './vendor/three.module.js';
 import { allAtOnce } from './background-work.mjs';
 import { chunkInstances, chunkParts, flowPatches, LOD_COARSE_PX } from './decor-chunks.mjs';
@@ -15,8 +15,8 @@ import { levelDetailSteps, placement } from './level-details.mjs';
 import { morphing, turned } from './ground-growth.mjs';
 import { landmarkSteps, crystalBurst, crystalStone, glassy, landmarkSeed, roofHeight, roofScale } from './landmarks.mjs';
 
-// Large-scale set dressing and ambient VFX for every arena: blood-cell rivers and a pumping valve
-// gate in the bloodstream, patrolling white blood cells, the villus forest of the small intestine,
+// Large-scale set dressing and ambient VFX for every arena: blood-cell rivers in the bloodstream (the
+// artery's great mouth and the stream that pours from it are artery-mouth.mjs), patrolling white blood cells, the villus forest of the small intestine,
 // the microbiome of the colon, the macrophage of the lymph node and the firing neural web.
 // Nothing here changes gameplay except the macrophage, which mirrors the lymph-node hazard.
 
@@ -434,18 +434,6 @@ function glowSprite(map, color, scale, opacity) {
   return sprite;
 }
 
-// A glow many metres wide is one flat card: close to, it would cut through whatever stands about it
-// in a hard line. So it thins out as the eye comes near, from `far` metres to a trace at `near`.
-export function thinUpClose(glow, near, far) {
-  const at = new THREE.Vector3(), eye = new THREE.Vector3();
-  glow.userData.opacity = glow.material.opacity;
-  glow.onBeforeRender = (renderer, scene, camera) => {
-    const distance = at.setFromMatrixPosition(glow.matrixWorld).distanceTo(eye.setFromMatrixPosition(camera.matrixWorld));
-    glow.material.opacity = glow.userData.opacity * THREE.MathUtils.lerp(.08, 1, THREE.MathUtils.smoothstep(distance, near, far));
-  };
-  return glow;
-}
-
 // Many soft additive glows in one draw: cards whose `halo` attribute is each one's width in metres
 // and its brightness. Each stands a little behind the body it surrounds and faces the camera's place,
 // whichever way the camera looks: or the trunk that rises from the body would lean through the card
@@ -636,69 +624,6 @@ function vesselSheath(root, flow, color) {
   mesh.renderOrder = 2;
   root.add(mesh);
   return mesh;
-}
-
-// A tricuspid gate that slams open and shut with the heartbeat and feeds the overhead river.
-function valveGate(root, glow, position, radius, facing) {
-  const gate = new THREE.Group();
-  gate.position.set(...position);
-  gate.rotation.y = facing;
-  root.add(gate);
-  const muscle = bioMaterial('mucosa', [6, 1], { color: 0xb05a5c, roughness: .5, clearcoat: .7, sheen: .5, sheenColor: 0xff9a8c });
-  const leafletSkin = bioMaterial('leukocyte', [2, 2], {
-    color: 0xf0b8b0, roughness: .36, clearcoat: .9, side: THREE.DoubleSide, transparent: true, opacity: .9,
-    sheen: .8, sheenColor: 0xffe0d8, emissive: 0x4a0d10, emissiveIntensity: .2,
-  });
-  // The two rings it hangs in stand on the floor, where they are solid (solids.mjs).
-  for (const ring of ARTERY_VALVE.rings) gate.add(new THREE.Mesh(new THREE.TorusGeometry(ring.radius, ring.tube, 20, 72).translate(0, 0, ring.z), muscle));
-  // Three leaflets, held in the ring all along their rims: they fold back from there as the valve
-  // opens, least where one meets the next. (Swung whole, they came out through the ring's far side.)
-  const rows = 14, columns = 18, uvs = [], indices = [];
-  const pose = open => {
-    const positions = [];
-    for (let k = 0; k < 3; k++) for (let row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++) {
-      const u = row / rows, v = column / columns, angle = (k + v - .5) * TAU / 3 + Math.PI / 2;
-      const fold = open * 1.35 * (.45 + .55 * Math.sin(Math.PI * v)) * u ** .3, inward = radius * (1 - u * Math.cos(fold));
-      const belly = Math.sin(Math.PI * u) * Math.sin(Math.PI * v) * radius * .32 * (1 - open * .6);
-      positions.push(Math.cos(angle) * inward, Math.sin(angle) * inward, -belly - u * radius * Math.sin(fold) * .8);
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    return geometry;
-  };
-  for (let k = 0; k < 3; k++) for (let row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++) {
-    uvs.push(column / columns, row / rows);
-    if (row && column) {
-      const a = (k * (rows + 1) + row) * (columns + 1) + column;
-      indices.push(a - columns - 2, a - columns - 1, a - 1, a - columns - 1, a, a - 1);
-    }
-  }
-  const closed = pose(0), open = pose(1).attributes;
-  closed.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  closed.morphAttributes = { position: [open.position], normal: [open.normal] };
-  const leaflets = new THREE.Mesh(closed, leafletSkin);
-  leaflets.name = 'valve-leaflets';
-  gate.add(leaflets);
-  const chords = [];
-  for (let i = 0; i < 12; i++) {
-    const angle = i / 12 * TAU;
-    const start = [Math.cos(angle) * radius * .96, Math.sin(angle) * radius * .96, -.2];
-    chords.push(tube([start, [start[0] * 1.15, start[1] * 1.15 - 1, -radius * .5], [start[0] * 1.3, -radius * 1.1, -radius * .9]], .07, 16, 5));
-  }
-  gate.add(new THREE.Mesh(mergeGeometries(chords), muscle));
-  const light = new THREE.PointLight(0xff5a48, 0, radius * 6, 2);
-  light.position.set(0, 0, -radius * .8);
-  gate.add(light);
-  const haze = thinUpClose(glowSprite(glow, 0xff6a50, radius * 3.4, 0), 9, 24);
-  haze.position.z = -radius * .5;
-  gate.add(haze);
-  return openness => {
-    leaflets.morphTargetInfluences[0] = openness;
-    light.intensity = 40 + openness * 260;
-    haze.userData.opacity = .08 + openness * .3;
-  };
 }
 
 // ---------------------------------------------------------------- immune cells
@@ -1598,7 +1523,7 @@ const SHAFT_COLORS = {
 export const createLevelProps = (area, options) => allAtOnce(levelPropSteps(area, options));
 
 // The same, in pieces (background-work.mjs).
-export function* levelPropSteps(area, { glow, floorHeight, nodes = [], obstacles = [], keepOff = [] }) {
+export function* levelPropSteps(area, { glow, floorHeight, nodes = [], obstacles = [], keepOff = [], shell = null }) {
   const root = new THREE.Group();
   root.name = 'level-props-' + area;
   const random = seeded([...area].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 7) >>> 0);
@@ -1616,18 +1541,18 @@ export function* levelPropSteps(area, { glow, floorHeight, nodes = [], obstacles
   };
 
   if (area === 'artery' || area === 'junction' || area === 'heart') {
-    const rivers = [];
-    if (area === 'artery') {
-      rivers.push(river(spread([[0, 9, -57], [0, 10.5, -44], [-14, 12.5, -22], [-8, 13.5, 4], [12, 12.5, 28], [30, 9.5, 52], [36, 8, 66]]), 3.6, 15, .55, 3));
-    } else if (area === 'junction') {
+    const rivers = [], artery = area === 'artery';
+    if (area === 'junction') {
       rivers.push(river(spread([[-48, 9, -40], [-24, 12, -30], [0, 13, -36], [24, 12, -30], [48, 9, -40]]), 3.2, 13, .5, 2));
-    } else {
+    } else if (!artery) {
       // The heart's roof is low: its river runs just under it, corner to corner between the valves,
       // out of one wall and into the other.
       rivers.push(river([[-60, 8.2, 63.5], [-44, 9.5, 46], [-20, 10.8, 22], [0, 11.2, 0], [20, 10.8, -22], [44, 9.5, -46], [60, 8.2, -63.5]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), 3, 16, .5, 2));
     }
     yield;
     for (const flow of rivers) vesselSheath(root, flow, 0xffc2bc);
+    // The artery's own river pours from its mouth and needs no work each frame (artery-mouth.mjs).
+    const mouth = artery ? yield* arteryMouthSteps(root, { shell }) : null;
     // Ground-level torrents race along both walls just outside the playable floor. The heart's
     // valve sleeves sit there instead. They have no sheath of their own: the chamber's wall is their
     // bank, and a film round them would cut in and out of it in a hard line.
@@ -1635,20 +1560,20 @@ export function* levelPropSteps(area, { glow, floorHeight, nodes = [], obstacles
       rivers.push(river(spread([[-46, 2, -62], [-49, 2.4, -30], [-50, 2.6, 0], [-49, 2.4, 30], [-44, 2, 62]]), 2.6, 18, .45, 2.2));
       rivers.push(river(spread([[44, 2, 62], [49, 2.4, 30], [50, 2.6, 0], [49, 2.4, -30], [46, 2, -62]]), 2.6, 18, .45, 2.2));
     }
-    const total = 820;
+    const total = artery ? 488 : 820, few = artery ? 0 : 320;
     yield;
     const cells = bloodRiver(root, rivers, total, time, random);
     yield;
     const plasma = rivers.map(flow => plasmaHaze(root, flow, glow, 0xff9a8a, 90, random));
-    yield;
-    const gate = area === 'artery' ? valveGate(root, glow, [ARTERY_VALVE.x, ARTERY_VALVE.y, ARTERY_VALVE.z], ARTERY_VALVE.radius, 0) : null;
+    // (The artery once had a third river here: what follows keeps its places.)
+    if (artery) for (let i = 0; i < 3922; i++) random();
     updates.push((dt, sim, reduced) => {
-      const beat = reduced ? .3 : heartbeat();
-      gate?.(beat);
-      const pulse = .35 + beat * 1.6;
-      cells(dt, pulse, quality ? total : 320);
+      mouth?.update(time.value, dt, sim?.nodes?.[0]?.health);
+      const pulse = .35 + (reduced ? .3 : heartbeat()) * 1.6;
+      cells(dt, pulse, quality ? total : few);
       for (const update of plasma) update(dt, pulse);
     });
+    if (mouth) { updates.quality = mouth.setQuality; root.userData.mouth = mouth; }
     yield;
     const patrol = immunePatrol(root, glow, time, area === 'artery' ? 2 : 1, random, [.82, .96]);
     updates.push(dt => patrol(dt, floorHeight));

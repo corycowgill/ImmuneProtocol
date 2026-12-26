@@ -8,7 +8,7 @@
 // lying across the arena (c its centre line), or a pillar too tall to climb (half huge). One marked
 // `sheer` is a wall to a suit as a pillar is, though shots still pass over and under it: what rises
 // on out of reach, where a suit that climbed it or jumped beneath it would end up inside.
-import { ARTERY_VALVE, ARTERY_VESSELS, ARTERY_VESSEL_SCALE, JUNCTION_VEIN, curvePoint, vesselRadius } from './artery-vessels.mjs';
+import { ARTERY_VESSELS, ARTERY_VESSEL_SCALE, JUNCTION_VEIN, curvePoint, vesselRadius } from './artery-vessels.mjs';
 
 // The suit's footprint and height: it stands on the highest point under its footprint, and a
 // solid whose underside clears its head is walked under.
@@ -69,20 +69,6 @@ function arteryVesselSolids() {
 }
 // Highest a suit's head can be over the floor, in a jump.
 const JUMP_HEAD = SUIT_HEAD + 1.1;
-// Where the great valve's two rings come down to the floor: the feet block a suit, and the low
-// saddle between them can be climbed onto, but not on up the shoulders of the rings.
-function arteryValveSolids() {
-  const solids = [];
-  for (const { radius, tube, z } of ARTERY_VALVE.rings) {
-    const turn = tube * .8 / radius;
-    for (let step = -Math.floor(Math.PI / turn); step * turn < Math.PI; step++) {
-      const c = ARTERY_VALVE.y - Math.cos(step * turn) * radius;
-      if (c - tube > JUMP_HEAD || c + tube < .2) continue;
-      solids.push({ x: ARTERY_VALVE.x + Math.sin(step * turn) * radius, z: ARTERY_VALVE.z + z, r: tube, c, half: tube, kind: 'tube', sheer: c + tube > 3.6 });
-    }
-  }
-  return solids;
-}
 // The foot of the vein beside each of the junction's tunnels, up to where it clears a suit's head.
 function junctionVeinSolids() {
   const { points, radius, tip } = JUNCTION_VEIN, solids = [];
@@ -94,12 +80,12 @@ function junctionVeinSolids() {
   return solids;
 }
 const SCENERY_SOLIDS = {
-  artery: Object.freeze([...arteryVesselSolids(), ...arteryValveSolids()].map(Object.freeze)),
+  artery: Object.freeze(arteryVesselSolids().map(Object.freeze)),
   junction: Object.freeze(junctionVeinSolids().map(Object.freeze)),
 };
 
 // Everything solid a suit meets in an arena: its obstacles (climbable where the shape allows,
-// pillars elsewhere), the artery's vessels and the feet of its great valve, and the junction's veins.
+// pillars elsewhere), the artery's vessels and the junction's veins.
 export function suitSolids(area, obstacles) {
   const shape = OBSTACLE_SHAPES[area];
   const solids = obstacles.map((obstacle, index) => shape ? shape(obstacle, index) : pillar(...obstacle));
