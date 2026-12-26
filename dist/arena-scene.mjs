@@ -10,7 +10,7 @@ import { membraneMaps } from './arena-textures.mjs';
 import { floorTerrainHeight, groundHeight, terrainFor } from './terrain.mjs';
 import { PLAQUE_TINTS } from './terrain-view.mjs';
 import { LOW_MEMORY } from './asset-loading.mjs';
-import { seeded, strand, thinUpClose } from './level-props.mjs';
+import { seeded, strand } from './level-props.mjs';
 import { roofHeight, roofScale } from './landmarks.mjs';
 import { FLOOR_PADS, GroundShadowMaterial, PAD_INNER, PAD_OUTER, groundRing, layRing, shadowGrid } from './ground-ring.mjs';
 import { leavesCover } from './post-fx.mjs';
@@ -348,7 +348,7 @@ function drawnWall(angle, height, out = new THREE.Vector3()) {
 // that shows is made: a rounded back whose edges go into the wall.
 const VEIN_BACK = [[-1.25, -.9], [-1, .25], [-.58, .84], [0, 1.05], [.58, .84], [1, .25], [1.25, -.9]];
 const TWIG_BACK = [[-1.25, -.8], [-.8, .6], [0, 1], [.8, .6], [1.25, -.8]];
-function wallVein({ angle, height, heading, length, radius, step, back, foot }, random) {
+export function wallVein({ angle, height, heading, length, radius, step, back, foot }, random) {
   const rings = Math.max(4, Math.ceil(length / step)), width = back.length;
   const position = new Float32Array((rings + 1) * width * 3), uv = new Float32Array((rings + 1) * width * 2), index = [];
   const at = new THREE.Vector3(), here = new THREE.Vector3(), ahead = new THREE.Vector3(), aside = new THREE.Vector3(), out = new THREE.Vector3();
@@ -657,16 +657,6 @@ export function* roomSteps(scene, tile, normal, glow, random) {
   // (The wall's vessels used to draw this many numbers: what follows keeps its places.)
   for (let i = 0; i < 1330; i++) random();
 
-  const bulb = new THREE.PointLight(0xffb07c, 200, 34, 2);
-  bulb.position.set(3.5, 3.8, -30.5);
-  arteryDetails.add(bulb);
-  const backGlow = thinUpClose(sprite(glow, 0xffae65, 18, .75), 9, 24);
-  backGlow.position.set(3.4, 3.6, -32);
-  arteryDetails.add(backGlow);
-  const filament = sprite(glow, 0xffe5aa, 3.5, .82);
-  filament.position.set(3.5, 3.8, -31.2);
-  filament.scale.y *= 2.25;
-  arteryDetails.add(filament);
   arteryDetails.scale.set(...ARTERY_VESSEL_SCALE);
 
   yield;

@@ -20,7 +20,7 @@
 // matrices a frame. Low quality hides the costliest pieces.
 import * as THREE from './vendor/three.module.js';
 import { ARENA_GROWTH, RIM, beyondRim, grow } from './arena-scale.mjs';
-import { arteryVesselFeet, arteryVesselFootprints } from './artery-vessels.mjs';
+import { ARTERY_MOUTH, arteryVesselFeet, arteryVesselFootprints } from './artery-vessels.mjs';
 import { ORGAN_MISSIONS } from './organs.mjs';
 import { JUNCTION_INLETS } from './simulation.mjs';
 import { bioMaterial, lumpySphere, mergeGeometries, strand, seeded, SplineCurve } from './level-props.mjs';
@@ -1087,18 +1087,19 @@ function* bloodstream(root, random, time, place, area) {
     }, parts);
     yield;
   }
+  // (In the artery they leave the light to the great mouth.)
   const network = new THREE.Mesh(mergeGeometries(parts), pulsing(bioMaterial('neural', [1, 1], {
     color: heart ? 0xe8c8b8 : 0xd84048, emissive: heart ? 0x603018 : 0x701018, emissiveIntensity: 1, roughness: .38, clearcoat: .7,
   }), time, heart
     ? { color: 0xfff0b0, speed: 26, spacing: 26 * 1.15, tail: 6, strength: 3.2 }
-    : { color: 0xff6a3a, speed: 11, spacing: 13.5, tail: 6, strength: 3 }, heart ? 'purkinje' : 'capillary'));
+    : { color: 0xff6a3a, speed: 11, spacing: 13.5, tail: 6, strength: area === 'artery' ? 1.1 : 3 }, heart ? 'purkinje' : 'capillary'));
   root.add(network);
   yield;
   // Cholesterol crystals erupting from fatty plaques at the walls (the heart's walls hold its valves).
   if (!heart) {
-    // They keep clear of the great valve and of every vessel low enough to meet one in the artery, of
+    // They keep clear of the great mouth and of every vessel low enough to meet one in the artery, of
     // the two tunnels, the feet of the veins over them and those of the stent's arches in the junction.
-    const avoid = area === 'artery' ? [[0, grow(-57), 18], ...arteryVesselFootprints(7, 4.6)]
+    const avoid = area === 'artery' ? [[ARTERY_MOUTH.x, ARTERY_MOUTH.z, 24], ...arteryVesselFootprints(7, 4.6)]
       : [...Object.values(JUNCTION_INLETS).flatMap(({ x, z }) => [[4, -1, 10.5], [14, -11, 10], [11, 26.6, 6]].map(([dx, dz, r]) => [x + Math.sign(x) * dx, z + dz, r])),
         ...STENT_ARCHES.flatMap(z => [-1, 1].map(side => [side * stentHalf(z), z, 9]))];
     const spots = wallSpots(random, area, 7, { min: .97, max: 1.02, avoid });

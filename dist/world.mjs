@@ -42,6 +42,7 @@ const BLOOD = {
 import { terrainFor, terrainFootprints } from './terrain.mjs';
 import { cameraSolids, climbable, suitSolids, surfaceUnder } from './solids.mjs';
 import { groundLevel } from './arena-scene.mjs';
+import { openWall } from './artery-mouth.mjs';
 import { AbilityFX } from './ability-fx.mjs';
 import { createTurret } from './turret.mjs';
 import { createOrganEnvironment, organProfile } from './organ-world.mjs';
@@ -691,7 +692,7 @@ export class World {
     if (!this.levelProps.has(this.area)) {
       const props = yield* levelPropSteps(this.area, {
         glow: this.glow, floorHeight: drawnFloor(this.room.floor.geometry, floorHeight), nodes: TISSUE_NODES[this.area], obstacles: arenaObstacles(this.area),
-        keepOff: terrainFootprints(terrainFor(this.area)),
+        keepOff: terrainFootprints(terrainFor(this.area)), shell: { skin: this.baseShellMaterials[1], detail: this.groundDetail },
       });
       props.setQuality(this.quality !== 'low', this.decorShare);
       this.levelProps.set(this.area, props);
@@ -733,6 +734,7 @@ export class World {
     this.scene.add(this.terrainView);
     yield;
     canopy.scale.y = roofScale(this.area);
+    openWall([wall, canopy, tinyVessels], this.area === 'artery');
     shadeRoofline(wall.geometry, canopy.geometry, roofScale(this.area));
     // Nothing healthy stands on dead ground: whatever the floor's and the walls' own shaders do not
     // cover takes the infection from where it stands.
