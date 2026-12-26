@@ -4,7 +4,7 @@ import { loadModel } from './asset-loading.mjs';
 import { cloneSkinned, createNanonautDisplay } from './nanonaut-view.mjs';
 import { buildLodsGently, lodsReady } from './mesh-lod.mjs';
 import { rest } from './background-work.mjs';
-import { bioTexture } from './bio-textures.mjs';
+import { bioTexture, prepareBioTextures } from './bio-textures.mjs';
 import { openWounds, WOUND_VERTEX, WOUND_DENT, WOUND_FRAGMENT, WOUND_COLOR, WOUND_ROUGHNESS, WOUND_METALNESS, WOUND_NORMAL, WOUND_EMISSIVE } from './wounds.mjs';
 
 // Photoreal pathogen models. Each one is a 3D scan that tools/enemies/process.py
@@ -429,8 +429,10 @@ function prepare(type, gltf) {
 }
 
 // A rebuilt model's version makes it a new file to the offline cache (asset-versions.mjs).
-export const enemyModelFile = type =>
-  new URL('./assets/enemies/' + (ENEMY_MODELS[type].file ?? type) + '.glb' + versionQuery(type), import.meta.url).href;
+export const enemyModelFile = type => {
+  const file = ENEMY_MODELS[type].file ?? type;
+  return new URL('./assets/enemies/' + file + '.glb' + versionQuery(file), import.meta.url).href;
+};
 
 // Resolves to a species' template Group. Throws when its file cannot be fetched, and tries afresh
 // the next time it is asked.
@@ -441,6 +443,8 @@ export function needEnemyModel(type) {
       const parts = [];
       gltf.scene.traverse(part => { if (part.isMesh) parts.push(part); });
       for (const part of parts) await buildLodsGently(part.geometry, rest);
+      // Its hide is one of the tissues (addPathogenRim): painted here it would hold the page up.
+      if (ENEMY_MODELS[type].hide) await prepareBioTextures();
       return prepare(type, gltf);
     }).catch(error => { loads.delete(type); throw error; }));
   }

@@ -6,7 +6,7 @@ const CONTENT_TYPES = new Map([
   ['.html', 'text/html; charset=utf-8'], ['.css', 'text/css; charset=utf-8'],
   ['.js', 'text/javascript; charset=utf-8'], ['.mjs', 'text/javascript; charset=utf-8'],
   ['.svg', 'image/svg+xml'], ['.webp', 'image/webp'], ['.jpg', 'image/jpeg'],
-  ['.png', 'image/png'], ['.wav', 'audio/wav'], ['.mp3', 'audio/mpeg'],
+  ['.png', 'image/png'], ['.wav', 'audio/wav'], ['.flac', 'audio/flac'], ['.mp3', 'audio/mpeg'],
   ['.mp4', 'video/mp4'], ['.woff2', 'font/woff2'], ['.glb', 'model/gltf-binary'],
   // Translations (dist/locales).
   ['.json', 'application/json; charset=utf-8'],

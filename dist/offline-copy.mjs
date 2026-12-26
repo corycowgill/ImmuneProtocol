@@ -1,10 +1,10 @@
 import { quiet } from './background-work.mjs';
 
-// The offline cache (sw.js) only sees what is fetched after it takes over, which on a first visit is
-// nearly nothing. Once the game is idle this names the files the page has already fetched, and the
-// worker copies them out of the browser's own cache: without a connection, or on the next visit,
-// they are there. Films are left out: they stream.
-const KEPT = /\.(?:html|mjs|js|css|json|webmanifest|glb|webp|png|jpg|svg|woff2|mp3|wav)$/;
+// What the offline cache (sw.js) should hold: the files this page has fetched, which the worker copies
+// out of the browser's own cache. Named once the menu is up, when all of the code is in, so that a
+// launch without a connection finds one deploy's code and not parts of two; and again when everything
+// else is, for a first visit, whose files the worker did not see. Films are left out: they stream.
+const KEPT = /\.(?:html|mjs|js|css|json|webmanifest|glb|webp|png|jpg|svg|woff2|mp3|flac|wav)$/;
 
 // The page's own files among these addresses, without those named before.
 export function filesToKeep(addresses, { base, origin }, named = new Set()) {

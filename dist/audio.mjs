@@ -40,7 +40,7 @@ const ORGAN_CUES = {
   ear: ['field/branch', 'field/spore-windup', 1.11],
   brain: ['field/branch', 'field/valve-blocked', .88],
 };
-// The Mega Nano Bot's own sounds (assets/sfx/nanobot/<name>.wav, made with Stable Audio Open by
+// The Mega Nano Bot's own sounds (assets/sfx/nanobot/<name>, made with Stable Audio Open by
 // tools/audio/generate_nanobot_sfx.py): what each of its events plays, and how loud.
 const NANOBOT_CUES = {
   arrive: ['arrive', .8], 'salvo': ['salvo-launch', .62], 'salvo-impact': ['salvo-impact', .7],
@@ -572,13 +572,14 @@ export class GameAudio {
     const decoder = OfflineAudio ? new OfflineAudio(1, 1, 44100) : this.context;
     if (!decoder) return Promise.resolve([]);
     let missing = false;
-    const decode = async path => {
-      try {
-        return await decoder.decodeAudioData(await download(new URL(path, import.meta.url).href));
-      } catch {
-        missing = true;
-        return null;
+    const decode = async (...paths) => {
+      for (const path of paths) {
+        try {
+          return await decoder.decodeAudioData(await download(new URL(path, import.meta.url).href));
+        } catch { /* The next one, if there is another. */ }
       }
+      missing = true;
+      return null;
     };
     const cues = Promise.all(Object.keys(SYNTHESIZED).filter(name => !this.samples.has(name)).map(async name => {
       try {
@@ -590,8 +591,9 @@ export class GameAudio {
         // Missing cues fall back to silence.
       }
     }));
-    const effects = Promise.all(EFFECTS.filter(name => !Object.hasOwn(SYNTHESIZED, name) && !this.samples.has(name)).map(async name => {
-      const buffer = await decode(`./assets/sfx/${name}.wav`);
+    const effects = Promise.all([...new Set(EFFECTS)].filter(name => !Object.hasOwn(SYNTHESIZED, name) && !this.samples.has(name)).map(async name => {
+      // The same samples in 60% of the bytes, or as they are for a browser that cannot read FLAC.
+      const buffer = await decode(`./assets/sfx/${name}.flac`, `./assets/sfx/${name}.wav`);
       if (buffer) this.samples.set(name, buffer);
     }));
     const tracks = Promise.all(MUSIC_CUES.map(({ file }) => decode(`./assets/music/${file}`)));

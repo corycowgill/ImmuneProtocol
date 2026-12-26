@@ -7,15 +7,16 @@
 // renderer goes through the lane, one job at a time.
 import { World } from './world.mjs';
 import { LOW_MEMORY, onTransfer, transferShare } from './asset-loading.mjs';
-import { URGENT, WorkLane, bitByBit, quiet, rest } from './background-work.mjs';
+import { URGENT, WorkLane, bitByBit, breath, quiet, rest } from './background-work.mjs';
 import { areaModels, rehearseWeapons } from './world-preparation.mjs';
-import { enemyModelFile } from './enemy-models.mjs';
+import { enemyModelFile, needEnemyModel } from './enemy-models.mjs';
 import { loadWeaponModels, prepareWeaponCosmetics, weaponFiles } from './arsenal-models.mjs';
 import { droneFiles, loadDroneModel } from './drone.mjs';
 import { COOP_SUITS, hdSuitsAllowed, loadHdSuit, needRiggedSuit, savedSuit, suitFile } from './suits.mjs';
 import { armsReady, wearSuit, wornFirstPersonSuit } from './first-person-arms.mjs';
 import { prepareArmoryArt } from './armory-art.mjs';
 import { WEAPON_TYPES, normalizeWeaponLoadout } from './weapon-mods.mjs';
+import { keepForOffline } from './offline-copy.mjs';
 
 const WORLD = 9, AHEAD = 8, SETTINGS = 20;
 // Downloads take the first part of a deployment's loading bar when there is anything to download.
@@ -68,20 +69,41 @@ export class GameLoading {
   }
 
   // Everything it needs from the network, unpacked. Rejects with MissingAsset.
-  async fetchMission({ area, online }) {
-    const world = this.start();
-    const suit = savedSuit();
-    const dressed = Promise.all([world, needRiggedSuit(suit)]).then(async () => {
+  async fetchMission(mission, rank) {
+    const { area, online } = mission, world = this.start(), types = areaModels(area), suit = savedSuit();
+    const weapons = loadWeaponModels(), drone = loadDroneModel(), body = needRiggedSuit(suit);
+    // Not when the World is there to hold them: they are most of the download, and are unpacked (and
+    // simplified in the worker) while it is being built. Only the weapons go first, which the arena
+    // waits for (ground).
+    weapons.then(() => Promise.all(types.map(needEnemyModel))).catch(() => {});
+    const dressed = Promise.all([world, body]).then(async () => {
       await armsReady();
       // The suit had not arrived when the arms were first put on.
       if (wornFirstPersonSuit() !== suit) await wearSuit(suit);
     });
+    let all = false;
+    Promise.all([world.then(made => made.textureReady), weapons]).then(async () => {
+      await breath();
+      if (!all) await this.ground(mission, rank);
+    }).catch(() => {});
     await Promise.all([
-      world.then(made => Promise.all([made.textureReady, made.needModels(areaModels(area))])),
-      loadWeaponModels(), loadDroneModel(), dressed, this.audio.prepare(),
+      world.then(made => made.textureReady),
+      // (After the weapons, for the soldiers' carbine.)
+      Promise.all([world, weapons]).then(([made]) => made.needModels(types)),
+      weapons, drone, dressed, this.audio.prepare(),
       ...online ? COOP_SUITS.map(needRiggedSuit) : [],
     ]);
+    all = true;
     return this.world;
+  }
+
+  // Meanwhile, the arena itself. The rehearsal cuts it short.
+  ground(mission, rank) {
+    const key = this.key(mission);
+    if (this.rehearsed === key || this.wanted === key) return Promise.resolve();
+    this.lane.cancel(name => name.startsWith('rehearse:') && !name.endsWith(key));
+    this.wanted = this.rehearsed = '';
+    return this.lane.add('rehearse:ground:' + key, turn => this.world.prepareGround(mission, turn), { rank });
   }
 
   rehearse(mission, rank) {
@@ -109,7 +131,7 @@ export class GameLoading {
   async ahead(mission) {
     if (this.busy) return;
     const asked = this.asked = mission;
-    await this.fetchMission(mission);
+    await this.fetchMission(mission, AHEAD);
     if (this.asked === asked && !this.busy) await this.rehearse(mission, AHEAD);
     // An operator who changed suits gets the new one's sharp copy too.
     if (this.streaming && this.asked === asked && await this.sharpen() && !this.busy) await this.rehearse(mission, AHEAD);
@@ -125,7 +147,7 @@ export class GameLoading {
     onProgress(START, 'Setting up the insertion site');
     const stop = onTransfer(() => onProgress(START + (floor - START) * transferShare(files), 'Downloading and decoding weapons, pathogens, suits and sound'));
     try {
-      await this.fetchMission(mission);
+      await this.fetchMission(mission, URGENT);
     } finally {
       stop();
     }
@@ -186,9 +208,10 @@ export class GameLoading {
   // `likely()`: the mission the menu's main button leads to. `finally`: what the game adds.
   async everythingElse(likely, last = []) {
     const { lane } = this;
+    keepForOffline().catch(() => {});
     const saving = navigator.connection?.saveData;
     const steps = [
-      () => this.start(),
+      // (The World with it.)
       () => this.ahead(likely()),
       ...LOW_MEMORY || saving ? [] : [
         () => this.armory(),

@@ -86,7 +86,7 @@ import { updateShownMatrices } from './shown-matrices.mjs';
 import { ScreenMultisample } from './screen-multisample.mjs';
 import { randomSource, configureTile, glowTexture, contactShadowTexture, fallbackTissue, normalFromImage, normalSteps, replaceTexture, membraneMaps, reflectionTexture } from './arena-textures.mjs';
 import { TAU, UP, floorHeight, baseFloorHeight, floorTint, setTerrainArea, floorSteps, texturedLobe, redCellGeometry, sprite, addMesh, roomSteps, makeAtmosphere, makeTissue, makeJunctionField, biologicalMaterial, setVesselRim, setVesselBeat, shadeRoofline } from './arena-scene.mjs';
-import { firstFrame, prepareAll as prepareAllOf, prepareMission as prepareMissionOf, rehearseMission } from './world-preparation.mjs';
+import { firstFrame, prepareAll as prepareAllOf, prepareGround, prepareMission as prepareMissionOf, rehearseMission } from './world-preparation.mjs';
 import { BossFX } from './boss-fx.mjs';
 import { GroundShadowMaterial, shadowGrid } from './ground-ring.mjs';
 import { roofScale } from './landmarks.mjs';
@@ -214,6 +214,9 @@ export class World {
   // `later`: the weapons' modelled bodies are fitted by loadWeaponModels(), in pieces of their own.
   * build(area, later) {
     const { canvas } = this, painted = later ? Promise.all([prepareBioTextures(), prepareInfection()]) : null;
+    // (Its download runs while the rest is built.)
+    const photo = loadTexture(new URL('./assets/tissue.webp', import.meta.url).href);
+    photo.catch(() => {});
     // Low draws straight to the canvas on a desktop, and through ScreenMultisample on a phone, as
     // High does there. Other presets multisample offscreen where supported, so the canvas itself
     // never needs MSAA.
@@ -467,7 +470,7 @@ export class World {
     };
     yield;
     this.capturedEnvironments = new Map();
-    this.textureReady = loadTexture(new URL('./assets/tissue.webp', import.meta.url).href).then(async asset => {
+    this.textureReady = photo.then(async asset => {
       configureTile(asset, anisotropy, true);
       replaceTexture(tile, asset);
       replaceTexture(normal, await bitByBit(normalSteps(asset.image, anisotropy, LOW_MEMORY ? 512 : 1024)));
@@ -539,13 +542,12 @@ export class World {
   // Has these pathogens' models ready to be placed (world-preparation.mjs areaModels lists an
   // arena's). Throws MissingAsset when one cannot be fetched; asking again tries again.
   async needModels(types) {
-    await Promise.all(types.filter(type => !this.enemyModels.has(type)).map(async type => {
+    await Promise.all([...types.filter(type => !this.enemyModels.has(type)).map(async type => {
       const model = await needEnemyModel(type);
       if (this.enemyModels.has(type)) return;
       this.enemyModels.set(type, model);
       if (type === 'guard') this.dressGuardModel();
-    }));
-    if (types.includes('nanonaut')) await prepareSoldierCarbine();
+    }), types.includes('nanonaut') && prepareSoldierCarbine()]);
   }
 
   // Every species, and the drone, for the tools that look at all of them. The game loads what a mission needs.
@@ -566,6 +568,7 @@ export class World {
 
   // The same in its two halves: what can be done ahead of a mission, and its own first picture.
   rehearseMission(...args) { return rehearseMission(this, ...args); }
+  prepareGround(...args) { return prepareGround(this, ...args); }
   firstFrame(sim) { return firstFrame(this, sim); }
 
   ensureDroneViews() {

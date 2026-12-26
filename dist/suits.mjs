@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.js';
 import { LOW_MEMORY, loadModel } from './asset-loading.mjs';
+import { versionQuery } from './asset-versions.mjs';
 import { COOP_SUITS, DEFAULT_COOP_SUIT } from './coop-protocol.mjs';
 import { qualityKey, readSetting, writeSetting } from './settings-store.mjs';
 import { dressSuit } from './suit-look.mjs';
@@ -31,11 +32,8 @@ export const SUITS = Object.freeze({
 });
 
 export { COOP_SUITS, DEFAULT_COOP_SUIT };
-// Bumped whenever the suit files change: the offline cache (sw.js) serves models from its own copy
-// first and rechecks them only daily, so a rebuilt suit at the same path would keep showing the
-// old one. A new query is a new file to the cache.
-export const SUIT_ASSET_VERSION = 'meshy-1';
-const versioned = path => new URL(path + '?v=' + SUIT_ASSET_VERSION, import.meta.url).href;
+// A rebuilt suit's version makes it a new file to the offline cache (asset-versions.mjs).
+const versioned = path => new URL(path + versionQuery('suits'), import.meta.url).href;
 export const normalizeSuit = id => COOP_SUITS.includes(id) ? id : DEFAULT_COOP_SUIT;
 
 const SUIT_KEY = 'immune-protocol.coop-suit';
@@ -85,11 +83,11 @@ function prepareRigged(id, gltf, label) {
   return root;
 }
 
+export const hdSuitFile = id => versioned('./assets/suits/rigged/hd/' + id + '.glb');
 export function loadHdSuit(id) {
   if (!COOP_SUITS.includes(id) || !hdSuitsAllowed()) return Promise.resolve(null);
   if (!hdLoads.has(id)) {
-    const url = versioned('./assets/suits/rigged/hd/' + id + '.glb');
-    hdLoads.set(id, loadModel(url).then(gltf => {
+    hdLoads.set(id, loadModel(hdSuitFile(id)).then(gltf => {
       hdModels.set(id, prepareRigged(id, gltf, 'rigged, 4K'));
       modelVersion++;
       return hdModels.get(id);

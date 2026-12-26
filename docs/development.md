@@ -233,6 +233,8 @@ Saves stay in `localStorage`: the operator list is `immune-protocol.profiles`, a
 
 **Startup.** The menu opens as soon as its own pictures and fonts are in and the browser has a WebGL 2 context. [`dist/game-loading.mjs`](../dist/game-loading.mjs) then makes the likely next mission ready behind it (its models, its arena, a rehearsal of what can happen there), and on desktop the armory, the co-op lab, the other suits and the pathogens of later missions after that, one job at a time. Whatever the player asks for first (a mission, the armory, co-op) goes ahead of the rest and waits only for its own files. `areaModels(area)` in [`dist/world-preparation.mjs`](../dist/world-preparation.mjs) names the pathogens a mission can produce, from the simulation's own tables; `server/mission-models.test.mjs` plays every arena and fails if one arrives that is not in it. A file that cannot be fetched is tried three times, then the loading screen offers to try again.
 
+A mission's files are asked for while the World is still being built (the weapons, the suit and the sounds, then the pathogens), and what does not need them is done meanwhile: `prepareGround` lays out the arena, brings out all its lights and gives its shaders to the driver as soon as the World and the weapons are there, and the rehearsal, which starts when the last pathogen is in, finds that done. No light may belong to a pathogen's own model: the light set would then change when the models come, and every shader would be built twice (`renderer.info.programs.length` shows it).
+
 **Mobile.** iPhone, iPad and Android use a smaller memory budget selected before assets begin loading: one model/texture job at a time, model and external textures capped at 512 pixels, and nothing in the background beyond the next mission: other pathogens, the armory's cards, the suits and the co-op lab load when they are first needed. Mobile defaults to Low graphics unless a quality preference was saved: up to 1.6 canvas pixels per CSS pixel with 4× multisampling, begun at 78% of that and moved by the frame rate (`plans.phone`), down to the .87 without multisampling it used to be, and below. The largest canvas a phone has held is saved; if the page dies while trying a larger one, that size is not tried again. Mobile uses a smaller armory preview and avoids multisampled preview buffers. Desktop keeps full-size textures and its rendering settings regardless of reported RAM. See [mobile loading, memory estimates and verification](mobile-loading.md).
 
 **Work behind the menu.** Long work is written as generators that `yield` between pieces ([`dist/background-work.mjs`](../dist/background-work.mjs)): `bitByBit` rests between them so the page stays smooth, `allAtOnce` runs them straight through for tools and tests. `quiet()` waits until no mission is running, and must come before anything that compiles, uploads or unpacks. Number work that needs no page (simplifying models, painting tissue, synthesised sounds) runs in a worker ([`dist/off-thread.mjs`](../dist/off-thread.mjs), [`dist/loading-worker.mjs`](../dist/loading-worker.mjs)).
@@ -257,7 +259,7 @@ Saves stay in `localStorage`: the operator list is `immune-protocol.profiles`, a
 
 **Sharpening.** The finish pass sharpens by how far the canvas is stretched to the screen (`PostFX.stretch`): nothing at one pixel to one, all of it at 60% and below.
 
-**Installable app and offline cache.** `manifest.webmanifest` (icons in `dist/assets/app/`) makes the game installable full screen in landscape, and `sw.js` caches it. Code and data (the page, modules, styles, translations) are network first with a four-second fallback to the cache, so a deploy is picked up on the next launch; models, textures, music, sounds and fonts are cache first and rechecked with the server at most once a day; story videos and range requests are left to the browser. What a first visit fetched before the worker took over is copied from the browser's own cache once the game is idle (`offline-copy.mjs`). `boot.mjs` registers the worker after the page loads, and not on `localhost` or `127.0.0.1` unless the URL has `?sw=1`, so local edits are never hidden by a cached module. To drop every cached copy after a change in caching itself, bump the cache names at the top of `sw.js`.
+**Installable app and offline cache.** `manifest.webmanifest` (icons in `dist/assets/app/`) makes the game installable full screen in landscape, and `sw.js` caches it. Code and data (the page, modules, styles, translations) come from the server, so a deploy is picked up on the next launch, or, when the page itself cannot be had within four seconds, all from the cache: a launch never runs parts of two deploys. For the same reason the cached code is only replaced as a whole, when the page names its files with the menu up (`offline-copy.mjs`); they are copied from the browser's own cache, and files that only an earlier visit used are asked for again. A launch that loses its connection before that fails, and the next one runs the copy. Models, textures, music, sounds and fonts are cache first and rechecked with the server at most once a day; a rebuilt one has a new address (see [Packing a finished file](#packing-a-finished-file)), and its old version is dropped once the new one is in and the cached code asks for it. Story videos and range requests are left to the browser. `boot.mjs` registers the worker after the page loads, and not on `localhost` or `127.0.0.1` unless the URL has `?sw=1`, so local edits are never hidden by a cached module. To drop every cached copy after a change in caching itself, bump the cache names at the top of `sw.js`.
 
 **Verification.** Run `npm run verify:loading`, open the printed local URL, and wait for the browser report to exercise every arena and weapon with combat effects and report preparation time, render CPU time, GPU resource counts and any asset requests after upfront renderer preparation. This synthetic check does not replace long gameplay sessions or GPU profiling. Heavy scenes can still be limited by model complexity, transparency, resolution and hardware; Low graphics remains available in Settings.
 
@@ -288,6 +290,21 @@ A small body also dies by what killed it (`BLOWS`). `DeathFX.note` reads that fr
 ## Asset pipelines
 
 Most Blender scripts need Blender 4.2 LTS or newer and `gltfpack` on your `PATH`, or `GLTFPACK` pointing at the `gltfpack` binary or its npm `cli.js` (for example via `npx gltfpack` or `npm i -g gltfpack`).
+
+### Packing a finished file
+
+The suits, the soldier, the weapon bodies, the machines (Rogue Bot, Crawler, Mega Nano Bot) and the drone are packed after they are built:
+
+```sh
+npm ci
+node tools/assets/repack.mjs [model.glb ...]
+```
+
+[`repack.mjs`](../tools/assets/repack.mjs) reorders the vertices, rounds away bits nobody can see (a thirtieth of a millimetre, a twentieth of a degree) and packs the rest with meshopt. It compares the result with what it was given, triangle by triangle and clip by clip, and writes nothing if a name, a material, the skeleton or the shape differs. Attributes stay 32-bit floats. [`compare.mjs`](../tools/assets/compare.mjs) does the same for any two versions of a model. The files as they were before they were packed are in the history at `8e18d66`.
+
+`node tools/assets/sounds.mjs` packs each `.wav` in `dist/assets/sfx/` as `.flac`, with the same samples (needs ffmpeg). The game asks for the `.flac`, and for the `.wav` only in a browser that cannot read it.
+
+The offline cache keeps a file under its address, so a rebuilt file needs a new one: give it a new version in [`asset-versions.mjs`](../dist/asset-versions.mjs), then run `node tools/assets/versions.mjs`, which records what each address stands for. A test fails when a file changed and its address did not, and when a `.flac` was not made from the `.wav` beside it.
 
 ### Weapons
 
