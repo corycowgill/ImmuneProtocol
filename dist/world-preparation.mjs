@@ -406,8 +406,8 @@ function fixturesOf(area, weaponLoadout, bossPractice) {
 }
 
 // The part of a rehearsal that needs no pathogens, while their models are still on the way: the
-// arena laid out and lit, and the shaders of everything in it given to the graphics driver, which
-// builds them meanwhile. rehearseMission does all of it again and finds it done.
+// arena laid out and lit, the shaders of everything in it built by the graphics driver, and its shapes
+// sent to the card. rehearseMission does all of it again and finds it done.
 export async function prepareGround(world, { area, weaponLoadout = DEFAULT_WEAPON_LOADOUT, bossPractice = false, online = false }, pause = rest) {
   turn = pause;
   world.renderer.setPixelRatio(1);
@@ -418,6 +418,7 @@ export async function prepareGround(world, { area, weaponLoadout = DEFAULT_WEAPO
     await lightArea(world, fixturesOf(area, weaponLoadout, bossPractice), online, true);
     await warmTextures(world, world.scene);
     await compileFor(world, world.scene, world.camera, 'scene');
+    await sendShapes(world, world.scene, world.camera, 'scene');
   } finally {
     turn = rest;
     world.resize(true);
